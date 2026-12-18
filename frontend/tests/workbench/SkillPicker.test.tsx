@@ -609,3 +609,32 @@ it("requests mount summaries while preserving required configuration and selecte
     { skill_id: 1, config_values: { region: "east" } },
   ]);
 });
+
+
+it("mounts only enabled mail operations and removes temporary passwords when switched off", async () => {
+  vi.mocked(fetchSkillsList).mockResolvedValue([{
+    ...base,
+    config_schemas: [
+      { name: "email_receive_enabled", type: "boolean" },
+      { name: "email_send_enabled", type: "boolean" },
+      { name: "email_send__password", required: true, sensitive: true, depends_on: "email_send_enabled" },
+    ],
+  }]);
+  const confirm = vi.fn();
+  render(<SkillPicker open selected={[]} onCancel={vi.fn()} onConfirm={confirm} />);
+  await userEvent.click(await screen.findByRole("option", { name: /Default Skill/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^保存$/ }));
+  const toggle = screen.getByLabelText("Default Skill email_send_enabled");
+  await userEvent.click(toggle);
+  const password = screen.getByLabelText("Default Skill email_send__password");
+  expect(password).toHaveAttribute("type", "password");
+  await userEvent.type(password, "temporary");
+  await userEvent.click(toggle);
+  expect(password).not.toBeInTheDocument();
+  await userEvent.click(screen.getByLabelText("Default Skill email_receive_enabled"));
+  await userEvent.click(screen.getByRole("button", { name: /^保存$/ }));
+  await userEvent.click(screen.getByRole("button", { name: "确认" }));
+  expect(confirm.mock.calls[0][0]).toEqual([
+    { skill_id: 1, config_values: { email_receive_enabled: true, email_send_enabled: false } },
+  ]);
+});

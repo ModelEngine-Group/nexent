@@ -16,8 +16,9 @@ from contracts.constants.environment import (
 from contracts.errors.exceptions import ValidationError
 from contracts.tool import ToolParamsRequest
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
-from infrastructure.agent_tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs
+from infrastructure.agent_tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs, is_plan_tool_config
 from infrastructure.ind_aidp_images import create_ind_aidp_image_url_builder
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from infrastructure.agent_portable_tools import (
     _get_agent_tool_overrides as _get_agent_tool_overrides,
     _merge_tool_params as _merge_tool_params,
@@ -90,8 +91,15 @@ def _get_skill_script_tools(
 
 def _inject_plan_tools(tools: List[ToolConfig], enable_planning: bool) -> None:
     """Inject plan tool configs into the given tools list if enable_planning is True."""
-    if enable_planning and not any(tool.name in PLAN_TOOL_NAMES for tool in tools):
-        tools.extend(build_plan_tool_configs())
+    if not enable_planning:
+        return
+    conflicts = sorted({tool.name for tool in tools if tool.name in PLAN_TOOL_NAMES and not is_plan_tool_config(tool)})
+    if conflicts:
+        raise ValidationError("Planning tool name conflict: " + ", ".join(conflicts))
+    installed = {tool.name for tool in tools if is_plan_tool_config(tool)}
+    if installed == PLAN_TOOL_NAMES:
+        return
+    tools.extend(tool for tool in build_plan_tool_configs() if tool.name not in installed)
 
 
 async def create_tool_config_list(
@@ -177,7 +185,11 @@ async def create_tool_config_list(
             authorized = authorized_knowledge_tools.get((agent_id, version_no), {}).get(tool_identifier)
             if authorized is None:
                 raise ValidationError("Agent knowledge configuration changed while preparing the run")
-            override_params = {**(override_params or {}), **authorized}
+            try:
+                name = knowledge_tool_name(tool.get("name"), tool.get("class_name"))
+                override_params = {**(storage_knowledge_params(name, override_params) or {}), **authorized}
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
 
         # Independent AIDP endpoint, credential, and default KDS scope are
         # instance configuration. Request-level config overrides must not

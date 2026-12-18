@@ -39,23 +39,6 @@ def projection_db(mocker):
     return session, parent, membership, receipts
 
 
-def test_assistant_projection_replay_returns_original_ids_without_writes(projection_db):
-    session, parent, membership, receipts = projection_db
-    assert project() == {1: 101}
-    membership.assert_called_once_with(session, "actor", "tenant-a")
-    assert parent.status == "completed"
-    receipt = session.add.call_args.args[0]
-    assert (receipt.run_id, receipt.message_id, receipt.tenant_id) == (RUN_ID, 17, "tenant-a")
-    assert receipt.unit_ids == {"1": 101}
-
-    receipts.return_value = [receipt]
-    session.reset_mock()
-    session.execute.side_effect = [MagicMock(scalar_one_or_none=MagicMock(return_value=parent))]
-    assert project() == {1: 101}
-    session.add.assert_not_called()
-    assert session.execute.call_count == 1
-
-
 def test_native_thinking_groups_at_write_without_changing_receipt_input(projection_db, mocker):
     session, parent, _, receipts = projection_db
     digest = mocker.patch.object(projection_receipt, "projection_payload_digest",

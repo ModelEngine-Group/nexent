@@ -19,12 +19,10 @@ import { SelectedResourceTags } from "@/features/workbench/components/SelectedRe
 import {
   Send,
   CircleStop,
-  Play,
   Check,
   Circle,
   ListChecks,
   ChevronDown,
-  MessageCircleMore,
   Bot,
   Sparkles,
 } from "lucide-react";
@@ -49,11 +47,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { ModelSelector, type ModelOption } from "../ui/model-selector";
 import { ComposerAttachments } from "../ui/attachment";
 import {
@@ -61,6 +54,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { getRuntimePlanStore } from "@/lib/planStore";
 import {
   planRegistry,
   type PlanData,
@@ -164,9 +158,11 @@ export interface ComposerInputTools {
 
 export interface ComposerProps {
   conversationId?: number;
+  onSendSubmitting?: () => void;
   models: readonly ModelOption[];
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
+  confirmModelSelection?: (id: number, modelId: number | undefined) => Promise<void>;
   chatMode: ChatMode;
   onChatModeChange?: (mode: ChatMode) => void;
   showModelSelector?: boolean;
@@ -189,6 +185,8 @@ export interface ComposerProps {
   onRuntimeMetadataChange?: (value: Record<string, unknown>) => void;
   allowRuntimeMetadata?: boolean;
   disabled?: boolean;
+  sendDisabled?: boolean;
+  onModelMenuOpenChange?: (open: boolean) => void;
   disabledReason?: string;
   modelSelectionDisabled?: boolean;
   configurationLayout?: boolean;
@@ -229,9 +227,13 @@ const TooltipWrapper: FC<{
 
 const PlanView: FC<{ className?: string }> = ({ className }) => {
   const { t } = useTranslation();
+  const aui = useAui();
+  const runtime = aui.threads().__internal_getAssistantRuntime?.();
+  const threadId = useAuiState((state) => state.threads.mainThreadId);
+  const store = runtime ? getRuntimePlanStore(runtime, threadId) : planRegistry;
   const plan = useSyncExternalStore<PlanData | null>(
-    planRegistry.subscribe,
-    () => planRegistry.data,
+    store.subscribe,
+    () => store.data,
     () => null
   );
 
@@ -246,7 +248,7 @@ const PlanView: FC<{ className?: string }> = ({ className }) => {
         <CollapsibleTrigger asChild>
           <button
             type="button"
-            className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/40 data-[state=closed]:[&_svg.plan-chevron]:rotate-180"
+            className="flex w-full cursor-pointer items-center gap-2 px-4 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/40 data-[state=closed]:[&_svg.plan-chevron]:rotate-180"
           >
             <ListChecks className="size-4 shrink-0 text-primary" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{plan.title}</span>
@@ -324,10 +326,11 @@ const SkillComposerDirectiveChip: FC<LexicalDirectiveChipProps> = ({
 
 export const Composer: FC<ComposerProps> = ({
   conversationId,
+  onSendSubmitting,
   models,
   selectedModelId,
   onModelChange,
-  chatMode,
+  confirmModelSelection,
   onChatModeChange,
   showModelSelector = true,
   children,
@@ -342,6 +345,8 @@ export const Composer: FC<ComposerProps> = ({
   onRuntimeMetadataChange,
   allowRuntimeMetadata = false,
   disabled = false,
+  sendDisabled = false,
+  onModelMenuOpenChange,
   disabledReason,
   modelSelectionDisabled,
   configurationLayout = false,
@@ -360,9 +365,12 @@ export const Composer: FC<ComposerProps> = ({
   );
   const runtime = aui.threads().__internal_getAssistantRuntime?.();
   const [sendError, setSendError] = useState("");
+  const [pendingHistorySend, setPendingHistorySend] = useState<{
+    threadId: string;
+  } | null>(null);
   const [removingResource, setRemovingResource] = useState(false);
   const prepareSend = (event?: { preventDefault: () => void }) => {
-    if (historySelection?.blocksSubmit()) {
+    if (sendDisabled || historySelection?.blocksSubmit()) {
       event?.preventDefault();
       return;
     }
@@ -384,18 +392,42 @@ export const Composer: FC<ComposerProps> = ({
     const config = composerState.runConfig;
     setSendError("");
     const pendingAnnotations = annotations?.annotations ?? [];
+    const historySend = onSendSubmitting ? { threadId } : null;
+    let stopWatchingHistorySend: (() => void) | undefined;
+    const clearPendingHistorySend = () => {
+      if (!stopWatchingHistorySend) return;
+      stopWatchingHistorySend();
+      stopWatchingHistorySend = undefined;
+      setPendingHistorySend((current) =>
+        current === historySend ? null : current
+      );
+    };
     const feedback = protectOrdinarySend(thread, {
       restoreDraft: true,
+      onSubmitting:
+        historySend && onSendSubmitting
+          ? () => {
+              if (runtime.threads.getState().mainThreadId !== threadId) return;
+              stopWatchingHistorySend = thread.unstable_on(
+                "runEnd",
+                clearPendingHistorySend
+              );
+              setPendingHistorySend(historySend);
+              onSendSubmitting();
+            }
+          : undefined,
       // Annotations attach to exactly one outgoing message: consume them
       // once the run accepts them. A rejected send keeps them (together
       // with the restored draft) so the user can retry.
-      onStarted: pendingAnnotations.length
-        ? () => {
-            annotations?.consumeAnnotations();
-            clearComposerMessageAnnotations(thread);
-          }
-        : undefined,
+      onStarted: () => {
+        clearPendingHistorySend();
+        if (pendingAnnotations.length) {
+          annotations?.consumeAnnotations();
+          clearComposerMessageAnnotations(thread);
+        }
+      },
       onRejected: (error) => {
+        clearPendingHistorySend();
         clearComposerMessageAnnotations(thread);
         if (runtime.threads.getState().mainThreadId === threadId) {
           setSendError(
@@ -406,6 +438,12 @@ export const Composer: FC<ComposerProps> = ({
         }
       },
     });
+    const sendConfig = {
+      ...config.custom,
+      ...feedback,
+      modelPreferenceScope: modelParameterScope,
+      confirmModelSelection,
+    };
     if (!pendingAnnotations.length) {
       // Ordinary send: keep the library-managed composer submit untouched.
       // The explicit undefined drops any annotation payload left on the
@@ -413,9 +451,7 @@ export const Composer: FC<ComposerProps> = ({
       thread.composer.setRunConfig({
         ...config,
         custom: {
-          ...config.custom,
-          ...feedback,
-          modelPreferenceScope: modelParameterScope,
+          ...sendConfig,
           messageAnnotations: undefined,
         },
       });
@@ -437,9 +473,7 @@ export const Composer: FC<ComposerProps> = ({
       thread.composer.setRunConfig({
         ...config,
         custom: {
-          ...config.custom,
-          ...feedback,
-          modelPreferenceScope: modelParameterScope,
+          ...sendConfig,
           messageAnnotations: annotationItems,
         },
       });
@@ -468,9 +502,7 @@ export const Composer: FC<ComposerProps> = ({
       runConfig: {
         ...config,
         custom: {
-          ...config.custom,
-          ...feedback,
-          modelPreferenceScope: modelParameterScope,
+          ...sendConfig,
           messageAnnotations: annotationItems,
         },
       },
@@ -582,7 +614,6 @@ export const Composer: FC<ComposerProps> = ({
   const canSelectKnowledge =
     knowledgeEntryEnabled && (allowsSessionKnowledge || sourceEnabled === true);
   const toolbar = {
-    mode: !creationMode ? onChatModeChange : undefined,
     agent: !creationMode ? workbenchResources?.onSelectAgent : undefined,
     knowledge: knowledgeEntryEnabled,
     skill: !creationMode ? onOpenWorkbenchSkillPicker : undefined,
@@ -595,6 +626,10 @@ export const Composer: FC<ComposerProps> = ({
   }, [knowledgeModalOpen, onKnowledgeOpenChange]);
   const isThreadRunning = useAuiState((state) => state.thread.isRunning);
   const isRunning = submission?.isRunning ?? isThreadRunning;
+  const isSendingFromHistory =
+    isThreadRunning &&
+    pendingHistorySend !== null &&
+    pendingHistorySend.threadId === modelParameterScope;
   const hasAttachments = useAuiState(
     (state) => state.composer.attachments.length > 0
   );
@@ -871,7 +906,15 @@ export const Composer: FC<ComposerProps> = ({
         {onChatModeChange &&
           !creationMode &&
           !configurationLayout &&
-          !hidePlan && <PlanView className="-mx-4" />}
+          !hidePlan && (
+            <PlanView
+              className={cn(
+                "-mx-3 sm:-mx-4",
+                !(disabled && disabledReason) &&
+                  "-mt-3 overflow-hidden rounded-t-[inherit] sm:-mt-4"
+              )}
+            />
+          )}
         {configurationLayout && (
           <div className="flex px-4 pt-4">
             <span className="inline-flex items-center gap-1 rounded-full bg-[#669fff]/[0.15] px-2 text-xs leading-[22px] text-[#477bd5]">
@@ -900,11 +943,11 @@ export const Composer: FC<ComposerProps> = ({
               else prepareSend(event);
             }}
             onKeyDownCapture={(event) => {
-              if (isRunning && event.key === "Enter" && !event.shiftKey)
+              if ((isRunning || sendDisabled) && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing)
                 event.preventDefault();
             }}
             onSubmitCapture={(event) => {
-              if (disabled || historySelection?.blocksSubmit()) {
+              if (disabled || sendDisabled || historySelection?.blocksSubmit()) {
                 event.preventDefault();
                 event.stopPropagation();
               }
@@ -935,7 +978,7 @@ export const Composer: FC<ComposerProps> = ({
                 aria-label={t("chat.composer.inputLabel")}
                 placeholder=""
                 className="relative mb-0 max-h-48 min-h-20 w-full bg-transparent px-0 py-0 text-sm text-foreground outline-none [&_.aui-lexical-input]:min-h-20 [&_.aui-lexical-input]:outline-none [&_.aui-lexical-placeholder]:pointer-events-none [&_.aui-lexical-placeholder]:absolute [&_.aui-lexical-placeholder]:top-0 [&_.aui-lexical-placeholder]:text-muted-foreground"
-                submitMode="enter"
+                submitMode={sendDisabled ? "none" : "enter"}
                 autoFocus
                 formatter={combinedSkillDirectiveFormatter}
                 directiveChip={SkillComposerDirectiveChip}
@@ -951,20 +994,13 @@ export const Composer: FC<ComposerProps> = ({
                     configurationLayout && "!min-h-[56px]"
                   )}
                   rows={1}
-                  submitMode="enter"
+                  submitMode={sendDisabled ? "none" : "enter"}
                   autoFocus
                 />
               </div>
             )}
             <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1">
-                {toolbar.mode && (
-                  <WorkbenchPlanningMenu
-                    chatMode={chatMode}
-                    onChatModeChange={toolbar.mode}
-                    disabled={isRunning || disabled}
-                  />
-                )}
                 {toolbar.agent && (
                   <Button
                     type="button"
@@ -1043,7 +1079,6 @@ export const Composer: FC<ComposerProps> = ({
               <div className="flex min-w-0 flex-[1_1_16rem] items-center justify-end gap-1">
                 {showModelSelector && (
                   <ModelSelector
-                    anchorAboveComposer
                     conversationId={conversationId}
                     models={models}
                     disabled={(modelSelectionDisabled ?? disabled) || isRunning}
@@ -1052,6 +1087,7 @@ export const Composer: FC<ComposerProps> = ({
                     showEffort
                     value={selectedModelId}
                     onValueChange={onModelChange}
+                    onOpenChange={onModelMenuOpenChange}
                     variant="ghost"
                     size="sm"
                     className="min-w-0 max-w-[280px] text-sm font-normal leading-5 text-foreground [&_[data-slot=model-selector-value]]:text-sm [&_[data-slot=model-selector-value]]:leading-5 [&_[data-slot=model-selector-value]]:text-foreground [&_[data-slot=model-selector-value]_span]:font-normal"
@@ -1064,11 +1100,19 @@ export const Composer: FC<ComposerProps> = ({
                   />
                 )}
                 {children}
+                {isSendingFromHistory && (
+                  <span
+                    role="status"
+                    className="shrink-0 text-xs text-muted-foreground"
+                  >
+                    {t("chat.composer.sending")}
+                  </span>
+                )}
                 <ComposerSendOrCancel
                   onSend={prepareSend}
                   onCancel={submission?.cancel}
                   isRunning={isRunning}
-                  disabled={disabled}
+                  disabled={disabled || sendDisabled}
                   hasAnnotations={(annotations?.annotations.length ?? 0) > 0}
                 />
               </div>
@@ -1144,59 +1188,6 @@ function ResourceCount({ count }: { count: number }) {
     </span>
   );
 }
-
-const WorkbenchPlanningMenu: FC<{
-  chatMode: ChatMode;
-  onChatModeChange: (mode: ChatMode) => void;
-  disabled?: boolean;
-}> = ({ chatMode, onChatModeChange, disabled }) => {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const options: { value: ChatMode; label: string }[] = [
-    { value: "planning", label: t("chat.composer.planningMode") },
-    { value: "execution", label: t("chat.composer.executionMode") },
-  ];
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={disabled}
-          className="h-8 shrink-0 gap-1.5 px-2 text-sm font-normal leading-5 text-foreground"
-        >
-          {chatMode === "planning" ? (
-            <MessageCircleMore className="size-5" />
-          ) : (
-            <Play className="size-5" />
-          )}
-          {chatMode === "planning"
-            ? t("chat.composer.planningMode")
-            : t("chat.composer.executionMode")}
-          <ChevronDown className="size-4 opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-56 p-1">
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            className="flex h-10 w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm font-normal leading-5 hover:bg-accent"
-            onClick={() => {
-              onChatModeChange(option.value);
-              setOpen(false);
-            }}
-          >
-            {option.label}
-            {chatMode === option.value && <Check className="size-4" />}
-          </button>
-        ))}
-      </PopoverContent>
-    </Popover>
-  );
-};
 
 // `ComposerPrimitive.Cancel` / `Send` forward their internal `onClick` to the
 // direct child via Radix Slot, so the Button MUST be the immediate child for

@@ -104,6 +104,13 @@ const AidpOntologyEntityDetailDrawer: React.FC<
             bordered
             items={[
               {
+                key: "api_name",
+                label: t("aidpKnowledge.ontologyEntityApiName"),
+                children: (
+                  <span className="break-all">{entity.api_name || "—"}</span>
+                ),
+              },
+              {
                 key: "description",
                 label: t("aidpKnowledge.ontologyEntityDescription"),
                 children: entity.description || "—",

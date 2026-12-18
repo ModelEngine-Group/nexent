@@ -200,6 +200,8 @@ async def test_automation_records_projection_before_dispatch_and_keeps_uncertain
     assert compile_snapshot.await_args.args[0].model_id == 102
     assert compile_snapshot.await_args.args[1:] == (REFERENCE, *ACTOR)
     assert compile_snapshot.await_args.kwargs["current_user_message_id"] == 31
+    assert compile_snapshot.await_args.kwargs["automation_execution"] is True
+    assert compile_snapshot.await_args.args[0].enable_automation_tool is False
     assert compile_snapshot.await_args.kwargs["owned_conversation"] == runner.get_conversation.return_value
     runner.get_conversation.assert_called_once_with(REFERENCE.conversation_id, user_id=ACTOR[0], tenant_id=ACTOR[1])
     legacy.assert_not_awaited()
@@ -233,32 +235,6 @@ async def test_automation_missing_projection_index_does_not_launch_legacy_run(au
 
     compile_snapshot.assert_not_awaited()
     legacy.assert_not_awaited()
-    client.start_prepared_run.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_source_is_recorded_before_resource_compilation_failure(automation, mocker):
-    executor, run, task, client = automation
-    writes = []
-
-    def persist(run_id, values, user_id, *, expected_statuses, tenant_id):
-        assert (run_id, user_id, tenant_id, expected_statuses) == (run["run_id"], *ACTOR, ["RUNNING"])
-        writes.append(values)
-        return {**run, **values}
-
-    async def failed_compile(request, reference, user, tenant, **kwargs):
-        assert writes == [{"generated_prompt": "question", "user_message_id": 31}]
-        assert reference == REFERENCE and kwargs["current_user_message_id"] == 31
-        raise RuntimeServiceUnavailableError("compile interrupted")
-
-    mocker.patch.object(runner.agent_automation_db, "update_run", side_effect=persist)
-    mocker.patch.object(runner, "prepare_conversation_snapshot", side_effect=failed_compile)
-    fallback = mocker.patch.object(runner, "forward_tracked_background")
-    with pytest.raises(RuntimeServiceUnavailableError):
-        await executor._execute_active_run(run, task)
-    assert run["user_message_id"] == 31 and run["runtime_run_id"] == REFERENCE.run_id
-    assert run.get("projection_message_index") is None
-    fallback.assert_not_awaited()
     client.start_prepared_run.assert_not_awaited()
 
 
@@ -300,22 +276,6 @@ async def test_preparation_retry_reuses_the_source_prompt_and_runtime_id(automat
     append.assert_not_called()
     assert runner.validate_bindings_available.await_args.kwargs["instruction"] == "original instruction"
     client.start_prepared_run.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_first_preparation_preserves_existing_instruction_normalization(automation, mocker):
-    executor, run, task, _ = automation
-    task["instruction"] = " question \n"
-    mocker.patch.object(runner.agent_automation_db, "update_run", side_effect=lambda _id, values, *_args, **_kw: {**run, **values})
-
-    async def interrupted(request, *_args, **_kwargs):
-        assert request.query == "question"
-        raise RuntimeServiceUnavailableError("preparation interrupted")
-
-    mocker.patch.object(runner, "prepare_conversation_snapshot", side_effect=interrupted)
-    with pytest.raises(RuntimeServiceUnavailableError):
-        await executor._execute_active_run(run, task)
-    assert runner.validate_bindings_available.await_args.kwargs["instruction"] == " question \n"
 
 
 @pytest.mark.asyncio

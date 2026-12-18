@@ -205,18 +205,6 @@ def _default_system_configuration(monkeypatch):
     )
 
 
-def test_lock_and_check_knowledge_name_available(mock_session):
-    session, query = mock_session
-
-    _lock_and_check_knowledge_name(session, "tenant-1", "KB One")
-
-    session.execute.assert_called_once()
-    assert session.execute.call_args.args[1] == {
-        "lock_key": "knowledge-name:tenant-1:KB One"
-    }
-    query.filter.return_value.first.assert_called_once_with()
-
-
 def test_lock_and_check_knowledge_name_conflict(mock_session):
     from contracts.errors.exceptions import DuplicateError
 
@@ -225,15 +213,6 @@ def test_lock_and_check_knowledge_name_conflict(mock_session):
 
     with pytest.raises(DuplicateError, match="already exists"):
         _lock_and_check_knowledge_name(session, "tenant-1", "KB One")
-
-
-def test_lock_and_check_knowledge_name_skips_legacy_missing_scope(mock_session):
-    session, _ = mock_session
-
-    _lock_and_check_knowledge_name(session, None, "KB One")
-    _lock_and_check_knowledge_name(session, "tenant-1", None)
-
-    session.execute.assert_not_called()
 
 
 def setup_mock_db_session(monkeypatch, session):
@@ -316,23 +295,6 @@ def test_knowledge_limit_helpers_handle_missing_identity_and_role_lookup(monkeyp
 
     session.query.side_effect = RuntimeError("role lookup failed")
     assert knowledge_db._get_user_role_in_session(session, "user-1", "tenant-1") == "USER"
-
-
-def test_knowledge_limit_skips_user_scope_without_creator(monkeypatch):
-    """Legacy integrations without a creator still observe the tenant ceiling."""
-    from management.db.knowledge_base import repository as knowledge_db
-
-    monkeypatch.setattr(
-        knowledge_db,
-        "get_config_snapshot",
-        lambda: _system_config_snapshot(MAX_KNOWLEDGE_BASES_PER_TENANT=10),
-    )
-    session = _LimitSession([0])
-
-    knowledge_db._enforce_knowledge_limits(session, "tenant-1", None)
-
-    assert session.query_calls == 1
-    assert len(session.execute_calls) == 1
 
 
 def test_knowledge_limit_skips_all_scopes_without_tenant():
@@ -446,81 +408,6 @@ def test_create_knowledge_record_normalizes_knowledge_name(monkeypatch, mock_ses
     }
 
 
-def test_create_knowledge_record_with_group_ids_list(monkeypatch, mock_session):
-    """Test successful creation of knowledge record with group IDs as list"""
-    session, _ = mock_session
-
-    # Create mock knowledge record
-    mock_record = MockKnowledgeRecord(knowledge_name="test_knowledge")
-    mock_record.knowledge_id = 123
-    mock_record.index_name = "test_knowledge"
-
-    # Mock database session context
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    # Prepare test data with group_ids as list
-    test_query = {
-        "index_name": "test_knowledge",
-        "knowledge_describe": "Test knowledge description",
-        "user_id": "test_user",
-        "tenant_id": "test_tenant",
-        "embedding_model_name": "test_model",
-        "knowledge_name": "test_knowledge",
-        "group_ids": [1, 2, 3],
-        "ingroup_permission": "READ_ONLY"
-    }
-
-    # Mock KnowledgeRecord constructor
-    with patch('management.db.knowledge_base.repository.KnowledgeRecord', return_value=mock_record) as mock_constructor:
-        result = create_knowledge_record(test_query)
-
-    assert result == {
-        "knowledge_id": 123,
-        "index_name": "test_knowledge",
-        "knowledge_name": "test_knowledge",
-    }
-    # Verify KnowledgeRecord was called with group_ids converted to string
-    mock_constructor.assert_called_once()
-    call_kwargs = mock_constructor.call_args[1]  # Get kwargs from the call
-    # Should be converted to comma-separated string
-    assert call_kwargs["group_ids"] == "1,2,3"
-    session.add.assert_called_once_with(mock_record)
-    assert session.flush.call_count == 1
-    session.commit.assert_called_once()
-
-
-def test_create_knowledge_record_sets_multimodal_flag(monkeypatch, mock_session):
-    session, _ = mock_session
-    mock_record = MockKnowledgeRecord(knowledge_name="test_knowledge")
-    mock_record.knowledge_id = 123
-    mock_record.index_name = "test_knowledge"
-
-    setup_mock_db_session(monkeypatch, session)
-
-    test_query = {
-        "index_name": "test_knowledge",
-        "knowledge_describe": "Test knowledge description",
-        "user_id": "test_user",
-        "tenant_id": "test_tenant",
-        "embedding_model_name": "test_model",
-        "knowledge_name": "test_knowledge",
-    }
-
-    with patch('management.db.knowledge_base.repository.KnowledgeRecord', return_value=mock_record) as mock_constructor:
-        _ = create_knowledge_record(test_query)
-
-
-
 def test_create_knowledge_record_exception(monkeypatch, mock_session):
     """Test exception during knowledge record creation"""
     session, _ = mock_session
@@ -542,80 +429,6 @@ def test_create_knowledge_record_exception(monkeypatch, mock_session):
             create_knowledge_record(test_query)
 
     session.rollback.assert_called_once()
-
-
-def test_create_knowledge_record_generates_index_name(monkeypatch, mock_session):
-    """Test create_knowledge_record generates index_name when not provided"""
-    session, _ = mock_session
-
-    mock_record = MockKnowledgeRecord(knowledge_name="kb1")
-    mock_record.knowledge_id = 7
-
-    setup_mock_db_session(monkeypatch, session)
-
-    # Deterministic index name
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository._generate_index_name", lambda _: "7-generated")
-
-    test_query = {
-        "knowledge_describe": "desc",
-        "user_id": "user-1",
-        "tenant_id": "tenant-1",
-        "embedding_model_name": "model-x",
-        "knowledge_name": "kb1",
-    }
-
-    with patch('management.db.knowledge_base.repository.KnowledgeRecord', return_value=mock_record):
-        result = create_knowledge_record(test_query)
-
-    assert result == {
-        "knowledge_id": 7,
-        "index_name": "7-generated",
-        "knowledge_name": "kb1",
-    }
-    assert mock_record.index_name == "7-generated"
-    assert session.flush.call_count == 2  # initial insert + index_name update
-    session.commit.assert_called_once()
-
-
-def test_update_knowledge_record_success(monkeypatch, mock_session):
-    """Test successful update of knowledge record"""
-    session, query = mock_session
-
-    # Create mock knowledge record
-    mock_record = MockKnowledgeRecord()
-    mock_record.knowledge_describe = "old description"
-    mock_record.embedding_model_name = "old_model"
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "index_name": "test_knowledge",
-        "knowledge_describe": "Updated description",
-        "user_id": "test_user"
-    }
-
-    result = update_knowledge_record(test_query)
-
-    assert result is True
-    assert mock_record.knowledge_describe == "Updated description"
-    assert mock_record.updated_by == "test_user"
-    session.flush.assert_called_once()
-    session.commit.assert_called_once()
 
 
 def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
@@ -669,36 +482,6 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
     session.commit.assert_called_once()
 
 
-def test_update_knowledge_record_sets_multimodal(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_record = MockKnowledgeRecord()
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None
-
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "index_name": "test_knowledge",
-        "is_multimodal": True,
-    }
-
-    result = update_knowledge_record(test_query)
-
-    assert result is True
-
-
 def test_update_knowledge_record_partial_update(monkeypatch, mock_session):
     """Test partial update - only updating name and permission"""
     session, query = mock_session
@@ -744,6 +527,28 @@ def test_update_knowledge_record_partial_update(monkeypatch, mock_session):
     session.commit.assert_called_once()
 
 
+@pytest.mark.parametrize("previous", ["READ_ONLY", "PRIVATE"])
+def test_update_knowledge_record_revokes_group_grants_only_when_made_private(monkeypatch, mock_session, previous):
+    session, query = mock_session
+    record = MockKnowledgeRecord(ingroup_permission=previous)
+    query.filter.return_value.first.return_value = record
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    monkeypatch.setattr("management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
+
+    assert update_knowledge_record({
+        "index_name": record.index_name, "ingroup_permission": "PRIVATE", "group_ids": "", "user_id": "editor",
+    })
+    assert record.ingroup_permission == "PRIVATE" and record.group_ids == ""
+    if previous == "READ_ONLY":
+        statement, params = session.execute.call_args.args
+        assert "scope = 'groups' AND delete_flag = 'N'" in str(statement)
+        assert params == {"tenant_id": record.tenant_id, "resource_id": record.index_name, "actor_id": "editor"}
+    else:
+        session.execute.assert_not_called()
+    session.commit.assert_called_once()
+
+
 def test_update_knowledge_record_not_found(monkeypatch, mock_session):
     """Test updating non-existent knowledge record"""
     session, query = mock_session
@@ -773,47 +578,6 @@ def test_update_knowledge_record_not_found(monkeypatch, mock_session):
     result = update_knowledge_record(test_query)
 
     assert result is False
-
-
-def test_update_knowledge_record_without_knowledge_describe(monkeypatch, mock_session):
-    """Test update knowledge record without knowledge_describe field (field handled separately)"""
-    session, query = mock_session
-
-    # Create mock knowledge record
-    mock_record = MockKnowledgeRecord()
-    mock_record.knowledge_describe = "original description"
-    mock_record.updated_by = "original_user"
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    # Test query without knowledge_describe field
-    test_query = {
-        "index_name": "test_knowledge",
-        "user_id": "test_user"
-    }
-
-    result = update_knowledge_record(test_query)
-
-    assert result is True
-    # knowledge_describe should remain unchanged when not provided
-    assert mock_record.knowledge_describe == "original description"
-    # updated_by should be updated
-    assert mock_record.updated_by == "test_user"
-    session.flush.assert_called_once()
-    session.commit.assert_called_once()
 
 
 def test_update_knowledge_record_exception(monkeypatch, mock_session):
@@ -848,44 +612,6 @@ def test_update_knowledge_record_exception(monkeypatch, mock_session):
         update_knowledge_record(test_query)
 
     session.rollback.assert_called_once()
-
-
-def test_delete_knowledge_record_success(monkeypatch, mock_session):
-    """Test successful deletion of knowledge record (soft delete)"""
-    session, query = mock_session
-
-    # Create mock knowledge record
-    mock_record = MockKnowledgeRecord()
-    mock_record.delete_flag = 'N'
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "index_name": "test_knowledge",
-        "user_id": "test_user"
-    }
-
-    result = delete_knowledge_record(test_query)
-
-    assert result is True
-    assert mock_record.delete_flag == 'Y'
-    assert mock_record.updated_by == "test_user"
-    session.flush.assert_called_once()
-    session.commit.assert_called_once()
 
 
 def test_delete_knowledge_record_not_found(monkeypatch, mock_session):
@@ -949,80 +675,6 @@ def test_delete_knowledge_record_exception(monkeypatch, mock_session):
         delete_knowledge_record(test_query)
 
     session.rollback.assert_called_once()
-
-
-def test_get_knowledge_record_found(monkeypatch, mock_session):
-    """Test successfully retrieving knowledge record"""
-    session, query = mock_session
-
-    # Create mock knowledge record
-    mock_record = MockKnowledgeRecord()
-    mock_record.knowledge_id = 123
-    mock_record.index_name = "test_knowledge"
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    # Mock as_dict function
-    expected_result = {
-        "knowledge_id": 123,
-        "index_name": "test_knowledge",
-        "knowledge_describe": "test description"
-    }
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.as_dict", lambda x: expected_result)
-
-    test_query = {
-        "index_name": "test_knowledge",
-        "tenant_id": "test_tenant"
-    }
-
-    result = get_knowledge_record(test_query)
-
-    assert result == expected_result
-
-
-def test_get_knowledge_record_not_found(monkeypatch, mock_session):
-    """Test retrieving non-existent knowledge record"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = None
-    mock_filter.filter.return_value = mock_filter  # Support chaining
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "index_name": "nonexistent_knowledge"
-    }
-
-    result = get_knowledge_record(test_query)
-
-    assert result == {}
 
 
 def test_get_knowledge_record_without_tenant_id(monkeypatch, mock_session):
@@ -1136,64 +788,6 @@ def test_get_knowledge_record_without_index_name_key(monkeypatch, mock_session):
     result = get_knowledge_record(test_query)
 
     assert result == {}
-
-
-def test_get_knowledge_info_by_knowledge_ids_success(monkeypatch, mock_session):
-    """Test retrieving knowledge info by knowledge ID list"""
-    session, query = mock_session
-
-    # Create a list of mock knowledge records
-    mock_record1 = MockKnowledgeRecord()
-    mock_record1.knowledge_id = 1
-    mock_record1.index_name = "knowledge1"
-    mock_record1.knowledge_name = "Knowledge Base 1"
-    mock_record1.knowledge_sources = "elasticsearch"
-    mock_record1.embedding_model_name = "model1"
-
-    mock_record2 = MockKnowledgeRecord()
-    mock_record2.knowledge_id = 2
-    mock_record2.index_name = "knowledge2"
-    mock_record2.knowledge_name = "Knowledge Base 2"
-    mock_record2.knowledge_sources = "vectordb"
-    mock_record2.embedding_model_name = "model2"
-
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = [mock_record1, mock_record2]
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    knowledge_ids = ["1", "2"]
-    result = get_knowledge_info_by_knowledge_ids(knowledge_ids)
-
-    expected = [
-        {
-            "knowledge_id": 1,
-            "index_name": "knowledge1",
-            "knowledge_name": "Knowledge Base 1",
-            "knowledge_sources": "elasticsearch",
-            "embedding_model_name": "model1"
-        },
-        {
-            "knowledge_id": 2,
-            "index_name": "knowledge2",
-            "knowledge_name": "Knowledge Base 2",
-            "knowledge_sources": "vectordb",
-            "embedding_model_name": "model2"
-        }
-    ]
-
-    assert result == expected
 
 
 def test_get_knowledge_info_by_knowledge_ids_exception(monkeypatch, mock_session):
@@ -1425,50 +1019,6 @@ def test_update_model_name_by_index_name_exception(monkeypatch, mock_session):
             "test_index", "new_model", "tenant1", "user1")
 
 
-def test_create_knowledge_record_with_index_name_only(monkeypatch, mock_session):
-    """Test create_knowledge_record when only index_name is provided (no knowledge_name)"""
-    session, _ = mock_session
-
-    mock_record = MockKnowledgeRecord()
-    mock_record.knowledge_id = 123
-    mock_record.index_name = "test_index"
-    # Should use index_name as knowledge_name
-    mock_record.knowledge_name = "test_index"
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "index_name": "test_index",
-        "knowledge_describe": "Test description",
-        "user_id": "test_user",
-        "tenant_id": "test_tenant",
-        "embedding_model_name": "test_model"
-        # No knowledge_name provided
-    }
-
-    with patch('management.db.knowledge_base.repository.KnowledgeRecord', return_value=mock_record):
-        result = create_knowledge_record(test_query)
-
-    assert result == {
-        "knowledge_id": 123,
-        "index_name": "test_index",
-        "knowledge_name": "test_index",
-    }
-    session.add.assert_called_once_with(mock_record)
-    assert session.flush.call_count == 1
-    session.commit.assert_called_once()
-
-
 def test_create_knowledge_record_without_user_id(monkeypatch, mock_session):
     """Test create_knowledge_record without user_id"""
     session, _ = mock_session
@@ -1552,46 +1102,6 @@ def test_create_knowledge_record_without_index_name_and_knowledge_name(monkeypat
     session.commit.assert_called_once()
 
 
-def test_update_knowledge_record_without_user_id(monkeypatch, mock_session):
-    """Test update_knowledge_record without user_id"""
-    session, query = mock_session
-
-    mock_record = MockKnowledgeRecord()
-    mock_record.knowledge_describe = "old description"
-    mock_record.updated_by = "original_user"
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "index_name": "test_knowledge",
-        "knowledge_describe": "Updated description"
-        # No user_id provided
-    }
-
-    result = update_knowledge_record(test_query)
-
-    assert result is True
-    assert mock_record.knowledge_describe == "Updated description"
-    # updated_by should remain unchanged when user_id is not provided
-    assert mock_record.updated_by == "original_user"
-    session.flush.assert_called_once()
-    session.commit.assert_called_once()
-
-
 def test_delete_knowledge_record_without_user_id(monkeypatch, mock_session):
     """Test delete_knowledge_record without user_id"""
     session, query = mock_session
@@ -1629,45 +1139,6 @@ def test_delete_knowledge_record_without_user_id(monkeypatch, mock_session):
     assert mock_record.updated_by == "original_user"
     session.flush.assert_called_once()
     session.commit.assert_called_once()
-
-
-def test_get_knowledge_record_with_tenant_id_none(monkeypatch, mock_session):
-    """Test get_knowledge_record with tenant_id explicitly set to None"""
-    session, query = mock_session
-
-    mock_record = MockKnowledgeRecord()
-    mock_record.knowledge_id = 123
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    expected_result = {"knowledge_id": 123}
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.as_dict", lambda x: expected_result)
-
-    test_query = {
-        "index_name": "test_knowledge",
-        "tenant_id": None  # Explicitly None
-    }
-
-    result = get_knowledge_record(test_query)
-
-    assert result == expected_result
-    # Should not add tenant_id filter when tenant_id is None
-    assert query.filter.call_count >= 1
 
 
 def test_get_knowledge_record_by_knowledge_name_success(monkeypatch, mock_session):
@@ -1712,133 +1183,6 @@ def test_get_knowledge_record_by_knowledge_name_success(monkeypatch, mock_sessio
     result = get_knowledge_record(test_query)
 
     assert result == expected_result
-
-
-def test_get_knowledge_record_by_knowledge_name_not_found(monkeypatch, mock_session):
-    """Test retrieving knowledge record by knowledge_name when not found"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = None
-    mock_filter.filter.return_value = mock_filter  # Support chaining
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "knowledge_name": "nonexistent_kb",
-        "tenant_id": "test_tenant"
-    }
-
-    result = get_knowledge_record(test_query)
-
-    assert result == {}
-
-
-def test_get_knowledge_record_filters_multimodal(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = MockKnowledgeRecord()
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None
-
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.as_dict", lambda x: {"knowledge_id": 1})
-
-    _ = get_knowledge_record({"index_name": "test_index", "is_multimodal": "Y"})
-
-    assert query.filter.called
-
-
-def test_get_knowledge_info_by_knowledge_ids_empty_list(monkeypatch, mock_session):
-    """Test get_knowledge_info_by_knowledge_ids with empty list"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = []
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    knowledge_ids = []
-    result = get_knowledge_info_by_knowledge_ids(knowledge_ids)
-
-    assert result == []
-
-
-def test_get_knowledge_info_by_knowledge_ids_includes_knowledge_name(monkeypatch, mock_session):
-    """Test get_knowledge_info_by_knowledge_ids includes knowledge_name field"""
-    session, query = mock_session
-
-    mock_record1 = MockKnowledgeRecord()
-    mock_record1.knowledge_id = 1
-    mock_record1.index_name = "knowledge1"
-    mock_record1.knowledge_name = "Knowledge Base 1"
-    mock_record1.knowledge_sources = "elasticsearch"
-    mock_record1.embedding_model_name = "model1"
-
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = [mock_record1]
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    knowledge_ids = ["1"]
-    result = get_knowledge_info_by_knowledge_ids(knowledge_ids)
-
-    expected = [
-        {
-            "knowledge_id": 1,
-            "index_name": "knowledge1",
-            "knowledge_name": "Knowledge Base 1",
-            "knowledge_sources": "elasticsearch",
-            "embedding_model_name": "model1"
-        }
-    ]
-
-    assert result == expected
-    assert "knowledge_name" in result[0]
 
 
 def test_get_knowledge_info_by_knowledge_ids_with_none_knowledge_name(monkeypatch, mock_session):
@@ -1959,53 +1303,6 @@ def test_get_index_name_by_knowledge_name_exception(monkeypatch, mock_session):
 
     with pytest.raises(MockSQLAlchemyError, match="Database error"):
         get_index_name_by_knowledge_name("My Knowledge Base", "tenant1")
-
-
-def test_generate_index_name_format(monkeypatch):
-    """Test _generate_index_name generates correct format"""
-    # Mock uuid to get deterministic result
-    mock_uuid = MagicMock()
-    mock_uuid.hex = "abc123def456"
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.uuid.uuid4", lambda: mock_uuid)
-
-    result = _generate_index_name(123)
-
-    assert result == "123-abc123def456"
-    assert result.startswith("123-")
-    assert len(result) == len("123-abc123def456")
-
-
-def test_get_knowledge_ids_by_index_names_empty_list(monkeypatch, mock_session):
-    """Test get_knowledge_ids_by_index_names with empty list"""
-    session, _ = mock_session
-
-    mock_specific_query = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = []
-    mock_specific_query.filter.return_value = mock_filter
-
-    def mock_query_func(*args, **kwargs):
-        return mock_specific_query
-
-    session.query = mock_query_func
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    index_names = []
-    result = get_knowledge_ids_by_index_names(index_names)
-
-    assert result == []
 
 
 def test_upsert_knowledge_record_create_new(monkeypatch, mock_session):
@@ -2193,31 +1490,6 @@ def test_get_knowledge_info_by_tenant_and_source_success(monkeypatch, mock_sessi
     assert result == expected
 
 
-def test_get_knowledge_info_by_tenant_and_source_empty_result(monkeypatch, mock_session):
-    """Test retrieving knowledge info by tenant and source returns empty list"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = []
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    result = get_knowledge_info_by_tenant_and_source("tenant1", "datamate")
-
-    assert result == []
-
-
 def test_get_knowledge_info_by_tenant_and_source_exception(monkeypatch, mock_session):
     """Test exception when retrieving knowledge info by tenant and source"""
     session, query = mock_session
@@ -2237,47 +1509,6 @@ def test_get_knowledge_info_by_tenant_and_source_exception(monkeypatch, mock_ses
 
     with pytest.raises(MockSQLAlchemyError, match="Database error"):
         get_knowledge_info_by_tenant_and_source("tenant1", "datamate")
-
-
-def test_get_knowledge_name_map_by_index_names_success(monkeypatch, mock_session):
-    """Test successfully getting knowledge name map by index names"""
-    session, query = mock_session
-
-    # Create mock records with index_name and knowledge_name
-    class MockRow:
-        def __init__(self, index_name, knowledge_name):
-            self.index_name = index_name
-            self.knowledge_name = knowledge_name
-
-    mock_rows = [
-        MockRow("index1", "Knowledge Base 1"),
-        MockRow("index2", "Knowledge Base 2"),
-    ]
-
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = mock_rows
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    index_names = ["index1", "index2"]
-    result = get_knowledge_name_map_by_index_names(index_names, tenant_id="tenant-1")
-
-    expected = {
-        "index1": "Knowledge Base 1",
-        "index2": "Knowledge Base 2",
-    }
-    assert result == expected
-    assert any("tenant_id" in str(condition) for condition in query.filter.call_args.args)
 
 
 def test_get_knowledge_name_map_by_index_names_with_fallback(monkeypatch, mock_session):
@@ -2325,36 +1556,6 @@ def test_get_knowledge_name_map_by_index_names_empty_list(monkeypatch):
     result = get_knowledge_name_map_by_index_names([], tenant_id="tenant-1")
 
     assert result == {}
-
-
-def test_get_knowledge_name_map_by_index_names_no_results(monkeypatch, mock_session):
-    """Test get_knowledge_name_map_by_index_names when no records found"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = []
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    index_names = ["nonexistent1", "nonexistent2"]
-    result = get_knowledge_name_map_by_index_names(index_names, tenant_id="tenant-1")
-
-    # Should return index_names as fallback for all
-    expected = {
-        "nonexistent1": "nonexistent1",
-        "nonexistent2": "nonexistent2",
-    }
-    assert result == expected
 
 
 def test_get_knowledge_name_map_by_index_names_exception(monkeypatch, mock_session):

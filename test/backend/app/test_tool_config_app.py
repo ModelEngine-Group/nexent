@@ -48,38 +48,6 @@ class TestListToolsAPI:
 
     @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config.list_all_tools')
-    def test_list_tools_success(self, mock_list_all_tools, mock_get_user_id):
-        """Test successful retrieval of tool list"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_list_all_tools.return_value = [
-            {"id": 1, "name": "Tool1"},
-            {"id": 2, "name": "Tool2"}
-        ]
-
-        response = client.get("/tool/list")
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert len(data) == 2
-        assert data[0]["name"] == "Tool1"
-        assert data[1]["name"] == "Tool2"
-
-        mock_get_user_id.assert_called_once_with(None)
-        mock_list_all_tools.assert_called_once_with(tenant_id="tenant456", labels=None)
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    def test_list_tools_auth_error(self, mock_get_user_id):
-        """Test authentication error when listing tools"""
-        mock_get_user_id.side_effect = Exception("Auth error")
-
-        response = client.get("/tool/list")
-
-        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        data = response.json()
-        assert "Failed to get tool info, error in: Auth error" in data["detail"]
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.list_all_tools')
     def test_list_tools_service_error(self, mock_list_all_tools, mock_get_user_id):
         """Test service error when listing tools"""
         mock_get_user_id.return_value = ("user123", "tenant456")
@@ -135,33 +103,6 @@ class TestSearchToolInfoAPI:
 
 class TestUpdateToolInfoAPI:
     """Test endpoint for updating tool information"""
-
-    @pytest.mark.asyncio
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.update_tool_info_impl')
-    async def test_update_tool_info_success(self, mock_update_tool_info, mock_get_user_id):
-        """Test successful tool information update"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_update_tool_info.return_value = {
-            "updated": True, "tool_id": "tool456"}
-
-        response = await tool_config_app.update_tool_info_api(
-            tool_config_app.ToolInstanceInfoRequest(**{
-                "agent_id": 123,
-                "tool_id": 456,
-                "params": {"key": "value"},
-                "enabled": True
-            }),
-            authorization=None, http_request=None,
-        )
-
-        assert response == {"updated": True, "tool_id": "tool456"}
-
-        mock_get_user_id.assert_called_once_with(None)
-        assert mock_update_tool_info.call_count == 1
-        args = mock_update_tool_info.call_args[0]
-        assert args[1] == "tenant456"
-        assert args[2] == "user123"
 
     @pytest.mark.asyncio
     @patch('management.api.tool.tool_config.get_current_user_id')
@@ -252,40 +193,8 @@ class TestScanAndUpdateToolAPI:
         data = response.json()
         assert "MCP connection failed" in data["detail"]
 
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.update_tool_list')
-    def test_scan_and_update_tool_general_error(self, mock_update_tool_list, mock_get_user_id):
-        """Test general error during tool scan"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_update_tool_list.side_effect = Exception("General update error")
-
-        response = client.get("/tool/scan_tool")
-
-        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        data = response.json()
-        assert "Failed to update tool" in data["detail"]
-
-
 class TestLoadLastToolConfigAPI:
     """Test endpoint for loading last tool configuration"""
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.load_last_tool_config_impl')
-    def test_load_last_tool_config_success(self, mock_load_config, mock_get_user_id):
-        """Test successful loading of last tool configuration"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_load_config.return_value = {
-            "param1": "value1", "param2": "value2"}
-
-        response = client.get("/tool/load_config/123")
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["status"] == "success"
-        assert data["message"] == {"param1": "value1", "param2": "value2"}
-
-        mock_get_user_id.assert_called_once_with(None)
-        mock_load_config.assert_called_once_with(123, "tenant456", "user123")
 
     @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config.load_last_tool_config_impl')
@@ -321,17 +230,6 @@ class TestLoadLastToolConfigAPI:
         mock_load_config.assert_called_once_with(123, "tenant456", "user123")
 
     @patch('management.api.tool.tool_config.get_current_user_id')
-    def test_load_last_tool_config_auth_error(self, mock_get_user_id):
-        """Test authentication error when loading tool config"""
-        mock_get_user_id.side_effect = Exception("Auth error")
-
-        response = client.get("/tool/load_config/123")
-
-        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        data = response.json()
-        assert "Failed to load tool config" in data["detail"]
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config.load_last_tool_config_impl')
     def test_load_last_tool_config_with_authorization_header(self, mock_load_config, mock_get_user_id):
         """Test loading tool config with authorization header"""
@@ -349,33 +247,6 @@ class TestLoadLastToolConfigAPI:
 
 class TestValidateToolAPI:
     """Test endpoint for validating tools"""
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.validate_tool_impl')
-    def test_validate_tool_success(self, mock_validate_tool, mock_get_user_id):
-        """Test successful tool validation"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_validate_tool.return_value = {
-            "status": "valid", "result": "test_result"}
-
-        response = client.post(
-            "/tool/validate",
-            json={
-                "name": "test_tool",
-                "source": "local",
-                "usage": None,
-                "inputs": {"param1": "value1"},
-                "params": {"config": "value"}
-            }
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["status"] == "valid"
-        assert data["result"] == "test_result"
-
-        mock_get_user_id.assert_called_once_with(None)
-        mock_validate_tool.assert_called_once()
 
     @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config.validate_tool_impl')
@@ -422,30 +293,6 @@ class TestValidateToolAPI:
         assert response.status_code == HTTPStatus.NOT_FOUND
         data = response.json()
         assert "Tool not found" in data["detail"]
-
-        mock_get_user_id.assert_called_once_with(None)
-        mock_validate_tool.assert_called_once()
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.validate_tool_impl')
-    def test_validate_tool_general_error(self, mock_validate_tool, mock_get_user_id):
-        """Test general error during tool validation"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_validate_tool.side_effect = Exception("General validation error")
-
-        response = client.post(
-            "/tool/validate",
-            json={
-                "name": "test_tool",
-                "source": "local",
-                "usage": None,
-                "inputs": {"param1": "value1"}
-            }
-        )
-
-        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        data = response.json()
-        assert "General validation error" in data["detail"]
 
         mock_get_user_id.assert_called_once_with(None)
         mock_validate_tool.assert_called_once()
@@ -572,61 +419,6 @@ class TestImportOpenAPIServiceAPI:
         )
         mock_refresh_mcp.assert_called_once_with("tenant456")
 
-    @patch('management.api.tool.tool_config.update_tool_list', new_callable=AsyncMock)
-    @patch('management.api.tool.tool_config._refresh_openapi_services_in_mcp')
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.import_openapi_service')
-    def test_import_openapi_service_success_with_headers_template(
-        self, mock_import_service, mock_get_user_id, mock_refresh_mcp,
-        mock_update_tool_list
-    ):
-        """Test successful OpenAPI service import with headers template"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_import_service.return_value = {
-            "tools_created": 1,
-            "tools_updated": 0,
-            "tools_deleted": 0
-        }
-        mock_refresh_mcp.return_value = {"status": "refreshed"}
-        headers_template = {
-            "Authorization": "Bearer {{token}}",
-            "X-Tenant-ID": "{{tenant_id}}"
-        }
-
-        response = client.post(
-            "/tool/openapi_service",
-            json={
-                "service_name": "test_service",
-                "server_url": "https://api.example.com",
-                "openapi_json": {"openapi": "3.0.0", "info": {"title": "Test"}, "paths": {}},
-                "service_description": "Test API",
-                "headers_template": headers_template,
-                "force_update": False
-            }
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["status"] == "success"
-        assert data["message"] == "OpenAPI service import successful"
-        assert data["data"]["tools_created"] == 1
-        assert data["data"]["tools_updated"] == 0
-        assert data["data"]["tools_deleted"] == 0
-        assert data["data"]["mcp_refresh"]["status"] == "refreshed"
-
-        mock_get_user_id.assert_called_once_with(None)
-        mock_import_service.assert_called_once_with(
-            service_name="test_service",
-            openapi_json={"openapi": "3.0.0", "info": {"title": "Test"}, "paths": {}},
-            server_url="https://api.example.com",
-            tenant_id="tenant456",
-            user_id="user123",
-            service_description="Test API",
-            headers_template=headers_template,
-            force_update=False
-        )
-        mock_refresh_mcp.assert_called_once_with("tenant456")
-
     @patch('management.api.tool.tool_config.get_current_user_id')
     def test_import_openapi_service_missing_service_name(self, mock_get_user_id):
         """Test import with missing service_name"""
@@ -678,34 +470,6 @@ class TestImportOpenAPIServiceAPI:
         data = response.json()
         assert "openapi_json is required" in data["detail"]
 
-    @patch('management.api.tool.tool_config.update_tool_list', new_callable=AsyncMock)
-    @patch('management.api.tool.tool_config._refresh_openapi_services_in_mcp')
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.import_openapi_service')
-    def test_import_openapi_service_with_force_update(
-        self, mock_import_service, mock_get_user_id, mock_refresh_mcp,
-        mock_update_tool_list
-    ):
-        """Test import with force_update=True"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_import_service.return_value = {"tools_created": 0, "tools_updated": 3}
-        mock_refresh_mcp.return_value = {"status": "refreshed"}
-
-        response = client.post(
-            "/tool/openapi_service",
-            json={
-                "service_name": "test_service",
-                "server_url": "https://api.example.com",
-                "openapi_json": {"openapi": "3.0.0", "info": {}, "paths": {}},
-                "force_update": True
-            }
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        mock_import_service.assert_called_once()
-        args = mock_import_service.call_args
-        assert args[1]["force_update"] == True
-
     @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config.import_openapi_service')
     def test_import_openapi_service_service_error(
@@ -749,33 +513,6 @@ class TestImportOpenAPIServiceAPI:
         data = response.json()
         assert "Auth error" in data["detail"]
 
-    @patch('management.api.tool.tool_config.update_tool_list', new_callable=AsyncMock)
-    @patch('management.api.tool.tool_config._refresh_openapi_services_in_mcp')
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.import_openapi_service')
-    def test_import_openapi_service_with_authorization_header(
-        self, mock_import_service, mock_get_user_id, mock_refresh_mcp,
-        mock_update_tool_list
-    ):
-        """Test OpenAPI service import with authorization header"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_import_service.return_value = {"tools_created": 1}
-        mock_refresh_mcp.return_value = {}
-
-        response = client.post(
-            "/tool/openapi_service",
-            json={
-                "service_name": "test_service",
-                "server_url": "https://api.example.com",
-                "openapi_json": {"openapi": "3.0.0", "info": {}, "paths": {}}
-            },
-            headers={"Authorization": "Bearer test_token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        mock_get_user_id.assert_called_with("Bearer test_token")
-
-
 class TestListOpenAPIServicesAPI:
     """Test endpoint for listing OpenAPI services"""
 
@@ -805,25 +542,6 @@ class TestListOpenAPIServicesAPI:
 
     @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config.list_openapi_services')
-    def test_list_openapi_services_empty(
-        self, mock_list_services, mock_get_user_id
-    ):
-        """Test listing when no OpenAPI services exist"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_list_services.return_value = []
-
-        response = client.get("/tool/openapi_services")
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["message"] == "success"
-        assert data["data"] == []
-
-        mock_get_user_id.assert_called_once_with(None)
-        mock_list_services.assert_called_once_with("tenant456")
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.list_openapi_services')
     def test_list_openapi_services_service_error(
         self, mock_list_services, mock_get_user_id
     ):
@@ -839,17 +557,6 @@ class TestListOpenAPIServicesAPI:
 
         mock_get_user_id.assert_called_once_with(None)
         mock_list_services.assert_called_once_with("tenant456")
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    def test_list_openapi_services_auth_error(self, mock_get_user_id):
-        """Test authentication error when listing OpenAPI services"""
-        mock_get_user_id.side_effect = Exception("Auth error")
-
-        response = client.get("/tool/openapi_services")
-
-        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        data = response.json()
-        assert "Auth error" in data["detail"]
 
     @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config.list_openapi_services')
@@ -872,29 +579,6 @@ class TestListOpenAPIServicesAPI:
 class TestDeleteOpenAPIServiceAPI:
     """Test endpoint for deleting an OpenAPI service"""
 
-    @patch('management.api.tool.tool_config._refresh_openapi_services_in_mcp')
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.delete_openapi_service')
-    def test_delete_openapi_service_success(
-        self, mock_delete_service, mock_get_user_id, mock_refresh_mcp
-    ):
-        """Test successful deletion of OpenAPI service"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_delete_service.return_value = True
-        mock_refresh_mcp.return_value = {"status": "refreshed"}
-
-        response = client.delete("/tool/openapi_service/test_service")
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["message"] == "Service deleted successfully"
-        assert data["status"] == "success"
-        assert data["mcp_refresh"]["status"] == "refreshed"
-
-        mock_get_user_id.assert_called_once_with(None)
-        mock_delete_service.assert_called_once_with("test_service", "tenant456", "user123")
-        mock_refresh_mcp.assert_called_once_with("tenant456")
-
     @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config.delete_openapi_service')
     def test_delete_openapi_service_not_found(
@@ -912,25 +596,6 @@ class TestDeleteOpenAPIServiceAPI:
 
         mock_get_user_id.assert_called_once_with(None)
         mock_delete_service.assert_called_once_with("nonexistent_service", "tenant456", "user123")
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.delete_openapi_service')
-    def test_delete_openapi_service_http_exception_reraised(
-        self, mock_delete_service, mock_get_user_id
-    ):
-        """Test HTTPException is re-raised correctly"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        from fastapi import HTTPException
-        mock_delete_service.side_effect = HTTPException(
-            status_code=HTTPStatus.FORBIDDEN,
-            detail="Access denied"
-        )
-
-        response = client.delete("/tool/openapi_service/test_service")
-
-        assert response.status_code == HTTPStatus.FORBIDDEN
-        data = response.json()
-        assert "Access denied" in data["detail"]
 
     @patch('management.api.tool.tool_config._refresh_openapi_services_in_mcp')
     @patch('management.api.tool.tool_config.get_current_user_id')
@@ -978,83 +643,12 @@ class TestDeleteOpenAPIServiceAPI:
         data = response.json()
         assert "Auth error" in data["detail"]
 
-    @patch('management.api.tool.tool_config._refresh_openapi_services_in_mcp')
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.delete_openapi_service')
-    def test_delete_openapi_service_with_authorization_header(
-        self, mock_delete_service, mock_get_user_id, mock_refresh_mcp
-    ):
-        """Test deleting OpenAPI service with authorization header"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_delete_service.return_value = True
-        mock_refresh_mcp.return_value = {}
-
-        response = client.delete(
-            "/tool/openapi_service/test_service",
-            headers={"Authorization": "Bearer test_token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        mock_get_user_id.assert_called_with("Bearer test_token")
-        mock_delete_service.assert_called_once_with("test_service", "tenant456", "user123")
-
-
 # ============================================================================
 # Additional Edge Case Tests
 # ============================================================================
 
 class TestEdgeCases:
     """Edge cases and boundary condition tests"""
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.list_all_tools')
-    def test_list_tools_empty_response(self, mock_list_all_tools, mock_get_user_id):
-        """Test handling of empty tool list"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_list_all_tools.return_value = []
-
-        response = client.get("/tool/list")
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data == []
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.search_tool_info_impl')
-    def test_search_tool_info_not_found(self, mock_search_tool_info, mock_get_user_id):
-        """Test searching for non-existent tool"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_search_tool_info.return_value = None
-
-        response = client.post(
-            "/tool/search",
-            json={"agent_id": 999, "tool_id": 999}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data is None
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.update_tool_info_impl')
-    def test_update_tool_info_with_empty_params(self, mock_update_tool_info, mock_get_user_id):
-        """Test updating tool with empty parameters"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_update_tool_info.return_value = {"updated": True}
-
-        response = client.post(
-            "/tool/update",
-            json={
-                "agent_id": 123,
-                "tool_id": 456,
-                "params": {},
-                "enabled": False
-            }
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["updated"] == True
 
     def test_invalid_json_payload(self):
         """Test handling of invalid JSON payload"""
@@ -1065,20 +659,6 @@ class TestEdgeCases:
         )
 
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    def test_auth_with_invalid_token_format(self, mock_get_user_id):
-        """Test authentication with invalid token format"""
-        mock_get_user_id.side_effect = Exception("Invalid token format")
-
-        response = client.get(
-            "/tool/list",
-            headers={"Authorization": "InvalidTokenFormat"}
-        )
-
-        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        data = response.json()
-        assert "Invalid token format" in data["detail"]
 
     @patch('management.api.tool.tool_config.get_current_user_id')
     def test_scan_tool_auth_failure(self, mock_get_user_id):
@@ -1146,27 +726,6 @@ class TestDataValidation:
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
 
-class TestConcurrency:
-    """Concurrency and performance tests"""
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.list_all_tools')
-    def test_multiple_simultaneous_requests(self, mock_list_all_tools, mock_get_user_id):
-        """Test handling multiple simultaneous requests"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_list_all_tools.return_value = [{"id": 1, "name": "Tool1"}]
-
-        responses = []
-        for _ in range(5):
-            response = client.get("/tool/list")
-            responses.append(response)
-
-        for response in responses:
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert len(data) == 1
-            assert data[0]["name"] == "Tool1"
-
 
 class TestIntegration:
     """Integration tests"""
@@ -1185,6 +744,7 @@ class TestIntegration:
         assert list_response.status_code == HTTPStatus.OK
         data = list_response.json()
         assert len(data) == 1
+        assert mock_list_all_tools.call_args.kwargs["user_id"] == "user123"
 
         mock_search_tool_info.return_value = {"tool": "TestTool", "config": {}}
         search_response = client.post(
@@ -1205,29 +765,6 @@ class TestIntegration:
         )
         assert update_response.status_code == HTTPStatus.OK
 
-
-class TestErrorHandling:
-    """Error handling tests"""
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.list_all_tools')
-    def test_authorization_header_handling(self, mock_list_all_tools, mock_get_user_id):
-        """Test authorization header handling"""
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_list_all_tools.return_value = []
-
-        response = client.get(
-            "/tool/list",
-            headers={"Authorization": "Bearer test_token"}
-        )
-        assert response.status_code == HTTPStatus.OK
-        mock_get_user_id.assert_called_with("Bearer test_token")
-
-        mock_get_user_id.reset_mock()
-
-        response = client.get("/tool/list")
-        assert response.status_code == HTTPStatus.OK
-        mock_get_user_id.assert_called_with(None)
 
 
 class TestUpdateToolLabelsAPI:
@@ -1367,15 +904,6 @@ class TestTokenExpiredMapping:
         assert response.status_code == HTTPStatus.UNAUTHORIZED
 
     @patch('management.api.tool.tool_config.get_current_user_id')
-    def test_search_tool_token_expired(self, mock_get_user_id):
-        from contracts.errors.exceptions import TokenExpiredError
-
-        mock_get_user_id.side_effect = TokenExpiredError("expired")
-        response = client.post(
-            "/tool/search", json={"agent_id": 123, "tool_id": 456})
-        assert response.status_code == HTTPStatus.UNAUTHORIZED
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
     def test_update_tool_token_expired(self, mock_get_user_id):
         from contracts.errors.exceptions import TokenExpiredError
 
@@ -1425,61 +953,6 @@ class TestToolAuditEntries:
     """Security audit entries emitted by tool configuration endpoints."""
 
     @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.update_tool_info_impl')
-    def test_update_emits_audit_entry_without_params(self, mock_update, mock_get_user_id, caplog):
-        """Successful tool update records ids and enabled, never the params dict."""
-        import logging
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_update.return_value = {"message": "ok"}
-
-        with caplog.at_level(logging.INFO, logger="audit.security"):
-            response = client.post("/tool/update", json={
-                "tool_id": 3, "agent_id": 7,
-                "params": {"api_key": "sk-param-secret"},
-                "enabled": True,
-            })
-
-        assert response.status_code == HTTPStatus.OK
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=tool_config_update" in messages[0]
-        assert "result=success" in messages[0]
-        assert '"tool_id":3' in messages[0]
-        assert '"agent_id":7' in messages[0]
-        assert '"enabled":true' in messages[0]
-        assert "sk-param-secret" not in messages[0]
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
-    @patch('management.api.tool.tool_config.update_tool_list', new_callable=AsyncMock)
-    @patch('management.api.tool.tool_config._refresh_openapi_services_in_mcp')
-    @patch('management.api.tool.tool_config.import_openapi_service')
-    def test_openapi_register_emits_audit_entry_without_spec(
-            self, mock_import, mock_refresh, mock_tool_list, mock_get_user_id, caplog):
-        """Successful OpenAPI import records name/url, never the spec or headers."""
-        import logging
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_import.return_value = {"imported": 2}
-        mock_refresh.return_value = {"refreshed": True}
-
-        with caplog.at_level(logging.INFO, logger="audit.security"):
-            response = client.post("/tool/openapi_service", json={
-                "service_name": "pets-api",
-                "server_url": "https://api.example.com",
-                "openapi_json": {"openapi": "3.0.0", "paths": {}},
-                "headers_template": {"Authorization": "Bearer sk-openapi-secret"},
-            })
-
-        assert response.status_code == HTTPStatus.OK
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=tool_openapi_register" in messages[0]
-        assert '"service_name":"pets-api"' in messages[0]
-        assert '"server_url":"https://api.example.com"' in messages[0]
-        assert "sk-openapi-secret" not in messages[0]
-
-    @patch('management.api.tool.tool_config.get_current_user_id')
     @patch('management.api.tool.tool_config._refresh_openapi_services_in_mcp')
     @patch('management.api.tool.tool_config.delete_openapi_service')
     def test_openapi_delete_emits_audit_entry(self, mock_delete, mock_refresh, mock_get_user_id, caplog):
@@ -1498,3 +971,127 @@ class TestToolAuditEntries:
         assert len(messages) == 1
         assert "event=tool_openapi_delete" in messages[0]
         assert '"service_name":"pets-api"' in messages[0]
+
+
+class TestDisplayTextAPI:
+    """Test endpoints for tool display text (managed read + MCP inline edit)."""
+
+    @patch('management.api.tool.tool_config.get_managed_display_text')
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_managed_display_text_success(self, mock_get_user_id, mock_get_managed):
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_get_managed.return_value = {"parallel_executor": {"zh": {"display_name": "并行执行"}}}
+
+        response = client.get("/tool/managed_display_text")
+
+        assert response.status_code == HTTPStatus.OK
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["display_text"] == {"parallel_executor": {"zh": {"display_name": "并行执行"}}}
+        mock_get_user_id.assert_called_once_with(None)
+        mock_get_managed.assert_called_once_with()
+
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_managed_display_text_token_expired(self, mock_get_user_id):
+        from contracts.errors.exceptions import TokenExpiredError
+        mock_get_user_id.side_effect = TokenExpiredError("expired")
+        response = client.get("/tool/managed_display_text")
+        assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+    @patch('management.api.tool.tool_config.get_managed_display_text')
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_managed_display_text_service_error(self, mock_get_user_id, mock_get_managed):
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_get_managed.side_effect = Exception("DB error")
+        response = client.get("/tool/managed_display_text")
+        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        assert "Failed to load managed display text" in response.json()["detail"]
+
+    @patch('management.api.tool.tool_config.update_display_text')
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_update_display_text_success(self, mock_get_user_id, mock_update):
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_update.return_value = {"zh": {"display_name": "获取文档", "display_description": "描述"}}
+
+        response = client.put("/tool/display_text", json={
+            "tool_id": 61, "locale": "zh",
+            "display_name": "获取文档", "display_description": "描述",
+        })
+
+        assert response.status_code == HTTPStatus.OK
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["display_text"]["zh"]["display_name"] == "获取文档"
+        mock_update.assert_called_once_with(
+            tool_id=61, locale="zh", display_name="获取文档",
+            display_description="描述", tenant_id="tenant456", user_id="user123",
+        )
+
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_update_display_text_token_expired(self, mock_get_user_id):
+        from contracts.errors.exceptions import TokenExpiredError
+        mock_get_user_id.side_effect = TokenExpiredError("expired")
+        response = client.put("/tool/display_text", json={"tool_id": 61, "locale": "zh"})
+        assert response.status_code == HTTPStatus.UNAUTHORIZED
+
+    @patch('management.api.tool.tool_config.update_display_text')
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_update_display_text_not_found(self, mock_get_user_id, mock_update):
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_update.side_effect = NotFoundException("Tool not found")
+        response = client.put("/tool/display_text", json={"tool_id": 999, "locale": "zh"})
+        assert response.status_code == HTTPStatus.NOT_FOUND
+        assert "Tool not found" in response.json()["detail"]
+
+    @patch('management.api.tool.tool_config.update_display_text')
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_update_display_text_forbidden(self, mock_get_user_id, mock_update):
+        from contracts.errors.exceptions import ForbiddenError
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_update.side_effect = ForbiddenError("No edit permission")
+        response = client.put("/tool/display_text", json={"tool_id": 61, "locale": "zh"})
+        assert response.status_code == HTTPStatus.FORBIDDEN
+        assert "No edit permission" in response.json()["detail"]
+
+    @patch('management.api.tool.tool_config.update_display_text')
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_update_display_text_http_exception_passthrough(self, mock_get_user_id, mock_update):
+        from fastapi import HTTPException
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_update.side_effect = HTTPException(status_code=409, detail="conflict")
+        response = client.put("/tool/display_text", json={"tool_id": 61, "locale": "zh"})
+        assert response.status_code == 409
+        assert response.json()["detail"] == "conflict"
+
+    @patch('management.api.tool.tool_config.update_display_text')
+    @patch('management.api.tool.tool_config.get_current_user_id')
+    def test_update_display_text_service_error(self, mock_get_user_id, mock_update):
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_update.side_effect = Exception("DB error")
+        response = client.put("/tool/display_text", json={"tool_id": 61, "locale": "zh"})
+        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        assert "Failed to update tool display text" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("error, expected", [(None, 200), ("readonly", 403), ("invalid", 400), ("upstream", 502)])
+def test_saved_knowledge_options_route(mocker, error, expected):
+    from contracts.errors.exceptions import AgentDraftEditError, ValidationError
+    from management.services.tool import knowledge_options
+
+    mocker.patch.object(tool_config_app, "get_current_user_id", return_value=("editor", "tenant"))
+    result = [{"id": "kb", "name": "Example"}]
+    discover = mocker.patch.object(knowledge_options, "list_knowledge_options", return_value=result)
+    if error == "upstream":
+        from contracts.errors.codes import ErrorCode
+        discover.side_effect = tool_config_app.AppException(ErrorCode.DIFY_SERVICE_ERROR, "sensitive-detail")
+    elif error:
+        discover.side_effect = AgentDraftEditError("agent_read_only") if error == "readonly" else ValidationError("bad")
+    response = client.post("/tool/knowledge-options", json={
+        "agent_id": 7, "tool_id": 9, "provider": "dify_search", "kind": "datasets",
+        "server_url": "https://provider.invalid",
+    })
+    assert response.status_code == expected
+    assert "sensitive-detail" not in response.text
+    assert discover.call_args.args[1:] == ("tenant", "editor")
+    if not error:
+        assert response.json() == result

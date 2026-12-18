@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-HISTORY-NAVIGATION-20261214
+  change_type: bugfix
+  bug_id: CHAT-HISTORY-NAVIGATION-20261214
+  title: Follow the current question and return to the latest message
+  description: Keep the question directory aligned with the visible history and expose the return arrow in chat and history review.
+  observed_behavior: A prepend can move the active tick out of view even when the active ID is unchanged. History review keeps the clicked tick selected while scrolling. The new chat layout and the review lack a bottom arrow.
+  expected_behavior: The current question follows the displayed messages in each viewport, its tick stays visible after body paging, and the bottom arrow returns to the newest loaded message without a history refetch.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The earlier Cases do not check prepends with an unchanged active ID, scroll tracking inside a targeted window or the bottom arrow.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-SIDEBAR]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-HISTORY-D4-001, CHAT-QUESTIONS-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Active tick positioning responds to prepended questions with an unchanged active ID.
+    - Active question detection uses the visible message order.
+    reason: Component checks cover the rail positioning and scroll state. Browser journeys verify the visible control and preserved request boundaries.
+    test_selectors:
+    - frontend/tests/component/questionDirectory.test.tsx
+  notes: Both D4 Cases own mocked API routes and their isolated browser contexts. Playwright closes each context on completion.

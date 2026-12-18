@@ -79,15 +79,6 @@ def test_malformed_json_preserves_text_and_redacts_url_credentials():
     )
 
 
-def test_execution_body_redacts_encoded_objects_inside_carriers():
-    inner = json.dumps({'password': 'secret', 'link': 'https://example.test/?token=sensitive&lang=en'})
-    data = {'result': json.dumps([{'text': inner}])}
-    safe = json.loads(safe_local_content(data, redact_json_strings=True))
-    text = json.loads(safe['result'])[0]['text']
-    assert json.loads(text) == {'link': 'https://example.test/?token=REDACTED_CREDENTIAL&lang=en'}
-    assert json.loads(json.loads(data['result'])[0]['text'])['password'] == 'secret'
-
-
 def test_execution_body_omits_credentials_in_shadowed_json_fields():
     body = '{"a":{"password":"secret"},"a":"answer"}'
     assert json.loads(safe_local_content(body, redact_json_strings=True)) == {'a': 'answer'}

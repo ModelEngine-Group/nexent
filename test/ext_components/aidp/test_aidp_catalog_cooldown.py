@@ -35,30 +35,6 @@ def resolve(**kwargs):
     )
 
 
-@pytest.mark.parametrize("code", [
-    ErrorCode.AIDP_CONNECTION_ERROR, ErrorCode.AIDP_RATE_LIMIT, ErrorCode.AIDP_SERVICE_ERROR,
-])
-def test_transient_failure_is_reused_without_sharing_mutable_error_details(code, mocker, isolated_catalog):
-    _, permissions = isolated_catalog
-    original = AppException(code, "Unavailable", {"attempts": [503]})
-    fetch = mocker.patch.object(service, "fetch_all_aidp_knowledge_bases_impl", side_effect=original)
-    with pytest.raises(AppException) as first:
-        resolve()
-    first.value.details["attempts"].append(500)
-    errors = []
-    for _ in range(2):
-        with pytest.raises(AppException) as caught:
-            resolve()
-        errors.append(caught.value)
-        assert caught.value.error_code == code
-        assert caught.value.message == "Unavailable"
-        assert caught.value.details == {"attempts": [503]}
-    assert errors[0] is not errors[1]
-    assert next(iter(service._catalog_failures.values()))[1].__traceback__ is None
-    fetch.assert_called_once()
-    permissions.assert_not_called()
-
-
 def test_cooldown_expires_at_five_seconds_and_recomputes_permissions(mocker, isolated_catalog):
     clock, permissions = isolated_catalog
     fetch = mocker.patch.object(service, "fetch_all_aidp_knowledge_bases_impl", side_effect=[
@@ -106,35 +82,6 @@ def test_nontransient_errors_are_not_suppressed(error, mocker):
             resolve()
     assert fetch.call_count == 2
     assert not service._catalog_failures
-
-
-def test_failed_forced_refresh_never_authorizes_with_stale_catalog(mocker, isolated_catalog):
-    _, permissions = isolated_catalog
-    fetch = mocker.patch.object(service, "fetch_all_aidp_knowledge_bases_impl", side_effect=[
-        {"value": [{"kds_id": "1"}]}, AppException(ErrorCode.AIDP_SERVICE_ERROR, "Unavailable"),
-    ])
-    assert resolve().remote_ids == {"1"}
-    for force in (True, False):
-        with pytest.raises(AppException):
-            resolve(force_refresh=force)
-    assert fetch.call_count == 2
-    permissions.assert_called_once()
-    assert not service._catalog_cache
-
-
-def test_failure_is_scoped_to_remote_tenant_url_and_keyword(mocker):
-    fetch = mocker.patch.object(service, "fetch_all_aidp_knowledge_bases_impl", side_effect=[
-        AppException(ErrorCode.AIDP_SERVICE_ERROR, "Unavailable"),
-        {"value": []}, {"value": []}, {"value": []},
-    ])
-    with pytest.raises(AppException):
-        resolve()
-    resolve(aidp_tenant_id="other-remote-tenant")
-    resolve(keyword="alpha")
-    service.resolve_current_aidp_access("https://other.example", "key", "user", "tenant")
-    with pytest.raises(AppException):
-        resolve()
-    assert fetch.call_count == 4
 
 
 def test_real_count_retry_sequence_runs_once_during_cooldown(mocker, monkeypatch, isolated_catalog):

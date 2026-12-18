@@ -75,6 +75,9 @@ from infrastructure.automation_chat_confirmation import route_chat_confirmation
 from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb import conversation_staging as store
+from infrastructure.workbench_credentials import (
+    conversation_mount_scope, open_workbench_config, prepare_workbench_config_input, public_workbench_config,
+)
 from infrastructure.rdb.agent_admission import (
     AdmissionScopeError,
     conversation_claim_scope,
@@ -92,7 +95,7 @@ from infrastructure.rdb.conversation_history import (
     read_northbound_input_history,
 )
 from infrastructure.rdb.model_records import get_model_by_model_id, get_resolved_model_record
-from infrastructure.workbench_plan import resolve_runtime_workbench_plan
+from infrastructure.workbench_plan import read_shared_workbench_records, resolve_runtime_workbench_plan
 
 
 async def _io(name, fn, *args, **kwargs):
@@ -107,6 +110,32 @@ def _active_conflict():
     return HTTPException(
         status_code=409, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"}, headers={"X-Stream-Status": "conflict"},
     )
+
+
+# First-turn failures are delivered after the HTTP response has started.
+# Only public categories may cross the receipt and SSE boundaries.
+_FIRST_TURN_ERROR_CODES = {
+    "model_capacity_not_configured", "model_not_available", "model_unavailable",
+    "model_controls_invalid", "model_type_invalid", "RUNTIME_SKILL_FORBIDDEN",
+    "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE", "WORKBENCH_CONFIG_VERSION_CONFLICT",
+    "WORKBENCH_KNOWLEDGE_UNAVAILABLE", "CHAT_METADATA_VERSION_CONFLICT",
+}
+
+
+def first_turn_error_code(exc) -> str | None:
+    if isinstance(exc, RuntimeMetadataVersionConflict) or (
+        isinstance(exc, AppException) and exc.error_code == ErrorCode.CHAT_METADATA_VERSION_CONFLICT
+    ):
+        return "CHAT_METADATA_VERSION_CONFLICT"
+    if isinstance(exc, WorkbenchConfigVersionConflict):
+        return "WORKBENCH_CONFIG_VERSION_CONFLICT"
+    if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
+        code = exc.detail.get("code")
+    elif isinstance(exc, WorkbenchError):
+        code = exc.code
+    else:
+        return None
+    return code if isinstance(code, str) and code in _FIRST_TURN_ERROR_CODES else None
 
 
 def _preparation_error(exc):
@@ -201,18 +230,26 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
                 raise ForbiddenError("Conversation history boundary is not accessible")
     workbench = plan = knowledge = None
     old_workbench_version = conversation.get("workbench_config_version") or 0
+    workbench_changed = False
     if request.entrypoint == "workbench":
         current = conversation.get("workbench_config")
         if conversation and request.expected_workbench_config_version != old_workbench_version:
-            raise WorkbenchConfigVersionConflict(old_workbench_version, current)
-        supplied = request.workbench or WorkbenchSessionConfig.model_validate(current)
+            raise WorkbenchConfigVersionConflict(old_workbench_version, public_workbench_config(current))
+        credential_scope = conversation_mount_scope(user, reference.conversation_id)
+        supplied = WorkbenchSessionConfig.model_validate(prepare_workbench_config_input(
+            request.workbench.model_dump(mode="json") if request.workbench is not None else None,
+            current, credential_scope,
+        ))
         workbench, plan = resolve_runtime_workbench_plan(supplied, actor)
+        workbench_changed = workbench.model_dump(mode="json") != open_workbench_config(current, credential_scope)
         root = plan.root.identity
         policy = plan.root.published_snapshot
         if workbench.knowledge_scope is not None:
+            records = read_shared_workbench_records(plan, tenant)
             knowledge = resolve_runtime_workbench_knowledge(
                 workbench.knowledge_scope, root.agent_id, root.version_no,
                 tenant_id=tenant, user_id=user, request_tool_params=request.tool_params,
+                **({"runtime_records": records} if records is not None else {}),
             )
     else:
         version = resolve_root_version(request.agent_id, tenant, request.version_no, is_debug=False)
@@ -239,8 +276,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         **reference.model_dump(), automation_proposal_only=True if confirmation or request.entrypoint == "automation" else None,
         historical_context=history, runtime_metadata=metadata, runtime_metadata_version=metadata_version,
         token_origin=PreparedTokenOrigin(source="api_key" if northbound else "interactive"),
-        workbench_config_version=(old_workbench_version + int(workbench.model_dump(mode="json") != conversation.get("workbench_config"))
-                                  if workbench is not None else None),
+        workbench_config_version=old_workbench_version + int(workbench_changed) if workbench is not None else None,
     )
     query = prepend_current_time(
         format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language,

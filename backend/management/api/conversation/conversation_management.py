@@ -2,15 +2,22 @@
 from contracts.conversation import ConversationModelPreferencePatch, ConversationModelSelectionPatch, ConversationTarget, BranchConversationRequest, BatchDeleteConversationRequest, ConversationRequest, ConversationResponse, GenerateTitleRequest, MessageIdRequest, OpinionRequest, RenameRequest
 from contracts.knowledge import ConversationKnowledgeScopeUpdateRequest
 from contracts.agent import WorkbenchConfigUpdateRequest
+from contracts.errors.exceptions import FirstTurnPendingError
 from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletValidationError, AppException, ConversationNotFoundError, ValidationError, TokenExpiredError, AgentDraftEditError, WorkbenchConfigVersionConflict, WorkbenchError
 import logging
 from http import HTTPStatus
 from typing import Annotated, Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query, Request
+from starlette.concurrency import run_in_threadpool
+from contracts.conversation import decode_history_cursor, encode_history_cursor
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 
-from management.db.conversation.repository import get_conversation_list_page
+from management.db.conversation.repository import (
+    get_conversation_list_page,
+    get_conversation_question_preview,
+    list_conversation_questions,
+)
 from management.services.conversation.service import (
     branch_conversation_service,
     create_new_conversation,
@@ -318,7 +325,9 @@ async def branch_conversation_endpoint(
         user_id, tenant_id = get_current_user_id(authorization)
         target = {
             key: value
-            for key, value in request.model_dump(include={"source_message_id", "answer_index"}).items()
+            for key, value in request.model_dump(
+                include={"source_message_id", "answer_index", "first_user_message_id"}
+            ).items()
             if value is not None
         }
         branched = branch_conversation_service(
@@ -395,9 +404,16 @@ async def delete_conversations_batch_endpoint(
 
 
 @router.get("/{conversation_id}", response_model=ConversationResponse)
-async def get_conversation_history_endpoint(conversation_id: int, authorization: Optional[str] = Header(None)):
+async def get_conversation_history_endpoint(
+    conversation_id: int,
+    authorization: Optional[str] = Header(None),
+    turn_limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    cursor: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    around_message_id: Annotated[int | None, Query(gt=0, lt=2**31)] = None,
+    newer_cursor: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+):
     """
-    Get complete history of specified conversation
+    Get complete history or opt in to a page of conversation turns.
 
     Args:
         conversation_id: Conversation ID
@@ -408,14 +424,91 @@ async def get_conversation_history_endpoint(conversation_id: int, authorization:
     """
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        history_data = get_conversation_history_service(conversation_id, user_id)
+        if around_message_id is not None:
+            if cursor is not None or newer_cursor is not None or turn_limit is not None:
+                raise HTTPException(status_code=400, detail="Choose a cursor page or a question window")
+            history_data = await run_in_threadpool(
+                get_conversation_history_service, conversation_id, user_id, around_message_id=around_message_id,
+            )
+            if not history_data:
+                raise HTTPException(status_code=404, detail="Question not found")
+            return ConversationResponse(code=0, message="success", data=history_data)
+        if newer_cursor is not None:
+            if cursor is not None:
+                raise HTTPException(status_code=400, detail="Choose one pagination direction")
+            try:
+                after_turn = decode_history_cursor(conversation_id, newer_cursor)
+            except ValueError as exc:
+                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
+            history_data = await run_in_threadpool(
+                get_conversation_history_service, conversation_id, user_id,
+                turn_limit=turn_limit or 20, after_turn=after_turn,
+            )
+            return ConversationResponse(code=0, message="success", data=history_data)
+        if cursor is not None:
+            try:
+                before_turn = decode_history_cursor(conversation_id, cursor)
+            except ValueError as exc:
+                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
+            turn_limit = turn_limit or 20
+        else:
+            before_turn = None
+        if turn_limit is None:
+            history_data = get_conversation_history_service(conversation_id, user_id)
+        else:
+            history_data = await run_in_threadpool(
+                get_conversation_history_service, conversation_id, user_id,
+                turn_limit=turn_limit, before_turn=before_turn,
+            )
         return ConversationResponse(code=0, message="success", data=history_data)
     except TokenExpiredError as e:
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logging.error(f"Failed to get conversation history: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.get("/{conversation_id}/questions", response_model=ConversationResponse)
+def get_conversation_questions_endpoint(
+    conversation_id: int,
+    authorization: Optional[str] = Header(None),
+    limit: Annotated[int, Query(ge=1, le=60)] = 40,
+    cursor: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+):
+    """Return a page of question summaries independent of message history."""
+    try:
+        user_id, _ = get_current_user_id(authorization)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    try:
+        before = decode_history_cursor(conversation_id, cursor) if cursor is not None else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    items, boundary = list_conversation_questions(conversation_id, user_id, limit, before)
+    return ConversationResponse(code=0, message="success", data={
+        "items": items,
+        "next_cursor": encode_history_cursor(conversation_id, boundary) if boundary is not None else None,
+    })
+
+
+@router.get("/{conversation_id}/questions/{message_id}/preview", response_model=ConversationResponse)
+def get_conversation_question_preview_endpoint(
+    conversation_id: int,
+    message_id: Annotated[int, Path(gt=0, lt=2**31)],
+    authorization: Optional[str] = Header(None),
+):
+    """Return a bounded excerpt from the question's stored final reply."""
+    try:
+        user_id, _ = get_current_user_id(authorization)
+        excerpt = get_conversation_question_preview(conversation_id, user_id, message_id)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ConversationNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Question not found") from exc
+    return ConversationResponse(code=0, message="success", data={"reply_excerpt": excerpt})
 
 
 @router.put("/{conversation_id}/knowledge-scope", response_model=ConversationResponse)
@@ -445,6 +538,8 @@ async def update_conversation_knowledge_scope_endpoint(
         )
     except ConversationNotFoundError as exc:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc)) from exc
+    except FirstTurnPendingError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": "FIRST_TURN_PENDING"}) from exc
     except WorkbenchConfigVersionConflict as exc:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT,
@@ -489,6 +584,8 @@ async def update_conversation_workbench_config_endpoint(
         return ConversationResponse(code=0, message="success", data=result)
     except ConversationNotFoundError as exc:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc)) from exc
+    except FirstTurnPendingError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": "FIRST_TURN_PENDING"}) from exc
     except WorkbenchConfigVersionConflict as exc:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT,
@@ -532,6 +629,8 @@ async def patch_conversation_model_selection(conversation_id: int, request: Conv
         return ConversationResponse(code=0, message="success", data=result)
     except ConversationNotFoundError:
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND") from None
+    except FirstTurnPendingError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": "FIRST_TURN_PENDING"}) from exc
     except ModelOutletConflictError:
         raise HTTPException(status_code=409, detail={"code": "MODEL_PREFERENCE_VERSION_CONFLICT"}) from None
     except ForbiddenError:
@@ -570,6 +669,8 @@ async def patch_conversation_model_preferences(conversation_id: int, model_id: i
         return ConversationResponse(code=0, message="success", data=result)
     except ConversationNotFoundError:
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND") from None
+    except FirstTurnPendingError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": "FIRST_TURN_PENDING"}) from exc
     except ModelOutletConflictError:
         raise HTTPException(status_code=409, detail={"code": "MODEL_PREFERENCE_VERSION_CONFLICT"}) from None
     except ModelOutletValidationError as error:

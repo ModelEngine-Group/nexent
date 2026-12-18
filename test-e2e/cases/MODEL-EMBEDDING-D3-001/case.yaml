@@ -1,0 +1,50 @@
+schema_version: '1.0'
+stage: D3
+module: MODEL-SERVICE
+case:
+  case_id: MODEL-EMBEDDING-D3-001
+  feature_id: SDK-MODEL-TRANSPORT
+  business_rule_ids: [SDK-MODEL-TRANSPORT-RULE-01, SDK-MODEL-TRANSPORT-RULE-03, SDK-MODEL-TRANSPORT-RULE-04]
+  title: Runtime memory embeddings reuse tenant-scoped connections across adapters
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify socket reuse, request isolation and teardown through the SDK and Runtime memory embedding path.
+  integration_boundary:
+  - Runtime embedding operation and real SDK HTTPX transport with a case-owned HTTP/1.1 server.
+  observations:
+  - Server connection identities, per-call credentials, payloads, vectors and EOF.
+  cleanup:
+  - Exit the client lifecycle, verify peer EOF and close the listener and remaining streams in teardown.
+  preconditions:
+  - A loopback listener can bind an ephemeral port.
+  test_data:
+    configuration: Synthetic tenant IDs, dummy credentials and two-dimensional vectors. No external model or Redis.
+  steps:
+  - order: 1
+    action: Send two sequential calls with fresh adapters, different bearer tokens and the same tenant. Return a cookie with the first response.
+    expected: Exactly two requests share a connection, each carries the current token and input, no cookie is replayed, and vectors are decoded.
+  - order: 2
+    action: Send a third call from another tenant and exit the Runtime client lifecycle.
+    expected: The third request uses another connection and both idle sockets close.
+  expected_results:
+  - Repeated calls use one TCP connection without sharing per-request credentials or cookies.
+  - Another tenant opens a separate connection and shutdown releases both.
+  forbidden_side_effects:
+  - No replay, external network traffic, or leftover client and server sockets.
+  acceptance:
+  - id: AC-01
+    description: Real keep-alive with per-call inputs, authentication and no cookie propagation.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Tenant separation and observed connection closure.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []

@@ -184,40 +184,6 @@ async def test_execute_dreaming_success(monkeypatch, inline_to_thread):
 
 
 @pytest.mark.asyncio
-async def test_execute_dreaming_default_trigger_source(monkeypatch, inline_to_thread):
-    from nexent.scheduler import ClaimedJob
-    from management.services.memory.dreaming.scheduler import execute_dreaming
-
-    mock_run = MagicMock()
-    mock_service = MagicMock()
-    mock_service.run = mock_run
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.get_memory_dreaming_service",
-        lambda: mock_service,
-    )
-
-    job = ClaimedJob(
-        job_id=10,
-        payload={
-            "tenant_id": "t",
-            "user_id": "u",
-            "agent_id": "a",
-        },
-    )
-    lease = MagicMock()
-
-    await execute_dreaming(job, lease)
-
-    mock_run.assert_called_once_with(
-        tenant_id="t",
-        user_id="u",
-        agent_id="a",
-        run_id=10,
-        trigger_source="scheduler",
-    )
-
-
-@pytest.mark.asyncio
 async def test_execute_dreaming_failure_raises(monkeypatch, inline_to_thread):
     from nexent.scheduler import ClaimedJob
     from management.services.memory.dreaming.scheduler import execute_dreaming

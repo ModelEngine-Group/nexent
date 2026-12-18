@@ -90,7 +90,8 @@ journey("WB-CONTROLS-D4-002", async ({ page, contract }) => {
         await expect(temperature).toHaveAttribute("aria-invalid", "true");
         await expect(panel.getByRole("alert")).toBeVisible();
       }
-      await panel.getByRole("button", { name: "恢复默认", exact: true }).click();
+      await panel.getByRole("button", { name: "清除", exact: true }).first().click();
+      await panel.getByRole("button", { name: "清除", exact: true }).last().click();
       await expect(temperature).toHaveValue("0.6"); await expect(topP).toHaveValue("0.85");
       await expectSteppers(panel);
       await expect(input).toHaveValue("Ordinary conversation draft");
@@ -119,7 +120,8 @@ journey("WB-CONTROLS-D4-002", async ({ page, contract }) => {
       const sharedTopP = sharedPanel.getByRole("spinbutton", { name: "Top P", exact: true });
       await sharedTopP.fill("0.4"); await sharedTopP.press("Enter");
       await expect(sharedTopP).toHaveValue("0.4");
-      await sharedPanel.getByRole("button", { name: "恢复默认", exact: true }).click();
+      await sharedPanel.getByRole("button", { name: "清除", exact: true }).first().click();
+      await sharedPanel.getByRole("button", { name: "清除", exact: true }).last().click();
       await expect(sharedTemperature).toHaveValue("0.45"); await expect(sharedTopP).toHaveValue("0.85");
       await expectSteppers(sharedPanel);
       expect(state.writes).toEqual(writesBeforeParameters);
@@ -156,7 +158,7 @@ journey("WB-CONTROLS-D4-002", async ({ page, contract }) => {
     const patches: Array<{ parameter_values: Record<string, number>; delete_parameters: string[] }> = [];
     let releasePatch!: () => void;
     const patchGate = new Promise<void>(resolve => { releasePatch = resolve; });
-    await page.route("**/api/conversation/91", async route => {
+    await page.route(/\/api\/conversation\/91(?:\?|$)/, async route => {
       reads++;
       await route.fulfill({ json: { code: 0, data: [{ ...history, message: [
         {role:"user",message:"Saved fixture question",message_id:101,message_index:0,status:"completed"},
@@ -192,10 +194,14 @@ journey("WB-CONTROLS-D4-002", async ({ page, contract }) => {
     await page.getByRole("button",{name:"高级设置",exact:true}).hover();
     const panel = page.getByRole("region",{name:"高级设置",exact:true});
     const readsBeforeReset=reads;
-    await panel.getByRole("button",{name:"恢复默认",exact:true}).click();
+    const clear = panel.getByRole("button", { name: "清除", exact: true });
+    await clear.first().click();
     try {
       await expect.poll(() => patches.length).toBe(1);
-      await expect(panel.getByRole("spinbutton",{name:"温度",exact:true})).toBeDisabled();
+      await expect(panel.getByRole("spinbutton",{name:"温度",exact:true})).toBeEnabled();
+      await expect(panel.getByRole("spinbutton",{name:"Top P",exact:true})).toHaveValue("0.4");
+      await clear.last().click();
+      expect(patches).toHaveLength(1);
       expect(await assistant!.evaluate(node=>node.isConnected)).toBe(true);
       expect(await composer!.evaluate(node=>node.isConnected)).toBe(true);
     } finally {
@@ -208,7 +214,10 @@ journey("WB-CONTROLS-D4-002", async ({ page, contract }) => {
     expect(await composer!.evaluate(node=>node.isConnected)).toBe(true);
     await expect(input).toHaveValue("Unsent reset regression draft");
     expect(page.url()).toBe(url); expect(navigations).toEqual([]); expect(reads).toBe(readsBeforeReset);
-    expect(patches).toEqual([{ parameter_values: {}, delete_parameters: ["temperature", "top_p"] }]);
+    await expect.poll(() => patches).toEqual([
+      { parameter_values: {}, delete_parameters: ["temperature"] },
+      { parameter_values: {}, delete_parameters: ["top_p"] },
+    ]);
     expect(preferences).toEqual({});
     expect(state.writes).toEqual([]);
     page.off("framenavigated",navigation);

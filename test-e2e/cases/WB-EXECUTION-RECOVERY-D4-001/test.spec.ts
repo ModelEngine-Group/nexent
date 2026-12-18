@@ -54,7 +54,7 @@ journey("WB-EXECUTION-RECOVERY-D4-001", async ({ page, contract }) => {
     });
   });
   contract.deferCleanup(async () => releaseAdmission());
-  await page.route(/\/api\/conversation\/(91|92|93|94)$/, async route => {
+  await page.route(/\/api\/conversation\/(91|92|93|94)(?:\?|$)/, async route => {
     const id = Number(new URL(route.request().url()).pathname.split("/").at(-1));
     const running = messages[id].findLast(m => m.status === "streaming");
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ code: 0, data: [{
@@ -125,9 +125,6 @@ journey("WB-EXECUTION-RECOVERY-D4-001", async ({ page, contract }) => {
     await expect(input()).toHaveValue("");
     await open("Delayed admission fixture");
     await expect(page.getByText("Earlier answer", { exact: true })).toBeVisible();
-    await input().fill("REFRESH-ADMISSION");
-    await page.getByRole("button", { name: "发送", exact: true }).click();
-    await expect.poll(() => posted, { message: "The browser issued the initial submission" }).toBe(1);
     const submittedDraft = () => page.evaluate(() =>
       Object.keys(sessionStorage).flatMap((key) => {
         if (!key.startsWith("workbench:composer:")) return [];
@@ -139,6 +136,21 @@ journey("WB-EXECUTION-RECOVERY-D4-001", async ({ page, contract }) => {
       }),
     );
     const admissionDraft = [{ conversationId: "94", after: 8 }];
+    const submit = async () => {
+      await input().fill("REFRESH-ADMISSION");
+      await page.getByRole("button", { name: "发送", exact: true }).click();
+    };
+    await page.route(/\/api\/agent\/run$/, (route) => route.abort("connectionreset"), { times: 1 });
+    await submit();
+    await expect(input()).toHaveValue("REFRESH-ADMISSION");
+    await expect.poll(submittedDraft).toEqual(admissionDraft);
+    await input().fill("");
+    await expect.poll(submittedDraft).toEqual([]);
+    await page.reload();
+    await expect(page.getByText("Earlier answer", { exact: true })).toBeVisible();
+    await expect(input()).toHaveValue("");
+    await submit();
+    await expect.poll(() => posted, { message: "The browser issued the initial submission" }).toBe(1);
     await expect.poll(submittedDraft, { message: "The submitted draft is marked before unload" }).toEqual(admissionDraft);
     await page.reload();
     await expect(input()).toBeVisible();

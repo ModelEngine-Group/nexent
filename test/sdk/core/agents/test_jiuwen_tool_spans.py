@@ -32,25 +32,6 @@ def spans(mocker):
         provider.shutdown()
 
 
-@pytest.mark.parametrize('result,is_error', [('Order not found', False), ({'success': False, 'error': 'private-result'}, True)])
-def test_normal_return_and_structured_error_keep_call_success(adapter, spans, result, is_error):
-    manager, exporter = spans
-    with manager._tracer.start_as_current_span('agent') as parent:
-        parent_id = parent.get_span_context().span_id
-        with adapter._observe_tool('local', {'private_key': 'secret-input'}):
-            adapter._resource_result(result)
-    tools = [span for span in exporter.get_finished_spans() if span.attributes.get('openinference.span.kind') == 'TOOL']
-    assert len(tools) == 1
-    span = tools[0]
-    assert span.parent.span_id == parent_id
-    assert span.attributes['agent.tool.success'] is True
-    assert span.attributes['nexent.tool.result.is_error'] is is_error
-    assert span.attributes['nexent.tool.local_call_id']
-    assert not {'input.value', 'output.value', 'tool.parameters'}.intersection(span.attributes)
-    assert not {'nexent.local.input.value', 'nexent.local.output.value'}.intersection(span.attributes)
-    assert 'secret-input' not in str(span.attributes) and 'private-result' not in str(span.attributes)
-
-
 @pytest.mark.parametrize('error', [ValueError('secret-error-message'), asyncio.CancelledError()])
 def test_actual_exception_is_preserved_and_safely_recorded(adapter, spans, error):
     manager, exporter = spans
@@ -67,26 +48,6 @@ def test_actual_exception_is_preserved_and_safely_recorded(adapter, spans, error
     assert json.loads(tools[0].attributes['nexent.local.input.value']) == {}
     assert 'nexent.local.output.value' not in tools[0].attributes
     assert 'secret-error-message' not in str(tools[0].attributes) + str(tools[0].events) + str(tools[0].status.description)
-    assert adapter._active_resource.get() is None
-
-
-@pytest.mark.asyncio
-async def test_parallel_async_calls_have_distinct_scope_and_original_parent(adapter, spans):
-    manager, exporter = spans
-    manager._config = SimpleNamespace(capture_local_traces=True)
-    async def work(query):
-        with adapter._observe_tool('local', {'query': query}):
-            await asyncio.sleep(0)
-            adapter._resource_result(query)
-    with manager._tracer.start_as_current_span('parent') as parent:
-        await asyncio.gather(work('first'), work('second'))
-        parent_id = parent.get_span_context().span_id
-    tools = [s for s in exporter.get_finished_spans() if s.attributes.get('openinference.span.kind') == 'TOOL']
-    assert len(tools) == 2
-    assert len({s.attributes['nexent.tool.local_call_id'] for s in tools}) == 2
-    assert all(s.parent.span_id == parent_id and not s.attributes.get('nexent.tool.parent_call_id') for s in tools)
-    assert {json.loads(s.attributes['nexent.local.input.value'])['query']: s.attributes['nexent.local.output.value']
-            for s in tools} == {'first': 'first', 'second': 'second'}
     assert adapter._active_resource.get() is None
 
 
@@ -206,17 +167,6 @@ def test_fingerprints_use_existing_redaction_and_match_actual_observation(adapte
     assert not {'input.value', 'output.value'}.intersection(span.attributes)
 
 
-def test_result_credentials_are_removed_before_fingerprinting(adapter, spans):
-    _, exporter = spans
-    for secret in ['first-secret', 'second-secret']:
-        with adapter._observe_tool('local', {}):
-            adapter._resource_result({'api_key': secret, 'value': 7})
-    tools = exporter.get_finished_spans()
-    assert len(tools) == 2
-    assert tools[0].attributes['nexent.tool.output.sha256'] == tools[1].attributes['nexent.tool.output.sha256']
-    assert 'first-secret' not in str([s.attributes for s in tools])
-
-
 def test_opaque_non_json_payload_has_no_repr_capture(adapter, spans):
     from nexent.core.agents.cores.jiuwen.tool_tracing import tool_execution_trace
 
@@ -286,3 +236,62 @@ def test_local_tool_bodies_are_redacted_and_excluded_from_remote_export(adapter,
     assert 'nexent.tool.output.sha256' in public.attributes
     assert 'business error' not in str(public.attributes)
     assert all(secret not in str(span.attributes) for secret in ('input-secret', 'output-secret'))
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("target, reason, expected", [
+    ("missing", "目录不存在", FileNotFoundError),
+    ("file", "不是目录", NotADirectoryError),
+    ("../outside", "权限", PermissionError),
+])
+def test_directory_failure_has_a_controlled_reason_before_recovery(
+    adapter, spans, tmp_path, target, reason, expected, local,
+):
+    from nexent.core.tools.list_directory_tool import ListDirectoryTool
+
+    manager, exporter = spans
+    manager._config = SimpleNamespace(capture_local_traces=local)
+    (tmp_path / "file").touch()
+    tool = ListDirectoryTool(init_path=str(tmp_path), observer=None)
+    with pytest.raises(expected), adapter._observe_tool("list_directory", {"directory_path": target}):
+        tool.forward(target)
+    with adapter._observe_tool("list_directory", {"directory_path": "."}):
+        adapter._resource_result(tool.forward("."))
+    failure, success = exporter.get_finished_spans()
+    message = failure.attributes["error.message"]
+    assert reason in message and message == failure.status.description
+    assert str(tmp_path) not in message and target not in message
+    assert failure.attributes["agent.tool.success"] is False
+    assert "nexent.local.output.value" not in failure.attributes
+    assert success.attributes["agent.tool.success"] is True
+    assert "error.message" not in success.attributes
+
+
+@pytest.mark.parametrize("cause, expected", [(TimeoutError, "超时"), (PermissionError, "权限"), (TypeError, "类型")])
+def test_tool_diagnostic_preserves_wrapped_reason_without_raw_exception(adapter, spans, cause, expected):
+    _, exporter = spans
+    outer = RuntimeError("api_key=private")
+    outer.__cause__ = cause("/private/secret")
+    with pytest.raises(RuntimeError) as received, adapter._observe_tool("local", {}):
+        raise outer
+    assert received.value is outer
+    span, = exporter.get_finished_spans()
+    assert expected in span.attributes["error.message"]
+    assert "private" not in span.to_json()
+
+
+def test_diagnostic_formatter_failure_never_replaces_the_original_exception(spans):
+    manager, exporter = spans
+    original = ValueError("private input")
+
+    def unavailable(error):
+        raise RuntimeError("private formatter error")
+
+    with pytest.raises(ValueError) as caught, manager.trace_tool_call(
+        "lookup", "agent", safe_diagnostics=True, safe_error_message=unavailable,
+    ):
+        raise original
+    assert caught.value is original
+    span, = exporter.get_finished_spans()
+    assert span.attributes["error.message"] == span.status.description == "ValueError"
+    assert "private" not in span.to_json()

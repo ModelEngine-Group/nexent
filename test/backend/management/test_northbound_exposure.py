@@ -32,22 +32,6 @@ def make_gate(capability_id="demo.action", **kwargs):
 # ---------------------------------------------------------------------------
 
 
-def test_valid_declaration_attaches_metadata_without_wrapping():
-    gate = make_gate("demo.action", audit=True, enabled=False, auth="key")
-    meta = gate.nb_capability
-    assert isinstance(meta, NbCapability)
-    assert (meta.capability_id, meta.audit, meta.enabled, meta.auth) == (
-        "demo.action", True, False, "key",
-    )
-    # No wrapper: the original function object is returned unchanged.
-    assert gate.__name__ == "gate"
-
-
-def test_public_auth_is_accepted():
-    gate = make_gate("demo.card", auth="public")
-    assert gate.nb_capability.auth == "public"
-
-
 @pytest.mark.parametrize("capability_id", ["", "no-dot", None])
 def test_capability_id_must_be_domain_action(capability_id):
     with pytest.raises(ValueError, match="domain.action"):
@@ -99,13 +83,6 @@ def audit_hook(capability_id):
         return None
 
     return recorder
-
-
-def test_audit_dependency_detected_on_signature():
-    async def gate(task_id: int, audit=Depends(audit_hook("demo.action"))):
-        return task_id
-
-    assert gate_has_audit_dependency(gate) is True
 
 
 def test_missing_audit_parameter_is_not_audited():

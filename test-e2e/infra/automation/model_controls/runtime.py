@@ -9,7 +9,7 @@ import socket
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from functools import partial
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -18,6 +18,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
 
 from management.api.agent import creator as agent_creator_api, nl2agent_callback as callback_api
 from management.services.agent import nl2agent_callback
@@ -29,15 +30,19 @@ from management.services.agent import runtime_client
 from runtime.agentos import ephemeral
 from runtime.agentos.middleware import AgentOSMiddleware
 from infrastructure import mcp_execution
+from infrastructure.rdb.client import db_client
+from infrastructure.redis import agent_events
+from infrastructure.redis.run_state import runtime_state_service
 from infrastructure.system_configuration import runtime as system_configuration
 from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
 from management.services.mcp import addressing as mcp_addressing
 from model_controls.api import install_fixture_gateway_session
 from model_controls.database import database_fixture
 from model_controls.provider import Provider
-from runtime.thread_management import runtime_thread_manager
-from nexent.core.concurrency.helpers import shutdown_fallback_thread_manager
-from nexent.core.concurrency import ThreadManager
+from runtime.thread_management import runtime_thread_manager, shutdown_agent_stream_tasks
+from nexent.core.concurrency import (
+    ThreadManager, clear_default_thread_manager, get_default_thread_manager, set_default_thread_manager,
+)
 from tool_collection.mcp.local_mcp_service import local_mcp_service
 
 
@@ -66,6 +71,24 @@ def serve_fixture(app, *, lifespan="off"):
 def mcp_server():
     with serve_fixture(local_mcp_service.http_app(transport="sse", path="/sse"), lifespan="on") as url:
         yield f"{url}/sse"
+
+
+@asynccontextmanager
+async def _runtime_lifespan(_app, *, manager):
+    """Install Runtime's lanes and close Redis on the loop that owns its pool."""
+    async with AsyncExitStack() as cleanup:
+        previous = get_default_thread_manager()
+        if previous is not None:
+            cleanup.callback(set_default_thread_manager, previous)
+        manager.start()
+        set_default_thread_manager(manager)
+        cleanup.callback(clear_default_thread_manager, manager)
+        cleanup.callback(runtime_state_service.set_thread_manager, runtime_state_service._thread_manager)
+        runtime_state_service.set_thread_manager(manager)
+        cleanup.push_async_callback(manager.shutdown, timeout=10)
+        cleanup.push_async_callback(agent_events.journal_follower.close)
+        cleanup.push_async_callback(shutdown_agent_stream_tasks, timeout=10)
+        yield
 
 
 class RuntimeFixture:
@@ -160,11 +183,14 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             from runtime.agentos import prepared_evaluation
             monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", workspace)
             manager = ThreadManager("model-controls-case", runtime_thread_manager._policies)
-            manager.start()
+            monkeypatch.setattr(agent_events, "journal_follower", agent_events.JournalFollower())
             monkeypatch.setattr(ephemeral, "runtime_thread_manager", manager)
             monkeypatch.setattr(nl2agent_draft_tools, "runtime_thread_manager", manager)
             if not creator_only:
                 monkeypatch.setattr(prepared_run, "runtime_thread_manager", manager)
+                # Debug authorization and native preparation capture get_db_session
+                # as a default argument, so route its factory to the case schema too.
+                monkeypatch.setattr(db_client, "session_maker", sessionmaker(bind=storage["engine"]))
             for name, module in list(sys.modules.items()):
                 if name.startswith(("services.", "management.", "tool_collection.")) and getattr(module, "runtime_thread_manager", None) is runtime_thread_manager:
                     monkeypatch.setattr(module, "runtime_thread_manager", manager)
@@ -229,24 +255,20 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                 redis_client=lambda: grant_client, sessions=storage["sessions"],
             ))
             app.include_router(skill_app_creation.skill_creator_router, prefix="/api")
-            runtime = FastAPI(root_path="/api")
+            runtime = FastAPI(root_path="/api", lifespan=partial(_runtime_lifespan, manager=manager))
             runtime.add_middleware(AgentOSMiddleware)
             runtime.include_router(ephemeral.create_ephemeral_run_router())
             if not creator_only:
                 runtime.include_router(prepared_run.create_prepared_run_router())
                 runtime.include_router(resume.create_run_lifecycle_router())
             monkeypatch.setattr(environment, "JWT_SECRET", "model-controls-fixture-agentos-key")
-            with serve_fixture(runtime) as runtime_url, TestClient(app) as http:
+            with serve_fixture(runtime, lifespan="on") as runtime_url, TestClient(app) as http:
                 monkeypatch.setattr(runtime_client, "_agentos_client", lambda: AgentOSClient(
                     runtime_url, lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
                 ))
                 try:
                     yield RuntimeFixture(storage, provider, http, runs)
                 finally:
-                    async def shutdown():
-                        await manager.shutdown(timeout=10)
-                        await shutdown_fallback_thread_manager(timeout=10)
-                    asyncio.run(shutdown())
                     rbac._ROLE_PERMISSIONS, rbac._INITIALIZED = old_permissions, old_initialized
     finally:
         provider.close()

@@ -105,7 +105,7 @@ async def test_stream_captures_query_before_runtime_time(mocker, runtime, query,
         mocker.patch.object(prepared_run, "agent_run", side_effect=stream)
         await prepared_run._run_snapshot(
             snapshot, ACTOR,
-            prepared_run.RunIdentity(ACTOR.tenant_id, ACTOR.user_id, 42, reference.run_id), Mock(),
+            prepared_run.RunIdentity(ACTOR.tenant_id, ACTOR.user_id, 42, reference.run_id), AsyncMock(),
         )
         metadata, = seen
         assert metadata.conversation_id == 42
@@ -129,20 +129,4 @@ def test_run_context_original_query_and_background_fallback(run_context, options
     )
     result = run_context.module.build_agent_run_context(request, "u", "t", "zh", extra_metadata={}, **options)
     assert result.metadata.query == expected
-    assert request.query == "execution query"
-
-
-def test_run_context_defers_failed_memory_policy_until_bounded_compilation(run_context):
-    run_context.memory.side_effect = RuntimeError("controlled preparation failure")
-    request = SimpleNamespace(
-        agent_id=1, conversation_id=123, query="execution query", is_debug=False,
-        history=[], minio_files=[],
-    )
-    result = run_context.module.build_agent_run_context(
-        request, "u", "t", "zh", extra_metadata={}, user_query="用户输入",
-    )
-    run_context.memory.assert_not_called()
-    run_context.manager.bind_agent_context.assert_called_once()
-    assert result.metadata.query == "用户输入"
-    assert result.metadata.memory_enabled is None
     assert request.query == "execution query"

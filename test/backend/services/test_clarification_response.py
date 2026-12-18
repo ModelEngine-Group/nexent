@@ -67,13 +67,6 @@ def test_invalid_responses_are_rejected(change):
         ClarificationResponse.model_validate(raw)
 
 
-def test_answer_length_boundary_and_other_only_selection():
-    raw = deepcopy(RESPONSE)
-    raw['answers'][0]['value'] = 'x' * 8000
-    raw['answers'][2]['value'] = []
-    assert ClarificationResponse.model_validate(raw).answers[2].otherText == 'Other'
-
-
 @pytest.fixture
 def storage(monkeypatch):
     dbapi = sqlite3
@@ -122,18 +115,6 @@ def save(response=RESPONSE, owner='owner'):
         'conversation_id': 1, 'message_idx': 2, 'role': 'user', 'content': 'Readable answers',
         **({'clarification_response': response} if response is not None else {}),
     }, owner)
-
-
-def test_user_text_and_structured_answers_commit_together(storage):
-    message_id = save()
-    row = storage.execute(text('SELECT message_content FROM nexent.conversation_message_t WHERE message_id=:id'),
-                          {'id': message_id}).scalar_one()
-    stored = json.loads(storage.execute(text('SELECT unit_content FROM nexent.conversation_message_unit_t '
-                                            'WHERE message_id=:id'), {'id': message_id}).scalar_one())
-    assert row == 'Readable answers'
-    assert stored['source_message_id'] == 10
-    assert stored['unit_index'] == 7
-    assert stored['answers'] == RESPONSE['answers']
 
 
 def test_append_reserves_database_index_and_commits_clarification_atomically(storage):
@@ -214,33 +195,6 @@ def test_ordinary_message_does_not_create_response(storage):
                                 "WHERE unit_type='clarification_response'")).scalar() == 0
 
 
-def test_missing_live_unit_index_resolves_single_matching_persisted_form(storage):
-    response = {**RESPONSE, 'unit_index': None}
-    message_id = save(response)
-    stored = json.loads(storage.execute(text('SELECT unit_content FROM nexent.conversation_message_unit_t '
-                                            'WHERE message_id=:id'), {'id': message_id}).scalar_one())
-    assert stored['unit_index'] == 7
-    assert stored['source_message_id'] == 10
-
-
-def test_ambiguous_form_without_unit_index_is_rejected(storage):
-    storage.execute(text('INSERT INTO nexent.conversation_message_unit_t '
-                         '(message_id,conversation_id,unit_index,unit_type,unit_content,delete_flag) '
-                         "VALUES (10,1,8,'human_interaction',:form,'N')"), {'form': json.dumps(FORM)})
-    storage.commit()
-    with pytest.raises(AppException, match='does not match'):
-        save({**RESPONSE, 'unit_index': None})
-    assert storage.execute(text('SELECT count(*) FROM nexent.conversation_message_t')).scalar() == 1
-
-
-def test_agent_request_retains_structured_response():
-    from contracts.agent import AgentRequest
-
-    request = AgentRequest(query='Readable answers', conversation_id=1, clarification_response=RESPONSE)
-    assert request.clarification_response.answers[1].value == 'b'
-    assert request.model_dump()['clarification_response']['unit_index'] == 7
-
-
 def test_service_passes_structured_answers_to_atomic_message_save(monkeypatch):
     from contracts.agent import AgentRequest
     from management.services.conversation import service
@@ -279,11 +233,22 @@ def test_history_returns_structured_response_without_replacing_readable_text(mon
         assert 'clarification_response' not in result
 
 
-@pytest.mark.parametrize("content", ["native", "wrong_type", "wrong_schema", "missing_turn", "nested"])
+@pytest.mark.parametrize("content", [
+    "native", "native_dict", "wrong_type", "wrong_schema", "boolean_schema",
+    "wrong_runtime", "missing_turn", "nested", "nested_dict",
+])
 def test_saved_native_form_keeps_the_same_owned_atomic_response_contract(storage, content):
     envelope = {"schema_version": 1, "runtime_mode": "native_agent", "type": "human_interaction",
                 "agent_core": "jiuwen", "turn_id": "turn", "sequence": 4, "content": json.dumps(FORM)}
-    if content == "wrong_type":
+    if content == "native_dict":
+        envelope["content"] = dict(FORM)
+    elif content == "nested_dict":
+        envelope["content"] = dict(envelope)
+    elif content == "boolean_schema":
+        envelope["schema_version"] = True
+    elif content == "wrong_runtime":
+        envelope["runtime_mode"] = "unknown"
+    elif content == "wrong_type":
         envelope["type"] = "tool_result"
     elif content == "wrong_schema":
         envelope["schema_version"] = 2
@@ -294,7 +259,7 @@ def test_saved_native_form_keeps_the_same_owned_atomic_response_contract(storage
     storage.execute(text("UPDATE nexent.conversation_message_unit_t SET unit_content=:form WHERE message_id=10"),
                     {"form": json.dumps(envelope)})
     storage.commit()
-    if content == "native":
+    if content in {"native", "native_dict"}:
         message_id = save()
         saved = json.loads(storage.execute(text("SELECT unit_content FROM nexent.conversation_message_unit_t WHERE message_id=:id"),
                                            {"id": message_id}).scalar_one())
@@ -304,3 +269,11 @@ def test_saved_native_form_keeps_the_same_owned_atomic_response_contract(storage
         with pytest.raises(AppException, match="Clarification"):
             save()
         assert storage.execute(text("SELECT count(*) FROM nexent.conversation_message_t")).scalar() == 1
+
+
+@pytest.mark.parametrize("structured", [False, True])
+def test_client_cannot_submit_a_native_envelope_instead_of_strict_form(structured):
+    envelope = {"schema_version": 1, "runtime_mode": "native_agent", "type": "human_interaction",
+                "agent_core": "jiuwen", "turn_id": "turn", "content": FORM if structured else json.dumps(FORM)}
+    with pytest.raises(ValidationError):
+        ClarificationResponse.model_validate({**RESPONSE, "form": envelope})

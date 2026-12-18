@@ -26,6 +26,11 @@ feature:
     description: Manual and scheduled runs in ordinary chat and Workbench use the
       source conversation's currently saved model. A missing or unavailable
       selection fails with a model-specific reason before adding a chat prompt.
+  - rule_id: F-126-RULE-05
+    description: Existing automation runs execute the saved instruction now with explicit
+      run context and with the task proposal tool disabled. Recent Result shows the root
+      final reply or a readable failure or timeout summary, with cleaned details available on demand.
+      Result lookup resolves only the owned run's linked assistant reply by run ID.
   required_test_stages:
   - D2
   - D3

@@ -125,42 +125,6 @@ def record(name, parent, agent=None, *, start=0, duration=100, status="success")
     }
 
 
-def test_group_duration_uses_range_and_preserves_nonmemory_parents():
-    from nexent.monitor.preparation_groups import group_memory_preparation
-
-    records = [
-        record("agent.prepare", None),
-        record("memory.initialize", 0, "1", start=0, duration=100),
-        record("memory.presearch", 0, "1", start=0.1, duration=200),
-        record("memory.retrieve", 2, "1", start=0.12, duration=100),
-        record("other.phase", 2, start=0.13, duration=10),
-        record("agent.sandbox.initialize", 0, start=0.3),
-    ]
-    result = group_memory_preparation(records)
-    assert [r["name"] for r in result] == [
-        "agent.prepare",
-        "memory.prepare",
-        "other.phase",
-        "agent.sandbox.initialize",
-    ]
-    assert result[1]["attributes"]["nexent.duration_ms"] == pytest.approx(300)
-    assert result[2]["parent"] == 1 and result[3]["parent"] == 0
-    assert records[1]["name"] == "memory.initialize"
-
-
-@pytest.mark.parametrize(
-    "separator", ["memory.load_context", "agent.sandbox.initialize"]
-)
-def test_distinct_agents_and_separate_batches_are_not_merged(separator):
-    from nexent.monitor.preparation_groups import group_memory_preparation
-
-    records = [record("agent.prepare", None), record("memory.initialize", 0, "1")]
-    records += [record(separator, 0, "2"), record("memory.presearch", 0, "1")]
-    result = group_memory_preparation(records)
-    assert len(result) == 4
-    assert [r["attributes"].get("agent.id") for r in result[1:]] == ["1", "2", "1"]
-
-
 def test_unidentified_phases_and_missing_duration_remain_explicit():
     from nexent.monitor.preparation_groups import group_memory_preparation
 

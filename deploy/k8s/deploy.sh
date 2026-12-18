@@ -1039,6 +1039,16 @@ deploy_application_release() {
 }
 
 helm_upgrade_infrastructure_release() {
+    local deployment=nexent-elasticsearch state owner owner_namespace strategy uid patch
+    state=$(kubectl get deployment "$deployment" -n "$NAMESPACE" --ignore-not-found -o \
+        'jsonpath={.metadata.annotations.meta\.helm\.sh/release-name}:{.metadata.annotations.meta\.helm\.sh/release-namespace}:{.spec.strategy.type}:{.metadata.uid}') || return 1
+    IFS=: read -r owner owner_namespace strategy uid <<< "$state"
+    if [[ "$owner" == "$INFRASTRUCTURE_RELEASE_NAME" && "$owner_namespace" == "$NAMESPACE" && "$strategy" == RollingUpdate ]]; then
+        # Server-side apply can retain API-defaulted rollingUpdate fields, which are invalid for Recreate.
+        patch=$(printf '{"metadata":{"uid":"%s"},"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}' "$uid")
+        deployment_run_visible kubectl patch deployment "$deployment" -n "$NAMESPACE" \
+            --type=merge --field-manager=helm -p "$patch" || return 1
+    fi
     deployment_run_visible helm upgrade --install "$INFRASTRUCTURE_RELEASE_NAME" "$INFRASTRUCTURE_CHART_DIR" \
         --namespace "$NAMESPACE" \
         -f "$INFRASTRUCTURE_GENERATED_VALUES" \

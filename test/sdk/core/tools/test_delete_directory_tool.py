@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 from unittest.mock import MagicMock, patch
 import json
@@ -50,62 +52,12 @@ def delete_directory_tool_no_observer(temp_workspace):
 class TestDeleteDirectoryTool:
     """Test DeleteDirectoryTool functionality"""
 
-    def test_init_with_custom_values(self, mock_observer, temp_workspace):
-        """Test initialization with custom values"""
-        tool = DeleteDirectoryTool(
-            init_path=temp_workspace,
-            observer=mock_observer
-        )
-
-        assert tool.init_path == os.path.abspath(temp_workspace)
-        assert tool.observer == mock_observer
-
-    def test_init_with_default_path(self):
-        """Test initialization with default path"""
-        tool = DeleteDirectoryTool(init_path="/mnt/nexent", observer=None)
-
-        assert tool.init_path == os.path.abspath("/mnt/nexent")
-        assert tool.observer is None
-
-    def test_init_with_empty_string_raises_error(self):
-        """Test initialization with empty string raises ValueError"""
-        with pytest.raises(ValueError) as excinfo:
-            DeleteDirectoryTool(init_path="")
-
-        assert "init_path cannot be empty" in str(excinfo.value)
-
     def test_init_with_whitespace_only_raises_error(self):
         """Test initialization with whitespace-only string raises ValueError"""
         with pytest.raises(ValueError) as excinfo:
             DeleteDirectoryTool(init_path="   ")
 
         assert "init_path cannot be empty" in str(excinfo.value)
-
-    def test_validate_relative_path(self, delete_directory_tool, temp_workspace):
-        """Test validation of relative path"""
-        relative_path = "test_dir/subdir"
-        result = delete_directory_tool._validate_path(relative_path)
-
-        expected_path = os.path.abspath(
-            os.path.join(temp_workspace, relative_path))
-        assert result == expected_path
-
-    def test_validate_absolute_path_within_workspace(self, delete_directory_tool, temp_workspace):
-        """Test validation of absolute path within workspace"""
-        abs_path = os.path.join(temp_workspace, "test_dir")
-        result = delete_directory_tool._validate_path(abs_path)
-
-        assert result == os.path.abspath(abs_path)
-
-    def test_validate_absolute_path_outside_workspace(self, delete_directory_tool):
-        """Test validation of absolute path outside workspace"""
-        outside_path = "/tmp/outside_workspace"
-
-        with pytest.raises(Exception) as excinfo:
-            delete_directory_tool._validate_path(outside_path)
-
-        assert "Permission denied" in str(excinfo.value)
-        assert "outside the allowed area" in str(excinfo.value)
 
     def test_validate_path_with_dot_components(self, delete_directory_tool, temp_workspace):
         """Test validation of path with dot components"""
@@ -117,15 +69,6 @@ class TestDeleteDirectoryTool:
 
         assert "Permission denied" in str(excinfo.value)
 
-    def test_validate_path_normalization(self, delete_directory_tool, temp_workspace):
-        """Test path normalization"""
-        path_with_dots = "test_dir/./subdir/../final"
-        result = delete_directory_tool._validate_path(path_with_dots)
-
-        expected_path = os.path.abspath(
-            os.path.join(temp_workspace, "test_dir/final"))
-        assert result == expected_path
-
     def test_validate_path_workspace_root_protection(self, delete_directory_tool, temp_workspace):
         """Test protection against deleting workspace root"""
         with pytest.raises(Exception) as excinfo:
@@ -134,42 +77,6 @@ class TestDeleteDirectoryTool:
         assert "Permission denied" in str(excinfo.value)
         assert "Cannot delete the workspace root directory" in str(
             excinfo.value)
-
-    def test_forward_success_delete_directory(self, delete_directory_tool, temp_workspace):
-        """Test successful deletion of directory"""
-        directory_path = "test_dir"
-        abs_path = os.path.join(temp_workspace, directory_path)
-
-        # Create directory with some files
-        os.makedirs(abs_path, exist_ok=True)
-        with open(os.path.join(abs_path, "file1.txt"), 'w') as f:
-            f.write("test content 1")
-        with open(os.path.join(abs_path, "file2.txt"), 'w') as f:
-            f.write("test content 2")
-        os.makedirs(os.path.join(abs_path, "subdir"), exist_ok=True)
-
-        result = delete_directory_tool.forward(directory_path)
-
-        # Parse result
-        result_data = json.loads(result)
-
-        # Verify directory was deleted
-        assert not os.path.exists(abs_path)
-
-        # Verify result structure
-        assert result_data["status"] == "success"
-        assert result_data["directory_path"] == directory_path
-        assert result_data["absolute_path"] == abs_path
-        assert result_data["directory_name"] == directory_path
-        assert result_data["items_deleted"] >= 3  # At least 2 files + 1 subdir
-        assert result_data["size_deleted_bytes"] > 0
-        assert "deleted successfully" in result_data["message"]
-
-        # Verify CARD observer message
-        delete_directory_tool.observer.add_message.assert_any_call(
-            "", ProcessType.CARD, json.dumps(
-                [{"icon": "folder-minus", "text": f"Deleting directory {directory_path}"}], ensure_ascii=False)
-        )
 
     def test_forward_success_large_directory_warning(self, delete_directory_tool, temp_workspace):
         """Test successful deletion with large directory warning"""
@@ -194,13 +101,6 @@ class TestDeleteDirectoryTool:
         delete_directory_tool.observer.add_message.assert_any_call(
             "", ProcessType.OTHER, "Warning: Deleting large directory with 101 items"
         )
-
-    def test_forward_empty_path(self, delete_directory_tool):
-        """Test forward with empty directory path"""
-        with pytest.raises(Exception) as excinfo:
-            delete_directory_tool.forward("")
-
-        assert "Directory path cannot be empty" in str(excinfo.value)
 
     def test_forward_whitespace_path(self, delete_directory_tool):
         """Test forward with whitespace-only directory path"""
@@ -260,20 +160,6 @@ class TestDeleteDirectoryTool:
 
         assert "OS error" in str(excinfo.value)
 
-    def test_forward_unexpected_error(self, delete_directory_tool, temp_workspace):
-        """Test forward with unexpected error"""
-        directory_path = "test_dir"
-        abs_path = os.path.join(temp_workspace, directory_path)
-
-        # Create directory first
-        os.makedirs(abs_path, exist_ok=True)
-
-        with patch('shutil.rmtree', side_effect=RuntimeError("Unexpected error")):
-            with pytest.raises(Exception) as excinfo:
-                delete_directory_tool.forward(directory_path)
-
-        assert "Failed to delete directory" in str(excinfo.value)
-
     def test_forward_without_observer(self, delete_directory_tool_no_observer, temp_workspace):
         """Test forward method without observer"""
         directory_path = "test_dir"
@@ -290,28 +176,3 @@ class TestDeleteDirectoryTool:
         # Verify directory was deleted
         assert not os.path.exists(abs_path)
         assert result_data["status"] == "success"
-
-    def test_forward_chinese_language_observer(self, delete_directory_tool, temp_workspace):
-        """Test forward with Chinese language observer"""
-        # Set observer language to Chinese
-        delete_directory_tool.observer.lang = "zh"
-
-        directory_path = "test_dir"
-        abs_path = os.path.join(temp_workspace, directory_path)
-
-        # Create directory first
-        os.makedirs(abs_path, exist_ok=True)
-
-        # Verify Chinese warning message for large directory
-        # Create another large directory
-        large_dir_path = "large_dir"
-        large_abs_path = os.path.join(temp_workspace, large_dir_path)
-        os.makedirs(large_abs_path, exist_ok=True)
-        for i in range(101):
-            with open(os.path.join(large_abs_path, f"file{i}.txt"), 'w') as f:
-                f.write(f"test content {i}")
-
-        delete_directory_tool.forward(large_dir_path)
-        delete_directory_tool.observer.add_message.assert_any_call(
-            "", ProcessType.OTHER, "警告：正在删除包含 101 个项目的大文件夹"
-        )

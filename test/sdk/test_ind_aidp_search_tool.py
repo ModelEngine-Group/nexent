@@ -25,10 +25,6 @@ def make_tool(**overrides):
     return IndependentAidpSearchTool(**params)
 
 
-def test_query_and_optional_kds_list_are_exposed_to_the_model():
-    assert set(IndependentAidpSearchTool.inputs) == {"query", "kds_list"}
-
-
 def test_default_tenant_and_fixed_kds_payload():
     tool = make_tool()
     payload = tool._payload("question")
@@ -73,85 +69,45 @@ def test_invalid_response_shape_is_rejected():
         tool._execute_request("question")
 
 
-def test_image_uses_proxy_builder_and_removes_html_image_tag():
-    tool = make_tool(image_url_builder=lambda path: f"/api/ind-aidp/images/signed:{path}")
-    ui_results, model_results, image_urls = tool._process_records(
-        [{
-            "id": "chunk-1",
-            "chunk_type": "image",
-            "title": "diagram",
-            "text": "before <img src='hidden'> after",
-            "file_url": "kb-1/images/a.png",
-            "score": 0.9,
-        }]
-    )
-
-    assert "<img" not in ui_results[0]["text"]
-    assert "<img" not in model_results[0]["text"]
-    assert ui_results[0]["image_key"] == "l1"
-    assert "/__aidp_image__/l1" in model_results[0]["text"]
-    assert image_urls == ["/api/ind-aidp/images/signed:kb-1/images/a.png"]
-
-
-def test_forward_falls_back_to_configured_kds_without_mutating_configuration():
-    tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
-
-    result = json.loads(tool.forward("question", kds_list=["kb-runtime"]))
-
-    tool._execute_request.assert_called_once_with("question", ["kb-fixed"])
-    assert tool.kds_list == ["kb-fixed"]
-    assert "not configured or unavailable" in result["notice"]
-    assert "kb-runtime" in result["notice"]
-    assert "broadened to all available configured knowledge bases" in result["notice"]
-
-
-def test_forward_explicit_empty_scope_uses_configured_scope():
-    tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
-
-    result = json.loads(tool.forward("question", kds_list=[]))
-
-    tool._execute_request.assert_called_once_with("question", ["kb-fixed"])
-    assert result["results"] == []
-    assert "No knowledge-base scope was specified" in result["notice"]
-    assert "No relevant information was found" in result["notice"]
-
-
 @pytest.mark.parametrize(
-    ("requested", "expected_used", "expected_ignored", "fallback"),
+    ("requested", "expected_used", "expected_ignored", "rejected"),
     [
         (["kb-1", "kb-2"], ["kb-1", "kb-2"], [], False),
         (["kb-1", "kb-missing"], ["kb-1"], ["kb-missing"], False),
-        (["kb-missing"], ["kb-1", "kb-2"], ["kb-missing"], True),
+        (["kb-missing"], [], ["kb-missing"], True),
     ],
 )
-def test_forward_corrects_requested_scope(requested, expected_used, expected_ignored, fallback):
+def test_forward_corrects_requested_scope(requested, expected_used, expected_ignored, rejected):
     tool = make_tool(kds_list=["kb-1", "kb-2"])
     tool._execute_request = MagicMock(return_value=[])
 
     response = json.loads(tool.forward("question", kds_list=requested))
+    assert tool.kds_list == ["kb-1", "kb-2"]
 
-    tool._execute_request.assert_called_once_with("question", expected_used)
+    if expected_used:
+        tool._execute_request.assert_called_once_with("question", expected_used)
+    else:
+        tool._execute_request.assert_not_called()
     if expected_ignored:
         assert "not configured or unavailable" in response["notice"]
         for ignored_kb in expected_ignored:
             assert ignored_kb in response["notice"]
-        if fallback:
-            assert "broadened to all available configured knowledge bases" in response["notice"]
+        if rejected:
+            assert "search was not executed" in response["notice"]
         else:
             assert "remaining available knowledge bases" in response["notice"]
     else:
         assert "Search was executed in the requested knowledge bases" in response["notice"]
 
 
-def test_forward_uses_configured_kds_when_runtime_value_is_omitted():
-    tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
+def test_forward_rejects_more_than_ten_indices_before_retrieval(mocker):
+    tool = make_tool()
+    retrieve = mocker.patch.object(tool, "_execute_request")
 
-    tool.forward("question")
+    with pytest.raises(ValueError, match="index_names supports up to 10"):
+        tool.forward("question", index_names=[f"kb-{number}" for number in range(11)])
 
-    tool._execute_request.assert_called_once_with("question", ["kb-fixed"])
+    retrieve.assert_not_called()
 
 
 def test_parse_kds_list_json_string_and_validation():
@@ -193,15 +149,6 @@ def test_init_reads_official_legacy_method():
         make_tool(tenant_id="")
 
 
-def test_payload_embeds_rerank_mode_when_reranking_enabled():
-    tool = make_tool()
-    payload = tool._payload("q", kds_list=["kb-2"])
-    assert payload["kds_list"] == ["kb-2"]
-    assert payload["reranking_mode"] == "performance"
-    assert payload["multi_modal_enable"] is True
-    assert 0.0 <= payload["score_threshold"] <= 1.0
-
-
 def test_exhausts_retries_then_raises(monkeypatch):
     tool = make_tool()
     request = httpx.Request("POST", tool._retrieve_url())
@@ -212,16 +159,6 @@ def test_exhausts_retries_then_raises(monkeypatch):
     with pytest.raises(IndependentAidpSearchError, match="HTTP 503"):
         tool._execute_request("question")
     assert tool._http_client.post.call_count == 3
-
-
-def test_http_status_error_is_wrapped():
-    tool = make_tool()
-    request = httpx.Request("POST", tool._retrieve_url())
-    tool._http_client = MagicMock()
-    tool._http_client.post.return_value = httpx.Response(500, request=request)
-
-    with pytest.raises(IndependentAidpSearchError, match="HTTP 500"):
-        tool._execute_request("question")
 
 
 def test_invalid_json_response_is_rejected():

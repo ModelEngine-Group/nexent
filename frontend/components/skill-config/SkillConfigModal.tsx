@@ -4,7 +4,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Input, InputNumber, message, Tag, Skeleton } from "antd";
+import { Select, Input, InputNumber, message, Tag, Skeleton } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
 
 import { Skill, SkillParam } from "@/types/agentConfig";
@@ -13,13 +13,9 @@ import KnowledgeSelectorDrawer from "@/components/tool-config/KnowledgeSelectorD
 import {
   getToolTypeForSkill,
   skillRequiresKbSelection as checkSkillRequiresKb,
-  getKbParamNameForSkill,
   ToolKbType,
 } from "@/components/tool-config";
-import {
-  useKnowledgeBasesForToolConfig,
-  useSyncKnowledgeBases,
-} from "@/hooks/useKnowledgeBaseSelector";
+import { useIdataSpaces, useKnowledgeBasesForToolConfig } from "@/hooks/useKnowledgeBaseSelector";
 import {
   ParamDialog,
   ParamField,
@@ -27,6 +23,10 @@ import {
   ParamSwitch,
 } from "@/components/resource-picker/ParamDialog";
 import log from "@/lib/logger";
+import {
+  knowledgeScopeParam,
+  KNOWLEDGE_SCOPE_FIELDS,
+} from "@/lib/managedKnowledgeTools";
 import {
   isZhLocale,
   getKbDisplayName,
@@ -37,13 +37,20 @@ import {
 export interface SkillConfigModalProps {
   isOpen: boolean;
   onCancel: () => void;
-  onSave?: (params: SkillParam[]) => void;
+  onSave?: (params: SkillParam[]) => void | Promise<void>;
   skill: Skill;
   initialParams: SkillParam[];
   currentAgentId?: number;
   zIndex?: number;
   maskClosable?: boolean;
 }
+
+const officialSearchSkills = new Set([
+  "search-knowledge-base",
+  "search-datamate",
+  "search-dify",
+  "search-idata",
+]);
 
 function extractDefaultValue(value: any, type: string): any {
   if (value !== undefined && value !== null) return value;
@@ -78,20 +85,22 @@ export default function SkillConfigModal({
   const { t } = useTranslation("common");
   const isZh = isZhLocale();
 
-  // Check if this skill requires knowledge base selection (has index_names or dataset_ids param)
+  // Recognize historical knowledge parameters until the official pack is refreshed.
   const skillRequiresKbSelection = useMemo(() => {
     return checkSkillRequiresKb(initialParams || []);
   }, [initialParams]);
 
-  // Derive the correct toolType based on skill name
+  const toolName = skill?.tool_name ?? initialParams?.[0]?.bindingToolName;
   const skillToolType = useMemo<ToolKbType>(() => {
-    return getToolTypeForSkill(skill?.name || "");
-  }, [skill?.name]);
+    return getToolTypeForSkill(skill?.name.replace(/_\d+$/, "") || "", toolName);
+  }, [skill?.name, toolName]);
 
-  // Get the KB param name for the current skill (index_names or dataset_ids)
-  const kbParamName = useMemo(() => {
-    return getKbParamNameForSkill(skill?.name || "");
-  }, [skill?.name]);
+  const scopeParam = knowledgeScopeParam(initialParams || []);
+  const canonicalScope = officialSearchSkills.has(
+    skill.name.replace(/_\d+$/, "")
+  );
+  const kbParamName =
+    canonicalScope && scopeParam ? "index_names" : scopeParam?.name;
 
   // Compute the set of param indices that should be visible, based on depends_on.
   // A param is hidden when its dependency's current value is falsy.
@@ -117,6 +126,13 @@ export default function SkillConfigModal({
 
   // Knowledge base selector state
   const [kbSelectorVisible, setKbSelectorVisible] = useState(false);
+  const [kbConnection, setKbConnection] = useState<{
+    serverUrl?: string;
+    apiKey?: string;
+    userId?: string;
+    knowledgeSpaceId?: string;
+    saved?: { agentId: number; toolId: number };
+  }>();
   const [currentKbParamIndex, setCurrentKbParamIndex] = useState<number | null>(
     null
   );
@@ -125,13 +141,13 @@ export default function SkillConfigModal({
     string[]
   >([]);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // Fetch knowledge bases based on skill tool type
-  const { data: knowledgeBases = [], isLoading: kbLoading } =
-    useKnowledgeBasesForToolConfig(skillToolType);
-
-  // Sync knowledge bases based on skill tool type
-  const { syncKnowledgeBases, isSyncing } = useSyncKnowledgeBases();
+  const { data: knowledgeBases = [], isFetching: kbLoading, refetch: refreshKnowledgeBases } =
+    useKnowledgeBasesForToolConfig(
+      isOpen && skillRequiresKbSelection && kbSelectorVisible ? skillToolType : null,
+      kbConnection
+    );
 
   // Sync selectedKbDisplayNames when knowledgeBases or selectedKbIds changes
   useEffect(() => {
@@ -150,6 +166,7 @@ export default function SkillConfigModal({
       setHasSubmitted(false);
       setKbSelectorVisible(false);
       setCurrentKbParamIndex(null);
+      setKbConnection(undefined);
     }
   }, [isOpen]);
 
@@ -181,11 +198,32 @@ export default function SkillConfigModal({
         ? skill.config_values
         : {};
 
-    const merged: SkillParam[] = schema.map((param) => {
-      if (savedConfigValues[param.name] !== undefined) {
-        return { ...param, value: savedConfigValues[param.name] };
+    const merged: SkillParam[] = schema.flatMap((param) => {
+      if (canonicalScope && KNOWLEDGE_SCOPE_FIELDS.has(param.name)) {
+        if (param !== scopeParam) return [];
+        const savedScope =
+          savedConfigValues.index_names ??
+          savedConfigValues[param.name] ??
+          savedConfigValues.dataset_ids ??
+          savedConfigValues.kds_list;
+        return [
+          {
+            ...param,
+            name: "index_names",
+            type: "array",
+            value: parseKbIds(savedScope ?? param.value),
+          },
+        ];
       }
-      return { ...param, value: extractDefaultValue(param.value, param.type) };
+      return [{
+        ...param,
+        value:
+          savedConfigValues[param.name] !== undefined
+            ? savedConfigValues[param.name]
+            : skill.config_source === "tool"
+              ? param.value
+              : extractDefaultValue(param.value, param.type),
+      }];
     });
 
     setCurrentParams(merged);
@@ -204,8 +242,11 @@ export default function SkillConfigModal({
     isOpen,
     initialParams,
     skill.config_values,
+    skill.config_source,
     skillRequiresKbSelection,
     kbParamName,
+    scopeParam,
+    canonicalScope,
   ]);
 
   const updateParamValue = useCallback((index: number, value: unknown) => {
@@ -225,8 +266,27 @@ export default function SkillConfigModal({
     [isZh]
   );
 
-  // Open knowledge base selector for index_names parameter
+  const textParam = (name: string) => {
+    const value = currentParams.find((param) => param.name === name)?.value;
+    return typeof value === "string" ? value.trim() : "";
+  };
+  const keyField = currentParams.find((param) => param.name === "api_key");
+  const bindingToolId = skill.tool_id ?? keyField?.bindingToolId;
+  const serverUrl = textParam("server_url");
+  const apiKey = textParam("api_key");
+  const userId = textParam("user_id");
+  const saved = currentAgentId && bindingToolId && keyField?.configured && !apiKey
+    ? { agentId: currentAgentId, toolId: bindingToolId }
+    : undefined;
+  const { data: spaces = [], isFetching: loadingSpaces } = useIdataSpaces(
+    isOpen && skillToolType === "idata_search", serverUrl, userId, apiKey, saved
+  );
+
   const openKbSelector = (paramIndex: number) => {
+    setKbConnection({
+      serverUrl, apiKey, userId, saved,
+      knowledgeSpaceId: textParam("knowledge_space_id"),
+    });
     setCurrentKbParamIndex(paramIndex);
     setKbSelectorVisible(true);
   };
@@ -368,6 +428,36 @@ export default function SkillConfigModal({
 
     const placeholder = getLocalizedDescription(param) || param.name;
 
+    if (skillToolType === "idata_search" && param.name === "knowledge_space_id") {
+      return (
+        <Select
+          showSearch
+          optionFilterProp="label"
+          className="w-full"
+          value={param.value || undefined}
+          placeholder={placeholder}
+          loading={loadingSpaces}
+          options={spaces.map((space) => ({ value: space.id, label: space.name }))}
+          onChange={(value) => {
+            updateParamValue(index, value);
+            setSelectedKbIds([]);
+            setSelectedKbDisplayNames([]);
+            setKbConnection(undefined);
+          }}
+        />
+      );
+    }
+
+    if (param.sensitive) {
+      return (
+        <Input.Password
+          value={param.value == null ? "" : String(param.value)}
+          onChange={(e) => updateParamValue(index, e.target.value)}
+          placeholder={param.configured ? "••••••••" : placeholder}
+          autoComplete="new-password"
+        />
+      );
+    }
     switch (param.type) {
       case "number":
         return (
@@ -405,7 +495,8 @@ export default function SkillConfigModal({
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     if (!currentAgentId) {
       message.error(t("agentConfig.skill.noAgentSelected"));
       return;
@@ -413,8 +504,15 @@ export default function SkillConfigModal({
 
     setHasSubmitted(true);
 
+    const emailOptions = currentParams.filter(({ name }) =>
+      name === "email_receive_enabled" || name === "email_send_enabled");
+    if (emailOptions.length && !emailOptions.some(({ value }) => value === true)) {
+      message.error(t("agentConfig.skill.selectEmailOperation", "Select at least one email operation."));
+      return;
+    }
     // Validate required params manually (replacing antd Form.validateFields)
-    for (const param of currentParams) {
+    for (const [index, param] of currentParams.entries()) {
+      if (!visibleIndices.has(index) && param.name.startsWith("email_")) continue;
       if (skillRequiresKbSelection && param.name === kbParamName) {
         if (param.required && selectedKbIds.length === 0) {
           message.error(t("toolConfig.validation.selectKb"));
@@ -422,7 +520,7 @@ export default function SkillConfigModal({
         }
         continue;
       }
-      if (param.required) {
+      if (param.required && !(param.configured && param.value == null)) {
         const value = param.value;
         const empty =
           value === undefined ||
@@ -436,15 +534,29 @@ export default function SkillConfigModal({
       }
     }
 
-    const paramsToSave = currentParams.map((param) => {
-      if (skillRequiresKbSelection && param.name === kbParamName) {
-        return { ...param, value: selectedKbIds };
-      }
-      return { ...param };
+    const paramsToSave = currentParams.flatMap((param, index) => {
+      if (!visibleIndices.has(index) && param.name.startsWith("email_")) return [];
+      const value =
+        skillRequiresKbSelection && param.name === kbParamName ? selectedKbIds : param.value;
+      if (skill.config_source !== "tool") return { ...param, value };
+      const original = skill.config_values && Object.hasOwn(skill.config_values, param.name)
+        ? skill.config_values[param.name]
+        : initialParams.find((field) => field.name === param.name)?.value;
+      return {
+        ...param,
+        value,
+        changed: param.changed === true || JSON.stringify(value ?? null) !== JSON.stringify(original ?? null),
+      };
     });
 
-    if (onSave) {
-      onSave(paramsToSave);
+    setSaving(true);
+    try {
+      await onSave?.(paramsToSave);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t("agentConfig.skills.saveFailed"));
+      return;
+    } finally {
+      setSaving(false);
     }
     message.success(t("toolConfig.message.saveSuccess"));
     onCancel();
@@ -457,6 +569,7 @@ export default function SkillConfigModal({
       title={skill.name}
       onClose={onCancel}
       onConfirm={handleSave}
+      confirmLoading={saving}
       confirmText={t("common.save")}
       cancelText={t("common.cancel")}
       zIndex={zIndex}
@@ -466,6 +579,9 @@ export default function SkillConfigModal({
         currentParams.map((param, index) => {
           if (!visibleIndices.has(index)) return null;
           const description = getLocalizedDescription(param);
+          const label = param.name.endsWith("_enabled") && param.name.startsWith("email_")
+            ? description || param.name
+            : param.name.startsWith("email_") ? param.name.split("__").at(-1) ?? param.name : param.name;
           const isKbParam =
             skillRequiresKbSelection && param.name === kbParamName;
 
@@ -473,7 +589,7 @@ export default function SkillConfigModal({
             return (
               <ParamField
                 key={param.name}
-                label={param.name}
+                label={label}
                 required={param.required}
                 info={!!description}
                 infoText={description}
@@ -489,7 +605,7 @@ export default function SkillConfigModal({
           return (
             <ParamField
               key={param.name}
-              label={param.name}
+              label={label}
               required={param.required}
               info={!!description}
               infoText={description}
@@ -515,14 +631,14 @@ export default function SkillConfigModal({
         isLoading={kbLoading}
         onSync={async () => {
           try {
-            await syncKnowledgeBases(skillToolType);
+            await refreshKnowledgeBases({ throwOnError: true });
             message.success(t("knowledgeBase.message.syncSuccess"));
           } catch (error) {
             log.error("Failed to sync knowledge bases:", error);
             message.error(t("knowledgeBase.message.syncError"));
           }
         }}
-        syncLoading={!!kbLoading || !!isSyncing}
+        syncLoading={kbLoading}
       />
     </ParamDialog>
   );

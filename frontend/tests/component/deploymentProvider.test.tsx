@@ -47,12 +47,13 @@ function DeploymentStatus() {
     isDeploymentReady,
     appVersion,
     enableAgentWorkbench,
+    aidpPocMode,
     enableInvitation,
     invitationState,
     hideHomePage,
   } = useDeployment();
   return (
-    <div role="status">
+    <div role="status" data-aidp-poc={aidpPocMode}>
       {isDeploymentReady
         ? `${appVersion} ${enableAgentWorkbench} ${enableInvitation} ${invitationState} ${hideHomePage}`
         : "Loading"}
@@ -106,6 +107,10 @@ describe("deployment configuration authentication", () => {
     expect(
       await screen.findByText("v-test true true enabled false")
     ).toBeVisible();
+    expect(screen.getByRole("status")).toHaveAttribute(
+      "data-aidp-poc",
+      "false"
+    );
     expect(request).toHaveBeenCalledTimes(2);
   });
 
@@ -150,7 +155,9 @@ describe("deployment configuration authentication", () => {
 
   it("loads the deployment after session restoration completes", async () => {
     setAuthenticated(true, true);
-    request.mockResolvedValue(deploymentResponse());
+    request.mockResolvedValue(
+      deploymentResponse({ enable_aidp_knowledge: true })
+    );
     const { rerender } = render(<App />);
 
     expect(request).not.toHaveBeenCalled();
@@ -162,6 +169,10 @@ describe("deployment configuration authentication", () => {
     expect(
       await screen.findByText("v-test true true enabled false")
     ).toBeVisible();
+    expect(screen.getByRole("status")).toHaveAttribute(
+      "data-aidp-poc",
+      "false"
+    );
     expect(request).toHaveBeenCalledTimes(1);
   });
 

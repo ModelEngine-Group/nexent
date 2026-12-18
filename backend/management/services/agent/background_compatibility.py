@@ -50,7 +50,7 @@ async def _prepare(request, reference, actor):
     snapshot = await prepare_conversation_snapshot(
         request, reference, actor.user_id, actor.tenant_id, owned_conversation=conversation,
         workbench=workbench, native_knowledge=knowledge, preserve_shared_reasoning=True,
-        token_origin=PreparedTokenOrigin(source="system"), **history,
+        automation_execution=True, token_origin=PreparedTokenOrigin(source="system"), **history,
     )
     if snapshot is None:
         return None

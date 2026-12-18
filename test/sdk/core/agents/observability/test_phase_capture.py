@@ -142,22 +142,6 @@ async def test_concurrent_preparations_and_failed_scope_do_not_leak(local_spans)
     assert len(third.preparation_trace) == 2
 
 
-@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
-def test_live_failure_preserves_exception_without_sensitive_message(local_spans, error):
-    manager, exporter = local_spans
-    with manager.start_agent_run():
-        with pytest.raises(error):
-            with trace_phase("agent.sandbox.initialize"):
-                raise error("credential-sensitive")
-    node = next(
-        s for s in exporter.get_finished_spans() if s.name == "agent.sandbox.initialize"
-    )
-    assert node.status.status_code == StatusCode.ERROR
-    assert node.attributes["error.type"] == error.__name__
-    assert "credential-sensitive" not in str(node.attributes) + str(node.events)
-    assert trace.get_current_span().is_recording() is False
-
-
 @pytest.mark.asyncio
 async def test_remote_mode_does_not_attach_or_emit_phase_facts(spans):
     @capture_preparation
@@ -225,7 +209,7 @@ def test_actual_executor_creation_records_backend_and_failure(
     acquire = mocker.Mock(side_effect=allocate)
     mocker.patch.object(SandboxPoolManager, "get_instance", return_value=SimpleNamespace(acquire=acquire))
     with manager.start_agent_run() as root:
-        if fail:
+        if fail or backend == "local":
             with pytest.raises(ValueError):
                 sandbox_factory.create_single_agent(config())
         else:
@@ -240,6 +224,9 @@ def test_actual_executor_creation_records_backend_and_failure(
     if fail:
         assert node.status.status_code == StatusCode.ERROR
         assert "private" not in str(node.attributes)
+    elif backend == "local":
+        assert not [span for span in spans if span.name == "agent.sandbox.warmup"]
+        assert json.loads(node.attributes["output.value"]) == {"backend": "local", "fallback": True}
     else:
         warmup, = [span for span in spans if span.name == "agent.sandbox.warmup"]
         assert warmup.parent.span_id == node.parent.span_id
@@ -264,12 +251,16 @@ def test_actual_executor_creation_records_backend_and_failure(
 def test_jiuwen_executor_allocation_records_phase(local_spans, mocker, backend, error, enabled):
     from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
     from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
-    from nexent.core.agents.sandbox.execution import SandboxPoolManager
+    from nexent.core.agents.sandbox.execution import (
+        SandboxBackendUnavailableError,
+        SandboxPoolManager,
+    )
+    from nexent.core.concurrency import RunCancellationScope
 
     manager, exporter = local_spans
     mocker.patch.object(manager._config, "enable_telemetry", enabled)
     adapter = JiuwenAdapter(SimpleNamespace(agent_config=SimpleNamespace(name="controlled")))
-    adapter.scope = object()
+    adapter.scope = RunCancellationScope()
     adapter.resources = SimpleNamespace(agent=SimpleNamespace(), _sandbox_executors=[])
     executor = SimpleNamespace(_nexent_backend=backend)
     allocation_spans = []
@@ -281,11 +272,17 @@ def test_jiuwen_executor_allocation_records_phase(local_spans, mocker, backend, 
         return executor
 
     acquire = mocker.Mock(side_effect=allocate)
-    mocker.patch.object(SandboxPoolManager, "get_instance", return_value=SimpleNamespace(acquire=acquire))
+    mocker.patch.object(
+        SandboxPoolManager, "get_instance", return_value=SimpleNamespace(acquire=acquire, release=mocker.Mock()),
+    )
     config = SandboxConfig(level=SandboxLevel.DOCKER)
     with manager.start_agent_run() as root:
         if error:
             with pytest.raises(error, match="private sandbox failure"):
+                adapter._allocate_python_executor(config)
+            assert not adapter.resources._sandbox_executors
+        elif backend == "local":
+            with pytest.raises(SandboxBackendUnavailableError, match="isolated backend"):
                 adapter._allocate_python_executor(config)
             assert not adapter.resources._sandbox_executors
         else:
@@ -480,3 +477,17 @@ def test_memory_retrieval_records_error_before_tool_degrades(local_spans, fail):
     assert node.status.status_code == (StatusCode.ERROR if fail else StatusCode.OK)
     assert "private" not in str(node.attributes)
     assert result == ("Memory search failed. Continuing without memory results." if fail else "No relevant memories found.")
+
+
+def test_runtime_detail_records_timing_without_reparenting_agent_events(local_spans):
+    from nexent.monitor.phase_capture import runtime_detail
+
+    manager, exporter = local_spans
+    with manager.start_agent_run() as root, runtime_detail("model.request.prepare"):
+        assert trace.get_current_span() is root
+        root.add_event("agent.final_context")
+    detail, = [s for s in exporter.get_finished_spans() if s.name == "model.request.prepare"]
+    assert detail.parent.span_id == root.get_span_context().span_id
+    assert detail.attributes["nexent.node.kind"] == "context"
+    assert detail.attributes["nexent.duration_ms"] >= 0
+    assert not detail.events

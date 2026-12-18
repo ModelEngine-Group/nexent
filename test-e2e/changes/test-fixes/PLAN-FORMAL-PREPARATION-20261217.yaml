@@ -1,0 +1,61 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-FORMAL-PREPARATION-20261217
+  change_type: test-fix
+  title: Scope Planning formal preparation to actual tenant dependencies
+  description: 'Remove unrelated full anchor reconciliation from AGT-025 and PW-CHAT-03;
+    explicitly start owned MCP services for the runtime failure proof and retain configured
+    administrator/model, chat preparation and cleanup. Keep all existing behavioral
+    and acceptance obligations. Execute both real runtimes through the official campaign.
+    Restore the D4 script to its existing 3-precondition/9-step/4-assertion contract:
+    independently verify managed Core and execute major replan as step 9 rather than
+    hiding it in final assertions. Set bounded aggregate budgets for multi-turn real-model
+    Cases without altering provider request timeout or treating original timeouts
+    as passes.'
+  affected_features:
+    existing:
+    - F-059
+    - V5-PW-CHAT-03
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - AGT-025
+    - PW-CHAT-03
+    retired: []
+  notes: 'Proof gap: whole-anchor bootstrap requires unavailable SU even though actual
+    selected scripts only use tenant_a_admin and configured model. Preserve both original
+    contracts and controlled fault wire evidence. D3 families=[] is self-owned; D4
+    chat group owns its published Agent. Local credentials/evidence remain outside
+    Git. Semantic completeness and actual run receipts are reviewed separately. Runner
+    self-tests live at test-e2e/infra/tools/tests/test_suite_services.py and are separate
+    from both product traditional UT and formal Cases. No product Python changes;
+    preserve previous traditional UT evidence. Initial AGT-025 hit its 900s aggregate
+    deadline after the repeated fault and 7-class checks; PW-CHAT-03 failed its existing
+    fixed-shape guard (2/3 preconditions, 8/9 steps). Retain both failure receipts,
+    perform a full rerun and verify all mapped items, cleanup and original Core restoration.
+    The original generic disposable Agent had max_steps=5; Jiuwen reached that execution
+    limit immediately after the real failure, before skip/recovery bookkeeping. Configure
+    only the Case-owned Agents to 20 turns and verify persisted values; all global
+    model/Agent defaults and exact fault-call/skip assertions stay unchanged. Attempt
+    2 preserved a failed skipped-state assertion: expected-fault testing was being
+    treated as successful probe completion. Clarify the required upstream deliverable
+    and explicit skipped operation in AC-01/03 controlled protocol inputs; do not
+    relax any assertions. AC-02 remains the original seven unforced model-decision
+    requests. Move D4 turn-budget provisioning into an explicit planning_chat preparation
+    group before publish rather than patching a published Agent from the browser.
+    Ordinary chat preparation keeps its 5-turn default. Provider TCP refusals and
+    original 300s SSE timeouts remain recorded; no ambient-proxy or TLS behavior is
+    changed. Fourth-run semantic review retained all failures. Align structural b
+    with retrieving required upstream data rather than completing a successful fault
+    probe; preserve exact failure-count/skipped/completed/ID assertions. Supply a
+    complete API/UI/SQLite rehearsal baseline to the unforced coordination sample
+    and text-only UI task, eliminating a legitimate missing-repository clarification
+    without naming planning tools in the intent sample. Strengthen P1 with explicit
+    new-plan-ID and no-repeat terminal-step progress checks. Register actual admitted-run
+    output files via the existing authenticated storage-prefix API and owned cleanup
+    ledger; conversation deletion alone does not remove generated objects. No new
+    product interface, model/proxy configuration, timeout or approval parsing.'

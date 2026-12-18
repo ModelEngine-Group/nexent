@@ -212,14 +212,14 @@ def create_model_config_from_record(record):
 
 def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None):
     """Map one frozen outlet into the existing Agent configuration contract."""
-    from infrastructure.model_adapter import project_saved_outlet
+    from infrastructure.model_adapter import reasoning_capability_from_profile
 
     return ModelConfig(
         cite_name=cite_name if cite_name is not None else record["display_name"], api_key=record.get("api_key") or "",
         model_name=snapshot.identity.request_model_id, url=snapshot.connection.base_url,
         http_headers=record.get("http_headers") or {},
         resolved_profile=snapshot, model_factory=snapshot.identity.provider_id,
-        reasoning_capability=project_saved_outlet(record)["reasoning_capability"],
+        reasoning_capability=reasoning_capability_from_profile(snapshot),
         temperature=snapshot.parameter_values.get("temperature"), top_p=snapshot.parameter_values.get("top_p"),
         enable_thinking=snapshot.parameter_values.get("enable_thinking") is True,
         reasoning_effort=(snapshot.parameter_values.get("reasoning_effort")

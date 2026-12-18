@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-MULTI-FILTER-20261214
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-MULTI-FILTER-20261214
+  title: 轨迹列表支持执行状态和模型多选
+  description: 同一列命中任一选项，各列组合过滤。保留最新状态、历史模型、累计指标和分页语义。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001, CHAT-TRAJECTORY-JOURNEY-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 验证单值兼容、多值校验、状态及模型交集、历史轮次和分页。
+    - 验证模型名编码、状态复选、移除单项和清除筛选。
+    reason: 单元测试覆盖参数和组件状态，D2 验证真实 HTTP 路由，D4 覆盖列表交互。
+    test_selectors:
+    - test/backend/ops/test_trajectory_migration.py::test_enabled_ops_serves_private_queries_on_existing_api_prefix
+    - test/backend/services/trajectory/test_contracts_and_cache.py
+    - test/backend/services/trajectory/test_conversation_view.py::test_multiselect_uses_any_model_and_any_status_without_double_counting
+    - test/backend/services/trajectory/test_summary_projection.py::test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation_only
+    - frontend/tests/component/trajectoryDisplay.test.tsx
+    - frontend/tests/component/trajectoryService.test.tsx
+  notes: >-
+    可观测性域负责。D2 复用独占临时目录、受管线程和测试客户端，D4 使用独立浏览器上下文及 HTTP 夹具。
+    无需共享资源准备。沿用现有清理，综合 D4 保留原有阻塞原因。

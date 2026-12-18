@@ -70,6 +70,30 @@ it("reconciles a submitted draft that commits after reload without restoring it 
   expect(readWorkbenchDraft(key)).toBeUndefined();
 });
 
+it("keeps an automatic clear pending but respects clearing a restored submission", async () => {
+  const f = fixture();
+  const props = {
+    ...defaults, runtime: f.runtime, conversationId: "12", refreshDetail: vi.fn(),
+  };
+  const key = workbenchDraftKey(defaults.identity, "12");
+  const hook = renderHook(() => useWorkbenchComposerDraft(props));
+  await act(async () => f.composer.setText("submitted"));
+  f.running(true);
+  hook.result.current.markSubmitted("submitted", 5);
+  await act(async () => f.composer.setText(""));
+  expect(readWorkbenchDraft(key)?.submittedAfterUserId).toBe(5);
+  f.running(false);
+  await act(async () => f.composer.setText("submitted"));
+  expect(readWorkbenchDraft(key)?.submittedAfterUserId).toBe(5);
+  await act(async () => f.composer.setText(""));
+  hook.unmount();
+  expect(readWorkbenchDraft(key)).toBeUndefined();
+  const next = renderHook(() => useWorkbenchComposerDraft(props));
+  expect(f.composer.getState().text).toBe("");
+  expect(props.refreshDetail).not.toHaveBeenCalled();
+  next.unmount();
+});
+
 it("restores a new unsent execution draft after remount with a new local runtime id", async () => {
   const a = fixture();
   const first = renderHook(() =>

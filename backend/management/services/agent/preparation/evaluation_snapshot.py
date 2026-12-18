@@ -24,6 +24,7 @@ from infrastructure.agent_snapshot import compile_snapshot as compile_snapshot
 from infrastructure.agent_snapshot_input import build_evaluation_input as build_evaluation_input
 from infrastructure.agent_snapshot_input import export_conversation_history
 from infrastructure.agent_snapshot_models import export_model_binding as _export_model
+from infrastructure.automation_prompt_text import render_automation_execution_query
 from management.db.conversation.repository import get_conversation, get_historical_context
 from management.services.agent.context import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
@@ -287,7 +288,8 @@ async def prepare_conversation_snapshot(
     metadata_from_northbound: bool = False, workbench: "PreparedWorkbench | None" = None,
     native_knowledge: PreparedNativeKnowledge | None = None, owned_conversation: dict | None = None,
     preserve_shared_reasoning: bool = False, northbound_run: bool = False,
-    automation_confirmation: bool = False, token_origin: PreparedTokenOrigin | None = None,
+    automation_confirmation: bool = False, automation_execution: bool = False,
+    token_origin: PreparedTokenOrigin | None = None,
 ) -> PreparedAgentRun | None:
     """Compile a conversation bound to an owned row or an internal reserved sequence value."""
     from management.services.agent.preparation.run import create_agent_run_info
@@ -317,7 +319,9 @@ async def prepare_conversation_snapshot(
         )
     from infrastructure.memory_io import memory_deadline, optional_memory_io
 
-    automation_proposal_only = request.entrypoint == "automation" or automation_confirmation
+    automation_proposal_only = not automation_execution and (
+        request.entrypoint == "automation" or automation_confirmation
+    )
     memory_query_deadline = memory_deadline()
     memory_enabled = not automation_proposal_only and bool(await optional_memory_io(
         "snapshot-memory-policy", get_memory_switch, user_id, deadline=memory_query_deadline,
@@ -404,16 +408,20 @@ async def prepare_conversation_snapshot(
         runtime_metadata=metadata,
         runtime_metadata_version=metadata_version,
     )
+    query = format_annotations_for_llm(request.query, request.annotations)
+    if automation_execution:
+        query = render_automation_execution_query(query)
     snapshot = await create_agent_run_info(
         agent_id=request.agent_id, minio_files=request.minio_files,
-        query=prepend_current_time(format_annotations_for_llm(request.query, request.annotations), timezone, language=language), history=request.history,
+        query=prepend_current_time(query, timezone, language=language), history=request.history,
         user_query=request.query,
         tenant_id=tenant_id, user_id=user_id, language=language, allow_memory_search=memory_enabled,
         override_version_no=request.version_no, override_model_id=request.model_id,
         model_parameter_preferences=request.model_parameter_preferences or getattr(request, "_runtime_model_parameter_preferences", {}),
         requested_output_tokens=request.requested_output_tokens, tool_params=request.tool_params,
         conversation_id=reference.conversation_id, context_policy=request.context_policy,
-        enable_automation_tool=request.enable_automation_tool, enable_planning=bool(request.enable_plan),
+        enable_automation_tool=request.enable_automation_tool and not automation_execution,
+        enable_planning=bool(request.enable_plan),
         prepared_conversation=scope, northbound_run=northbound_run,
         memory_query_deadline=memory_query_deadline, **compile_options,
     )

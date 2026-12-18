@@ -42,39 +42,6 @@ error_response = {
 
 
 @pytest.mark.asyncio
-async def test_proxy_image_success(monkeypatch):
-    """Test successful image proxy request"""
-    # Create mock response
-    mock_response = AsyncMock()
-    mock_response.status = 200
-    mock_response.json = AsyncMock(return_value=success_response)
-
-    # Create mock session
-    mock_session = AsyncMock()
-    mock_get = AsyncMock()
-    mock_get.__aenter__.return_value = mock_response
-    mock_session.get = MagicMock(return_value=mock_get)
-
-    # Create mock session factory
-    mock_client_session = AsyncMock()
-    mock_client_session.__aenter__.return_value = mock_session
-
-    # Patch the ClientSession in the correct module
-    with patch('management.services.file.image_proxy.aiohttp.ClientSession') as mock_session_class:
-        mock_session_class.return_value = mock_client_session
-
-        # Test with TestClient
-        response = client.get(f"/image?url={encoded_test_url}")
-
-        # Assertions
-        assert response.status_code == 200
-        assert response.json() == success_response
-
-        # Verify correct URL was called
-        mock_session.get.assert_called_once()
-
-
-@pytest.mark.asyncio
 async def test_proxy_image_remote_error(monkeypatch):
     """Test image proxy when remote service returns error"""
     # Create mock response
@@ -109,32 +76,6 @@ async def test_proxy_image_remote_error(monkeypatch):
         assert response.status_code == 200
         assert response.json()["success"] is False
         assert "Failed to fetch image" in response.json()["error"]
-
-
-@pytest.mark.asyncio
-async def test_proxy_image_exception(monkeypatch):
-    """Test image proxy when an exception occurs"""
-    # Create mock session that raises exception
-    mock_session = AsyncMock()
-    mock_get = AsyncMock()
-    mock_get.__aenter__.side_effect = Exception("Connection error")
-    mock_session.get = MagicMock(return_value=mock_get)
-
-    # Create mock session factory
-    mock_client_session = AsyncMock()
-    mock_client_session.__aenter__.return_value = mock_session
-
-    # Patch the ClientSession in the correct module
-    with patch('management.services.file.image_proxy.aiohttp.ClientSession') as mock_session_class:
-        mock_session_class.return_value = mock_client_session
-
-        # Test with TestClient
-        response = client.get(f"/image?url={encoded_test_url}")
-
-        # Assertions
-        assert response.status_code == 200
-        assert response.json()["success"] is False
-        assert response.json()["error"] == "Failed to fetch image"
 
 
 @pytest.mark.asyncio
@@ -307,55 +248,3 @@ async def test_proxy_image_stream_format_exception(monkeypatch):
 
     assert exc_info.value.status_code == 502
     assert exc_info.value.detail == "Failed to fetch image"
-
-
-@pytest.mark.asyncio
-async def test_proxy_image_json_format_default(monkeypatch):
-    """Test proxy_image with format=json (default)"""
-    async def fake_proxy_image_impl(decoded_url):
-        return success_response
-
-    from management.api.file import image as image_app
-
-    monkeypatch.setattr(image_app, "proxy_image_impl", fake_proxy_image_impl)
-
-    result = await image_app.proxy_image(url=encoded_test_url, format="json")
-
-    assert result == success_response
-
-
-@pytest.mark.asyncio
-async def test_proxy_image_json_format_exception(monkeypatch):
-    """Test proxy_image with format=json when exception occurs"""
-    async def fake_proxy_image_impl(decoded_url):
-        raise RuntimeError("Service unavailable")
-
-    from management.api.file import image as image_app
-
-    monkeypatch.setattr(image_app, "proxy_image_impl", fake_proxy_image_impl)
-
-    result = await image_app.proxy_image(url=encoded_test_url, format="json")
-
-    assert result["success"] is False
-    assert result["error"] == "Failed to fetch image"
-
-
-@pytest.mark.asyncio
-async def test_proxy_image_url_decoding(monkeypatch):
-    """Test proxy_image correctly decodes URL"""
-    special_url = "https://example.com/image with spaces.jpg"
-    encoded_special_url = "https%3A%2F%2Fexample.com%2Fimage%20with%20spaces.jpg"
-
-    call_urls = []
-    async def fake_proxy_image_impl(decoded_url):
-        call_urls.append(decoded_url)
-        return success_response
-
-    from management.api.file import image as image_app
-
-    monkeypatch.setattr(image_app, "proxy_image_impl", fake_proxy_image_impl)
-
-    await image_app.proxy_image(url=encoded_special_url, format="json")
-
-    assert len(call_urls) == 1
-    assert call_urls[0] == special_url

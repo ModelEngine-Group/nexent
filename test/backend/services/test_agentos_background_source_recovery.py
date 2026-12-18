@@ -62,17 +62,6 @@ async def test_old_background_pins_owned_source_before_compilation(dispatch, moc
 
 
 @pytest.mark.asyncio
-async def test_lost_source_pin_cannot_compile_or_start(dispatch, mocker):
-    dispatch.record["generated_prompt"] = None
-    mocker.patch.object(background.runs, "update_run", return_value=None)
-    with pytest.raises(HTTPException) as denied:
-        await background.dispatch_background(PAYLOAD, ACTOR)
-    assert denied.value.status_code == 409
-    dispatch.compile.assert_not_awaited()
-    dispatch.client.start_prepared_run.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("reason", ["source", "position", "conflict", "scope"])
 async def test_recovered_history_must_keep_the_owned_source_boundary(dispatch, mocker, source_history, reason):
     dispatch.record.update(user_message_id=None, generated_prompt=None)

@@ -1,26 +1,35 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+export type TrajectoryFilterStatus =
+  | "success"
+  | "error"
+  | "cancelled"
+  | "not_captured"
+  | "expired"
+  | "unarchived";
+
 export interface TrajectoryFilters {
   tenant_id?: string;
   target_user_id?: string;
   agent_id?: string;
   conversation_id?: string;
   id_query?: string;
-  model?: string;
-  status?:
-    | "success"
-    | "error"
-    | "cancelled"
-    | "not_captured"
-    | "expired"
-    | "unarchived";
+  model?: string[];
+  status?: TrajectoryFilterStatus[];
   started_from?: string;
   started_to?: string;
 }
 export type DirectoryField =
-  "tenant_id" | "target_user_id" | "agent_id" | "conversation_id";
+  | "tenant_id"
+  | "target_user_id"
+  | "agent_id"
+  | "conversation_id";
 export type TrajectoryFacet =
-  "tenants" | "users" | "agents" | "conversations" | "models";
+  | "tenants"
+  | "users"
+  | "agents"
+  | "conversations"
+  | "models";
 export interface DirectoryOption {
   id: string;
   name: string | null;
@@ -101,7 +110,12 @@ export interface RecordsPage {
   page_size: number;
   summary: TrajectorySummary;
 }
-export interface RecordsRequest extends TrajectoryFilters {
+export interface RecordsRequest extends Omit<
+  TrajectoryFilters,
+  "model" | "status"
+> {
+  model?: string | string[];
+  status?: TrajectoryFilterStatus | TrajectoryFilterStatus[];
   view?: "execution" | "conversation";
   page?: number;
   page_size?: number;
@@ -118,6 +132,12 @@ export interface ContentReference {
   byte_count?: number;
   char_count?: number;
 }
+export interface ToolArgumentRejection {
+  request_id?: string;
+  reason: string;
+  tool_name?: string;
+  missing_fields?: string[];
+}
 export interface TrajectoryNode {
   trajectory_id?: string;
   round_no?: number;
@@ -130,6 +150,7 @@ export interface TrajectoryNode {
   name: string;
   status: string;
   failure_reason?: string;
+  tool_argument_rejection?: ToolArgumentRejection;
   agent_version_no: number | null;
   agent_version_name: string | null;
   started_at: string | null;
@@ -141,6 +162,8 @@ export interface TrajectoryNode {
   direct_child_count: number;
   model_call_count: number | null;
   tool_call_count: number | null;
+  business_tool_call_count?: number | null;
+  executor_call_count?: number | null;
   model: string | null;
   user: string;
   user_id: string;
@@ -195,6 +218,7 @@ export interface CleanupResult {
 }
 
 export interface TrajectoryExecution {
+  core_type?: "smolagents" | "jiuwen" | null;
   trajectory_id: string;
   round_no: number;
   turn_no: number;

@@ -13,7 +13,7 @@ import uuid
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from threading import Event
 
 from nexent.core.concurrency.cancellation import RunCancellationScope, RunTerminated
@@ -169,15 +169,34 @@ class _Call:
             },
             provider=self.profile.identity.provider_id,
         )
-        if tracker is not None:
-            self.token_tracker = tracker
-            self.first_token_received = False
+        self.token_tracker = tracker if tracker is not None else self.monitoring.create_token_tracker(
+            self.profile.identity.request_model_id, self.capture.logical_span,
+        )
+        self.first_token_received = False
         return prepared
 
     def _dispatch_attempt(self):
         register_attempt((self.request.request_id, self.attempt))
         self.capture.bind_observation(self.observation)
         self.observation.dispatch()
+
+    def decoder_request(self) -> ModelRequest:
+        """Only the per-attempt decoder sees this callback, never the wire request."""
+        request = self.request.model_copy()
+        request._on_stream_output = self.observe_output
+        return request
+
+    def observe_output(self, basis: str) -> None:
+        if self.observation is not None:
+            self.observation.content()
+        if self.first_token_received:
+            return
+        self.first_token_received = True
+        try:
+            self.token_tracker.record_first_token(basis=basis)
+        except Exception:
+            # Telemetry errors must not become protocol failures or trigger another request.
+            logger.warning("event=model_first_token_recording_failed")
 
     def event(self, event, *, empty_response_policy):
         self.check()
@@ -187,11 +206,7 @@ class _Call:
         elif event.type == "tool_call_delta" and event.tool_call_delta.arguments_delta:
             basis = "tool_delta"
         if basis is not None:
-            if self.observation is not None:
-                self.observation.content()
-            if not self.first_token_received:
-                self.token_tracker.record_first_token(basis=basis)
-                self.first_token_received = True
+            self.observe_output(basis)
         elif event.type == "usage":
             if self.observation is not None:
                 self.observation.observe_usage(event.usage)
@@ -313,18 +328,25 @@ class _Call:
             "request_id": self.request.request_id, "attempt": self.attempt,
             "category": normalized.category, "will_retry": delay is not None,
         })
-        if normalized.category in {"MODEL_TIMEOUT", "MODEL_CONCURRENCY_TIMEOUT", "MODEL_RUN_DEADLINE"}:
+        diagnostic = error.diagnostics if isinstance(error, ModelTransportError) else None
+        timeout = normalized.category in {"MODEL_TIMEOUT", "MODEL_CONCURRENCY_TIMEOUT", "MODEL_RUN_DEADLINE"}
+        if timeout or diagnostic is not None:
+            facts = {
+                "request_id": self.request.request_id,
+                "outlet_id": self.profile.outlet_id,
+                "attempt": self.attempt,
+                "max_attempts": self.policy.max_attempts,
+                "will_retry": delay is not None,
+                "category": normalized.category,
+                "phase": "after_output" if self.visible else "before_output",
+                "timeout_seconds": self.profile.connection.timeout_seconds,
+                "exception_type": type(error).__name__,
+            }
+            if diagnostic is not None:
+                facts.update({"transport_" + key: value for key, value in asdict(diagnostic).items()})
             logger.warning(
-                "model_request_timeout",
-                extra={
-                    "request_id": self.request.request_id,
-                    "outlet_id": self.profile.outlet_id,
-                    "attempt": self.attempt,
-                    "category": normalized.category,
-                    "phase": "after_output" if self.visible else "before_output",
-                    "timeout_seconds": self.profile.connection.timeout_seconds,
-                    "exception_type": type(error).__name__,
-                },
+                "%s %s", "model_request_timeout" if timeout else "model_http_transport_failure",
+                json.dumps(facts, sort_keys=True), extra=facts,
             )
         if delay is not None:
             logger.info(
@@ -510,7 +532,6 @@ class ModelService:
                 "model.provider": call.profile.identity.provider_id,
             },
         ) as span:
-            call.token_tracker = self._monitoring.create_token_tracker(call.profile.identity.request_model_id, span)
             call.capture = ModelAttemptSession(
                 self._monitoring, call.profile.identity.request_model_id, span,
                 call.request.request_id, call.policy.max_attempts,
@@ -701,7 +722,9 @@ class ModelService:
                 terminal = None
                 with (self._permit(call) as scope, call.observe_attempt(),
                       call.sender.stream(call.wire_request(), scope=scope) as frames):
-                    for event in call.adapter.decode_stream(call.capture.frames(frames), call.request, call.profile):
+                    for event in call.adapter.decode_stream(
+                        call.capture.frames(frames), call.decoder_request(), call.profile,
+                    ):
                         message_id = event.message_id
                         call.capture.event(event)
                         accepted = call.event(event, empty_response_policy=empty_response_policy)
@@ -733,7 +756,7 @@ class ModelService:
                 async with (self._apermit(call), _observe_async(call),
                             call.sender.astream(call.wire_request(), scope=call.scope) as frames):
                     async for event in call.adapter.adecode_stream(
-                        call.capture.aframes(frames), call.request, call.profile,
+                        call.capture.aframes(frames), call.decoder_request(), call.profile,
                     ):
                         message_id = event.message_id
                         call.capture.event(event)

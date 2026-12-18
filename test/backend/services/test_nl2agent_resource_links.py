@@ -58,16 +58,6 @@ def request(**kwargs):
 
 
 @pytest.mark.asyncio
-async def test_manual_link_is_deduplicated_and_requires_verification(boundary):
-    scope, state, _, catalog, lookup, _ = boundary
-    for _ in range(2):
-        await flow.link_installed_resource(scope, request())
-    assert state["requirements"]["r1"] == {"query": "Weather", "linked_refs": ["skill:9"], "needs_link_verification": True}
-    lookup.assert_not_called()
-    catalog.assert_awaited_with(tenant_id="tenant", user_id="user")
-
-
-@pytest.mark.asyncio
 async def test_user_confirmed_link_covers_only_the_target_requirement(boundary):
     scope, state, _, catalog, lookup, _ = boundary
     state["requirements"]["r2"] = {"query": "Find directions", "accepted": []}

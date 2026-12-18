@@ -3,23 +3,24 @@
 Database operations for group management
 """
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Set, Union
 
 from contracts.identity import normalize_group_name
 from infrastructure.rdb import account_access
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
-from management.db.models import TenantGroupInfo, TenantGroupUser
+from management.db.models import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from management.services.permission.identity.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,
+    path_ids,
     path_level,
     subtree_max_depth,
 )
 from management.utils.serialization import convert_string_to_list
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from sqlalchemy import case, func, or_, text
+from sqlalchemy import and_, case, func, or_, text
 
 def query_groups(group_id: Union[int, str, List[int]]) -> Union[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """
@@ -125,7 +126,7 @@ def query_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
         return [as_dict(record) for record in rows]
 
 
-def _lock_tenant_groups(session, tenant_id: str) -> None:
+def lock_tenant_groups(session, tenant_id: str) -> None:
     """Take the tenant-wide advisory lock held until the transaction ends."""
     session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
@@ -163,7 +164,7 @@ def add_group(
     With db_session the caller owns the transaction; otherwise this function owns it.
     """
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
-        _lock_tenant_groups(session, tenant_id)
+        lock_tenant_groups(session, tenant_id)
         group_name = _normalize_group_name(group_name)
         parent_path = "/"
         if parent_group_id is not None:
@@ -224,7 +225,7 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
             )
             if group is None:
                 return False
-            _lock_tenant_groups(session, group.tenant_id)
+            lock_tenant_groups(session, group.tenant_id)
             update_data["group_name"] = _normalize_group_name(update_data["group_name"])
             if _sibling_name_exists(
                 session, group.tenant_id, update_data["group_name"], group.parent_group_id, exclude_group_id=group_id
@@ -255,7 +256,7 @@ def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: 
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
         tenant_id = group.tenant_id
-        _lock_tenant_groups(session, tenant_id)
+        lock_tenant_groups(session, tenant_id)
         # Re-read after the lock: decide on the committed path, not the snapshot above.
         session.refresh(group)
         if group.delete_flag != "N":
@@ -351,7 +352,7 @@ def remove_empty_group(group_id: int, updated_by: Optional[str] = None) -> Dict[
         )
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
-        _lock_tenant_groups(session, group.tenant_id)
+        lock_tenant_groups(session, group.tenant_id)
         # Decide on the row as committed before the lock was granted.
         session.refresh(group)
         if group.delete_flag != "N":
@@ -361,15 +362,16 @@ def remove_empty_group(group_id: int, updated_by: Optional[str] = None) -> Dict[
             .filter(TenantGroupInfo.parent_group_id == group_id, TenantGroupInfo.delete_flag == "N")
             .count()
         )
-        if child_count > 0:
-            return {"deleted": False, "child_count": child_count, "member_count": 0}
         member_count = (
             session.query(TenantGroupUser)
             .filter(TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N")
             .count()
         )
-        if member_count > 0:
-            return {"deleted": False, "child_count": 0, "member_count": member_count}
+        # Both blockers are counted under the lock so one rejection can report
+        # them together; the members must not surface only after the children
+        # are gone.
+        if child_count > 0 or member_count > 0:
+            return {"deleted": False, "child_count": child_count, "member_count": member_count}
         if not remove_group(group_id, updated_by, db_session=session):
             # Removed between the check and the update by a writer that takes
             # no tenant lock, such as the tenant cascade.
@@ -377,10 +379,22 @@ def remove_empty_group(group_id: int, updated_by: Optional[str] = None) -> Dict[
         return {"deleted": True, "child_count": 0, "member_count": 0}
 
 
-def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None) -> Dict[str, Any]:
+def remove_group_subtrees(
+    group_ids: List[int],
+    updated_by: Optional[str] = None,
+    expected_group_ids: Optional[List[int]] = None,
+    expected_member_binding_count: Optional[int] = None,
+) -> Dict[str, Any]:
     """Cascade soft delete of the requested roots and their active subtrees in one transaction.
 
     Multi-tenant selections lock every tenant in a fixed order; memberships of all collected groups are unbound.
+
+    When the caller supplies the scope it confirmed (expected_group_ids and/or
+    expected_member_binding_count), the collected targets are compared against it
+    under the tenant lock before anything is written: a mismatch means the subtree
+    changed since the preview, so the delete is refused with a structured
+    SCOPE_CHANGED rejection instead of removing a different set of groups. Callers
+    that pass neither keep the historical unconditional behaviour.
     """
     if not group_ids:
         return {"deleted_group_ids": [], "deleted_count": 0, "unbound_member_count": 0}
@@ -392,7 +406,7 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
         if not roots:
             raise NotFoundException("None of the requested groups were found")
         for tenant_id in sorted({root.tenant_id for root in roots}):
-            _lock_tenant_groups(session, tenant_id)
+            lock_tenant_groups(session, tenant_id)
         # Re-read the roots now that the locks are held.
         roots = _active_roots(session, group_ids)
         if not roots:
@@ -415,6 +429,28 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
         targets = {row.group_id: row for row in subtree_rows}
         target_ids = list(targets)
 
+        # Roots first, then descendants by path depth so the caller can report a
+        # stable order. Computed before the write so a scope rejection can name
+        # the same set the delete would have removed.
+        ordered_ids = sorted(
+            target_ids,
+            key=lambda gid: (path_level(targets[gid].group_path or f"/{gid}/"), gid),
+        )
+
+        # Validate the confirmed scope under the lock, before any write. The
+        # binding count is read only when the caller asked to check it (or when
+        # a group-set mismatch needs the actual count for the rejection payload).
+        if expected_group_ids is not None and set(expected_group_ids) != set(target_ids):
+            _raise_scope_changed(session, target_ids, ordered_ids)
+        if expected_member_binding_count is not None:
+            actual_binding_count = (
+                session.query(TenantGroupUser)
+                .filter(TenantGroupUser.group_id.in_(target_ids), TenantGroupUser.delete_flag == "N")
+                .count()
+            )
+            if expected_member_binding_count != actual_binding_count:
+                _raise_scope_changed(session, target_ids, ordered_ids, actual_binding_count)
+
         update_data: Dict[str, Any] = {"delete_flag": "Y"}
         if updated_by:
             update_data["updated_by"] = updated_by
@@ -430,16 +466,159 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
             .update(update_data, synchronize_session=False)
         )
 
-        # Roots first, then descendants by path depth so the caller can report a
-        # stable order.
-        ordered_ids = sorted(
-            target_ids,
-            key=lambda gid: (path_level(targets[gid].group_path or f"/{gid}/"), gid),
-        )
         return {
             "deleted_group_ids": ordered_ids,
             "deleted_count": deleted_count,
             "unbound_member_count": unbound_member_count,
+        }
+
+
+def _raise_scope_changed(
+    session,
+    target_ids: List[int],
+    ordered_ids: List[int],
+    binding_count: Optional[int] = None,
+) -> None:
+    """Refuse a cascade whose collected scope differs from the one the caller confirmed.
+
+    The payload mirrors the delete-rejection style: a machine-readable reason plus
+    the actual group IDs and binding count, so the client can refresh its preview
+    and ask for a fresh confirmation instead of treating this as a hard failure.
+    """
+    if binding_count is None:
+        binding_count = (
+            session.query(TenantGroupUser)
+            .filter(TenantGroupUser.group_id.in_(target_ids), TenantGroupUser.delete_flag == "N")
+            .count()
+        )
+    message = "The deletion scope changed since it was previewed; review the impact and confirm again"
+    error = ValidationError(message)
+    error.payload = {
+        "reason": "SCOPE_CHANGED",
+        "group_ids": ordered_ids,
+        "member_binding_count": binding_count,
+        "message": message,
+    }
+    raise error
+
+
+# Caps of the deletion preview's name lists: enough to recognize the impact
+# without loading a whole subtree's names into the confirmation dialog.
+_PREVIEW_DESCENDANT_NAME_LIMIT = 8
+_PREVIEW_MEMBER_SAMPLE_LIMIT = 5
+
+
+def preview_group_subtree_deletion(group_ids: List[int]) -> Dict[str, Any]:
+    """Read-only impact of the cascade delete of the requested roots.
+
+    The subtree is collected exactly like remove_group_subtrees: active roots,
+    canonical path prefixes and a de-duplicated union, so a group that is both
+    a requested root and another root's descendant is counted once. No lock is
+    taken and nothing is written; the execution re-collects under the tenant
+    lock, so this preview describes the committed state at read time rather
+    than reserving it.
+
+    Returns the counts, the full subtree group ID list (roots included), root
+    names and descendant names (capped, shallowest first) plus a bounded sample
+    of member bindings with their account emails; the service resolves display
+    names from that sample. Only bindings whose user holds an active relationship
+    with the group's tenant are sampled, so a historical cross-tenant binding
+    contributes to the binding count but never reveals a foreign identity. A
+    constant number of queries serves any selection size.
+    """
+    if not group_ids:
+        return {
+            "selected_count": 0,
+            "descendant_count": 0,
+            "member_binding_count": 0,
+            "group_ids": [],
+            "group_names": [],
+            "descendant_names": [],
+            "member_sample": [],
+        }
+
+    with get_db_session() as session:
+        roots = _active_roots(session, group_ids)
+        if not roots:
+            raise NotFoundException("None of the requested groups were found")
+
+        # Path prefixes are canonical ("/1/5/12/"), so a LIKE on each root path
+        # collects the subtree without confusing "/1/5/" with "/1/50/".
+        paths = [root.group_path or f"/{root.group_id}/" for root in roots]
+        subtree_filter = or_(*[TenantGroupInfo.group_path.like(f"{path}%") for path in paths])
+        subtree_rows = (
+            session.query(TenantGroupInfo)
+            .filter(
+                TenantGroupInfo.delete_flag == "N",
+                subtree_filter,
+            )
+            .all()
+        )
+        # De-duplicate: a group can be both a requested root and a descendant of
+        # another requested root.
+        targets = {row.group_id: row for row in subtree_rows}
+        root_ids = {root.group_id for root in roots}
+        target_ids = list(targets)
+
+        def _order(row: Any) -> tuple:
+            return (path_level(row.group_path or f"/{row.group_id}/"), row.group_id)
+
+        descendants = sorted(
+            (row for group_id, row in targets.items() if group_id not in root_ids),
+            key=_order,
+        )
+        # Bindings are counted per membership row, exactly the rows the
+        # cascade delete unbinds; a user in several groups counts once each.
+        member_binding_count = (
+            session.query(TenantGroupUser)
+            .filter(TenantGroupUser.group_id.in_(target_ids), TenantGroupUser.delete_flag == "N")
+            .count()
+        )
+        # One bounded join names the first bindings. A binding is sampled only
+        # when its user holds an active relationship with the group's own tenant
+        # (UserTenant), so a historical cross-tenant binding never leaks another
+        # tenant's identity into this tenant's preview. The account email is the
+        # same username source get_group_users reads; a binding whose account is
+        # gone keeps its user ID so the sample never hides a sampled binding.
+        sample_rows = (
+            session.query(TenantGroupUser.user_id, UserAccount.user_email)
+            .join(TenantGroupInfo, TenantGroupInfo.group_id == TenantGroupUser.group_id)
+            .join(
+                UserTenant,
+                and_(
+                    UserTenant.user_id == TenantGroupUser.user_id,
+                    UserTenant.tenant_id == TenantGroupInfo.tenant_id,
+                    UserTenant.delete_flag == "N",
+                ),
+            )
+            .outerjoin(
+                UserAccount,
+                and_(
+                    UserAccount.user_id == TenantGroupUser.user_id,
+                    UserAccount.delete_flag == "N",
+                ),
+            )
+            .filter(TenantGroupUser.group_id.in_(target_ids), TenantGroupUser.delete_flag == "N")
+            .order_by(TenantGroupUser.group_user_id.asc())
+            .limit(_PREVIEW_MEMBER_SAMPLE_LIMIT)
+            .all()
+        )
+        return {
+            "selected_count": len(root_ids),
+            "descendant_count": len(descendants),
+            "member_binding_count": member_binding_count,
+            # The whole de-duplicated subtree (roots included), in the same stable
+            # order the cascade delete reports, so a client can confirm the exact
+            # set of groups and detect a scope change even when counts coincide.
+            "group_ids": sorted(
+                target_ids,
+                key=lambda gid: (path_level(targets[gid].group_path or f"/{gid}/"), gid),
+            ),
+            "group_names": [root.group_name for root in sorted(roots, key=_order)],
+            "descendant_names": [row.group_name for row in descendants[:_PREVIEW_DESCENDANT_NAME_LIMIT]],
+            "member_sample": [
+                {"user_id": user_id, "username": user_email or ""} for user_id, user_email in sample_rows
+            ],
         }
 
 
@@ -466,7 +645,7 @@ def add_user_to_group(group_id: int, user_id: str, created_by: Optional[str] = N
         )
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
-        _lock_tenant_groups(session, group.tenant_id)
+        lock_tenant_groups(session, group.tenant_id)
         # Re-read after the lock: the group may have been deleted while waiting.
         session.refresh(group)
         if group.delete_flag != "N":
@@ -500,7 +679,7 @@ def replace_group_members(group_id: int, user_ids: List[str], operator_id: Optio
         )
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
-        _lock_tenant_groups(session, group.tenant_id)
+        lock_tenant_groups(session, group.tenant_id)
         # Re-read after the lock: the group may have been deleted while waiting.
         session.refresh(group)
         if group.delete_flag != "N":
@@ -770,7 +949,50 @@ def count_users_by_group_ids(group_ids: List[int]) -> Dict[int, int]:
         return {group_id: count for group_id, count in rows}
 
 
-def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:
+def count_subtree_users_by_tenant(tenant_id: str) -> Dict[int, int]:
+    """Count distinct members of every group subtree of a tenant in one query.
+
+    Each active membership row is rolled up to every ancestor on its group's
+    canonical path, so a user who joined several child groups counts once per
+    ancestor. Soft-deleted groups and memberships are excluded by the filters.
+    A membership only counts when its user holds an active relationship with this
+    tenant (UserTenant.delete_flag='N' and matching tenant_id), the same rule the
+    member table (get_group_users) applies per person: a binding left behind after
+    the user's tenant relationship was soft-deleted is not a member and is skipped.
+    Groups without members are absent from the result; callers default to 0.
+    """
+    with get_db_session() as session:
+        rows = (
+            session.query(
+                TenantGroupInfo.group_id,
+                TenantGroupInfo.group_path,
+                TenantGroupUser.user_id,
+            )
+            .join(TenantGroupUser, TenantGroupUser.group_id == TenantGroupInfo.group_id)
+            .join(
+                UserTenant,
+                and_(
+                    UserTenant.user_id == TenantGroupUser.user_id,
+                    UserTenant.tenant_id == tenant_id,
+                    UserTenant.delete_flag == "N",
+                ),
+            )
+            .filter(
+                TenantGroupInfo.tenant_id == tenant_id,
+                TenantGroupInfo.delete_flag == "N",
+                TenantGroupUser.delete_flag == "N",
+            )
+            .all()
+        )
+    users_by_group: Dict[int, Set[str]] = {}
+    for group_id, group_path, user_id in rows:
+        # A legacy row without a path still counts for its own group.
+        for ancestor_id in path_ids(group_path) or [group_id]:
+            users_by_group.setdefault(ancestor_id, set()).add(user_id)
+    return {group_id: len(users) for group_id, users in users_by_group.items()}
+
+
+def remove_user_from_all_groups(user_id: str, removed_by: str, *, db_session=None) -> int:
     """
     Remove user from all groups (soft delete)
 
@@ -781,7 +1003,7 @@ def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:
     Returns:
         int: Number of group memberships removed
     """
-    with get_db_session() as session:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         result = (
             session.query(TenantGroupUser)
             .filter(TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N")
@@ -789,7 +1011,7 @@ def remove_user_from_all_groups(user_id: str, removed_by: str) -> int:
                 {
                     "delete_flag": "Y",
                     "updated_by": removed_by,
-                    "update_time": "NOW()",  # This will be handled by the database trigger
+                    "update_time": func.now(),
                 }
             )
         )

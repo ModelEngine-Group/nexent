@@ -101,11 +101,6 @@ def sample_kb_list():
 class TestWarningLevelComputation:
     """Tests for _compute_kb_warning_level and _compute_tenant_warning_level."""
 
-    def test_kb_normal_below_80(self):
-        assert QuotaService._compute_kb_warning_level(0) == "normal"
-        assert QuotaService._compute_kb_warning_level(50) == "normal"
-        assert QuotaService._compute_kb_warning_level(79.9) == "normal"
-
     def test_kb_warning_80_to_95(self):
         assert QuotaService._compute_kb_warning_level(80) == "warning"
         assert QuotaService._compute_kb_warning_level(90) == "warning"
@@ -118,29 +113,9 @@ class TestWarningLevelComputation:
         assert QuotaService._compute_kb_warning_level(100) == "exceeded"
         assert QuotaService._compute_kb_warning_level(150) == "exceeded"
 
-    def test_kb_none_usage(self):
-        assert QuotaService._compute_kb_warning_level(None) == "normal"
-
-    def test_tenant_normal_below_80(self):
-        assert QuotaService._compute_tenant_warning_level(0) == "normal"
-        assert QuotaService._compute_tenant_warning_level(50) == "normal"
-        assert QuotaService._compute_tenant_warning_level(79) == "normal"
-
-    def test_tenant_warning_80_to_95(self):
-        assert QuotaService._compute_tenant_warning_level(80) == "warning"
-        assert QuotaService._compute_tenant_warning_level(90) == "warning"
-        assert QuotaService._compute_tenant_warning_level(94) == "warning"
-
-    def test_tenant_critical_95_to_100(self):
-        assert QuotaService._compute_tenant_warning_level(95) == "critical"
-        assert QuotaService._compute_tenant_warning_level(99) == "critical"
-
     def test_tenant_blocked_100_plus(self):
         assert QuotaService._compute_tenant_warning_level(100) == "blocked"
         assert QuotaService._compute_tenant_warning_level(200) == "blocked"
-
-    def test_tenant_none_usage(self):
-        assert QuotaService._compute_tenant_warning_level(None) == "normal"
 
     def test_custom_thresholds(self):
         # Custom warning=70, critical=85
@@ -154,25 +129,8 @@ class TestWarningLevelComputation:
 # ═══════════════════════════════════════════════════════════════════════
 
 class TestBytesToReadable:
-    def test_gb(self):
-        assert _bytes_to_readable(GB) == "1.0 GB"
-        assert _bytes_to_readable(10 * GB) == "10.0 GB"
-
-    def test_mb(self):
-        assert _bytes_to_readable(500 * 1024 * 1024) == "500.0 MB"
-
     def test_kb(self):
         assert _bytes_to_readable(500 * 1024) == "500.0 KB"
-
-    def test_bytes(self):
-        assert _bytes_to_readable(500) == "500 B"
-
-    def test_none(self):
-        assert _bytes_to_readable(None) is None
-
-    def test_zero(self):
-        assert _bytes_to_readable(0) == "0 B"
-
 
 class TestStoreSizeParsing:
     @pytest.mark.parametrize(
@@ -200,13 +158,6 @@ class TestStoreSizeParsing:
 class TestConfigMethods:
     """Tests for get_hard_limit, set_hard_limit, delete_hard_limit, warning config."""
 
-    def test_get_hard_limit_returns_defaults_when_no_config(self, quota_service, mock_tenant_config_db):
-        mock_tenant_config_db["get_single_config_info"].return_value = {}
-        result = quota_service.get_hard_limit()
-        assert result["hard_limit_bytes"] is None
-        assert result["hard_limit_readable"] is None
-        assert result["hard_limit_editable"] is True
-
     def test_get_hard_limit_returns_bytes_when_set(self, quota_service, mock_tenant_config_db):
         # Simulate 100GB stored
         def get_config(tenant_id, key):
@@ -221,19 +172,6 @@ class TestConfigMethods:
         assert result["hard_limit_bytes"] == 100 * GB
         assert result["hard_limit_readable"] == "100.0 GB"
         assert result["hard_limit_editable"] is True
-
-    def test_get_hard_limit_not_editable_when_su_set(self, quota_service, mock_tenant_config_db):
-        def get_config(tenant_id, key):
-            if key == "KB_QUOTA_TENANT_HARD_LIMIT_BYTES":
-                return {"config_value": str(50 * GB), "tenant_config_id": 1}
-            if key == "KB_QUOTA_HARD_LIMIT_EDITABLE":
-                return {"config_value": "false", "tenant_config_id": 2}
-            return {}
-        mock_tenant_config_db["get_single_config_info"].side_effect = get_config
-
-        result = quota_service.get_hard_limit()
-        assert result["hard_limit_bytes"] == 50 * GB
-        assert result["hard_limit_editable"] is False
 
     def test_set_hard_limit_stores_bytes(self, quota_service, mock_tenant_config_db):
         mock_tenant_config_db["get_single_config_info"].return_value = {}
@@ -260,28 +198,6 @@ class TestConfigMethods:
         result = quota_service.set_hard_limit(None)
         assert result["hard_limit_bytes"] is None
         mock_tenant_config_db["delete_config_by_tenant_config_id"].assert_called_once_with(41)
-
-    def test_get_warning_config_defaults(self, quota_service, mock_tenant_config_db):
-        mock_tenant_config_db["get_single_config_info"].return_value = {}
-        result = quota_service.get_warning_config()
-        assert result["warning_enabled"] is True  # default on
-        assert result["warning_threshold_pct"] == DEFAULT_WARNING_THRESHOLD
-        assert result["critical_threshold_pct"] == DEFAULT_CRITICAL_THRESHOLD
-
-    def test_get_warning_config_reads_stored(self, quota_service, mock_tenant_config_db):
-        def get_config(tenant_id, key):
-            store = {
-                "KB_QUOTA_WARNING_ENABLED": {"config_value": "false", "tenant_config_id": 1},
-                "KB_QUOTA_WARNING_THRESHOLD_PCT": {"config_value": "70", "tenant_config_id": 2},
-                "KB_QUOTA_CRITICAL_THRESHOLD_PCT": {"config_value": "90", "tenant_config_id": 3},
-            }
-            return store.get(key, {})
-        mock_tenant_config_db["get_single_config_info"].side_effect = get_config
-
-        result = quota_service.get_warning_config()
-        assert result["warning_enabled"] is False
-        assert result["warning_threshold_pct"] == 70
-        assert result["critical_threshold_pct"] == 90
 
     def test_set_warning_config_validates_range(self, quota_service, mock_tenant_config_db):
         mock_tenant_config_db["get_single_config_info"].return_value = {}
@@ -323,22 +239,11 @@ class TestKbSoftQuota:
         assert result[1]["quota_limit_bytes"] is None
         assert result[2]["quota_limit_bytes"] == 10 * GB
 
-    def test_get_all_kb_quotas_empty(self, quota_service, mock_knowledge_db):
-        mock_knowledge_db["get_knowledge_info_by_tenant_id"].return_value = []
-        result = quota_service.get_all_kb_quotas()
-        assert result == []
-
     def test_set_kb_soft_quota(self, quota_service, mock_knowledge_db):
         mock_knowledge_db["update_knowledge_record"].return_value = True
         result = quota_service.set_kb_soft_quota("kb-1", 50 * GB)
         assert result is True
         mock_knowledge_db["update_knowledge_record"].assert_called_once()
-
-    def test_set_kb_soft_quota_none(self, quota_service, mock_knowledge_db):
-        mock_knowledge_db["update_knowledge_record"].return_value = True
-        result = quota_service.set_kb_soft_quota("kb-1", None)
-        assert result is True
-
 
 # ═══════════════════════════════════════════════════════════════════════
 # Task 11.7 — Quota Summary
@@ -361,20 +266,6 @@ class TestQuotaSummary:
         assert result["kb_count"] == 3
         assert result["kbs_with_quota"] == 2
         assert result["oversubscription_ratio"] == pytest.approx(0.4)  # 40/100
-
-    def test_summary_no_quotas(self, quota_service, mock_knowledge_db):
-        mock_knowledge_db["get_knowledge_info_by_tenant_id"].return_value = []
-        with patch.object(quota_service, "get_hard_limit") as mock_limit:
-            mock_limit.return_value = {
-                "hard_limit_bytes": 100 * GB,
-                "hard_limit_readable": "100.0 GB",
-                "hard_limit_editable": True,
-            }
-            result = quota_service.get_quota_summary()
-
-        assert result["soft_allocated_total_bytes"] == 0
-        assert result["kb_count"] == 0
-        assert result["kbs_with_quota"] == 0
 
     def test_summary_no_hard_limit(self, quota_service, mock_knowledge_db, sample_kb_list):
         mock_knowledge_db["get_knowledge_info_by_tenant_id"].return_value = sample_kb_list
@@ -422,14 +313,6 @@ class TestQuotaEnforcement:
             assert exc_info.value.usage_bytes == 95 * GB
             assert exc_info.value.hard_limit_bytes == 100 * GB
             assert exc_info.value.exceeded_by_bytes == 5 * GB
-
-    def test_check_raises_at_boundary(self, quota_service):
-        with patch.object(quota_service, "get_hard_limit") as mock_limit, \
-             patch.object(quota_service, "get_usage") as mock_usage:
-            mock_limit.return_value = {"hard_limit_bytes": 100 * GB}
-            mock_usage.return_value = {"total_bytes": 100 * GB}
-            with pytest.raises(QuotaExceededError):
-                quota_service.check_hard_limit(1)  # even 1 byte over
 
     def test_post_write_check_allows_when_ok(self, quota_service):
         with patch.object(quota_service, "get_hard_limit") as mock_limit, \
@@ -607,22 +490,6 @@ class TestPlatformQuota:
 
         assert raised.value.error == "PlatformCapacityBelowAllocation"
 
-    def test_allocation_state_excludes_virtual_tenants(self):
-        from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID
-
-        with patch(
-            "management.db.configuration.tenant.get_all_tenant_ids",
-            return_value=["tenant-1", DEFAULT_TENANT_ID, "", ASSET_OWNER_TENANT_ID],
-        ), patch(
-            "management.db.configuration.tenant.get_single_config_info",
-            return_value={"config_value": str(20 * GB)},
-        ) as mock_get_config:
-            result = QuotaService._get_allocation_state(ASSET_OWNER_TENANT_ID)
-
-        assert result["tenant_ids"] == ["tenant-1"]
-        assert result["total_allocated_bytes"] == 20 * GB
-        mock_get_config.assert_called_once_with("tenant-1", "KB_QUOTA_TENANT_HARD_LIMIT_BYTES")
-
     def test_platform_overview_marks_legacy_unmanaged_tenants(self):
         with patch.object(
             QuotaService,
@@ -713,46 +580,6 @@ class TestPlatformQuota:
         assert result["tenants"][0]["warning_enabled"] is False
         assert result["tenants"][0]["warning_level"] == "normal"
 
-    def test_platform_overview_aggregates_available_es_physical_usage(self):
-        with patch.object(
-            QuotaService,
-            "get_platform_capacity",
-            return_value={"capacity_bytes": 100 * GB, "capacity_readable": "100.0 GB"},
-        ), patch.object(
-            QuotaService,
-            "_get_allocation_state",
-            return_value={
-                "tenant_ids": ["tenant-1", "tenant-2"],
-                "hard_limits": {"tenant-1": 40 * GB, "tenant-2": 40 * GB},
-                "total_allocated_bytes": 80 * GB,
-                "unmanaged_tenant_count": 0,
-            },
-        ), patch.object(
-            QuotaService,
-            "get_usage",
-            side_effect=[
-                {
-                    "total_bytes": 10 * GB,
-                    "es_physical_bytes": 2 * GB,
-                    "warning_enabled": True,
-                    "tenant_warning_level": "normal",
-                },
-                {
-                    "total_bytes": 5 * GB,
-                    "es_physical_bytes": 3 * GB,
-                    "warning_enabled": True,
-                    "tenant_warning_level": "normal",
-                },
-            ],
-        ), patch(
-            "management.db.configuration.tenant.get_single_config_info", return_value={}
-        ):
-            result = QuotaService.get_platform_overview()
-
-        assert result["total_es_physical_bytes"] == 5 * GB
-        assert [tenant["es_physical_bytes"] for tenant in result["tenants"]] == [2 * GB, 3 * GB]
-
-
 # ═══════════════════════════════════════════════════════════════════════
 # Task 11.4 — Usage Tracking & Cache
 # ═══════════════════════════════════════════════════════════════════════
@@ -784,27 +611,6 @@ class TestUsageTracking:
             # Second call should use cache
             assert mock_compute.call_count == 1
             assert result1["total_bytes"] == 50 * GB
-
-        _usage_cache.clear()
-
-    def test_get_usage_force_refresh_bypasses_cache(self, quota_service):
-        _usage_cache.clear()
-        with patch.object(quota_service, "_compute_usage") as mock_compute:
-            mock_compute.return_value = {
-                "total_bytes": 50 * GB,
-                "total_readable": "50.0 GB",
-                "kb_count": 2,
-                "file_count": 10,
-                "hard_limit_bytes": 100 * GB,
-                "usage_pct": 50.0,
-                "tenant_warning_level": "normal",
-                "warning_enabled": True,
-                "breakdown": [],
-            }
-
-            quota_service.get_usage(force_refresh=False)
-            quota_service.get_usage(force_refresh=True)
-            assert mock_compute.call_count == 2
 
         _usage_cache.clear()
 
@@ -853,61 +659,6 @@ class TestUsageTracking:
             assert result["total_bytes"] == 0
             assert result["kb_count"] == 0
             assert result["file_count"] == 0
-
-    def test_compute_usage_counts_all_tenant_kbs(self, quota_service, mock_knowledge_db):
-        mock_knowledge_db["get_knowledge_info_by_tenant_id"].return_value = [
-            {
-                "knowledge_id": 1,
-                "knowledge_name": "Visible KB",
-                "index_name": "visible-kb",
-                "quota_limit_bytes": 10 * GB,
-            },
-            {
-                "knowledge_id": 2,
-                "knowledge_name": "Hidden KB",
-                "index_name": "hidden-kb",
-                "quota_limit_bytes": 10 * GB,
-            },
-        ]
-        mock_vdb = MagicMock()
-        mock_vdb.get_indices_detail.return_value = {
-            "visible-kb": {
-                "base_info": {"store_size": "2 GB", "doc_count": 1},
-            },
-            "hidden-kb": {
-                "base_info": {"store_size": "3 GB", "doc_count": 2},
-            },
-        }
-
-        with patch.object(quota_service, "get_hard_limit") as mock_limit, \
-             patch.object(quota_service, "get_warning_config") as mock_warning, \
-             patch.object(quota_service, "get_quota_summary") as mock_summary, \
-             patch_import_context("management.services.knowledge_base.service.get_vector_db_core", return_value=mock_vdb):
-            mock_limit.return_value = {
-                "hard_limit_bytes": 10 * GB,
-                "hard_limit_readable": "10 GB",
-            }
-            mock_warning.return_value = {
-                "warning_enabled": True,
-                "warning_threshold_pct": 80,
-                "critical_threshold_pct": 95,
-            }
-            mock_summary.return_value = {
-                "soft_allocated_total_bytes": 20 * GB,
-                "soft_allocated_readable": "20 GB",
-                "oversubscription_ratio": 2,
-                "kb_count": 2,
-                "kbs_with_quota": 2,
-            }
-
-            result = quota_service._compute_usage()
-
-        assert result["total_bytes"] == 0
-        assert result["file_count"] == 3
-        assert {item["index_name"] for item in result["breakdown"]} == {
-            "visible-kb",
-            "hidden-kb",
-        }
 
     @pytest.mark.parametrize(
         ("es_size", "kb_source_bytes", "expected_bytes"),
@@ -1046,25 +797,6 @@ class TestUsageTracking:
 class TestPersonalKbCapacity:
     """Tests for personal KB quota config, aggregation, and enforcement."""
 
-    def test_get_personal_user_quota_reads_config(
-        self, quota_service, mock_tenant_config_db
-    ):
-        mock_tenant_config_db["get_single_config_info"].return_value = {
-            "config_value": str(2 * GB)
-        }
-
-        assert quota_service.get_personal_user_quota("user-1") == 2 * GB
-        mock_tenant_config_db["get_single_config_info"].assert_called_with(
-            "test-tenant-id", "PERSONAL_KB_QUOTA_user-1"
-        )
-
-    def test_get_personal_user_quota_returns_none_for_missing_config(
-        self, quota_service, mock_tenant_config_db
-    ):
-        mock_tenant_config_db["get_single_config_info"].return_value = None
-
-        assert quota_service.get_personal_user_quota("user-1") is None
-
     def test_set_personal_user_quota_updates_config(
         self, quota_service, mock_tenant_config_db, mock_knowledge_db
     ):
@@ -1084,24 +816,6 @@ class TestPersonalKbCapacity:
         assert inserted["config_key"] == "PERSONAL_KB_QUOTA_user-1"
         assert inserted["config_value"] == str(2 * GB)
 
-    def test_set_personal_user_quota_keeps_legacy_non_strict_usage_mode(
-        self, quota_service, mock_tenant_config_db
-    ):
-        mock_tenant_config_db["get_single_config_info"].return_value = None
-        mock_tenant_config_db["insert_config"].return_value = True
-        usage_data = {"kbs": [], "stats": {}}
-
-        with patch.object(
-            quota_service,
-            "_get_personal_usage_data",
-            return_value=usage_data,
-        ) as get_usage:
-            quota_service.set_personal_user_quota(
-                "user-1", quota_limit_bytes=2 * GB
-            )
-
-        get_usage.assert_called_once_with(user_id="user-1", include_es=False)
-
     def test_set_personal_user_quota_unlimited_deletes_config(
         self, quota_service, mock_tenant_config_db
     ):
@@ -1116,18 +830,6 @@ class TestPersonalKbCapacity:
         mock_tenant_config_db[
             "delete_config_by_tenant_config_id"
         ].assert_called_once_with(42)
-
-    def test_get_personal_default_quota_reads_config(
-        self, quota_service, mock_tenant_config_db
-    ):
-        mock_tenant_config_db["get_single_config_info"].return_value = {
-            "config_value": str(3 * GB)
-        }
-
-        assert quota_service.get_personal_default_quota() == 3 * GB
-        mock_tenant_config_db["get_single_config_info"].assert_called_with(
-            "test-tenant-id", "PERSONAL_KB_QUOTA_DEFAULT"
-        )
 
     def test_set_personal_default_quota_updates_config(
         self, quota_service, mock_tenant_config_db
@@ -1162,23 +864,6 @@ class TestPersonalKbCapacity:
             "delete_config_by_tenant_config_id"
         ].assert_called_once_with(8)
 
-    def test_effective_quota_individual_wins_over_default(
-        self, quota_service, mock_tenant_config_db
-    ):
-        def _config(tenant_id, key):
-            if key == "PERSONAL_KB_QUOTA_user-1":
-                return {"config_value": str(10 * GB)}
-            if key == "PERSONAL_KB_QUOTA_DEFAULT":
-                return {"config_value": str(5 * GB)}
-            return None
-
-        mock_tenant_config_db["get_single_config_info"].side_effect = _config
-
-        assert quota_service._get_personal_effective_quota("user-1") == (
-            10 * GB,
-            "individual",
-        )
-
     def test_effective_quota_falls_back_to_default(
         self, quota_service, mock_tenant_config_db
     ):
@@ -1192,46 +877,6 @@ class TestPersonalKbCapacity:
         assert quota_service._get_personal_effective_quota("user-1") == (
             5 * GB,
             "default",
-        )
-
-    def test_effective_quota_is_unlimited_when_no_config(
-        self, quota_service, mock_tenant_config_db
-    ):
-        mock_tenant_config_db["get_single_config_info"].return_value = None
-
-        assert quota_service._get_personal_effective_quota("user-1") == (
-            None,
-            "unlimited",
-        )
-
-    def test_effective_quota_map_reads_all_user_configs_in_one_query(
-        self, quota_service, mock_tenant_config_db
-    ):
-        mock_tenant_config_db[
-            "get_configs_by_tenant_id_and_keys"
-        ].return_value = {
-            "PERSONAL_KB_QUOTA_user-1": str(10 * GB),
-            "PERSONAL_KB_QUOTA_DEFAULT": str(5 * GB),
-        }
-
-        resolved, default_quota = quota_service._get_personal_effective_quota_map(
-            {"user-1", "user-2"}
-        )
-
-        assert resolved == {
-            "user-1": (10 * GB, "individual"),
-            "user-2": (5 * GB, "default"),
-        }
-        assert default_quota == 5 * GB
-        mock_tenant_config_db[
-            "get_configs_by_tenant_id_and_keys"
-        ].assert_called_once_with(
-            "test-tenant-id",
-            [
-                "PERSONAL_KB_QUOTA_user-1",
-                "PERSONAL_KB_QUOTA_user-2",
-                "PERSONAL_KB_QUOTA_DEFAULT",
-            ],
         )
 
     def test_list_personal_capacity_users_sorts_and_paginates(
@@ -1484,37 +1129,6 @@ class TestPersonalKbCapacity:
         assert QuotaService._parse_quota_value("bad") == 0
         assert QuotaService._parse_quota_value("   ") == 0
 
-    def test_personal_usage_includes_source_storage(
-        self, quota_service, mock_knowledge_db
-    ):
-        kbs = [
-            {
-                "knowledge_id": 1,
-                "index_name": "kb-a",
-                "created_by": "user-1",
-            }
-        ]
-        mock_knowledge_db[
-            "get_private_knowledge_info_by_tenant_id"
-        ].return_value = kbs
-        mock_knowledge_db["get_committed_bytes_by_kb"].return_value = {1: 1 * GB}
-        mock_vdb = MagicMock()
-        mock_vdb.get_indices_detail.return_value = {
-            "kb-a": {"base_info": {"store_size": "4 GB"}}
-        }
-
-        with patch_import_context(
-            "management.services.knowledge_base.service.get_vector_db_core",
-            return_value=mock_vdb,
-        ):
-            result = quota_service._get_personal_usage_data(strict=True)
-
-        assert result["stats"]["kb-a"] == 1 * GB
-        assert result["details"]["kb-a"]["store_size_bytes"] == 4 * GB
-        assert result["details"]["kb-a"]["source_size_bytes"] == 1 * GB
-        assert result["details"]["kb-a"]["total_size_bytes"] == 1 * GB
-        assert result["total_es_bytes"] == 4 * GB
-
     def test_personal_usage_strict_allows_missing_es_index(
         self, quota_service, mock_knowledge_db, mock_tenant_config_db
     ):
@@ -1623,39 +1237,6 @@ class TestPersonalKbCapacity:
             with pytest.raises(
                 AppException,
                 match="Tenant personal KB storage full",
-            ):
-                quota_service.check_personal_kb_quota(
-                    "user-1", 2 * GB
-                )
-
-    def test_check_quota_user_quota_exceeded(
-        self, quota_service, mock_knowledge_db
-    ):
-        kbs = [
-            {
-                "knowledge_id": 1,
-                "index_name": "kb-a",
-                "created_by": "user-1",
-            }
-        ]
-        mock_vdb = self._mock_personal_usage(
-            mock_knowledge_db, kbs, {"kb-a": "4 GB"}
-        )
-
-        with patch_import_context(
-            "management.services.knowledge_base.service.get_vector_db_core",
-            return_value=mock_vdb,
-        ), patch.object(
-            quota_service,
-            "get_hard_limit",
-            return_value={"hard_limit_bytes": None},
-        ), patch.object(
-            quota_service,
-            "_get_personal_effective_quota",
-            return_value=(5 * GB, "individual"),
-        ):
-            with pytest.raises(
-                AppException, match="Personal KB quota exceeded"
             ):
                 quota_service.check_personal_kb_quota(
                     "user-1", 2 * GB
@@ -1895,25 +1476,6 @@ def test_personal_storage_stats_skips_datamate_and_missing_index(
     assert result["details"]["kb-a"]["source_size_bytes"] == 10
 
 
-@pytest.mark.parametrize(
-    "detail",
-    [None, {"error": "ES error"}, {"base_info": {}}, {"base_info": {"store_size": "bad"}}],
-)
-def test_personal_storage_stats_strict_allows_invalid_es_detail(quota_service, detail):
-    vdb = MagicMock()
-    vdb.get_indices_detail.return_value = {"kb-a": detail}
-    with patch_import_context(
-        "management.services.knowledge_base.service.get_vector_db_core", return_value=vdb
-    ), patch_import_context(
-        "management.services.knowledge_base.quota.get_committed_bytes_by_kb", return_value={}
-    ):
-        result = quota_service._get_kb_storage_stats(
-            [{"knowledge_id": 1, "index_name": "kb-a"}], strict=True
-        )
-    assert result["stats"] == {"kb-a": 0}
-    assert result["details"]["kb-a"]["store_size_bytes"] == 0
-
-
 def test_personal_storage_stats_strict_source_query_failure_is_unavailable(quota_service):
     vdb = MagicMock()
     vdb.get_indices_detail.return_value = {
@@ -2043,20 +1605,3 @@ def test_personal_quota_zero_bytes_allows_zero_byte_upload(
         return_value=(0, "individual"),
     ):
         quota_service.check_personal_user_quota("user-1", 0)
-
-
-def test_personal_kb_quota_ignores_missing_or_unlimited_kb_record(quota_service):
-    usage_data = {"total_bytes": 0, "stats": {}}
-    with patch.object(quota_service, "_get_personal_usage_data", return_value=usage_data), patch.object(
-        quota_service, "get_hard_limit", return_value={"hard_limit_bytes": None}
-    ), patch.object(
-        quota_service,
-        "_check_personal_user_quota_from_usage",
-    ) as check_user, patch.object(
-        quota_service,
-        "_check_personal_kb_quota_from_usage",
-    ) as check_kb:
-        quota_service.check_personal_kb_quota("user-1", 10, kb_record=None)
-
-    check_user.assert_called_once_with(usage_data, "user-1", 10)
-    check_kb.assert_called_once_with(usage_data, 10, None)

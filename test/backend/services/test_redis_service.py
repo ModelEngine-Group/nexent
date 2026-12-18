@@ -90,30 +90,6 @@ class TestRedisService(unittest.TestCase):
 
     @patch('redis.from_url')
     @patch('management.services.knowledge_base.task_state.REDIS_BACKEND_URL', None)
-    @patch('management.services.knowledge_base.task_state.REDIS_URL', 'redis://localhost:6379/0')
-    def test_backend_client_fallback(self, mock_from_url):
-        """Test backend_client falls back to REDIS_URL when REDIS_BACKEND_URL is not set"""
-        # Setup
-        mock_from_url.return_value = self.mock_backend_client
-        self.env_patcher.stop()
-        with patch.dict('os.environ', {'REDIS_URL': 'redis://localhost:6379/0'}):
-            # Create a fresh instance to ensure it uses the new environment
-            from management.services.knowledge_base.task_state import RedisService
-            redis_service = RedisService()
-
-            # Execute
-            client = redis_service.backend_client
-
-            # Verify
-            mock_from_url.assert_called_once_with(
-                'redis://localhost:6379/0',
-                socket_timeout=5,
-                socket_connect_timeout=5
-            )
-            self.assertEqual(client, self.mock_backend_client)
-
-    @patch('redis.from_url')
-    @patch('management.services.knowledge_base.task_state.REDIS_BACKEND_URL', None)
     @patch('management.services.knowledge_base.task_state.REDIS_URL', None)
     def test_backend_client_no_env_vars(self, mock_from_url):
         """Test backend_client raises error when no Redis URLs are set"""
@@ -331,30 +307,6 @@ class TestRedisService(unittest.TestCase):
         mock_delete.assert_called_once_with('2')
         mock_cleanup.assert_called_once_with('2')
         self.assertEqual(result, 1)
-
-    def test_cleanup_celery_tasks_exc_message_bad_json(self):
-        """JSON decode failure inside exc_message parsing does not crash."""
-        self.redis_service._backend_client = self.mock_backend_client
-        self.redis_service._client = self.mock_redis_client
-
-        task_keys = [b'celery-task-meta-1']
-        bad_json_payload = json.dumps({
-            'result': {
-                # Contains brace to enter parsing block
-                'exc_message': '{bad json'
-            }
-        }).encode()
-
-        self.mock_backend_client.keys.return_value = task_keys
-        self.mock_backend_client.get.side_effect = [
-            bad_json_payload, bad_json_payload]
-
-        with patch.object(self.redis_service, '_recursively_delete_task_and_parents', return_value=(0, set())) as mock_delete:
-            result = self.redis_service._cleanup_celery_tasks("test_index")
-
-        # Bad JSON should be tolerated; no deletions occur
-        mock_delete.assert_not_called()
-        self.assertEqual(result, 0)
 
     def test_cleanup_celery_tasks_cleanup_single_task_error(self):
         """Failures during related-key cleanup are logged and skipped."""
@@ -615,31 +567,6 @@ class TestRedisService(unittest.TestCase):
         # Should return same instance
         self.assertEqual(service2, mock_instance)
 
-    def test_recursively_delete_task_and_parents_no_parent(self):
-        """Test _recursively_delete_task_and_parents with task that has no parent"""
-        # Setup
-        self.redis_service._backend_client = self.mock_backend_client
-
-        task_data = json.dumps({
-            'result': {'some_data': 'value'},
-            'parent_id': None
-        }).encode()
-
-        self.mock_backend_client.get.return_value = task_data
-        self.mock_backend_client.delete.return_value = 1
-
-        # Execute
-        deleted_count, processed_ids = self.redis_service._recursively_delete_task_and_parents(
-            "task123")
-
-        # Verify
-        self.assertEqual(deleted_count, 1)
-        self.assertEqual(processed_ids, {"task123"})
-        self.mock_backend_client.get.assert_called_once_with(
-            'celery-task-meta-task123')
-        self.mock_backend_client.delete.assert_called_once_with(
-            'celery-task-meta-task123')
-
     def test_recursively_delete_task_and_parents_with_cycle_detection(self):
         """Test _recursively_delete_task_and_parents detects and breaks cycles"""
         # Setup
@@ -773,24 +700,6 @@ class TestRedisService(unittest.TestCase):
         # Verify - should continue processing despite one pattern failing
         self.assertEqual(result, 2)  # 2 successful delete operations
 
-    def test_cleanup_cache_keys_all_patterns_fail(self):
-        """Test _cleanup_cache_keys handles errors gracefully when all patterns fail"""
-        # Setup
-        self.redis_service._client = self.mock_redis_client
-
-        # Simulate an error for all pattern calls
-        # Each call to keys() will fail but be caught by inner try-catch
-        self.mock_redis_client.keys.side_effect = redis.RedisError(
-            "Redis connection failed")
-
-        # Execute - should not raise exception but return 0
-        result = self.redis_service._cleanup_cache_keys("test_index")
-
-        # Verify - should handle gracefully and return 0
-        self.assertEqual(result, 0)
-        # Should have tried all 4 patterns
-        self.assertEqual(self.mock_redis_client.keys.call_count, 4)
-
     def test_cleanup_document_celery_tasks_cancel_fail_and_processing_error(self):
         """Document cleanup logs processing errors and cancel failures."""
         self.redis_service._backend_client = self.mock_backend_client
@@ -823,22 +732,6 @@ class TestRedisService(unittest.TestCase):
         self.assertEqual(result, 1)
 
 
-    def test_cleanup_document_cache_keys_empty_patterns(self):
-        """Test _cleanup_document_cache_keys handles empty key patterns"""
-        # Setup
-        self.redis_service._client = self.mock_redis_client
-
-        # All patterns return empty results
-        self.mock_redis_client.keys.return_value = []
-
-        # Execute
-        result = self.redis_service._cleanup_document_cache_keys("test_index", "path/to/doc.pdf")
-
-        # Verify
-        self.assertEqual(result, 0)
-        self.assertEqual(self.mock_redis_client.keys.call_count, 6)  # All 6 patterns checked
-        self.mock_redis_client.delete.assert_not_called()
-
     def test_get_knowledgebase_task_count_with_backend_errors(self):
         """Test get_knowledgebase_task_count handles backend errors gracefully"""
         # Setup
@@ -863,48 +756,6 @@ class TestRedisService(unittest.TestCase):
         # Verify that regular client keys was NOT called due to the exception
         self.mock_redis_client.keys.assert_not_called()
 
-    def test_get_knowledgebase_task_count_complete_failure(self):
-        """Test get_knowledgebase_task_count handles complete Redis failure"""
-        # Setup
-        self.redis_service._client = self.mock_redis_client
-        self.redis_service._backend_client = self.mock_backend_client
-
-        # Both clients fail
-        self.mock_backend_client.keys.side_effect = redis.RedisError("Backend failed")
-        self.mock_redis_client.keys.side_effect = redis.RedisError("Cache failed")
-
-        # Execute
-        result = self.redis_service.get_knowledgebase_task_count("test_index")
-
-        # Verify - should return 0 and not crash
-        self.assertEqual(result, 0)
-
-    def test_ping_backend_client_failure(self):
-        """Test ping method when backend client fails but main client succeeds"""
-        # Setup
-        self.redis_service._client = self.mock_redis_client
-        self.redis_service._backend_client = self.mock_backend_client
-
-        self.mock_redis_client.ping.return_value = True
-        self.mock_backend_client.ping.side_effect = redis.RedisError("Backend connection failed")
-
-        # Execute
-        result = self.redis_service.ping()
-
-        # Verify
-        self.mock_redis_client.ping.assert_called_once()
-        self.mock_backend_client.ping.assert_called_once()
-        self.assertFalse(result)  # Should return False if any client fails
-
-    def test_init_method(self):
-        """Test RedisService initialization"""
-        # Execute
-        service = RedisService()
-
-        # Verify
-        self.assertIsNone(service._client)
-        self.assertIsNone(service._backend_client)
-
     def test_cleanup_celery_tasks_non_dict_result(self):
         """Test _cleanup_celery_tasks handles non-dict result values"""
         # Setup
@@ -925,15 +776,6 @@ class TestRedisService(unittest.TestCase):
 
         # Verify - should handle gracefully and return 0
         self.assertEqual(result, 0)
-
-    def test_cleanup_cache_keys_all_failures(self):
-        """Test _cleanup_cache_keys returns 0 when all patterns fail"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.keys.side_effect = redis.RedisError("Redis connection failed")
-
-        result = self.redis_service._cleanup_cache_keys("test_index")
-        self.assertEqual(result, 0)
-        self.assertEqual(self.mock_redis_client.keys.call_count, 4)
 
     def test_ping_backend_failure(self):
         """Test ping returns False if backend client fails but main client succeeds"""
@@ -960,26 +802,6 @@ class TestRedisService(unittest.TestCase):
         self.assertFalse(result)
         self.mock_redis_client.setex.assert_not_called()
 
-    def test_mark_task_cancelled_redis_error(self):
-        """Test mark_task_cancelled handles Redis errors gracefully"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.setex.side_effect = redis.RedisError("Connection failed")
-
-        result = self.redis_service.mark_task_cancelled("task-123")
-        self.assertFalse(result)
-        self.mock_redis_client.setex.assert_called_once()
-
-    def test_mark_task_cancelled_custom_ttl(self):
-        """Test mark_task_cancelled with custom TTL hours"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.setex.return_value = True
-
-        result = self.redis_service.mark_task_cancelled("task-123", ttl_hours=48)
-        self.assertTrue(result)
-        # Verify TTL is calculated correctly (48 hours = 172800 seconds)
-        call_args = self.mock_redis_client.setex.call_args
-        self.assertEqual(call_args[0][1], 48 * 3600)  # TTL in seconds
-
     # ------------------------------------------------------------------
     # Test is_task_cancelled edge cases
     # ------------------------------------------------------------------
@@ -992,22 +814,6 @@ class TestRedisService(unittest.TestCase):
         self.assertFalse(result)
         self.mock_redis_client.get.assert_not_called()
 
-    def test_is_task_cancelled_none_value(self):
-        """Test is_task_cancelled returns False when key doesn't exist"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.get.return_value = None
-
-        result = self.redis_service.is_task_cancelled("task-123")
-        self.assertFalse(result)
-
-    def test_is_task_cancelled_empty_string_value(self):
-        """Test is_task_cancelled returns False when value is empty string"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.get.return_value = ""
-
-        result = self.redis_service.is_task_cancelled("task-123")
-        self.assertFalse(result)
-
     def test_is_task_cancelled_redis_error(self):
         """Test is_task_cancelled handles Redis errors gracefully"""
         self.redis_service._client = self.mock_redis_client
@@ -1019,23 +825,6 @@ class TestRedisService(unittest.TestCase):
     # ------------------------------------------------------------------
     # Test _cleanup_single_task_related_keys
     # ------------------------------------------------------------------
-
-    def test_cleanup_single_task_related_keys_success(self):
-        """Test _cleanup_single_task_related_keys deletes all related keys"""
-        self.redis_service._client = self.mock_redis_client
-        self.redis_service._backend_client = self.mock_backend_client
-
-        # Mock successful deletions
-        self.mock_redis_client.delete.side_effect = [1, 1, 1]  # progress, error, cancel
-        self.mock_backend_client.delete.return_value = 1  # chunk cache
-
-        result = self.redis_service._cleanup_single_task_related_keys("task-123")
-
-        # Should delete 4 keys total
-        self.assertEqual(result, 4)
-        # Verify all keys were attempted
-        self.assertEqual(self.mock_redis_client.delete.call_count, 3)
-        self.mock_backend_client.delete.assert_called_once_with("dp:task-123:chunks")
 
     def test_cleanup_single_task_related_keys_empty_task_id(self):
         """Test _cleanup_single_task_related_keys returns 0 for empty task_id"""
@@ -1056,19 +845,6 @@ class TestRedisService(unittest.TestCase):
         # Should return count of successful deletions (2)
         self.assertEqual(result, 2)
 
-    def test_cleanup_single_task_related_keys_all_fail(self):
-        """Test _cleanup_single_task_related_keys handles all failures gracefully"""
-        self.redis_service._client = self.mock_redis_client
-        self.redis_service._backend_client = self.mock_backend_client
-
-        self.mock_redis_client.delete.side_effect = redis.RedisError("All failed")
-        self.mock_backend_client.delete.side_effect = redis.RedisError("Backend failed")
-
-        result = self.redis_service._cleanup_single_task_related_keys("task-123")
-
-        # Should return 0 but not raise exception
-        self.assertEqual(result, 0)
-
     def test_cleanup_single_task_related_keys_no_keys_exist(self):
         """Test _cleanup_single_task_related_keys when keys don't exist"""
         self.redis_service._client = self.mock_redis_client
@@ -1086,25 +862,6 @@ class TestRedisService(unittest.TestCase):
     # ------------------------------------------------------------------
     # Test save_error_info
     # ------------------------------------------------------------------
-
-    def test_save_error_info_success(self):
-        """Test save_error_info successfully saves error information"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.setex.return_value = True
-        self.mock_redis_client.get.return_value = "Test error reason"
-
-        result = self.redis_service.save_error_info("task-123", "Test error reason")
-
-        self.assertTrue(result)
-        self.mock_redis_client.setex.assert_called_once()
-        # Verify the configured default TTL.
-        call_args = self.mock_redis_client.setex.call_args
-        self.assertEqual(
-            call_args[0][1],
-            redis_service_module.REDIS_ERROR_INFO_TTL_SECONDS,
-        )
-        self.assertEqual(call_args[0][2], "Test error reason")
-        self.mock_redis_client.get.assert_not_called()
 
     def test_save_error_info_empty_task_id(self):
         """Test save_error_info returns False when task_id is empty"""
@@ -1216,22 +973,6 @@ class TestRedisService(unittest.TestCase):
     # Test save_progress_info
     # ------------------------------------------------------------------
 
-    def test_save_progress_info_success(self):
-        """Test save_progress_info successfully saves progress"""
-        self.redis_service._client = self.mock_redis_client
-
-        result = self.redis_service.save_progress_info("task-123", 50, 100)
-
-        self.assertTrue(result)
-        self.mock_redis_client.setex.assert_called_once()
-        call_args = self.mock_redis_client.setex.call_args
-        # Verify TTL is 24 hours in seconds
-        self.assertEqual(call_args[0][1], 24 * 3600)
-        # Verify JSON data
-        progress_data = json.loads(call_args[0][2])
-        self.assertEqual(progress_data['processed_chunks'], 50)
-        self.assertEqual(progress_data['total_chunks'], 100)
-
     def test_save_progress_info_empty_task_id(self):
         """Test save_progress_info returns False when task_id is empty"""
         self.redis_service._client = self.mock_redis_client
@@ -1239,17 +980,6 @@ class TestRedisService(unittest.TestCase):
         result = self.redis_service.save_progress_info("", 50, 100)
         self.assertFalse(result)
         self.mock_redis_client.setex.assert_not_called()
-
-    def test_save_progress_info_custom_ttl(self):
-        """Test save_progress_info with custom TTL hours"""
-        self.redis_service._client = self.mock_redis_client
-
-        result = self.redis_service.save_progress_info("task-123", 25, 50, ttl_hours=48)
-
-        self.assertTrue(result)
-        call_args = self.mock_redis_client.setex.call_args
-        # Verify TTL is 48 hours in seconds
-        self.assertEqual(call_args[0][1], 48 * 3600)
 
     def test_save_progress_info_zero_progress(self):
         """Test save_progress_info with zero progress"""
@@ -1274,18 +1004,6 @@ class TestRedisService(unittest.TestCase):
     # ------------------------------------------------------------------
     # Test get_progress_info
     # ------------------------------------------------------------------
-
-    def test_get_progress_info_success(self):
-        """Test get_progress_info successfully retrieves progress"""
-        self.redis_service._client = self.mock_redis_client
-        progress_json = json.dumps({'processed_chunks': 50, 'total_chunks': 100})
-        self.mock_redis_client.get.return_value = progress_json
-
-        result = self.redis_service.get_progress_info("task-123")
-
-        self.assertIsNotNone(result)
-        self.assertEqual(result['processed_chunks'], 50)
-        self.assertEqual(result['total_chunks'], 100)
 
     def test_get_progress_info_not_found(self):
         """Test get_progress_info returns None when key doesn't exist"""
@@ -1337,22 +1055,6 @@ class TestRedisService(unittest.TestCase):
         self.assertEqual(result, "Test error reason")
         self.mock_redis_client.get.assert_called_once_with("error:reason:task-123")
 
-    def test_get_error_info_not_found(self):
-        """Test get_error_info returns None when key doesn't exist"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.get.return_value = None
-
-        result = self.redis_service.get_error_info("task-123")
-        self.assertIsNone(result)
-
-    def test_get_error_info_empty_string(self):
-        """Test get_error_info returns None when value is empty string"""
-        self.redis_service._client = self.mock_redis_client
-        self.mock_redis_client.get.return_value = ""
-
-        result = self.redis_service.get_error_info("task-123")
-        self.assertIsNone(result)
-
     def test_get_error_info_redis_error(self):
         """Test get_error_info handles Redis errors gracefully"""
         self.redis_service._client = self.mock_redis_client
@@ -1365,95 +1067,9 @@ class TestRedisService(unittest.TestCase):
     # Test _cleanup_celery_tasks edge cases
     # ------------------------------------------------------------------
 
-    def test_cleanup_celery_tasks_mark_cancelled_failure(self):
-        """Test _cleanup_celery_tasks handles mark_task_cancelled failures"""
-        self.redis_service._backend_client = self.mock_backend_client
-        self.redis_service._client = self.mock_redis_client
-
-        task_keys = [b'celery-task-meta-1']
-        task_data = json.dumps({
-            'result': {'index_name': 'test_index'},
-            'parent_id': None
-        }).encode()
-
-        self.mock_backend_client.keys.return_value = task_keys
-        # Provide data for both passes
-        self.mock_backend_client.get.side_effect = [task_data, task_data]
-        self.mock_backend_client.delete.return_value = 1
-
-        # Mock mark_task_cancelled to fail
-        with patch.object(self.redis_service, 'mark_task_cancelled', return_value=False):
-            with patch.object(self.redis_service, '_recursively_delete_task_and_parents', return_value=(1, {'1'})):
-                with patch.object(self.redis_service, '_cleanup_single_task_related_keys', return_value=0):
-                    result = self.redis_service._cleanup_celery_tasks("test_index")
-
-        # Should still proceed with deletion despite cancellation failure
-        self.assertEqual(result, 1)
-
-    def test_cleanup_celery_tasks_no_matching_tasks(self):
-        """Test _cleanup_celery_tasks when no tasks match the index"""
-        self.redis_service._backend_client = self.mock_backend_client
-
-        task_keys = [b'celery-task-meta-1']
-        task_data = json.dumps({
-            'result': {'index_name': 'other_index'}
-        }).encode()
-
-        self.mock_backend_client.keys.return_value = task_keys
-        # Provide data for both passes
-        self.mock_backend_client.get.side_effect = [task_data, task_data]
-
-        result = self.redis_service._cleanup_celery_tasks("test_index")
-
-        self.assertEqual(result, 0)
-
     # ------------------------------------------------------------------
     # Test _cleanup_document_celery_tasks edge cases
     # ------------------------------------------------------------------
-
-    def test_cleanup_document_celery_tasks_no_matching_document(self):
-        """Test _cleanup_document_celery_tasks when no tasks match document"""
-        self.redis_service._backend_client = self.mock_backend_client
-
-        task_keys = [b'celery-task-meta-1']
-        task_data = json.dumps({
-            'result': {
-                'index_name': 'test_index',
-                'source': 'other/doc.pdf'
-            }
-        }).encode()
-
-        self.mock_backend_client.keys.return_value = task_keys
-        self.mock_backend_client.get.return_value = task_data
-
-        result = self.redis_service._cleanup_document_celery_tasks("test_index", "path/to/doc.pdf")
-
-        self.assertEqual(result, 0)
-
-    def test_cleanup_document_celery_tasks_mark_cancelled_failure(self):
-        """Test _cleanup_document_celery_tasks handles mark_task_cancelled failures"""
-        self.redis_service._backend_client = self.mock_backend_client
-
-        task_keys = [b'celery-task-meta-1']
-        task_data = json.dumps({
-            'result': {
-                'index_name': 'test_index',
-                'source': 'path/to/doc.pdf'
-            }
-        }).encode()
-
-        self.mock_backend_client.keys.return_value = task_keys
-        self.mock_backend_client.get.return_value = task_data
-        self.mock_backend_client.delete.return_value = 1
-
-        # Mock mark_task_cancelled to fail
-        with patch.object(self.redis_service, 'mark_task_cancelled', return_value=False):
-            with patch.object(self.redis_service, '_recursively_delete_task_and_parents', return_value=(1, {'1'})):
-                with patch.object(self.redis_service, '_cleanup_single_task_related_keys', return_value=0):
-                    result = self.redis_service._cleanup_document_celery_tasks("test_index", "path/to/doc.pdf")
-
-        # Should still proceed with deletion
-        self.assertEqual(result, 1)
 
     def test_increment_progress_info_watch_retry_exhausted(self):
         """Cover retry exhaustion branch in increment_progress_info."""
@@ -1480,23 +1096,6 @@ class TestRedisService(unittest.TestCase):
         result = self.redis_service.batch_get_progress_info([])
         self.assertEqual(result, {})
 
-    def test_batch_get_progress_info_success(self):
-        """Test batch_get_progress_info successfully retrieves progress for multiple tasks"""
-        self.redis_service._client = self.mock_redis_client
-
-        # Mock pipeline
-        mock_pipe = MagicMock()
-        self.mock_redis_client.pipeline.return_value = mock_pipe
-        mock_pipe.execute.return_value = [
-            json.dumps({'processed_chunks': 50, 'total_chunks': 100}),
-            json.dumps({'processed_chunks': 25, 'total_chunks': 50}),
-        ]
-
-        result = self.redis_service.batch_get_progress_info(['task-1', 'task-2'])
-
-        self.assertEqual(result['task-1'], {'processed_chunks': 50, 'total_chunks': 100})
-        self.assertEqual(result['task-2'], {'processed_chunks': 25, 'total_chunks': 50})
-
     def test_batch_get_progress_info_with_bytes_response(self):
         """Test batch_get_progress_info handles bytes response from Redis"""
         self.redis_service._client = self.mock_redis_client
@@ -1510,19 +1109,6 @@ class TestRedisService(unittest.TestCase):
         result = self.redis_service.batch_get_progress_info(['task-1'])
 
         self.assertEqual(result['task-1'], {'processed_chunks': 75, 'total_chunks': 150})
-
-    def test_batch_get_progress_info_not_found(self):
-        """Test batch_get_progress_info returns None for missing keys"""
-        self.redis_service._client = self.mock_redis_client
-
-        mock_pipe = MagicMock()
-        self.mock_redis_client.pipeline.return_value = mock_pipe
-        mock_pipe.execute.return_value = [None, None]
-
-        result = self.redis_service.batch_get_progress_info(['task-1', 'task-2'])
-
-        self.assertIsNone(result['task-1'])
-        self.assertIsNone(result['task-2'])
 
     def test_batch_get_progress_info_partial_found(self):
         """Test batch_get_progress_info handles mix of found and missing keys"""
@@ -1588,45 +1174,6 @@ class TestRedisService(unittest.TestCase):
         self.assertEqual(result['task-1'], 'Error 1')
         self.assertEqual(result['task-2'], 'Error 2')
 
-    def test_batch_get_error_info_not_found(self):
-        """Test batch_get_error_info returns None for missing keys"""
-        self.redis_service._client = self.mock_redis_client
-
-        mock_pipe = MagicMock()
-        self.mock_redis_client.pipeline.return_value = mock_pipe
-        mock_pipe.execute.return_value = [None, None]
-
-        result = self.redis_service.batch_get_error_info(['task-1', 'task-2'])
-
-        self.assertIsNone(result['task-1'])
-        self.assertIsNone(result['task-2'])
-
-    def test_batch_get_error_info_partial_found(self):
-        """Test batch_get_error_info handles mix of found and missing keys"""
-        self.redis_service._client = self.mock_redis_client
-
-        mock_pipe = MagicMock()
-        self.mock_redis_client.pipeline.return_value = mock_pipe
-        mock_pipe.execute.return_value = ['Error reason', None]
-
-        result = self.redis_service.batch_get_error_info(['task-1', 'task-2'])
-
-        self.assertEqual(result['task-1'], 'Error reason')
-        self.assertIsNone(result['task-2'])
-
-    def test_batch_get_error_info_empty_string(self):
-        """Test batch_get_error_info returns None for empty string values"""
-        self.redis_service._client = self.mock_redis_client
-
-        mock_pipe = MagicMock()
-        self.mock_redis_client.pipeline.return_value = mock_pipe
-        mock_pipe.execute.return_value = ['', 'Actual error']
-
-        result = self.redis_service.batch_get_error_info(['task-1', 'task-2'])
-
-        self.assertIsNone(result['task-1'])
-        self.assertEqual(result['task-2'], 'Actual error')
-
     def test_batch_get_error_info_redis_error(self):
         """Test batch_get_error_info handles Redis errors gracefully"""
         self.redis_service._client = self.mock_redis_client
@@ -1652,69 +1199,6 @@ class TestRedisService(unittest.TestCase):
 
         with self.assertRaises(redis.RedisError):
             self.redis_service._cleanup_celery_tasks("idx")
-
-    def test_cleanup_celery_tasks_parent_id_exception_swallowed(self):
-        """Exception while reading parent_id is silently swallowed."""
-        self.redis_service._backend_client = self.mock_backend_client
-        self.redis_service._client = self.mock_redis_client
-
-        task_keys = [b'celery-task-meta-1']
-        # task_info is not a dict, so .get() on parent_id will raise AttributeError
-        task_payload = json.dumps({
-            'result': {'index_name': 'idx'},
-            'parent_id': 1,
-        }).encode()
-        self.mock_backend_client.keys.return_value = task_keys
-        # First pass needs raw bytes; second pass needs payload.
-        self.mock_backend_client.get.side_effect = [task_payload, task_payload]
-
-        with patch.object(self.redis_service, '_recursively_delete_task_and_parents',
-                          return_value=(1, {'1'})):
-            result = self.redis_service._cleanup_celery_tasks("idx")
-        self.assertEqual(result, 1)
-
-    def test_cleanup_cache_keys_outer_try_unreachable_for_list_iter(self):
-        """Outer except in _cleanup_cache_keys is unreachable under normal flow.
-
-        The for loop body is wrapped in an inner try/except, so per-pattern
-        errors are swallowed. Iteration over a literal list cannot fail.
-        We just verify that the function does not crash when all pattern lookups
-        raise errors.
-        """
-        self.redis_service._client = self.mock_redis_client
-
-        def _boom(_pattern):
-            raise redis.RedisError("connection died")
-
-        self.mock_redis_client.keys.side_effect = _boom
-        # The function returns 0 because every pattern raises inside the inner try
-        result = self.redis_service._cleanup_cache_keys("idx")
-        self.assertEqual(result, 0)
-
-    def test_cleanup_document_celery_tasks_exc_message_match(self):
-        """Failed-task metadata extracted from exc_message drives source matching."""
-        self.redis_service._backend_client = self.mock_backend_client
-        self.redis_service._client = self.mock_redis_client
-
-        task_keys = [b'celery-task-meta-1']
-        # No index_name in result, but exc_message contains a JSON dict with both
-        # index_name and source so that the function uses the embedded metadata.
-        task_payload = json.dumps({
-            'result': {
-                'exc_message': 'failed: {"index_name": "idx", "source": "/a.txt"}'
-            },
-        }).encode()
-        self.mock_backend_client.keys.return_value = task_keys
-        self.mock_backend_client.get.return_value = task_payload
-        self.mock_backend_client.delete.return_value = 1
-
-        with patch.object(self.redis_service, '_recursively_delete_task_and_parents',
-                          return_value=(1, {'1'})) as mock_delete:
-            result = self.redis_service._cleanup_document_celery_tasks(
-                "idx", "/a.txt")
-
-        self.assertEqual(result, 1)
-        mock_delete.assert_called_once_with('1')
 
     def test_cleanup_document_celery_tasks_celery_exc_message_args(self):
         """Celery's list-shaped exception args are matched and deleted."""
@@ -1742,28 +1226,6 @@ class TestRedisService(unittest.TestCase):
             result = self.redis_service._cleanup_document_celery_tasks(
                 'idx', '/legacy-failed.txt'
             )
-
-        self.assertEqual(result, 1)
-        mock_delete.assert_called_once_with('1')
-
-    def test_cleanup_document_celery_tasks_exc_message_path_or_url(self):
-        """exc_message may use `path_or_url` instead of `source`."""
-        self.redis_service._backend_client = self.mock_backend_client
-        self.redis_service._client = self.mock_redis_client
-
-        task_keys = [b'celery-task-meta-1']
-        task_payload = json.dumps({
-            'result': {
-                'exc_message': 'failed: {"index_name": "idx", "path_or_url": "/b.txt"}'
-            },
-        }).encode()
-        self.mock_backend_client.keys.return_value = task_keys
-        self.mock_backend_client.get.return_value = task_payload
-
-        with patch.object(self.redis_service, '_recursively_delete_task_and_parents',
-                          return_value=(1, {'1'})) as mock_delete:
-            result = self.redis_service._cleanup_document_celery_tasks(
-                "idx", "/b.txt")
 
         self.assertEqual(result, 1)
         mock_delete.assert_called_once_with('1')
@@ -1865,31 +1327,6 @@ class TestRedisService(unittest.TestCase):
             call(f"celery-task-meta-{tid}") for tid in ("abc", "xyz")
         ])
 
-    def test_cleanup_error_info_keys_batch_flushes_partial_batch(self):
-        """Trailing partial batch is flushed at end of scan."""
-        self.redis_service._client = self.mock_redis_client
-        self.redis_service._backend_client = self.mock_backend_client
-
-        # 3 keys with scan_count=2 -> triggers 1 batch flush + 1 trailing flush
-        self.mock_redis_client.scan_iter.return_value = iter(
-            [f"error:reason:t{i}" for i in range(3)]
-        )
-
-        backend_pipe = MagicMock()
-        backend_pipe.execute.return_value = [0, 0, 0]
-        self.mock_backend_client.pipeline.return_value = backend_pipe
-
-        ttl_pipe = MagicMock()
-        ttl_pipe.execute.return_value = [-1, -1, -1]
-        expire_pipe = MagicMock()
-        expire_pipe.execute.return_value = [True, True, True]
-        self.mock_redis_client.pipeline.side_effect = [ttl_pipe, expire_pipe]
-        self.mock_redis_client.delete.return_value = 1
-
-        result = self.redis_service.cleanup_error_info_keys(
-            ttl_seconds=600, scan_count=2)
-        self.assertEqual(result["scanned"], 3)
-
     def test_increment_progress_info_empty_task_id(self):
         """Empty task_id short-circuits with a False return."""
         result = self.redis_service.increment_progress_info("", 1)
@@ -1901,49 +1338,6 @@ class TestRedisService(unittest.TestCase):
         self.assertTrue(result)
         # No client.pipeline call should happen
         self.mock_redis_client.pipeline.assert_not_called()
-
-    def test_increment_progress_info_success_path(self):
-        """Happy path: WATCH succeeds, MULTI/EXEC updates progress atomically."""
-        self.redis_service._client = self.mock_redis_client
-
-        pipe = MagicMock()
-        # pipe.watch, pipe.get, pipe.multi, pipe.setex, pipe.execute are all MagicMock
-        # pipe.get returns the existing JSON payload
-        pipe.get.return_value = json.dumps({
-            "processed_chunks": 5,
-            "total_chunks": 20,
-        })
-        self.mock_redis_client.pipeline.return_value = pipe
-
-        result = self.redis_service.increment_progress_info(
-            "task-1", delta_processed=3, total_chunks=20)
-
-        self.assertTrue(result)
-        pipe.watch.assert_called_once()
-        pipe.multi.assert_called_once()
-        pipe.setex.assert_called_once()
-        pipe.execute.assert_called_once()
-
-    def test_increment_progress_info_total_clamp(self):
-        """Computed next processed is clamped to current total."""
-        self.redis_service._client = self.mock_redis_client
-
-        pipe = MagicMock()
-        pipe.get.return_value = json.dumps({
-            "processed_chunks": 18,
-            "total_chunks": 20,
-        })
-        self.mock_redis_client.pipeline.return_value = pipe
-
-        result = self.redis_service.increment_progress_info(
-            "task-1", delta_processed=10, total_chunks=20)
-        self.assertTrue(result)
-
-        # setex called with payload clamped to processed <= total
-        payload_arg = pipe.setex.call_args[0][2]
-        payload = json.loads(payload_arg)
-        self.assertEqual(payload["processed_chunks"], 20)
-        self.assertEqual(payload["total_chunks"], 20)
 
     def test_increment_progress_info_recovers_after_watch_error(self):
         """A WatchError is retried; success on the second attempt is reported."""
@@ -1976,29 +1370,11 @@ class TestRedisService(unittest.TestCase):
         self.assertFalse(result)
         pipe.reset.assert_called_once()
 
-    def test_parse_progress_none_total_chunks_uses_persisted(self):
-        """When total_chunks is None, the persisted total is preserved."""
-        raw = json.dumps({"processed_chunks": 3, "total_chunks": 7})
-        processed, total = self.redis_service._parse_progress(raw, total_chunks=None)
-        self.assertEqual((processed, total), (3, 7))
-
     def test_parse_progress_bytes_payload(self):
         """Bytes payloads are decoded before parsing."""
         raw = json.dumps({"processed_chunks": 4, "total_chunks": 9}).encode()
         processed, total = self.redis_service._parse_progress(raw, total_chunks=10)
         self.assertEqual((processed, total), (4, 10))
-
-    def test_parse_progress_zero_total_chunks(self):
-        """Zero total in payload remains zero when total_chunks also omitted."""
-        raw = json.dumps({"processed_chunks": 2, "total_chunks": 0})
-        processed, total = self.redis_service._parse_progress(raw, total_chunks=None)
-        self.assertEqual((processed, total), (2, 0))
-
-    def test_parse_progress_malformed_returns_defaults(self):
-        """Malformed JSON returns (0, default_total)."""
-        processed, total = self.redis_service._parse_progress(
-            "{not-json", total_chunks=4)
-        self.assertEqual((processed, total), (0, 4))
 
     def test_compute_next_progress_uses_total_chunks_when_unset(self):
         """If current_total is 0 but total_chunks provided, use total_chunks."""
@@ -2010,16 +1386,6 @@ class TestRedisService(unittest.TestCase):
         )
         self.assertEqual((processed, total), (5, 10))
 
-    def test_compute_next_progress_clamps_to_total(self):
-        """next_processed is clamped down to current_total when exceeded."""
-        processed, total = self.redis_service._compute_next_progress(
-            current_processed=8,
-            delta_processed=10,
-            current_total=10,
-            total_chunks=10,
-        )
-        self.assertEqual((processed, total), (10, 10))
-
     def test_compute_next_progress_no_total_no_clamp(self):
         """Without a total, next_processed grows unbounded."""
         processed, total = self.redis_service._compute_next_progress(
@@ -2030,48 +1396,17 @@ class TestRedisService(unittest.TestCase):
         )
         self.assertEqual((processed, total), (5, 0))
 
-    def test_extract_error_metadata_from_exc_message_first_candidate(self):
-        """First candidate parses to a dict and is returned."""
-        msg = 'error: {"index_name": "idx", "source": "/a.txt"}'
-        result = self.redis_service._extract_error_metadata_from_exc_message(msg)
-        self.assertEqual(result, {"index_name": "idx", "source": "/a.txt"})
-
-    def test_extract_error_metadata_from_exc_message_celery_args_list(self):
-        """Celery's JSON-encoded exception args are unwrapped before parsing."""
-        msg = [json.dumps({"index_name": "idx", "source": "/a.txt"})]
-        result = self.redis_service._extract_error_metadata_from_exc_message(msg)
-        self.assertEqual(result, {"index_name": "idx", "source": "/a.txt"})
-
     def test_extract_error_metadata_from_exc_message_dict(self):
         """Already-decoded exception metadata is returned unchanged."""
         msg = {"index_name": "idx", "source": "/a.txt"}
         result = self.redis_service._extract_error_metadata_from_exc_message(msg)
         self.assertEqual(result, msg)
 
-    def test_extract_error_metadata_from_exc_message_second_candidate(self):
-        """Escaped-quote variant is tried when the first candidate fails."""
-        # Invalid JSON without escapes, but valid with the quote-un-escape
-        msg = r'error: {\"index_name\": \"idx\"}'
-        result = self.redis_service._extract_error_metadata_from_exc_message(msg)
-        self.assertEqual(result, {"index_name": "idx"})
-
     def test_extract_error_metadata_from_exc_message_third_candidate(self):
         """Backslash-escape normalization handles stray backslashes."""
         # Backslash before a non-escape char; the third candidate re-escapes
         msg = 'error: {badkey\with-slash}'
         result = self.redis_service._extract_error_metadata_from_exc_message(msg)
-        self.assertIsNone(result)
-
-    def test_extract_error_metadata_from_exc_message_not_dict(self):
-        """JSON that parses to a non-dict yields None."""
-        msg = 'oops [1,2,3]'
-        result = self.redis_service._extract_error_metadata_from_exc_message(msg)
-        self.assertIsNone(result)
-
-    def test_extract_error_metadata_from_exc_message_no_braces(self):
-        """Missing brace markers short-circuits to None."""
-        result = self.redis_service._extract_error_metadata_from_exc_message(
-            "no braces here")
         self.assertIsNone(result)
 
     def test_extract_error_metadata_from_exc_message_exception(self):

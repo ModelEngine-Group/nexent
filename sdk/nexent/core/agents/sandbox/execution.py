@@ -33,6 +33,7 @@ import socket
 import tarfile
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import CancelledError as FuturesCancelledError
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextlib import closing, contextmanager
@@ -40,13 +41,13 @@ from contextvars import Context, copy_context
 from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from nexent.core.agent_names import validate_callable_names
-from nexent.core.agents.resources.workspace import SandboxWorkspace, validate_container_root
+from nexent.core.agents.resources.workspace import DockerWorkspaceMount, SandboxWorkspace, validate_container_root
 from nexent.core.agents.sandbox.compatibility import (
     _AgentLoggerAdapter,
     _LogLevel,
@@ -67,10 +68,11 @@ from nexent.core.agents.sandbox.tls import (
     load_container_tls,
     require_tls_container,
 )
-from nexent.core.agents.sandbox_callbacks import SandboxCallbackContextError
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackContextError, SandboxCallbackPublicError
 from nexent.core.agents.sandbox_contracts import (
     DEFAULT_PNPM_STORE_PATH,
     SandboxBackendUnavailableError,
+    SandboxGenerationChangedError,
     SandboxOwner,
     SandboxPreExecutionError,
     SystemSandboxProfile,
@@ -116,6 +118,7 @@ class SandboxSkillScriptRunner:
         network_enabled: bool = False,
         workspace_mapping: Optional[SandboxWorkspace] = None,
         pin_staged_skills: bool = False,
+        environment_lease: Any = None,
     ) -> None:
         self._executor = executor
         self._container = getattr(executor, "container", None)
@@ -126,21 +129,24 @@ class SandboxSkillScriptRunner:
             self._workspace_path = str(workspace_mapping.container_root)
         self._network_enabled = bool(network_enabled)
         self._pin_staged_skills = pin_staged_skills
+        self._environment_lease = environment_lease
         self._pnpm_store_path = ""
         self._pnpm_store_seeded = False
-        self._root = (
-            f"{self._workspace_path}/skills"
-            if self._workspace_path
-            else ""
-        )
+        self._stage_invocation = secrets.token_hex(12) if environment_lease is not None else ""
+        self._root = self._skills_root(self._workspace_path) if self._workspace_path else ""
         self._staged_skills: dict[str, str] = {}
         self._staged_script_fingerprints: dict[tuple[str, str], tuple[int, int]] = {}
         self._stage_lock = threading.RLock()
 
     @property
+    def execution_backend(self) -> str:
+        """Identify the connection used by this runner, independent of deployment defaults."""
+        return getattr(self._executor, "_nexent_backend", "unknown")
+
+    @property
     def available(self) -> bool:
         """Return whether this runner has a real Docker execution target."""
-        return self._container is not None and getattr(self._executor, "_nexent_backend", None) == "docker"
+        return self._container is not None and self.execution_backend == "docker"
 
     @staticmethod
     def _output_text(output: Any) -> str:
@@ -162,6 +168,60 @@ class SandboxSkillScriptRunner:
         """Keep the existing Docker call contract at the process boundary."""
         return self._container.exec_run(command, **kwargs)
 
+    def _run_script_process(self, command: list[str], *, check_cancelled=None, **kwargs: Any) -> Any:
+        if self._environment_lease is None:
+            if check_cancelled is not None:
+                check_cancelled()
+            return self._execute_process(command, **kwargs)
+        from docker.models.containers import ExecResult
+
+        lease = self._environment_lease
+        finish = lease.retain_execution()
+        api = self._container.client.api
+        demux = kwargs.pop("demux", False)
+        started = False
+        exec_id = None
+        try:
+            exec_id = api.exec_create(self._container.id, command, **kwargs)["Id"]
+            lease.connection
+            if check_cancelled is not None:
+                check_cancelled()
+            started = True
+            output = api.exec_start(exec_id, demux=demux)
+            status = api.exec_inspect(exec_id)
+            exit_code = status.get("ExitCode")
+            if status.get("Running") is not False or not isinstance(exit_code, int):
+                raise RuntimeError("Sandbox script exit has not been confirmed")
+        except BaseException:
+            if not started:
+                finish()
+            else:
+                self._settle_interrupted_script(api, exec_id, finish)
+            raise
+        finish()
+        lease.connection
+        return ExecResult(exit_code, output)
+
+    def _settle_interrupted_script(self, api, exec_id, finish: Callable[[], None]) -> None:
+        # The in-container timeout is independent from the host's output stream.
+        deadline = time.monotonic() + self._timeout_seconds + 3
+        while time.monotonic() < deadline:
+            try:
+                state = api.exec_inspect(exec_id)
+            except Exception:
+                # A failed query does not prove the command exited.
+                state = {}
+            if state.get("Running") is False and isinstance(state.get("ExitCode"), int):
+                finish()
+                return
+            time.sleep(0.25)
+        self._environment_lease.defer_docker_execution(exec_id, finish)
+        logger.warning("Sandbox script execution state unconfirmed; pool will recheck the execution")
+
+    def _skills_root(self, workspace_path: str) -> str:
+        root = f"{workspace_path}/skills"
+        return f"{root}/{self._stage_invocation}" if self._stage_invocation else root
+
     def _normalize_staged_shell(self, script: str) -> None:
         self._run_container_command(['sed', '-i', 's/\\r$//', script], user='0')
 
@@ -170,7 +230,7 @@ class SandboxSkillScriptRunner:
         workspace_path = (working_directory or self._workspace_path).rstrip("/")
         if not workspace_path:
             raise RuntimeError("Skill scripts require a run-scoped workspace")
-        skills_root = f"{workspace_path}/skills"
+        skills_root = self._skills_root(workspace_path)
         if self._root and skills_root != self._root:
             raise RuntimeError("Skill script workspace does not match the sandbox runner workspace")
         self._root = skills_root
@@ -332,10 +392,11 @@ class SandboxSkillScriptRunner:
         tenant_id: Optional[str],
         working_directory: Optional[str],
         source: str = "skill",
+        check_cancelled: Optional[Callable[[], None]] = None,
     ) -> str:
         if not self.available:
             raise RuntimeError(
-                "Skill scripts require a Docker sandbox, but the configured sandbox executor is unavailable"
+                "Skill scripts require isolation, but the configured sandbox executor is unavailable"
             )
 
         normalized_source = (source or "skill").strip().lower()
@@ -441,13 +502,16 @@ class SandboxSkillScriptRunner:
         if self._network_enabled and interpreter_args[0] == "bash":
             with self._stage_lock:
                 self._ensure_network_pnpm_store(workspace_dir)
-        result = self._execute_process(
+        result = self._run_script_process(
             command,
+            check_cancelled=check_cancelled,
             user="sandbox",
             workdir=output_dir,
             environment=execution_environment,
             demux=True,
         )
+        if check_cancelled is not None:
+            check_cancelled()
         exit_code = getattr(result, "exit_code", None)
         raw_output = getattr(result, "output", b"")
         if isinstance(raw_output, tuple):
@@ -472,18 +536,20 @@ class SandboxSkillScriptRunner:
                 "output": output if error_output else "",
             })
         logger.info(
-            "Sandbox skill script completed source=%s skill=%s script=%s interpreter=%s exit=%s",
+            "Sandbox skill script completed source=%s skill=%s script=%s interpreter=%s exit=%s actual_backend=%s",
             normalized_source,
             skill_name,
             normalized_script,
             interpreter_args[0],
             exit_code,
+            self.execution_backend,
         )
         return output
 
     def _resolve_network_pnpm_store(self, workspace_dir: str) -> str:
         """Return a writable, container-private pnpm store for one agent run."""
-        store_key = hashlib.sha256(workspace_dir.encode("utf-8")).hexdigest()[:24]
+        store_identity = f"{workspace_dir}:{self._stage_invocation}" if self._stage_invocation else workspace_dir
+        store_key = hashlib.sha256(store_identity.encode("utf-8")).hexdigest()[:24]
         expected_path = f"/tmp/nexent-pnpm-stores/{store_key}"
         if self._pnpm_store_path and self._pnpm_store_path != expected_path:
             raise RuntimeError("pnpm store path does not match the sandbox runner workspace")
@@ -913,6 +979,9 @@ class _ToolBridge:
                     serialized_result = _serialize_tool_bridge_value(result)
                     body = json.dumps({"result": serialized_result}, ensure_ascii=False).encode("utf-8")
                     self.send_response(200)
+                except SandboxCallbackPublicError as exc:
+                    body = json.dumps({"error": exc.public_message}, ensure_ascii=False).encode("utf-8")
+                    self.send_response(exc.status_code)
                 except Exception as exc:
                     bridge._logger.exception("Local tool bridge invocation failed")
                     body = json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8")
@@ -1598,6 +1667,48 @@ def _published_sandbox_port(container: Any) -> int:
             return port
     raise RuntimeError("Docker sandbox has no effective loopback port mapping for Jupyter")
 
+def _legacy_docker_workspace(config: SandboxConfig) -> tuple[str, str] | None:
+    root = config.extra_kwargs.get("workspace_root")
+    if not root:
+        return None
+    target = str(Path(root).resolve())
+    return config.extra_kwargs.get("workspace_volume_name") or target, target
+
+
+def _docker_workspace_identity(
+    config: SandboxConfig,
+) -> tuple[SandboxWorkspace | None, DockerWorkspaceMount | tuple[str, str] | None]:
+    return config.bind_workspace(), config.docker_workspace() or _legacy_docker_workspace(config)
+
+
+def _matches_docker_workspace(owner, previous: SandboxConfig, requested: SandboxConfig) -> bool:
+    identity = getattr(owner, "_nexent_workspace_identity", None)
+    if identity is None:
+        identity = _docker_workspace_identity(previous)
+    return identity == _docker_workspace_identity(requested)
+
+
+_DOCKER_CPU_PERIOD = 100_000
+_STOPPED_DOCKER_STATES = {"exited", "dead"}
+
+
+def _validate_recovered_docker_config(container, config: SandboxConfig) -> None:
+    """Check the persisted container before trusting any settings from this request."""
+    attrs = container.attrs
+    if (attrs.get("Config") or {}).get("Image") != config.docker_image:
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox image reference differs; container preserved")
+    # A mutable tag can now point at a different image. Only resolve it locally.
+    image_id = attrs.get("Image")
+    if not image_id or image_id != container.client.images.get(config.docker_image).id:
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox image ID differs; container preserved")
+    host = attrs.get("HostConfig") or {}
+    if host.get("Memory") != config.memory_limit_mb * 1024**2:
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox memory limit differs; container preserved")
+    if (host.get("CpuPeriod") != _DOCKER_CPU_PERIOD
+            or host.get("CpuQuota") != int(config.cpu_quota * _DOCKER_CPU_PERIOD)):
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox CPU limit differs; container preserved")
+
+
 class _RecoveredDockerExecutor:
     """Minimal Docker executor facade for a container owned by another runtime."""
 
@@ -2154,7 +2265,7 @@ class _DockerKernelLease(_JupyterKernelLease):
 
 
 class _SessionDockerContainerGroup:
-    """Reference-count the kernel leases that share one session container."""
+    """Reference-count the environment and kernel leases of one session container."""
 
     def __init__(self, container_executor: Any) -> None:
         self.container_executor = container_executor
@@ -2163,10 +2274,15 @@ class _SessionDockerContainerGroup:
         self._lock = threading.Lock()
 
     def acquire(self) -> None:
+        if not self.acquire_if_open():
+            raise RuntimeError("Session sandbox container group is already closed")
+
+    def acquire_if_open(self) -> bool:
         with self._lock:
             if self._closed:
-                raise RuntimeError("Session sandbox container group is already closed")
+                return False
             self._lease_count += 1
+            return True
 
     def release(self) -> None:
         should_cleanup = False
@@ -2190,6 +2306,14 @@ class _SessionDockerContainerGroup:
         if should_cleanup:
             self.container_executor.cleanup()
 
+    def close_for_shutdown(self) -> None:
+        """Close the owner even if a lease could not finish its cleanup."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        self.container_executor.cleanup()
+
 
 class _SessionDockerExecutor(_DockerKernelLease):
     """A dedicated kernel lease in an agent-tree-shared session container."""
@@ -2202,22 +2326,173 @@ class _SessionDockerExecutor(_DockerKernelLease):
     ) -> None:
         self._session_container_group = container_group
         self._session_lease_released = False
-        super().__init__(
-            container_group.container_executor,
-            logger_,
-            receive_timeout_seconds,
-        )
+        self._session_release_lock = threading.Lock()
         container_group.acquire()
+        try:
+            super().__init__(
+                container_group.container_executor,
+                logger_,
+                receive_timeout_seconds,
+            )
+        except BaseException:
+            container_group.release()
+            raise
 
     def cleanup(self) -> None:
         """Delete this kernel and release its shared container reference once."""
-        if self._session_lease_released:
-            return
+        with self._session_release_lock:
+            if self._session_lease_released:
+                return
+            self._session_lease_released = True
         try:
             super().cleanup()
         finally:
-            self._session_lease_released = True
             self._session_container_group.release()
+
+
+class SandboxSession:
+    """Trusted Agent-tree holder for a single lazily initialized Docker SESSION owner."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._group: _SessionDockerContainerGroup | None = None
+
+
+class SandboxEnvironmentLease:
+    """A checked sandbox environment reference with no implied kernel lease."""
+
+    def __init__(
+        self,
+        owner: Any,
+        generation: str | tuple[str, str],
+        validate: Callable[[], None],
+        release: Callable[[SandboxEnvironmentLease], None],
+        session_container_group: _SessionDockerContainerGroup | None,
+    ) -> None:
+        self._owner = owner
+        self._generation = generation
+        self._validate = validate
+        self._release: Callable[[SandboxEnvironmentLease], None] | None = release
+        self._session_container_group = session_container_group
+        self._executions = 0
+        self._pending_docker_execs: dict[str, Callable[[], None]] = {}
+        self._closed = False
+        self._lock = threading.Lock()
+
+    @property
+    def generation(self) -> str | tuple[str, str]:
+        """Identity of the original, rather than a replacement, execution target."""
+        return self._generation
+
+    @property
+    def connection(self) -> Any:
+        """Return the owned, current connection after rechecking the caller's policy."""
+        self._assert_open()
+        self._validate()
+        self._assert_open()
+        return self._owner
+
+    @property
+    def session_container_group(self) -> _SessionDockerContainerGroup | None:
+        """Hand the same SESSION owner to the existing Python executor factory."""
+        self.connection  # A kernel must not receive an expired SESSION owner.
+        return self._session_container_group
+
+    def _assert_open(self) -> None:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Sandbox environment lease is closed")
+
+    def retain_execution(self) -> Callable[[], None]:
+        """Pin the environment until the caller confirms execution has stopped.
+
+        Acquire before dispatch. Transport cancellation or loss of an exit
+        status leaves the reference with the caller performing reconciliation.
+        The returned release callback is idempotent and can outlive the lease.
+        """
+        self.connection
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Sandbox environment lease is closed")
+            self._executions += 1
+
+        finished = False
+
+        def finish() -> None:
+            nonlocal finished
+            with self._lock:
+                if finished:
+                    return
+                finished = True
+                self._executions -= 1
+            self._release_if_ready()
+
+        return finish
+
+    def defer_docker_execution(self, exec_id: str, finish: Callable[[], None]) -> None:
+        """Hand an unconfirmed exec to pool maintenance, even if the caller closed its lease."""
+        with self._lock:
+            if self._release is not None:
+                self._pending_docker_execs[exec_id] = finish
+
+    def _reconcile_docker_executions(self) -> None:
+        with self._lock:
+            pending = tuple(self._pending_docker_execs)
+        for exec_id in pending:
+            if self._docker_execution_stopped(exec_id):
+                with self._lock:
+                    finish = self._pending_docker_execs.pop(exec_id, None)
+                if finish is not None:
+                    finish()
+
+    def _docker_execution_stopped(self, exec_id: str) -> bool:
+        from docker.errors import NotFound
+
+        api = self._owner.container.client.api
+        try:
+            state = api.exec_inspect(exec_id)
+            if state.get("Running") is False and isinstance(state.get("ExitCode"), int):
+                return True
+        except Exception:
+            # Even a missing exec alone cannot confirm that the process exited.
+            pass
+
+        container_id, started_at = self._generation
+        try:
+            state = api.inspect_container(container_id)["State"]
+        except NotFound:
+            return True
+        except Exception:
+            return False
+        return state.get("Status") in {"exited", "dead"} or (
+            bool(state.get("StartedAt")) and state["StartedAt"] != started_at
+        )
+
+    def _release_if_ready(self, *, shutdown: bool = False) -> None:
+        with self._lock:
+            if not self._closed or (self._executions and not shutdown):
+                return
+            release, self._release = self._release, None
+            self._pending_docker_execs.clear()
+        if release is not None:
+            release(self)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+        self._release_if_ready()
+
+    def _close_for_shutdown(self) -> None:
+        """Release even retained references when the owner is being destroyed."""
+        with self._lock:
+            self._closed = True
+        self._release_if_ready(shutdown=True)
+
+    def __enter__(self) -> SandboxEnvironmentLease:
+        return self
+
+    def __exit__(self, *_exc_info: Any) -> None:
+        self.close()
 
 
 class SandboxPoolManager:
@@ -2254,6 +2529,7 @@ class SandboxPoolManager:
         self._last_touch: dict[int, float] = {}         # executor id → last access timestamp
         self._system_containers: dict[str, Any] = {}    # pool key → shared DockerExecutor
         self._lease_owners: dict[int, Any] = {}         # kernel lease id → shared container
+        self._environment_leases: dict[int, SandboxEnvironmentLease] = {}
         self._lock = threading.Lock()
         self._container_build_lock = threading.Lock()
         self._idle_ttl_seconds: float = 300.0            # legacy pool setting
@@ -2291,13 +2567,27 @@ class SandboxPoolManager:
         For ``scope=SYSTEM`` this tries to pop from the pool first.
         """
         if config.scope == SandboxScope.SESSION:
-            return self._build_executor(
+            if config.level == SandboxLevel.DOCKER:
+                self._check_system_startup_cancelled(cancellation_scope)
+            executor = self._build_executor(
                 config,
                 logger_,
                 host_tools_exist,
                 session_container_group=session_container_group,
                 cancellation_scope=cancellation_scope,
             )
+            group = getattr(executor, "_nexent_session_container_group", None)
+            if isinstance(group, _SessionDockerContainerGroup):
+                try:
+                    with self._lock:
+                        self._check_system_startup_cancelled(cancellation_scope)
+                        self._executors[id(executor)] = executor
+                except FuturesCancelledError:
+                    self._destroy_executor(executor, logger_)
+                    if self._stop_evict.is_set():
+                        group.close_for_shutdown()
+                    raise
+            return executor
 
         if config.level == SandboxLevel.KUBERNETES:
             return self._acquire_kubernetes_kernel(config, logger_, host_tools_exist, cancellation_scope)
@@ -2340,6 +2630,142 @@ class SandboxPoolManager:
         )
         return ex
 
+    def acquire_environment(
+        self,
+        config: SandboxConfig,
+        logger_: logging.Logger,
+        *,
+        session: SandboxSession | None = None,
+        cancellation_scope: RunCancellationScope | None = None,
+        check_policy: Callable[[Any], None] | None = None,
+        host_tools_exist: bool = False,
+    ) -> SandboxEnvironmentLease:
+        """Borrow a protected execution environment without creating a kernel.
+
+        A Runtime-owned caller supplies the same session holder and host-tool
+        requirements for an Agent tree, regardless of which operation starts it.
+        Additional policy verification receives the real backend connection and
+        raises on denial. It is repeated when the caller accesses the connection.
+        """
+        self._check_system_startup_cancelled(cancellation_scope)
+        group = None
+        if config.level == SandboxLevel.KUBERNETES:
+            if session is not None:
+                raise ValueError("Kubernetes SYSTEM does not accept a Docker session holder")
+            owner = self._get_kubernetes_owner(config, cancellation_scope)
+            pool_key = "kubernetes:" + config.owner.key
+        elif config.level == SandboxLevel.DOCKER and config.scope == SandboxScope.SYSTEM:
+            if session is not None:
+                raise ValueError("Docker SYSTEM does not accept a session holder")
+            strict_config = replace(config, failure_policy="error")
+            owner = self._get_or_create_shared_docker_owner(
+                strict_config, logger_, host_tools_exist, cancellation_scope,
+            )
+            pool_key = config.docker_image
+        elif config.level == SandboxLevel.DOCKER and config.scope == SandboxScope.SESSION:
+            group = self._acquire_session_environment(
+                config, logger_, session or SandboxSession(), cancellation_scope, host_tools_exist,
+            )
+            owner, pool_key = group.container_executor, None
+        else:
+            raise SandboxBackendUnavailableError("Protected environment acquisition requires Docker or Kubernetes SYSTEM")
+
+        lease = None
+        try:
+            if config.level == SandboxLevel.DOCKER:
+                self._check_docker_environment_config(owner, config)
+                generation = self._docker_generation(owner)
+            else:
+                generation = owner.generation
+
+            def assert_generation():
+                if config.level == SandboxLevel.DOCKER:
+                    if self._docker_generation(owner) != generation:
+                        raise SandboxGenerationChangedError("Sandbox environment generation changed")
+                else:
+                    owner.assert_generation()
+
+            def validate():
+                self._check_system_startup_cancelled(cancellation_scope)
+                assert_generation()
+                if check_policy is not None:
+                    check_policy(owner)
+                    assert_generation()
+                self._check_system_startup_cancelled(cancellation_scope)
+
+            with self._lock:
+                self._check_system_startup_cancelled(cancellation_scope)
+                if pool_key is not None and self._system_containers.get(pool_key) is not owner:
+                    raise SandboxGenerationChangedError("Sandbox environment is no longer owned by the pool")
+                lease = SandboxEnvironmentLease(owner, generation, validate, self._release_environment, group)
+                self._environment_leases[id(lease)] = lease
+            lease.connection  # Verify identity and policy before publishing the reference to the caller.
+            return lease
+        except BaseException:
+            if lease is not None:
+                lease.close()
+            elif group is not None:
+                group.release()
+            raise
+
+    def _release_environment(self, lease: SandboxEnvironmentLease) -> None:
+        with self._lock:
+            self._environment_leases.pop(id(lease), None)
+        if lease._session_container_group is not None:
+            lease._session_container_group.release()
+
+    def _has_environment_reference(self, owner: Any) -> bool:
+        """Check active environment borrows while the pool lock is held."""
+        return any(lease._owner is owner for lease in self._environment_leases.values())
+
+    @staticmethod
+    def _docker_generation(owner) -> tuple[str, str]:
+        container = getattr(owner, "container", None)
+        if container is None:
+            raise SandboxBackendUnavailableError("No Docker container for the protected sandbox")
+        container.reload()
+        started_at = container.attrs.get("State", {}).get("StartedAt")
+        if container.status != "running" or not container.id or not started_at:
+            raise SandboxGenerationChangedError("Docker sandbox has no running generation")
+        return container.id, started_at
+
+    @staticmethod
+    def _check_docker_environment_config(owner, config: SandboxConfig) -> None:
+        previous = getattr(owner, "_nexent_sandbox_config", None)
+        if isinstance(previous, SandboxConfig) and not _matches_docker_workspace(owner, previous, config):
+            raise SandboxBackendUnavailableError("Docker sandbox workspace changed; container preserved")
+        if not isinstance(previous, SandboxConfig) or (
+            previous.docker_image != config.docker_image
+            or previous.scope != config.scope
+            or previous.network_disabled != config.network_disabled
+            or previous.memory_limit_mb != config.memory_limit_mb
+            or previous.cpu_quota != config.cpu_quota
+        ):
+            raise SandboxBackendUnavailableError("Docker environment does not match the requested sandbox configuration")
+
+    def _acquire_session_environment(self, config, logger_, session, cancellation_scope, host_tools_exist):
+        while not session._lock.acquire(timeout=0.1):
+            self._check_system_startup_cancelled(cancellation_scope)
+        try:
+            self._check_system_startup_cancelled(cancellation_scope)
+            group = session._group
+            if group is not None and group.acquire_if_open():
+                return group
+            group = self._build_docker_executor(
+                replace(config, failure_policy="error"), logger_, host_tools_exist,
+                cancellation_scope=cancellation_scope, environment_only=True,
+            )
+            group.acquire()
+            try:
+                self._log_session_owner(group.container_executor, logger_)
+            except BaseException:
+                group.release()
+                raise
+            session._group = group
+            return group
+        finally:
+            session._lock.release()
+
     def _check_system_startup_cancelled(
         self, cancellation_scope: Optional[RunCancellationScope],
     ) -> None:
@@ -2349,6 +2775,97 @@ class SandboxPoolManager:
         ):
             raise FuturesCancelledError("System sandbox startup cancelled")
 
+    def _reconcile_docker_executions(self, owner=None) -> None:
+        # Docker calls and finish callbacks must run outside the pool lock.
+        with self._lock:
+            leases = [lease for lease in self._environment_leases.values()
+                      if owner is None or lease._owner is owner]
+        for lease in leases:
+            try:
+                lease._reconcile_docker_executions()
+            except Exception as error:
+                logger.warning("Sandbox execution reconciliation failed: %s", type(error).__name__)
+
+    def _discard_docker_owner(self, pool_key, owner, logger_):
+        self._reconcile_docker_executions(owner)
+        with self._lock:
+            if self._system_containers.get(pool_key) is not owner:
+                return
+            if self._has_environment_reference(owner):
+                raise RuntimeError("Sandbox owner has active environment leases")
+            self._system_containers.pop(pool_key)
+        self._destroy_executor(owner, logger_)
+
+    def _get_or_create_shared_docker_owner(
+        self,
+        config: SandboxConfig,
+        logger_: logging.Logger,
+        host_tools_exist: bool,
+        cancellation_scope: Optional[RunCancellationScope] = None,
+    ) -> Any:
+        """Find or initialize the shared Docker owner without leasing a kernel."""
+        # A system sandbox has one fixed Docker container and network regardless
+        # of whether an individual lease exposes Runtime-hosted tools. Host-tool
+        # bridges are installed per kernel lease below, so splitting the owner by
+        # host_tools_exist would let two pool owners manage and remove the same
+        # named container.
+        pool_key = config.docker_image
+
+        def get_existing_owner() -> Any:
+            with self._lock:
+                owner = self._system_containers.get(pool_key)
+                if isinstance(getattr(owner, "_nexent_sandbox_config", None), SandboxConfig):
+                    self._check_docker_environment_config(owner, config)
+                return owner
+
+        self._check_system_startup_cancelled(cancellation_scope)
+        owner = get_existing_owner()
+        if owner is not None and self._is_alive(owner):
+            return owner
+        if owner is not None:
+            self._discard_docker_owner(pool_key, owner, logger_)
+
+        while not self._container_build_lock.acquire(timeout=0.1):
+            self._check_system_startup_cancelled(cancellation_scope)
+        try:
+            self._check_system_startup_cancelled(cancellation_scope)
+            owner = get_existing_owner()
+            if owner is not None and self._is_alive(owner):
+                return owner
+            if owner is not None:
+                self._discard_docker_owner(pool_key, owner, logger_)
+
+            owner = self._recover_docker_container(
+                config,
+                logger_,
+                host_tools_exist,
+            )
+            recovered = owner is not None
+            if owner is None:
+                self._remove_stale_docker_containers(config, logger_)
+                owner = self._build_executor(
+                    config, logger_, host_tools_exist, cancellation_scope=cancellation_scope,
+                )
+            if not hasattr(owner, "base_url") or not hasattr(owner, "container"):
+                return owner
+            with self._lock:
+                cancelled = self._stop_evict.is_set() or (
+                    cancellation_scope is not None and cancellation_scope.stop_event.is_set()
+                )
+                existing = owner if cancelled else self._system_containers.setdefault(pool_key, owner)
+            if cancelled or existing is not owner:
+                # An unpublished recovery may still serve work from the previous Runtime.
+                if recovered:
+                    owner.tls_client.close()
+                else:
+                    self._destroy_executor(owner, logger_)
+                if cancelled:
+                    raise FuturesCancelledError("System sandbox startup cancelled before publication")
+                owner = existing
+            return owner
+        finally:
+            self._container_build_lock.release()
+
     def _acquire_shared_docker_kernel(
         self,
         config: SandboxConfig,
@@ -2357,84 +2874,14 @@ class SandboxPoolManager:
         cancellation_scope: Optional[RunCancellationScope] = None,
     ) -> Any:
         """Create one Docker container per system pool and lease one kernel per run."""
-        # A system sandbox has one fixed Docker container and network regardless
-        # of whether an individual lease exposes Runtime-hosted tools. Host-tool
-        # bridges are installed per kernel lease below, so splitting the owner by
-        # host_tools_exist would let two pool owners manage and remove the same
-        # named container.
         pool_key = config.docker_image
-
-        def discard_owner(owner: Any) -> None:
-            removed = False
-            with self._lock:
-                if self._system_containers.get(pool_key) is owner:
-                    self._system_containers.pop(pool_key, None)
-                    removed = True
-            if removed:
-                self._destroy_executor(owner, logger_)
-
-        def get_existing_owner() -> Any:
-            with self._lock:
-                owner = self._system_containers.get(pool_key)
-                if owner is not None:
-                    previous = getattr(owner, "_nexent_sandbox_config", None)
-                    if isinstance(previous, SandboxConfig) and (
-                        previous.bind_workspace() != config.bind_workspace()
-                        or previous.docker_workspace() != config.docker_workspace()
-                    ):
-                        raise RuntimeError("System sandbox workspace changed; restart runtime before reuse")
-                return owner
-
-        def get_or_create_owner() -> Any:
-            self._check_system_startup_cancelled(cancellation_scope)
-            owner = get_existing_owner()
-            if owner is not None and self._is_alive(owner):
-                return owner
-            if owner is not None:
-                discard_owner(owner)
-
-            while not self._container_build_lock.acquire(timeout=0.1):
-                self._check_system_startup_cancelled(cancellation_scope)
-            try:
-                self._check_system_startup_cancelled(cancellation_scope)
-                owner = get_existing_owner()
-                if owner is not None and self._is_alive(owner):
-                    return owner
-                if owner is not None:
-                    discard_owner(owner)
-
-                owner = self._recover_docker_container(
-                    config,
-                    logger_,
-                    host_tools_exist,
-                )
-                if owner is None:
-                    self._remove_stale_docker_containers(config, logger_)
-                    owner = self._build_executor(
-                        config, logger_, host_tools_exist, cancellation_scope=cancellation_scope,
-                    )
-                if not hasattr(owner, "base_url") or not hasattr(owner, "container"):
-                    return owner
-                with self._lock:
-                    cancelled = self._stop_evict.is_set() or (
-                        cancellation_scope is not None and cancellation_scope.stop_event.is_set()
-                    )
-                    existing = owner if cancelled else self._system_containers.setdefault(pool_key, owner)
-                if cancelled:
-                    # This owner has not been published; no other run can lease it.
-                    self._destroy_executor(owner, logger_)
-                    raise FuturesCancelledError("System sandbox startup cancelled before publication")
-                if existing is not owner:
-                    self._destroy_executor(owner, logger_)
-                    owner = existing
-                return owner
-            finally:
-                self._container_build_lock.release()
 
         container_executor = None
         lease = None
         for attempt in range(2):
-            container_executor = get_or_create_owner()
+            container_executor = self._get_or_create_shared_docker_owner(
+                config, logger_, host_tools_exist, cancellation_scope,
+            )
             if not hasattr(container_executor, "base_url") or not hasattr(
                 container_executor,
                 "container",
@@ -2469,7 +2916,7 @@ class SandboxPoolManager:
                     raise RuntimeError(
                         "Kernel connection failed; preserving the shared container with active leases"
                     ) from exc
-                discard_owner(container_executor)
+                self._discard_docker_owner(pool_key, container_executor, logger_)
                 if attempt == 0:
                     logger_.warning(
                         "Shared sandbox lease creation failed; rebuilding owner once: %s",
@@ -2516,18 +2963,26 @@ class SandboxPoolManager:
         )
         return lease
 
+    def _get_kubernetes_owner(self, config, cancellation_scope):
+        self._check_system_startup_cancelled(cancellation_scope)
+        if (config.scope != SandboxScope.SYSTEM or not isinstance(config.owner, SandboxOwner)
+                or not isinstance(config.system_profile, SystemSandboxProfile) or config.runtime_backend is None):
+            raise SandboxBackendUnavailableError('Kubernetes sandbox requires a trusted Runtime SYSTEM owner')
+        config.system_profile.validate_config(config)
+        connection = config.runtime_backend.ensure_system(
+            config.owner, config.system_profile,
+            check_cancelled=lambda: self._check_system_startup_cancelled(cancellation_scope),
+        )
+        with self._lock:
+            self._check_system_startup_cancelled(cancellation_scope)
+            self._system_containers["kubernetes:" + config.owner.key] = connection
+        return connection
+
     def _acquire_kubernetes_kernel(self, config, logger_, host_tools_exist, cancellation_scope):
         from nexent.core.agents.sandbox_kubernetes_lease import KubernetesKernelLease
 
-        self._check_system_startup_cancelled(cancellation_scope)
-        if config.owner is None or config.system_profile is None or config.runtime_backend is None:
-            raise SandboxBackendUnavailableError('Kubernetes sandbox requires a trusted Runtime backend')
-        config.system_profile.validate_config(config)
         try:
-            connection = config.runtime_backend.ensure_system(
-                config.owner, config.system_profile,
-                check_cancelled=lambda: self._check_system_startup_cancelled(cancellation_scope),
-            )
+            connection = self._get_kubernetes_owner(config, cancellation_scope)
         except SandboxPreExecutionError:
             if config.failure_policy != 'local':
                 raise
@@ -2537,8 +2992,6 @@ class SandboxPoolManager:
             return self.acquire(local_config, logger_, host_tools_exist, cancellation_scope=cancellation_scope)
         connection.logger = _make_smolagents_logger(logger_)
         pool_key = 'kubernetes:' + config.owner.key
-        with self._lock:
-            self._system_containers[pool_key] = connection
         lease = KubernetesKernelLease(connection, logger_, receive_timeout_seconds=config.timeout_seconds,
                                       run_lifecycle=config.run_lifecycle)
         lease._cancellation_scope = cancellation_scope
@@ -2620,8 +3073,9 @@ class SandboxPoolManager:
             return
         if shared_container is not None:
             with self._lock:
-                if any(owner is shared_container for owner in self._lease_owners.values()):
-                    logger_.info("Preserving shared sandbox with other active kernel leases")
+                if (self._has_environment_reference(shared_container)
+                        or any(owner is shared_container for owner in self._lease_owners.values())):
+                    logger_.info("Preserving shared sandbox with other active leases")
                     return
                 if self._system_containers.get(pool_key) is shared_container:
                     self._system_containers.pop(pool_key, None)
@@ -2645,9 +3099,20 @@ class SandboxPoolManager:
             all_executors: list[Any] = []
             for pool in self._pools.values():
                 all_executors.extend(pool)
-            self._pools.clear()
             all_executors.extend(self._executors.values())
             all_executors.extend(self._system_containers.values())
+            environments = tuple(self._environment_leases.values())
+            session_groups = {
+                group for executor in self._executors.values()
+                if isinstance(
+                    group := getattr(executor, "_nexent_session_container_group", None),
+                    _SessionDockerContainerGroup,
+                )
+            }
+            session_groups.update(
+                environment._session_container_group for environment in environments
+                if environment._session_container_group is not None
+            )
             self._pools.clear()
             self._system_containers.clear()
             self._in_use.clear()
@@ -2655,8 +3120,18 @@ class SandboxPoolManager:
             self._executors.clear()
             self._last_touch.clear()
 
+        for environment in environments:
+            try:
+                environment._close_for_shutdown()
+            except Exception as exc:
+                logger_.warning("Sandbox environment cleanup failed: %s", type(exc).__name__)
         for ex in {id(ex): ex for ex in all_executors}.values():
             self._destroy_executor(ex, logger_)
+        for group in session_groups:
+            try:
+                group.close_for_shutdown()
+            except Exception as exc:
+                logger_.warning("Session sandbox cleanup failed: %s", type(exc).__name__)
         logger_.info("SandboxPoolManager shut down")
 
     # ------------------------------------------------------------------
@@ -2715,7 +3190,7 @@ class SandboxPoolManager:
 
             client = docker.from_env()
             containers = [
-                item for item in client.containers.list(all=True)
+                item for item in client.containers.list(all=True, filters={"name": SANDBOX_CONTAINER_NAME})
                 if item.name == SANDBOX_CONTAINER_NAME
             ]
             if not containers:
@@ -2725,48 +3200,47 @@ class SandboxPoolManager:
             container = containers[0]
             container.reload()
             labels = container.labels or {}
-            if labels.get("com.nexent.sandbox") != "runtime":
-                logger_.warning("Ignoring unrelated container named %s", SANDBOX_CONTAINER_NAME)
-                return None
+            if container.name != SANDBOX_CONTAINER_NAME or labels.get("com.nexent.sandbox") != "runtime":
+                raise SandboxBackendUnavailableError("Cannot confirm SYSTEM sandbox ownership; container preserved")
             require_tls_container(container)
-            if container.status != "running":
-                logger_.warning("Persisted sandbox container is not running (status=%s)", container.status)
+            if container.status in _STOPPED_DOCKER_STATES:
                 return None
+            if container.status != "running":
+                raise SandboxBackendUnavailableError("Cannot confirm SYSTEM sandbox state; container preserved")
 
-            workspace_volume_name = config.extra_kwargs.get("workspace_volume_name")
-            workspace_root = config.extra_kwargs.get("workspace_root")
-            mapping = config.docker_workspace()
-            if mapping is not None:
-                mounts = container.attrs.get("Mounts") or []
-                if labels.get("com.nexent.workspace") != mapping.mount_id or not any(
-                    mapping.matches_mount(mount)
-                    for mount in mounts
-                ):
-                    logger_.warning("Persisted sandbox bind workspace does not match configuration")
-                    return None
-            elif workspace_volume_name and workspace_root:
-                expected_destination = str(Path(workspace_root).resolve())
-                mounts = container.attrs.get("Mounts") or []
-                has_expected_mount = any(
-                    mount.get("Type") == "volume"
-                    and mount.get("Name") == workspace_volume_name
-                    and mount.get("Destination") == expected_destination
-                    and mount.get("RW") is not False
-                    for mount in mounts
+            workspace_identity = _docker_workspace_identity(config)
+            workspace_mount = workspace_identity[1]
+            mounts = container.attrs["Mounts"]
+            if isinstance(workspace_mount, DockerWorkspaceMount):
+                matches = labels.get("com.nexent.workspace") == workspace_mount.mount_id and any(
+                    workspace_mount.matches_mount(mount) for mount in mounts
                 )
-                if not has_expected_mount:
-                    logger_.warning(
-                        "Persisted sandbox container does not use workspace volume %s at %s",
-                        workspace_volume_name,
-                        expected_destination,
+            elif workspace_mount is not None:
+                source, target = workspace_mount
+                if Path(source).is_absolute():
+                    bind = DockerWorkspaceMount(source, PurePosixPath(target))
+                    matches = any(bind.matches_mount(mount) for mount in mounts)
+                else:
+                    matches = any(
+                        mount.get("Type") == "volume"
+                        and mount.get("Name") == source
+                        and mount.get("Destination") == target
+                        and mount.get("RW") is True
+                        for mount in mounts
                     )
-                    return None
+            else:
+                matches = mounts == [] and "com.nexent.workspace" not in labels
+            if not matches:
+                raise SandboxBackendUnavailableError(
+                    "Running SYSTEM sandbox workspace does not match configuration; container preserved. "
+                    "Drain active runs and explicitly stop it before recreating."
+                )
+            _validate_recovered_docker_config(container, config)
 
             networks = (container.attrs.get("NetworkSettings") or {}).get("Networks") or {}
             containerized_runtime = _is_containerized_runtime()
             if containerized_runtime and SANDBOX_NETWORK_NAME not in networks:
-                logger_.warning("Persisted sandbox container is not attached to network %s", SANDBOX_NETWORK_NAME)
-                return None
+                raise SandboxBackendUnavailableError("Missing SYSTEM sandbox control network; container preserved")
 
             connection_port = SANDBOX_JUPYTER_PORT if containerized_runtime else _published_sandbox_port(container)
             try:
@@ -2807,7 +3281,8 @@ class SandboxPoolManager:
                 tls_client=tls_client,
             )
             tls_client = None
-            recovered._nexent_sandbox_config = config
+            recovered._nexent_sandbox_config = replace(config, extra_kwargs=dict(config.extra_kwargs))
+            recovered._nexent_workspace_identity = workspace_identity
             recovered._nexent_kernel_count = len(kernels)
             logger_.info(
                 "Recovered persisted Docker sandbox container %s (url=%s, active_kernels=%d)",
@@ -2816,11 +3291,12 @@ class SandboxPoolManager:
                 len(kernels),
             )
             return recovered
-        except (SandboxTLSMigrationRequired, SandboxTLSRecoveryError):
+        except (SandboxTLSMigrationRequired, SandboxTLSRecoveryError, SandboxBackendUnavailableError):
             raise
         except Exception as exc:
-            logger_.warning("Persisted Docker sandbox recovery failed: %s", exc)
-            return None
+            raise SandboxBackendUnavailableError(
+                "Cannot verify persisted Docker SYSTEM sandbox; container preserved"
+            ) from exc
         finally:
             if tls_client is not None:
                 tls_client.close()
@@ -2831,24 +3307,23 @@ class SandboxPoolManager:
             import docker
 
             client = docker.from_env()
-            containers = []
-            for container in client.containers.list(all=True):
+            for container in client.containers.list(all=True, filters={"name": SANDBOX_CONTAINER_NAME}):
+                if container.name != SANDBOX_CONTAINER_NAME:
+                    continue
                 container.reload()
                 if container.name == SANDBOX_CONTAINER_NAME and (container.labels or {}).get(
                     "com.nexent.sandbox"
                 ) == "runtime":
                     require_tls_container(container)
-                    containers.append(container)
-            for container in containers:
-                try:
-                    container.remove(force=True)
+                    if container.status not in _STOPPED_DOCKER_STATES:
+                        raise SandboxBackendUnavailableError("SYSTEM sandbox is not stopped; container preserved")
+                    # Docker refuses a non-forced removal if the container restarted after inspect.
+                    container.remove()
                     logger_.info("Removed stale persisted sandbox container %s", container.short_id)
-                except Exception as exc:
-                    logger_.warning("Failed to remove stale sandbox container: %s", exc)
-        except SandboxTLSMigrationRequired:
+        except (SandboxTLSMigrationRequired, SandboxBackendUnavailableError):
             raise
         except Exception as exc:
-            logger_.debug("Could not inspect stale sandbox containers: %s", exc)
+            raise SandboxBackendUnavailableError("Cannot safely clear the stopped SYSTEM sandbox") from exc
 
     def _build_session_docker_executor(
         self,
@@ -2856,9 +3331,35 @@ class SandboxPoolManager:
         logger_: logging.Logger,
         container_run_kwargs: dict[str, Any],
     ) -> Any:
-        """Create a per-session container without a fixed host-port binding."""
+        group = self._build_session_docker_group(config, logger_, container_run_kwargs)
+        executor = None
+        try:
+            executor = self._lease_session_docker_kernel(config, logger_, group)
+            self._log_session_owner(group.container_executor, logger_)
+            return executor
+        except BaseException:
+            if executor is not None:
+                executor.cleanup()
+            group.close_if_unused()
+            raise
+
+    @staticmethod
+    def _log_session_owner(owner, logger_):
+        logger_.info(
+            "Sandbox CREATED scope=session container_id=%s (url=%s)", owner.container.short_id, owner.base_url,
+        )
+
+    def _build_session_docker_group(
+        self,
+        config: SandboxConfig,
+        logger_: logging.Logger,
+        container_run_kwargs: dict[str, Any],
+        cancellation_scope: RunCancellationScope | None = None,
+    ) -> _SessionDockerContainerGroup:
+        """Create a SESSION owner and wait for its gateway without creating a kernel."""
         import docker
 
+        workspace_identity = _docker_workspace_identity(config)
         client = docker.from_env()
         run_kwargs = dict(container_run_kwargs)
         _apply_legacy_docker_seccomp_compatibility(client, run_kwargs, logger_)
@@ -2904,12 +3405,12 @@ class SandboxPoolManager:
             connection_host = "127.0.0.1"
             connection_port = 0
 
+        self._check_system_startup_cancelled(cancellation_scope)
         container = client.containers.run(config.docker_image, **run_kwargs)
         owner = None
-        container_group = None
-        executor = None
         tls_client = None
         try:
+            self._check_system_startup_cancelled(cancellation_scope)
             if _is_containerized_runtime() and not config.network_disabled:
                 _attach_sandbox_to_control_network(
                     client,
@@ -2925,6 +3426,7 @@ class SandboxPoolManager:
             deadline = time.monotonic() + max(10, config.timeout_seconds)
             base_url = f"https://{connection_host}:{connection_port}"
             while time.monotonic() < deadline:
+                self._check_system_startup_cancelled(cancellation_scope)
                 container.reload()
                 if container.status not in (None, "created", "running"):
                     raise RuntimeError(
@@ -2951,26 +3453,14 @@ class SandboxPoolManager:
                 tls_client=tls_client,
             )
             tls_client = None
-            container_group = _SessionDockerContainerGroup(owner)
-            executor = self._lease_session_docker_kernel(
-                config,
-                logger_,
-                container_group,
-            )
-            logger_.info(
-                "Sandbox CREATED scope=session container_id=%s (url=%s)",
-                container.short_id,
-                executor.base_url,
-            )
-            return executor
-        except Exception:
+            owner._nexent_sandbox_config = config
+            owner._nexent_workspace_identity = workspace_identity
+            self._check_system_startup_cancelled(cancellation_scope)
+            return _SessionDockerContainerGroup(owner)
+        except BaseException:
             if tls_client is not None:
                 tls_client.close()
-            if executor is not None:
-                executor.cleanup()
-            if container_group is not None:
-                container_group.close_if_unused()
-            elif owner is not None:
+            if owner is not None:
                 owner.cleanup()
             else:
                 try:
@@ -3013,6 +3503,7 @@ class SandboxPoolManager:
         """Create a shared Docker sandbox and connect over host or container networking."""
         import docker
 
+        workspace_identity = _docker_workspace_identity(config)
         client = docker.from_env()
         run_kwargs = dict(container_run_kwargs)
         run_kwargs["command"] = _kernel_gateway_command()
@@ -3121,7 +3612,8 @@ class SandboxPoolManager:
                 tls_client=tls_client,
             )
             tls_client = None
-            executor._nexent_sandbox_config = config
+            executor._nexent_sandbox_config = replace(config, extra_kwargs=dict(config.extra_kwargs))
+            executor._nexent_workspace_identity = workspace_identity
             logger_.info(
                 "Sandbox CREATED scope=system container_id=%s (url=%s, network=%s)",
                 container.short_id,
@@ -3145,6 +3637,8 @@ class SandboxPoolManager:
         host_tools_exist: bool = False,
         session_container_group: Optional[_SessionDockerContainerGroup] = None,
         cancellation_scope: Optional[RunCancellationScope] = None,
+        *,
+        environment_only: bool = False,
     ) -> Any:
         """Construct a Docker executor with Nexent hardening."""
         try:
@@ -3172,18 +3666,21 @@ class SandboxPoolManager:
         container_run_kwargs = {
             "log_config": log_config,
             "mem_limit": f"{config.memory_limit_mb}m",
-            "cpu_period": 100000,
-            "cpu_quota": int(config.cpu_quota * 100000),
+            "cpu_period": _DOCKER_CPU_PERIOD,
+            "cpu_quota": int(config.cpu_quota * _DOCKER_CPU_PERIOD),
             "network_disabled": (
                 config.network_disabled and not host_tools_exist
                 if config.scope != SandboxScope.SYSTEM
                 else False
             ),
         }
-        if (
-            host_tools_exist and not _is_containerized_runtime()
-            and not (config.workspace_mode == "bind" and Path().resolve().drive)
-        ):
+        # Docker Desktop on Windows supplies the Windows host address. Its
+        # Linux bridge gateway reaches the VM, which does not serve Runtime callbacks.
+        # A later SESSION sibling may need callbacks even when the first worker
+        # has no host tools. ExtraHosts can only be set when creating the owner.
+        needs_gateway = host_tools_exist or config.scope == SandboxScope.SESSION
+        if (needs_gateway and session_container_group is None
+                and not _is_containerized_runtime() and not Path().resolve().drive):
             import docker
 
             docker_client = docker.from_env()
@@ -3194,7 +3691,6 @@ class SandboxPoolManager:
             container_environment = dict(container_run_kwargs.get("environment") or {})
             container_environment.update(_ONLINE_PACKAGE_ENV)
             container_run_kwargs["environment"] = container_environment
-        workspace_root = config.extra_kwargs.get("workspace_root")
         mapping = config.docker_workspace()
         if mapping is not None:
             from docker.types import Mount
@@ -3205,17 +3701,11 @@ class SandboxPoolManager:
                 source=mapping.source, target=str(mapping.target), type="bind",
             )]
             container_run_kwargs["labels"] = {"com.nexent.workspace": mapping.mount_id}
-        elif workspace_root:
-            resolved_workspace_root = str(Path(workspace_root).resolve())
-            workspace_volume_name = config.extra_kwargs.get("workspace_volume_name")
-            if not workspace_volume_name:
-                Path(resolved_workspace_root).mkdir(parents=True, exist_ok=True)
-            container_run_kwargs["volumes"] = {
-                (workspace_volume_name or resolved_workspace_root): {
-                    "bind": resolved_workspace_root,
-                    "mode": "rw",
-                }
-            }
+        elif legacy_workspace := _legacy_docker_workspace(config):
+            source, target = legacy_workspace
+            if not config.extra_kwargs.get("workspace_volume_name"):
+                Path(target).mkdir(parents=True, exist_ok=True)
+            container_run_kwargs["volumes"] = {source: {"bind": target, "mode": "rw"}}
         if config.scope == SandboxScope.SYSTEM:
             try:
                 import docker
@@ -3251,6 +3741,8 @@ class SandboxPoolManager:
                     container_run_kwargs,
                     cancellation_scope=cancellation_scope,
                 )
+            elif environment_only:
+                return self._build_session_docker_group(config, logger_, container_run_kwargs, cancellation_scope)
             else:
                 if session_container_group is None:
                     executor = self._build_session_docker_executor(
@@ -3264,8 +3756,8 @@ class SandboxPoolManager:
                         logger_,
                         session_container_group,
                     )
-            executor._nexent_sandbox_config = config  # store for pool bookkeeping
             if config.scope == SandboxScope.SESSION:
+                executor._nexent_sandbox_config = config
                 executor._cancellation_scope = cancellation_scope
             executor._nexent_backend = "docker"
             logger_.debug(
@@ -3293,14 +3785,21 @@ class SandboxPoolManager:
 
         if config.scope == SandboxScope.SYSTEM:
             return executor
-        if host_tools_exist:
-            executor = _install_host_tool_bridge(
-                executor,
-                logger_,
-                request_timeout_seconds=config.host_tool_timeout_seconds,
-                cancellation_scope=cancellation_scope,
-            )
-        return _wrap_executor(executor, config, logger_)
+        try:
+            if host_tools_exist:
+                executor = _install_host_tool_bridge(
+                    executor,
+                    logger_,
+                    request_timeout_seconds=config.host_tool_timeout_seconds,
+                    cancellation_scope=cancellation_scope,
+                )
+            return _wrap_executor(executor, config, logger_)
+        except BaseException:
+            try:
+                executor.cleanup()
+            except Exception:
+                logger_.exception("Failed to release the Docker kernel after bridge setup failed")
+            raise
 
     def _build_wasm_executor(
         self, config: SandboxConfig, logger_: logging.Logger
@@ -3396,6 +3895,7 @@ class SandboxPoolManager:
 
     def _clean_stale(self, logger_: logging.Logger) -> None:
         """Remove dead containers from all pools."""
+        self._reconcile_docker_executions()
         with self._lock:
             for image, pool in list(self._pools.items()):
                 survivors = []
@@ -3446,26 +3946,26 @@ def build_python_executor(
     host_tools_exist: bool = False,
     session_container_group: Optional[_SessionDockerContainerGroup] = None,
     cancellation_scope: Optional[RunCancellationScope] = None,
+    *,
+    session: SandboxSession | None = None,
+    check_policy: Callable[[Any], None] | None = None,
 ) -> Any:
-    """
-    Factory function: build a python_executor from ``SandboxConfig``.
+    """Build a Python executor from trusted sandbox configuration.
 
     Both Agent cores acquire executors here. The local initialization phase
-    measures allocation through readiness in ``SandboxPoolManager``.
+    measures allocation through readiness in SandboxPoolManager.
 
     Args:
         config: sandbox configuration.
         logger_: logger instance.
-        worker_agents_exist: Deprecated compatibility flag. Worker-agent
-            orchestration is proxied to the Runtime process, so it no longer
-            requires disabling the configured sandbox.
-        session_container_group: Internal agent-tree container group. When set,
-            a session-scoped Docker executor leases a new isolated kernel from
-            the existing container instead of starting another container.
-
-    Returns:
-        A wrapped python_executor. Strict Docker policy propagates startup
-        failures; the compatibility policy permits local construction fallback.
+        worker_agents_exist: Deprecated compatibility flag; worker orchestration
+            is proxied to the Runtime process.
+        host_tools_exist: Whether Python needs the existing host callback bridge.
+        session_container_group: Legacy internal Docker SESSION container group.
+        cancellation_scope: Run cancellation checked during startup and execution.
+        session: Shared trusted Docker SESSION holder for Python and direct
+            execution. Acquiring through it never falls back to local execution.
+        check_policy: Optional policy verifier for the shared session path.
     """
     from nexent.monitor.phase_capture import trace_phase
 
@@ -3484,12 +3984,38 @@ def build_python_executor(
                     or not isinstance(config.system_profile, SystemSandboxProfile)):
                 raise ValueError('Kubernetes execution requires a trusted SYSTEM owner/profile')
             config.system_profile.validate_config(config)
-        options = {}
-        if config.scope == SandboxScope.SESSION and session_container_group is not None:
-            options["session_container_group"] = session_container_group
-        executor = SandboxPoolManager.get_instance().acquire(
-            config, logger_, host_tools_exist, cancellation_scope=cancellation_scope, **options,
-        )
+        if session is not None and (
+            config.level != SandboxLevel.DOCKER or config.scope != SandboxScope.SESSION
+            or session_container_group is not None
+        ):
+            raise ValueError("A shared session requires Docker SESSION without a legacy container group")
+        if check_policy is not None and session is None:
+            raise ValueError("The kernel policy verifier requires a shared Docker session")
+
+        pool = SandboxPoolManager.get_instance()
+        if session is not None:
+            strict_config = replace(config, failure_policy="error")
+            with pool.acquire_environment(
+                strict_config, logger_, session=session, cancellation_scope=cancellation_scope,
+                check_policy=check_policy, host_tools_exist=host_tools_exist,
+            ) as environment:
+                executor = pool.acquire(
+                    strict_config, logger_, host_tools_exist,
+                    session_container_group=environment.session_container_group,
+                    cancellation_scope=cancellation_scope,
+                )
+                try:
+                    environment.connection  # Confirm generation and policy before handing out the kernel.
+                except BaseException:
+                    pool.release_immediate(executor, logger_)
+                    raise
+        else:
+            options = {}
+            if config.scope == SandboxScope.SESSION and session_container_group is not None:
+                options["session_container_group"] = session_container_group
+            executor = pool.acquire(
+                config, logger_, host_tools_exist, cancellation_scope=cancellation_scope, **options,
+            )
         backend = getattr(executor, "_nexent_backend", "unknown")
         phase.set_output({"backend": backend, "fallback": backend == "local" and config.level != SandboxLevel.LOCAL})
         return executor

@@ -1588,6 +1588,14 @@ _DERIVED_KB_FIELDS = frozenset(
 )
 
 
+def _kb_binding_fields(kds_id: str) -> Dict[str, Any]:
+    binding = next((row for row in _ONTOLOGY_BINDINGS if row["kds_id"] == kds_id), None)
+    if not binding:
+        return {"bind_lib_id": 0, "bind_lib_type": "none", "bind_lib_name": ""}
+    domain = _ONTOLOGY_DOMAINS.get(str(binding["od_id"]), {})
+    return {"bind_lib_id": binding["od_id"], "bind_lib_type": "ontology", "bind_lib_name": domain.get("name", "")}
+
+
 def _public_kb_detail(kb: Dict[str, Any]) -> Dict[str, Any]:
     """Mirror the live AIDP detail response, not the mock's internal record.
 
@@ -1845,6 +1853,7 @@ def _doc_effective_status(doc: Dict[str, Any]) -> int | str:
         "UPLOADING": 4,
         "QUEUED": 4,
         "GRAPH_INGESTION_FAILED": 5,
+        "GRAPHFAILED": 5,
     }
     if normalized in aliases:
         return aliases[normalized]
@@ -2332,7 +2341,7 @@ def list_knowledge_bases(
     # Match AIDP's catalog response: file counts come from the dedicated
     # KnowledgeFiles/Count endpoint, not from each KB row.
     items = [
-        {key: value for key, value in kb.items() if key != "document_count"}
+        {key: value for key, value in kb.items() if key != "document_count"} | _kb_binding_fields(kb["kds_id"])
         for kb in all_items[start:end]
     ]
 
@@ -2549,19 +2558,7 @@ def get_knowledge_base(
     # Match AIDP's detail response: file counts come from the Count endpoint
     # and configuration fields stay inside kms_config_str / graph_config.
     result = _public_kb_detail(kb)
-    binding = next(
-        (row for row in _ONTOLOGY_BINDINGS if row.get("kds_id") == kds_id),
-        None,
-    )
-    if binding:
-        domain = _ONTOLOGY_DOMAINS.get(str(binding["od_id"])) or {}
-        result["bind_lib_id"] = binding["od_id"]
-        result["bind_lib_type"] = "ontology"
-        result["bind_lib_name"] = domain.get("name") or ""
-    else:
-        result["bind_lib_id"] = 0
-        result["bind_lib_type"] = "none"
-        result["bind_lib_name"] = ""
+    result.update(_kb_binding_fields(kds_id))
 
     logger.info("GET  kds_id=%s", kds_id)
     return JSONResponse(content=result)
@@ -3939,7 +3936,8 @@ def knowledge_file_history(
         "total_record_count": len(keyword_items),
         "success_record_count": sum(1 for item in items if item["status"] == 1),
         "processing_record_count": sum(1 for item in items if item["status"] == 2),
-        "failed_record_count": sum(1 for item in items if item["status"] in (3, 5)),
+        "failed_record_count": sum(1 for item in items if item["status"] == 3),
+        "graph_failed_record_count": sum(1 for item in items if item["status"] == 5),
         "waiting_record_count": sum(1 for item in items if item["status"] == 4),
     }
     page = body.page if isinstance(body.page, int) and body.page > 0 else 1
@@ -3980,7 +3978,7 @@ def retry_documents(
 
     success_list: List[Dict[str, str]] = []
     failed_list: List[Dict[str, str]] = []
-    retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED"}
+    retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED", "GRAPHFAILED"}
     file_uuids = [entry.file_uuid for entry in body.retry_file_info]
     for file_uuid in dict.fromkeys(file_uuids):
         doc = _find_document(kds_id, file_uuid)

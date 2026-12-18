@@ -24,6 +24,7 @@ from contracts.errors.exceptions import (
 from infrastructure.automation_execution import finish_legacy_run, finish_prepared_projection, finish_prepared_run_state
 from infrastructure.automation_schedule import advance_scheduled_task
 from infrastructure.rdb.automation_agent_identity import bound_agent_deleted as _bound_agent_deleted
+from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot
@@ -271,7 +272,9 @@ class AgentAutomationRunner:
                     raise WorkbenchError("WORKBENCH_CONFIG_UNAVAILABLE")
                 agent_request = agent_request.model_copy(update={
                     "entrypoint": "workbench",
-                    "workbench": WorkbenchSessionConfig.model_validate(execution["config"]),
+                    "workbench": WorkbenchSessionConfig.model_validate(open_workbench_config(
+                        execution["config"], conversation_mount_scope(run["user_id"], task["conversation_id"]),
+                    )),
                     "expected_workbench_config_version": conversation["workbench_config_version"],
                 })
                 workbench = await run_blocking(
@@ -290,7 +293,7 @@ class AgentAutomationRunner:
             snapshot = await prepare_conversation_snapshot(
                 agent_request, reference, run["user_id"], run["tenant_id"],
                 current_user_message_id=turn["user_message_id"], owned_conversation=conversation,
-                workbench=workbench,
+                workbench=workbench, automation_execution=True,
                 token_origin=PreparedTokenOrigin(source="scheduled_task", source_id=str(task["task_id"])),
             )
         except WorkbenchError as exc:

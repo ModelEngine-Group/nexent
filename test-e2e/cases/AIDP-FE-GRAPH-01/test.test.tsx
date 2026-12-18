@@ -256,7 +256,14 @@ describe("AIDP-FE-GRAPH-01", () => {
         failures === 0
       ) {
         failures += 1;
-        return reply({ code: "130503", message: "upstream down" }, 500);
+        return reply(
+          {
+            code: "130501",
+            message: "upstream down",
+            details: { upstream_code: 130503 },
+          },
+          500,
+        );
       }
       return layered(request);
     };
