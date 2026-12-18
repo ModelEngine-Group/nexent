@@ -105,7 +105,7 @@ async def test_stream_captures_query_before_runtime_time(mocker, runtime, query,
         mocker.patch.object(prepared_run, "agent_run", side_effect=stream)
         await prepared_run._run_snapshot(
             snapshot, ACTOR,
-            prepared_run.RunIdentity(ACTOR.tenant_id, ACTOR.user_id, 42, reference.run_id), Mock(),
+            prepared_run.RunIdentity(ACTOR.tenant_id, ACTOR.user_id, 42, reference.run_id), AsyncMock(),
         )
         metadata, = seen
         assert metadata.conversation_id == 42

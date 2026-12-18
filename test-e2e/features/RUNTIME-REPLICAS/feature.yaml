@@ -23,7 +23,7 @@ feature:
   - rule_id: RUNTIME-REPLICAS-RULE-07
     description: 跨节点使用实际共享存储；运行目录与日志按所属执行/进程隔离。
   - rule_id: RUNTIME-REPLICAS-RULE-08
-    description: 普通 Pod 重启不得修改其他 owner；失联执行保留会话及配额占用至异常全停恢复，无自动接管。
+    description: 普通 Pod 重启不得影响健康执行。可访问会话的失联预约保留至全停恢复。普通 Agent 和工作台运行仅在同一用户的会话已删除且数据库租约已过期时自动收尾并释放配额，不接管或重放业务。
   - rule_id: RUNTIME-REPLICAS-RULE-09
     description: 稳定 Service 下公开路由、成功响应、运行标识、鉴权、冲突和容量错误兼容；语音 WebSocket 保留连接语义，附件经对象存储跨副本合法可读。
   - rule_id: RUNTIME-REPLICAS-RULE-10

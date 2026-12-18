@@ -2,6 +2,10 @@
 
 Gateway listens on 5013 and handles both ordinary backend forwarding to Management5010/Runtime5014 and Northbound APIs. From the repository root, set `PYTHONPATH` to the absolute `backend/` directory and run `python -m backend.http.gateway_service`. The Dockerfile declares no application ENTRYPOINT/CMD; Compose and Helm provide the Python command.
 
+## Upstream HTTP connections
+
+Each Gateway process shares one HTTPX pool across upstream services. It allows up to 200 connections, including up to 20 idle keep-alive connections. A streaming response holds its connection until the stream ends or the client disconnects. Requests wait up to 10 seconds for a free connection.
+
 ## Authentication and source boundary
 
 External session JWTs and API keys are verified in Gateway. `security/credentials.py` parses credentials and enforces their purpose; `security/database_provider.py` applies identity policy to a snapshot read by `infrastructure/rdb/identity.py`. The default provider queries PostgreSQL directly and never falls back to Management HTTP lookup. The older signed Management identity endpoint remains for explicit compatibility callers and regression tests.

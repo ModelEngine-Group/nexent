@@ -92,6 +92,12 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     )
     manager = RuntimeThreadManager()
     shutdown_streams = AsyncMock(return_value=[])
+    close_prepared_run_stops = AsyncMock()
+    monkeypatch.setitem(
+        sys.modules,
+        "runtime.agentos.stop_monitor",
+        _module("runtime.agentos.stop_monitor", prepared_run_stops=SimpleNamespace(close=close_prepared_run_stops)),
+    )
     close_journal_follower = AsyncMock()
     monkeypatch.setitem(
         sys.modules,
@@ -255,11 +261,16 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     shutdown_order.attach_mock(shutdown_streams, "agents")
     shutdown_order.attach_mock(trajectory_processor.shutdown, "trajectory")
     shutdown_order.attach_mock(stop_configuration, "configuration")
+    shutdown_order.attach_mock(close_prepared_run_stops, "prepared_run_stops")
     shutdown_order.attach_mock(close_journal_follower, "journal_follower")
     shutdown_order.attach_mock(manager.shutdown, "thread_manager")
 
     async def exercise():
+        from runtime.model.embedding_http import current_embedding_pool
+
+        assert current_embedding_pool() is None
         async with application.runtime_lifespan(application.app):
+            assert current_embedding_pool() is not None
             warmup.assert_called_once_with(core)
             assert manager.tasks[-2:] == [
                 ("control-io", "sandbox-owner-startup"),
@@ -269,6 +280,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
             assert first_turn_events == ["started"]
             assert memory_events == ["started"]
             assert automation_events == ["started"]
+        assert current_embedding_pool() is None
 
     if warmup_fails:
         with pytest.raises(ImportError, match="missing native dependency"):
@@ -305,10 +317,11 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     shutdown_streams.assert_awaited_once()
     assert 0 <= shutdown_streams.await_args.kwargs["timeout"] <= 1
     stop_configuration.assert_awaited_once_with()
+    close_prepared_run_stops.assert_awaited_once_with()
     close_journal_follower.assert_awaited_once_with()
     manager.shutdown.assert_awaited_once()
     assert 0 <= manager.shutdown.await_args.kwargs["timeout"] <= 1
     assert [call[0] for call in shutdown_order.mock_calls] == [
-        "agents", "trajectory", "configuration", "journal_follower", "thread_manager",
+        "agents", "trajectory", "configuration", "prepared_run_stops", "journal_follower", "thread_manager",
     ]
     clear_default.assert_called_once_with(manager)

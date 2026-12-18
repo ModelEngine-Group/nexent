@@ -77,8 +77,8 @@ def event_source(monkeypatch):
         "models": {"llm": {"model_id": 11, "alias": "demo", "revision": "revision"}},
     })
 
-    async def prepare(payload, user_id, tenant_id):
-        assert (user_id, tenant_id) == ("user", "tenant")
+    async def prepare(payload, principal):
+        assert principal == actor
         assert payload.chat.stream_cursor is True
         return NorthboundPreparedChat(conversation=PreparedConversationIngress(
             snapshot=snapshot, created=payload.chat.conversation_id is None, opening_events=[],
@@ -92,18 +92,18 @@ def event_source(monkeypatch):
         async for item in with_sse_heartbeat(events, interval=0.05):
             yield item
 
-    manager = SimpleNamespace(
-        authorize_northbound_replay=AsyncMock(),
-        prepare_northbound_chat=AsyncMock(side_effect=prepare),
-        confirm_conversation_ingress=AsyncMock(return_value=reference),
-        record_northbound_chat=AsyncMock(),
-    )
+    prepare_chat = AsyncMock(side_effect=prepare)
+    check_rate = AsyncMock()
+    confirmed = SimpleNamespace(reference=reference, source_user_message_id=None)
     start_run = AsyncMock(return_value=reference)
     replay_run = AsyncMock(side_effect=replay)
     stop_run = AsyncMock()
     monkeypatch.setattr(environment, "JWT_SECRET", "northbound-heartbeat-d3")
     monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", "")
-    monkeypatch.setattr(northbound_ingress, "_management_client", lambda: manager)
+    monkeypatch.setattr(northbound_ingress, "prepare_northbound_chat", prepare_chat)
+    monkeypatch.setattr(northbound_ingress, "check_and_consume_rate_limit", check_rate)
+    monkeypatch.setattr(northbound_ingress, "_record", AsyncMock())
+    monkeypatch.setattr(conversation_ingress, "confirm_conversation", AsyncMock(return_value=confirmed))
     monkeypatch.setattr(northbound_ingress, "stop_run", stop_run)
     monkeypatch.setattr(northbound_ingress, "finish_chat_response", lambda response, request_id, conversation_id:
                         finish_chat_response(response, request_id, conversation_id, heartbeat=heartbeat))
@@ -112,7 +112,7 @@ def event_source(monkeypatch):
     monkeypatch.setattr(conversation_ingress, "NEXENT_AGENT_CORE", "smolagents")
     return SimpleNamespace(
         entered=entered, release=release, closed=closed, start=start_run, replay=replay_run, stop=stop_run,
-        prepare=manager.prepare_northbound_chat, authorize=manager.authorize_northbound_replay,
+        prepare=prepare_chat, check_rate=check_rate,
     )
 
 
@@ -176,7 +176,7 @@ def assert_single_subscription(event_source, mode):
     assert (cursor.conversation_id, cursor.run_id, actor) == (CONVERSATION_ID, RUN_ID, ServicePrincipal("user", "tenant"))
     if mode == "replay":
         assert cursor.after_event_id == CURSOR
-        event_source.authorize.assert_awaited_once()
+        event_source.check_rate.assert_awaited_once_with("tenant")
         event_source.prepare.assert_not_awaited()
         event_source.start.assert_not_awaited()
     else:

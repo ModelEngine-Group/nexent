@@ -4,7 +4,7 @@
 
 import logging
 import threading
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from infrastructure import model_capacity_catalog
 from infrastructure.agent_context_policy import read_tenant_capacity_reserve_policy
@@ -19,6 +19,9 @@ from nexent.core.models.capacity_resolver import (
     ResolverError,
     resolve_capacity,
 )
+
+if TYPE_CHECKING:
+    from nexent.core.models.capacity_budget import CapacityReservePolicy
 
 logger = logging.getLogger("create_agent_info")
 logger.setLevel(logging.INFO)
@@ -118,6 +121,7 @@ def _resolve_context_budget(
     tenant_id: str,
     agent_requested_output_tokens: Optional[int],
     request_requested_output_tokens: Optional[int],
+    reserve_policy: Optional["CapacityReservePolicy"] = None,
 ) -> Optional[ContextBudgetSnapshot]:
     """Resolve the complete canonical W2 snapshot before context assembly."""
     if capacity_snapshot is None:
@@ -127,7 +131,7 @@ def _resolve_context_budget(
     # participate in policy resolution or introduce historical output limits.
     snapshot = ContextBudgetCalculator().calculate_context_budget(
         capacity_snapshot=capacity_snapshot,
-        reserve_policy=read_tenant_capacity_reserve_policy(tenant_id),
+        reserve_policy=reserve_policy if reserve_policy is not None else read_tenant_capacity_reserve_policy(tenant_id),
     )
     logger.debug(
         "W2 context budget resolved: tenant_id=%s model=%s requested_output_tokens=%s "
