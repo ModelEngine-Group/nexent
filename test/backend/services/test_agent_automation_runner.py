@@ -436,6 +436,47 @@ async def test_runner_enforces_task_timeout_and_stops_agent(monkeypatch):
     assert len(stopped["dispatched_run_id"]) == 32
 
 
+@pytest.mark.asyncio
+async def test_runner_default_timeout_reads_changed_snapshot(monkeypatch):
+    runner_module = _load_runner_with_stubs(monkeypatch)
+    values = {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}
+    snapshot = types.SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(runner_module, "get_config_snapshot", lambda: snapshot)
+    runner = runner_module.AgentAutomationRunner()
+    task = _base_task()
+    monkeypatch.setattr(
+        runner,
+        "_begin_task",
+        AsyncMock(return_value=({"run_id": 1}, task, True)),
+    )
+    monkeypatch.setattr(
+        runner,
+        "_execute_active_run",
+        AsyncMock(return_value={"status": "SUCCEEDED"}),
+    )
+    timeouts = []
+
+    async def wait_for(awaitable, timeout):
+        timeouts.append(timeout)
+        return await awaitable
+
+    monkeypatch.setattr(
+        runner_module,
+        "asyncio",
+        types.SimpleNamespace(
+            wait_for=wait_for,
+            TimeoutError=asyncio.TimeoutError,
+            CancelledError=asyncio.CancelledError,
+        ),
+    )
+
+    await runner.execute_task(task)
+    values["AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS"] = 3600
+    await runner.execute_task(task)
+
+    assert timeouts == [1800, 3600]
+
+
 def test_finish_run_does_not_overwrite_canceled_run(monkeypatch):
     runner_module = _load_runner_with_stubs(monkeypatch)
     task_update_called = False
