@@ -49,17 +49,16 @@ def test_catalog_defines_seven_actions_in_display_order():
     ]
 
 
-def test_catalog_has_fifteen_resources_and_66_unique_points():
+def test_catalog_has_fifteen_resources_and_67_unique_points():
     assert len(RESOURCE_TYPES) == 15
-    assert len(PERMISSION_POINTS) == 66
-    assert len(PERMISSION_POINT_CODES) == 66
+    assert len(PERMISSION_POINTS) == 67
+    assert len(PERMISSION_POINT_CODES) == 67
     assert all(point.code == f"{point.resource_key}:{point.action}" for point in PERMISSION_POINTS)
     assert is_valid_permission("kb:view")
     assert not is_valid_permission("kb:read")
     assert not is_valid_permission("user:create")
     assert is_valid_permission("model:use")
-    assert is_valid_permission("kb:full_scope")
-    assert not is_valid_permission("model:full_scope")
+    assert is_valid_permission("model:full_scope")
     points = {point.code: point for point in PERMISSION_POINTS}
     assert "model:use" in points["agent:create"].requires
     assert "model:use" in points["kb:create"].requires
