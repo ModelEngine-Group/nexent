@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from telemetry.trajectory.store import parse_time
+from nexent.monitor.trajectory.store import parse_time
 
 from .access import authorize
 from .conversation_view import project

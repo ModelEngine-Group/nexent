@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 from contracts.system.trajectory import CleanupRequest, RecordsQuery
-from telemetry.trajectory.io import (
+from nexent.monitor.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
@@ -137,7 +137,7 @@ def test_read_configuration_is_independent_and_shared_per_process(
     tmp_path, monkeypatch
 ):
     from contracts.constants import environment
-    from telemetry.trajectory.store import TrajectoryFileStore
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
     from ops.services.trajectory import dependencies as runtime
     from ops.services.trajectory.primitives import QueryError
 

@@ -20,8 +20,8 @@ from pydantic import ValidationError
 from contracts.constants.environment import NEXENT_MCP_INTERNAL_TOKEN
 from contracts.conversation.messages import HistoryItem
 from contracts.agent.requests import NL2AgentRunRequest
-from tools.nl2agent.draft_validation import Nl2AgentCompletionError, Nl2AgentDraftSaveError
-from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
+from tools.nl2agent.draft.validation import Nl2AgentCompletionError, Nl2AgentDraftSaveError
+from tools.nl2agent.resources.recommendation import Nl2AgentResourceError
 from management.services.agent.nl2agent.drafts import (
     _load_internal_uninstalled_resource_catalog,
     _load_installed_resource_catalog,
@@ -36,8 +36,8 @@ from management.services.agent.nl2agent.drafts import (
 )
 from tools.nl2agent.binding_facts import _normalize_skill_config, _normalize_tool_config
 from tools.nl2agent.installable_catalog import _redact_installation_snapshot
-from tools.nl2agent.resource_ranking import _resource_similarity
-from tools.nl2agent.draft_fields import AgentDraftFields
+from tools.nl2agent.resources.ranking import _resource_similarity
+from tools.nl2agent.draft.fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
     NL2AGENT_AGENT_ID_HEADER,
     NL2AGENT_CONVERSATION_ID_HEADER,

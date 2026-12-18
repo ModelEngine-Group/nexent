@@ -16,7 +16,7 @@ from infrastructure.rdb.conversation_admission_state import previous_automation_
 from management.services.automation.intent.service import resolve_automation_model_id
 from tools.automation.prompt_text import detect_instruction_language
 from management.services.automation.service import agent_automation_facade
-from plugins.model.text import remove_think_blocks
+from nexent.core.models.response_text import remove_think_blocks
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from nexent.core.concurrency import run_blocking
 

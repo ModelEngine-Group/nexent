@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from contracts.errors.exceptions import VoiceServiceException, STTConnectionException, TTSConnectionException, VoiceConfigException
 from contracts.conversation.voice import VoiceConnectivityRequest, VoiceConnectivityResponse
 from permission.identity.context import trusted_identity
-from plugins.model.voice import get_voice_service
+from model.voice import get_voice_service
 
 logger = logging.getLogger("voice_app")
 

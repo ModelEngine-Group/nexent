@@ -23,8 +23,8 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import URL, create_engine, text
 
-from telemetry.monitoring.facts import FACT_MODELS
-from telemetry.monitoring.runtime import Producer
+from contracts.monitoring.facts import FACT_MODELS
+from web.server.monitoring.producer import Producer
 from ops.api import application as ops_application
 from ops.api.monitoring import routes as monitoring_api
 from ops.services.monitoring import query

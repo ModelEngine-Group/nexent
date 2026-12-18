@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import LOCAL_MCP_SERVER
-from telemetry.monitoring.contracts import LOCAL_MCP_NAME
+from contracts.monitoring.events import LOCAL_MCP_NAME
 from infrastructure.rdb.agent_monitoring import excluded_monitoring_agent_ids, monitored_agent_predicate
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo
@@ -333,7 +333,7 @@ def mcp_server_inventory(tenant: str | None) -> list[dict]:
     never-called servers, and the tenant-local endpoint is synthesized per
     tenant when configured. Group filtering stays with ``read_mcp_tools``.
     """
-    from telemetry.monitoring.catalog import is_container_record
+    from tools.snapshot.monitoring import is_container_record
     columns = (McpRecord.tenant_id, McpRecord.mcp_id, McpRecord.mcp_name, McpRecord.container_id,
                McpRecord.config_json, McpRecord.group_ids, McpRecord.registry_json)
     statement = select(*columns).where(McpRecord.delete_flag == "N")

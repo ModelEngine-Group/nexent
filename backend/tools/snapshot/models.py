@@ -6,10 +6,10 @@ from collections.abc import Callable
 from fastapi import HTTPException
 
 from agentos.protocol import RunModelBinding, RunModelOverrides, model_binding_owner
-from plugins.model.configuration import (
+from model.configuration import (
     create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
 )
-from plugins.model.overrides import (
+from model.overrides import (
     apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
 )
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides

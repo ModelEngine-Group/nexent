@@ -42,7 +42,7 @@ from nexent.vector_database.elasticsearch_core import (
 from nexent.vector_database.utils import extract_highlight_terms
 from pydantic import ValidationError
 
-from telemetry.knowledge_listing_timing import listing_timing
+from nexent.monitor.knowledge_listing_timing import listing_timing
 from infrastructure.vdb.knowledge_layout import _configured_client, vector_binding
 from infrastructure.rdb.composition import close_owned, record_engine
 from infrastructure.rdb.knowledge_jobs import FILES, bind_knowledge_manifest

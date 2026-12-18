@@ -6,8 +6,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 from uuid import uuid4
 
-from telemetry.trajectory.io import TrajectoryConflict, TrajectoryCorrupt
-from telemetry.trajectory.store import CaptureIdentity
+from nexent.monitor.trajectory.io import TrajectoryConflict, TrajectoryCorrupt
+from nexent.monitor.trajectory.store import CaptureIdentity
 
 logger = logging.getLogger(__name__)
 

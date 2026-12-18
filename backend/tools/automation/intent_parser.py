@@ -313,11 +313,6 @@ def _parse_clocks(message: str) -> list[time]:
     return list(dict.fromkeys(clocks))
 
 
-def _parse_clock(message: str) -> Optional[time]:
-    clocks = _parse_clocks(message)
-    return clocks[0] if clocks else None
-
-
 def _future_date(month: int, day: int, now: datetime, year: Optional[int] = None) -> date:
     target_year = year or now.year
     target = date(target_year, month, day)

@@ -8,8 +8,8 @@ from uuid import uuid4
 import pytest
 from redis.exceptions import ConnectionError
 
-from telemetry.trajectory import notifications
-from telemetry.trajectory.store import CaptureIdentity
+from infrastructure.redis import trajectory_notifications as notifications
+from nexent.monitor.trajectory.store import CaptureIdentity
 
 
 @pytest.mark.parametrize("identity_text", ["主体", "\x01" * 80])

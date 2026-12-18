@@ -7,12 +7,12 @@ from uuid import uuid4
 
 import pytest
 
-from telemetry.trajectory.reader import (
+from nexent.monitor.trajectory.reader import (
     PREVIEW_BYTES,
     TrajectoryReadBudgetExceeded,
     read_text,
 )
-from telemetry.trajectory.store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )

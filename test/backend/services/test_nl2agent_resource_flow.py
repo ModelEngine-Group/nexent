@@ -17,9 +17,9 @@ from backend.mcp.thread_management import mcp_thread_manager
 from management.db.mcp import remote
 from management.db.tool import outer_api
 from management.services.mcp import service as mcp_service
-from tools.nl2agent import resource_flow as shared_flow
+from tools.nl2agent.resources import flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
-from tools.nl2agent.resource_flow import apply_requirement_edits, validate_checks
+from tools.nl2agent.resources.flow import apply_requirement_edits, validate_checks
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 

@@ -17,7 +17,7 @@ from contracts.constants.environment import (
     POSTGRES_PORT,
     POSTGRES_USER,
 )
-from telemetry.monitoring.contracts import stable_key
+from contracts.monitoring.events import stable_key
 
 
 BATCH = "ops.ops_monitoring_ingest_batch_t"

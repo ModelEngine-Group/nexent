@@ -3,7 +3,7 @@
 
 from agentos.protocol import AnalysisToolBinding, EvaluationAnalysisTool, FileToolDescription, RevisionedModelBinding
 from contracts.errors.exceptions import RunModelControlsError
-from plugins.model.configuration import model_record_revision
+from model.configuration import model_record_revision
 from infrastructure.rdb.model_bindings import get_bound_model
 from infrastructure.rdb.execution_models import get_model_by_model_id
 from nexent.core.agents.contracts.config import ToolConfig

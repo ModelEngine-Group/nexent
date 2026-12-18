@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
-from plugins.model.configuration import create_model_config_from_record
+from model.configuration import create_model_config_from_record
 from permission.authorization import agent_debug as authorization
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
@@ -27,7 +27,7 @@ from .test_core_service_slimming import dependency, load_source
 def run_context(monkeypatch):
     manager = SimpleNamespace(bind_agent_context=Mock(side_effect=lambda value: value))
     memory = Mock(return_value=SimpleNamespace(user_config=SimpleNamespace(memory_switch=False)))
-    dependency(monkeypatch, "telemetry.bootstrap", monitoring_manager=manager)
+    dependency(monkeypatch, "web.server.monitoring.bootstrap", monitoring_manager=manager)
     dependency(monkeypatch, "nexent.monitor.local_content", local_capture_enabled=lambda _manager: False)
     dependency(monkeypatch, "management.services.configuration.user.memory", build_memory_context=memory)
     dependency(

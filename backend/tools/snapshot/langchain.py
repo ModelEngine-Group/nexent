@@ -2,7 +2,7 @@
 """Export a LangChain tool reference without serializing its Python object."""
 
 from agentos.protocol import LangChainToolBinding, ToolBinding
-from tools.langchain_plugins import build_langchain_tool, langchain_binding_revision
+from tools.local.langchain import build_langchain_tool, langchain_binding_revision
 from nexent.core.agents.contracts.config import ToolConfig
 
 

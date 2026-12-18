@@ -62,7 +62,7 @@ def test_session_reenables_thinking_with_the_inherited_outlet_budget(profile):
 
 def test_parent_and_child_keep_their_own_override_when_sharing_one_outlet(profile):
     from types import SimpleNamespace
-    from plugins.model.overrides import bind_agent_model_profiles
+    from model.overrides import bind_agent_model_profiles
 
     data = profile.model_dump()
     data["outlet_id"] = 42
@@ -152,7 +152,7 @@ def test_read_historical_entry_is_immutable_and_current_shape_is_unambiguous():
 
 def test_persisted_thinking_omission_is_repaired_for_budget_only_outlets(profile):
     from types import SimpleNamespace
-    from plugins.model.overrides import bind_agent_model_profiles
+    from model.overrides import bind_agent_model_profiles
     from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
 
     data = profile.model_dump(mode="json")

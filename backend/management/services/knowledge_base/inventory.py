@@ -26,7 +26,7 @@ from nexent.storage.models import OperationContext
 
 from web.client import create_httpx_client
 from web.agentos_client import AgentOSClient
-from telemetry.knowledge_listing_timing import listing_timing
+from nexent.monitor.knowledge_listing_timing import listing_timing
 
 logger = logging.getLogger(__name__)
 

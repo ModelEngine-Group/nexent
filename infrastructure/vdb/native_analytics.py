@@ -18,7 +18,7 @@ from nexent.storage.models import (
     VectorCollectionStatistics,
 )
 
-from telemetry.knowledge_listing_timing import listing_timing
+from nexent.monitor.knowledge_listing_timing import listing_timing
 from infrastructure.vdb.native_knowledge import (
     IMAGE_PROCESS_SOURCE,
     _generation_filter,

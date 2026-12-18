@@ -14,7 +14,7 @@ from nexent.core.ext_components.aidp.retrieval_config import (
     prepare_config,
 )
 
-from tools.portable import _get_agent_tool_overrides
+from tools.snapshot.portable import _get_agent_tool_overrides
 from management.services.agent.preparation.config_clone import clone_runtime_config
 from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
 from contracts.errors.exceptions import ValidationError

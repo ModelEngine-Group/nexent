@@ -144,7 +144,7 @@ class BusinessImportGuard(importlib.abc.MetaPathFinder):
                 'permission.authorization.tool_access',
             }
             and not fullname.startswith((
-                'infrastructure.rdb', 'infrastructure.system_configuration', 'telemetry.trajectory',
+                'infrastructure.rdb', 'infrastructure.system_configuration', 'nexent.monitor.trajectory',
                 'tools.skill.execution',
             ))
         ):

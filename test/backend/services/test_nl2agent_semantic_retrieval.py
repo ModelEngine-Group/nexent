@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tools.nl2agent import resource_flow as shared_flow
-from tools.nl2agent import semantic_retrieval as retrieval
+from tools.nl2agent.resources import flow as shared_flow
+from tools.nl2agent.resources import semantic_retrieval as retrieval
 from infrastructure.redis.nl2agent_state import ResourceScope
 
 
@@ -38,7 +38,7 @@ async def test_es_ranking_threshold_excludes_names_and_caps_ties(environment):
     assert "tool:79" not in [row[1]["candidate_ref"] for row in ranked]
     assert ranked[0][1]["candidate_ref"] == "tool:0"
     assert len({row[1]["candidate_ref"] for row in ranked}) == 3
-    from tools.nl2agent.resource_flow import _candidate
+    from tools.nl2agent.resources.flow import _candidate
     assert _candidate(catalog[-1], -1.0)["retrieval_score"] == 0.0
 
 

@@ -10,7 +10,7 @@ import pytest
 
 @pytest.mark.parametrize("fault", [None, "missing", "owner", "turn", "expiry"])
 def test_backfill_verifies_identity_turn_and_expired_status(mocker, fault):
-    from telemetry.trajectory.store import CaptureIdentity
+    from nexent.monitor.trajectory.store import CaptureIdentity
     from deploy.sql.tools.ops import backfill_trajectory_summaries as script
 
     identity = CaptureIdentity("t", "u", "123", "7")

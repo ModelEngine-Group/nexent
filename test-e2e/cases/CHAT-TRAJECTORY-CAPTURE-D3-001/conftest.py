@@ -21,8 +21,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from telemetry.trajectory.processor import LocalTrajectoryProcessor
-from telemetry.trajectory.store import TrajectoryFileStore
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.orchestration.entry import agent_run_thread

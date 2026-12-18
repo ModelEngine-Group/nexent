@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from contracts.nl2agent.resources import VerificationCheck
-from tools.nl2agent import resource_flow as shared_flow
+from tools.nl2agent.resources import flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
 from management.services.agent.nl2agent import drafts as legacy
 from infrastructure.redis.nl2agent_state import ResourceScope

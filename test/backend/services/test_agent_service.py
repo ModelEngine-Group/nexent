@@ -315,9 +315,9 @@ sys.modules["management.services.skill.service"] = skill_service_mock
 sys.modules["management.services.file.service"] = MagicMock()
 sys.modules["web.server.stream_channels"] = MagicMock()
 
-model_gateway_service_mock = types.ModuleType("plugins.model.adapter")
+model_gateway_service_mock = types.ModuleType("model.adapter")
 model_gateway_service_mock.build_adapter_fresh = MagicMock()
-sys.modules["plugins.model.adapter"] = model_gateway_service_mock
+sys.modules["model.adapter"] = model_gateway_service_mock
 setattr(services_module, "model_gateway_service", model_gateway_service_mock)
 
 
@@ -520,7 +520,7 @@ tenant_settings_mock.tenant_config_manager.get_model_config = MagicMock()
 sys.modules["management.services.configuration.tenant.settings"] = tenant_settings_mock
 sys.modules["nexent.core.agents.prompt.selection"] = MagicMock()
 sys.modules["management.services.model.invocation"] = MagicMock()
-sys.modules["telemetry.bootstrap"] = MagicMock()
+sys.modules["web.server.monitoring.bootstrap"] = MagicMock()
 
 # =============================================================================
 # STEP 2: Now import after all mocks are in place
@@ -549,8 +549,8 @@ monitoring_manager_mock.set_span_attributes = MagicMock()
 
 sys.modules["nexent.monitor"].get_monitoring_manager = lambda: monitoring_manager_mock
 sys.modules["nexent.monitor"].monitoring_manager = monitoring_manager_mock
-sys.modules["telemetry.bootstrap"].monitoring_manager = monitoring_manager_mock
-sys.modules["telemetry.bootstrap"].setup_fastapi_app = MagicMock(return_value=True)
+sys.modules["web.server.monitoring.bootstrap"].monitoring_manager = monitoring_manager_mock
+sys.modules["web.server.monitoring.bootstrap"].setup_fastapi_app = MagicMock(return_value=True)
 
 # Mock storage config validate
 sys.modules["nexent.storage.minio_config"].MinIOStorageConfig = type(

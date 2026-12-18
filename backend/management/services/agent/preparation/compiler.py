@@ -35,7 +35,7 @@ from management.services.agent.preparation.tools import (
     _inject_plan_tools,
     create_tool_config_list,
 )
-from tools.portable import _normalize_tool_params_request
+from tools.snapshot.portable import _normalize_tool_params_request
 from nexent.core.agents.prompt.selection import (
     filter_agent_prompt_tools,
     load_agent_prompt_bundle,
@@ -52,7 +52,7 @@ from management.services.memory.providers.service import (
     get_memory_external_provider_service,
 )
 from management.services.model.resolver import is_model_available
-from plugins.model.budget import (
+from model.budget import (
     _resolve_context_budget,
     _resolve_input_budget,
     build_context_manager_config,

@@ -1007,7 +1007,7 @@ class TestGenericHandlerAppExceptionDelegation:
 
 
 class TestOpsMonitoringLifespanWiring:
-    """The shared producer from telemetry.monitoring wraps app lifespans."""
+    """The shared producer from contracts.monitoring wraps app lifespans."""
 
     @staticmethod
     def _stub_lifespan(state):
@@ -1033,7 +1033,7 @@ class TestOpsMonitoringLifespanWiring:
         state = {}
         monkeypatch.setattr("contracts.constants.environment.OPS_MONITORING_ENABLED", True)
         monkeypatch.setattr(
-            "telemetry.monitoring.runtime.producer_lifespan", self._stub_producer(state))
+            "web.server.monitoring.producer.producer_lifespan", self._stub_producer(state))
 
         app = create_app(lifespan=self._stub_lifespan(state))
         with TestClient(app):
@@ -1048,7 +1048,7 @@ class TestOpsMonitoringLifespanWiring:
         state = {}
         monkeypatch.setattr("contracts.constants.environment.OPS_MONITORING_ENABLED", False)
         monkeypatch.setattr(
-            "telemetry.monitoring.runtime.producer_lifespan", self._stub_producer(state))
+            "web.server.monitoring.producer.producer_lifespan", self._stub_producer(state))
 
         app = create_app(lifespan=self._stub_lifespan(state))
         with TestClient(app):

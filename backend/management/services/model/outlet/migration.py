@@ -29,7 +29,7 @@ def migrate_legacy_outlets(*, dry_run=False, batch_size=100):
     """Process each legacy LLM once per invocation, retaining sanitized failure diagnostics."""
     from datetime import datetime, timezone
 
-    from plugins.model.catalog import resolve_reasoning_capability
+    from model.catalog import resolve_reasoning_capability
     from infrastructure.rdb.outlets import migrate_legacy_model_records
 
     migrated_at = datetime.now(timezone.utc).isoformat()

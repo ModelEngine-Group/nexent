@@ -46,7 +46,7 @@ from runtime.agentos.prepared.persisted_agent import (
 from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from permission.authorization.agent_debug import authorize_debug_version
 from runtime.agentos.prepared.knowledge_tree import resolve_runtime_workbench_knowledge
-from plugins.model.configuration import validate_selected_record
+from model.configuration import validate_selected_record
 from web.server.agentos_events import debug_preparation_events
 from web.server.agent_attachment_input import build_evaluation_input
 from agentos.identity import ServicePrincipal

@@ -4,8 +4,8 @@ from unittest import mock
 
 import pytest
 
-from plugins.model import budget as run_budget
-from plugins.model.budget import _resolve_context_budget
+from model import budget as run_budget
+from model.budget import _resolve_context_budget
 from nexent.core.models.capacity_budget import (
     CapacityReservePolicy,
     ContextBudgetSnapshot,

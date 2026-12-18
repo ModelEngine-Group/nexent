@@ -186,7 +186,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     from agentos.protocol import PreparedConversationScope, PreparedEphemeralRun
     from contracts.errors.exceptions import ValidationError
     from ext_components.aidp.services import aidp_access_service
-    from plugins.model.configuration import create_model_config_from_record
+    from model.configuration import create_model_config_from_record
     from tools.snapshot import local_tool
     from management.services.agent.preparation import evaluation_snapshot, tools
     from management.services.knowledge_base import scope

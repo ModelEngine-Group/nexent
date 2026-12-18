@@ -8,8 +8,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from ops.services.monitoring.agent import AGENT_MONITORING, AgentFact, accumulate_agent
-from telemetry.monitoring.facts import FACT_MODELS
-from telemetry.monitoring.runtime import Producer
+from contracts.monitoring.facts import FACT_MODELS
+from web.server.monitoring.producer import Producer
 from ops.services.monitoring.lifespan import MONITORING_KINDS
 
 

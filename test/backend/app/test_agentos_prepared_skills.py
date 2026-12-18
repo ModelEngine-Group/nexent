@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from agentos.protocol import AgentRunReference, PreparedEvaluationRun
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import SnapshotCompilationError
-from plugins.model.configuration import create_model_config_from_record
+from model.configuration import create_model_config_from_record
 from agentos.identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
@@ -254,7 +254,7 @@ async def test_cancellation_during_preparation_removes_staged_skill_files(skill_
     ("none", None), ("unbound", 404), ("new_source", 409), ("config", 409),
 ])
 def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
-    from tools.mcp_execution import build_mcp_tool
+    from tools.snapshot.mcp import build_mcp_tool
     from runtime.agentos.prepared import mcp as prepared_mcp
 
     agent, model, *_ = skill_snapshot

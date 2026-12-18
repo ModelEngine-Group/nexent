@@ -64,7 +64,6 @@ DEFAULT_ZH_TITLE = '新对话'
 DEFAULT_EN_TITLE = 'New Conversation'
 
 # Trajectory cleanup
-MAX_TRAJECTORY_CLEANUP_DAYS = 365
 
 # Data Process
 # Task Status Constants
@@ -224,7 +223,7 @@ MEMORY_SEARCH_FAIL_MSG = '<MEM_FAILED>'
 # suffix AND `CATALOG_REVISION` in one PR. Numerical values must be re-verified
 # against provider documentation at PR merge time.
 CATALOG_REVISION = '2026-06-27.1'
-# Capability profile data used by plugins.model.capacity_catalog to build the typed catalog.
+# Capability profile data used by model.capacity_catalog to build the typed catalog.
 # Sources cross-checked 2026-06-23:
 # https://help.aliyun.com/zh/model-studio/models (Bailian model catalog)
 # https://llm-stats.com/models/qwen3.7-max (1.0M input, 65.5K output)
@@ -364,7 +363,7 @@ BUILTIN_LABEL_MAP: dict[str, list[str]] = {**_category_database, **_category_fil
 
 # Voice
 # Test voice file path (WAV format for volcengine STT)
-_VOICE_ASSETS = Path(__file__).resolve().parents[3] / 'backend/plugins/model/assets'
+_VOICE_ASSETS = Path(__file__).resolve().parents[3] / 'backend/model/assets'
 TEST_VOICE_PATH = str(_VOICE_ASSETS / 'test.wav')
 # Test PCM file path (raw PCM format for Ali STT)
 TEST_PCM_PATH = str(_VOICE_ASSETS / 'test_voice.pcm')

@@ -8,9 +8,9 @@ from uuid import uuid4
 
 import pytest
 
-from telemetry.trajectory.io import TrajectoryCorrupt
-from telemetry.trajectory.reader import JSONReader
-from telemetry.trajectory.store import CaptureIdentity, TrajectoryFileStore
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import JSONReader
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
 
 
 def encoded(value):
@@ -45,7 +45,7 @@ def add_model_run(store, identity, body, now):
 
 @pytest.mark.parametrize("legacy_history", [False, True], ids=["json-file", "legacy-block"])
 def test_request_blocks_reuse_and_cleanup(tmp_path, legacy_history):
-    from telemetry.trajectory.bodies import body_locations, body_strings
+    from nexent.monitor.trajectory.bodies import body_locations, body_strings
 
     store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
     identity = CaptureIdentity("t", "u", "1", "7")
@@ -129,7 +129,7 @@ def test_failed_confirmation_reclaims_only_unconfirmed_blocks(tmp_path, monkeypa
 
 
 def test_context_and_logical_inputs_reuse_exactly_encoded_items():
-    from telemetry.trajectory.bodies import PREFIX, compact_request
+    from nexent.monitor.trajectory.bodies import PREFIX, compact_request
 
     system = {"role": "system", "content": "规则😀" * 2000}
     tool = {"type": "function", "function": {"name": "lookup"}}

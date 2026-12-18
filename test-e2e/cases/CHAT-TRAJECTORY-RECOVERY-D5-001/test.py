@@ -19,10 +19,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from telemetry.trajectory import store as trajectory_store
-from telemetry.trajectory.otlp import span_request
-from telemetry.trajectory.processor import LocalTrajectoryProcessor
-from telemetry.trajectory.store import (
+from nexent.monitor.trajectory import store as trajectory_store
+from nexent.monitor.trajectory.otlp import span_request
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryConflict,
     TrajectoryCorrupt,

@@ -53,16 +53,16 @@ from nexent.core.agents.context.policy import build_agent_context_policy
 from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
 from permission.authorization.knowledge_scope import build_runtime_knowledge_resources, resolve_tree_knowledge_scope
 from runtime.agentos.prepared.knowledge_tree import resolve_runtime_workbench_knowledge, snapshot_runtime_knowledge_tree
-from plugins.model.bindings import load_agent_model_catalog
-from plugins.model.configuration import validate_selected_record
-from plugins.model.overrides import (
+from model.bindings import load_agent_model_catalog
+from model.configuration import validate_selected_record
+from model.overrides import (
     apply_legacy_root_model_overrides,
     bind_agent_model_profiles,
 )
-from tools.portable import compile_portable_tool_records
+from tools.snapshot.portable import compile_portable_tool_records
 from runtime.agentos.prepared.tool_bindings import prepare_bound_portable_tools
 from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
-from tools.bindings import merge_runtime_tool_records
+from tools.snapshot.bindings import merge_runtime_tool_records
 from runtime.agentos.prepared.tool_bindings import read_runtime_tool_records
 from nexent.core.agents.prompt.selection import (
     filter_agent_prompt_tools,
@@ -71,7 +71,7 @@ from nexent.core.agents.prompt.selection import (
     resolve_prompt_runtime_flags,
     should_enable_automation_tool_policy,
 )
-from plugins.model.budget import (
+from model.budget import (
     _resolve_context_budget,
     _resolve_input_budget,
     build_context_manager_config,

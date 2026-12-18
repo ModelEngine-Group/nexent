@@ -4,7 +4,7 @@
 import json
 
 from google.protobuf.json_format import ParseDict
-from telemetry.trajectory.otlp import span_request
+from nexent.monitor.trajectory.otlp import span_request
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )

@@ -24,7 +24,7 @@ from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.trajectory.capture import CaptureCatalog
-from telemetry.trajectory.store import CaptureIdentity, TrajectoryFileStore
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.conversation_record import ConversationMessageUnit
 from management.db.conversation.models import ConversationShare

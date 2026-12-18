@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from elasticsearch import NotFoundError
 
-from telemetry.monitoring.facts import ModelFact, SkillFact
+from contracts.monitoring.facts import ModelFact, SkillFact
 from ops.services.monitoring import aggregation as service
 from ops.contracts.monitoring import MonitoringKind
 from ops.services.monitoring.model import MODEL_MONITORING, SKILL_MONITORING

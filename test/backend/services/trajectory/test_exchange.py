@@ -10,7 +10,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from telemetry.trajectory.store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )

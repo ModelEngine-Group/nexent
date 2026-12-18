@@ -161,7 +161,7 @@ def test_invalid_configuration_fails_with_setting_name(overrides, setting):
 def test_operations_import_does_not_initialize_business_monitoring():
     result = subprocess.run(
         [sys.executable, "-c", "import sys; import ops.api.application; "
-         "assert 'telemetry.bootstrap' not in sys.modules; "
+         "assert 'web.server.monitoring.bootstrap' not in sys.modules; "
          "assert 'web.server.app_factory' not in sys.modules"],
         cwd=BACKEND, capture_output=True, text=True, timeout=30,
         env={**os.environ, "PYTHONPATH": os.pathsep.join([

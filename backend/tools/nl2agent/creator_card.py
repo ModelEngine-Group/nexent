@@ -4,7 +4,7 @@
 import json
 
 from contracts.nl2agent.resources import ResourceCardAction
-from tools.nl2agent.draft_validation import _parse_nl2agent_card_action_agent_id
+from tools.nl2agent.draft.validation import _parse_nl2agent_card_action_agent_id
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 

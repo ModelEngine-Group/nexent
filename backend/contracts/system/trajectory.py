@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
+from nexent.monitor.trajectory.policy import CleanupPolicy, MAX_TRAJECTORY_CLEANUP_DAYS
 
 
 class RecordsQuery(BaseModel):
@@ -42,7 +42,7 @@ class RecordsQuery(BaseModel):
     @classmethod
     def validate_id(cls, value):
         if value is not None:
-            from telemetry.trajectory.store import business_id
+            from nexent.monitor.trajectory.store import business_id
 
             business_id(value)
         return value
@@ -92,12 +92,6 @@ class RecordsQuery(BaseModel):
         )
 
 
-class CleanupPolicy(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    enabled: StrictBool
-    retention_days: StrictInt = Field(ge=1, le=MAX_TRAJECTORY_CLEANUP_DAYS)
-
-
 class CleanupScheduleRequest(CleanupPolicy):
     tenant_id: str | None = Field(None, min_length=1, max_length=128)
     all_tenants: StrictBool = False
@@ -114,3 +108,11 @@ class CleanupRequest(BaseModel):
     before_days: StrictInt = Field(ge=1, le=MAX_TRAJECTORY_CLEANUP_DAYS)
     cursor: str | None = Field(None, max_length=8192)
     tenant_id: str | None = Field(None, min_length=1, max_length=128)
+
+
+def trajectory_storage_enabled(config):
+    return (
+        config.LOCAL_FILE_MONITORING_ENABLED
+        or config.TRAJECTORY_READ_ENABLED
+        or config.MONITORING_PROVIDER == "local_file"
+    )

@@ -447,6 +447,7 @@ sys.modules["nexent.core.agents.prompt.selection"] = _utils_prompt_template_modu
 _utils_pkg.prompt_template_utils = _utils_prompt_template_module
 
 _nexent_core_models_module = types.ModuleType("nexent.core.models")
+_nexent_core_models_module.__path__ = [str(_REPO_ROOT / "sdk/nexent/core/models")]
 _nexent_core_models_module.OpenAIModel = MagicMock()
 sys.modules["nexent.core.models"] = _nexent_core_models_module
 _nexent_core.models = _nexent_core_models_module
@@ -593,11 +594,11 @@ def service_module(monkeypatch):
     previous_module_state = _capture_module_state()
     _apply_module_state(_STUB_MODULE_STATE)
     try:
-        sys.modules.pop("plugins.evaluation.scoring", None)
-        infrastructure = sys.modules.get("infrastructure")
-        if infrastructure is not None and "evaluation_scoring" in vars(infrastructure):
-            delattr(infrastructure, "evaluation_scoring")
-        for name in ("runs", "execution", "scoring", "case_generation", "analysis", "queries", "common"):
+        sys.modules.pop("nexent.core.agents.evaluation.scoring", None)
+        evaluation = sys.modules.get("nexent.core.agents.evaluation")
+        if evaluation is not None and "scoring" in vars(evaluation):
+            delattr(evaluation, "scoring")
+        for name in ("runs", "execution", "scoring", "rules", "case_generation", "analysis", "queries", "common"):
             sys.modules.pop("management.services.evaluation." + name, None)
             package = sys.modules.get("management.services.evaluation")
             if package is not None and name in vars(package):
@@ -1652,9 +1653,9 @@ class TestValidateCodeEvaluator:
 
     def test_forbidden_operations_raises(self, service_module, monkeypatch):
         from contracts.errors.exceptions import AppException
-        set_import_attribute(monkeypatch,
-            service_module, "_scan_shell_calls", MagicMock(return_value=["open"])
-        )
+        from management.services.evaluation import rules
+
+        monkeypatch.setattr(rules, "_scan_shell_calls", MagicMock(return_value=["open"]))
         with pytest.raises(AppException, match="forbidden operations"):
             service_module.validate_code_evaluator("x = 1")
 

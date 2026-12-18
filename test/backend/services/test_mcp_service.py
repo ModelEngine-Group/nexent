@@ -112,8 +112,8 @@ stub_uvicorn = types.ModuleType("uvicorn")
 stub_uvicorn.run = MagicMock()
 sys.modules['uvicorn'] = stub_uvicorn
 
-# Stub backend.tools.mcp.local_mcp_service
-stub_local_mcp = types.ModuleType("backend.tools.mcp.local_mcp_service")
+# Stub backend.tools.mcp.local
+stub_local_mcp = types.ModuleType("backend.tools.mcp.local")
 mock_local_service = MagicMock()
 mock_local_service.name = "local_mcp"
 stub_local_mcp.local_mcp_service = mock_local_service
@@ -123,7 +123,7 @@ stub_local_mcp.LOCAL_MCP_TOOL_NAME_OVERRIDES = {
 }
 sys.modules['backend.tools'] = types.ModuleType("backend.tools")
 sys.modules['backend.tools.mcp'] = types.ModuleType("backend.tools.mcp")
-sys.modules['backend.tools.mcp.local_mcp_service'] = stub_local_mcp
+sys.modules['backend.tools.mcp.local'] = stub_local_mcp
 
 # Stub logging.config for launcher initialization
 #   logging.config.dictConfig(get_uvicorn_logging_config(...))

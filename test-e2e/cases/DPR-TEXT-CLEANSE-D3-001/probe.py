@@ -442,7 +442,7 @@ def main(run_id):
                 return_value=record,
             ),
             patch(
-                "plugins.model.adapter.build_adapter_fresh",
+                "model.adapter.build_adapter_fresh",
                 return_value=SimpleNamespace(analyze_long_text=analyze),
             ),
         ):

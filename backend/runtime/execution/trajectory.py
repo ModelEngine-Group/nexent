@@ -5,8 +5,8 @@ from functools import partial
 
 from contracts.constants import environment
 from infrastructure.rdb.trajectory.repository import ExecutionRepository
-from telemetry.trajectory.notifications import publish
-from telemetry.trajectory.runtime import create_local_processor
+from infrastructure.redis.trajectory_notifications import publish
+from runtime.execution.trajectory_capture import create_local_processor
 from nexent.monitor import get_agent_monitoring_context
 
 
@@ -15,7 +15,7 @@ def configure_runtime_trajectory():
     processor = create_local_processor(environment, get_agent_monitoring_context, repository=repository)
     if processor is None:
         return None
-    from telemetry import bootstrap
+    from web.server.monitoring import bootstrap
     from runtime.execution.trajectory_observer import execution_observer
 
     if environment.REDIS_BACKEND_URL:

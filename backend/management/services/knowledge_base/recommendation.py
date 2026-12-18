@@ -9,7 +9,7 @@ from nexent.core.concurrency import run_blocking
 from contracts.constants.constants import MANAGED_KNOWLEDGE_TOOL_NAMES as MANAGED_KNOWLEDGE_NAMES
 from agentos.identity import ServicePrincipal
 from management.services.knowledge_base.inventory import visible_knowledge_records
-from tools.nl2agent.knowledge_ranking import (
+from tools.nl2agent.resources.knowledge_ranking import (
     aidp_knowledge_metadata,
 )
 

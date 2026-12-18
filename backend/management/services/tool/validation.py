@@ -28,7 +28,7 @@ from management.db.mcp.remote import (
     get_mcp_server_by_name_and_tenant,
 )
 from management.services.file.service import validate_urls_access
-from tools.mcp_execution import get_tenant_local_mcp_server
+from tools.snapshot.mcp import get_tenant_local_mcp_server
 from management.services.model.adapter import get_vlm_adapter
 from management.services.model.resolver import get_rerank_model
 from management.services.tool.common import (

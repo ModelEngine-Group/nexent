@@ -19,7 +19,7 @@ def smoke(tmp_path):
     for role in ("management", "runtime"):
         base = images / role / "opt"
         for relative in (
-            "backend/telemetry/monitoring/runtime.py",
+            "web/server/monitoring/producer.py",
             "nexent/scripts/run-sql-migrations.sh",
         ):
             target = base / relative

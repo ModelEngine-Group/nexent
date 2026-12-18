@@ -6,9 +6,9 @@ from __future__ import annotations
 import json
 from contextlib import closing
 
-from telemetry.trajectory.bodies import body_source, body_strings
-from telemetry.trajectory.io import TrajectoryCorrupt
-from telemetry.trajectory.reader import (
+from nexent.monitor.trajectory.bodies import body_source, body_strings
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import (
     PREVIEW_BYTES,
     TEXT_REFERENCE_BYTES,
     JSONReader,
@@ -17,7 +17,7 @@ from telemetry.trajectory.reader import (
     read_text,
     select_text,
 )
-from telemetry.trajectory.store import business_id
+from nexent.monitor.trajectory.store import business_id
 
 from .access import authorize
 from .archive import Archive

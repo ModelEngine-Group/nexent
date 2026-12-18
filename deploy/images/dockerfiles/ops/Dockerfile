@@ -32,8 +32,9 @@ COPY backend/agentos /opt/backend/agentos
 COPY backend/ops /opt/backend/ops
 COPY deploy/sql/tools/ops/backfill_trajectory_summaries.py /opt/deploy/sql/tools/ops/backfill_trajectory_summaries.py
 COPY backend/permission /opt/backend/permission
-COPY backend/telemetry /opt/backend/telemetry
+COPY web/server/monitoring/producer.py /opt/web/server/monitoring/
 COPY backend/tools/__init__.py /opt/backend/tools/
+COPY backend/tools/snapshot/monitoring.py /opt/backend/tools/snapshot/
 COPY infrastructure/system_configuration /opt/infrastructure/system_configuration
 COPY backend/__init__.py /opt/backend/
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/

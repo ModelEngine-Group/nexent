@@ -31,7 +31,7 @@ from contracts.nl2agent.resource_tools import (
     _dump_resource_search_input_error,
     _dump_resource_tool_error,
 )
-from tools.nl2agent.draft_fields import (
+from tools.nl2agent.draft.fields import (
     SaveAgentDraftFieldsError,
     SaveAgentDraftFieldsInput,
     SaveAgentDraftFieldsSuccess,
@@ -486,7 +486,7 @@ async def recommend_resources(
     try:
         from contracts.errors.exceptions import AgentDraftEditError
         from management.services.agent.authorization import require_agent_draft_edit
-        from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
+        from tools.nl2agent.resources.recommendation import Nl2AgentResourceError
         from management.services.agent.nl2agent.drafts import recommend_resources_impl
 
         user_id, tenant_id = _tool_actor()
@@ -635,7 +635,7 @@ async def save_agent_draft_fields(
         )
 
     try:
-        from tools.nl2agent.draft_validation import Nl2AgentDraftSaveError
+        from tools.nl2agent.draft.validation import Nl2AgentDraftSaveError
         from management.services.agent.nl2agent.drafts import save_agent_draft_fields_impl
 
         headers = tool_headers()
@@ -740,7 +740,7 @@ async def _pending_prompt_error(headers, agent_id, user_id, tenant_id):
 
 async def validate_agent_generation_complete() -> str:
     """Validate the trusted run target without saving or marking a failed save."""
-    from tools.nl2agent.draft_validation import Nl2AgentCompletionError
+    from tools.nl2agent.draft.validation import Nl2AgentCompletionError
     from management.services.agent.nl2agent.drafts import validate_agent_generation_complete_impl
 
     try:

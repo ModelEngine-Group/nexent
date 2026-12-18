@@ -8,8 +8,8 @@ from nexent import MessageObserver
 from nexent.core.gateway import get_gateway
 
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
-from plugins.model.adapter import restore_model_snapshot, _config_to_context
-from plugins.model.adapter import get_adapter_from_config
+from model.adapter import restore_model_snapshot, _config_to_context
+from model.adapter import get_adapter_from_config
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.configuration.tenant.settings import tenant_config_manager
 

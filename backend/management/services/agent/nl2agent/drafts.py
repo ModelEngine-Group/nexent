@@ -15,7 +15,7 @@ from tools.nl2agent.binding_facts import (
     verified_binding_facts,
 )
 from tools.nl2agent.catalog import _normalize_labels, build_creator_catalog, is_recommendable_tool
-from tools.nl2agent.draft_validation import (
+from tools.nl2agent.draft.validation import (
     AGENT_DRAFT_FIELD_ORDER,
     Nl2AgentDraftSaveError,
     ordered_updated_fields,
@@ -23,8 +23,8 @@ from tools.nl2agent.draft_validation import (
     validate_draft_patch,
 )
 from tools.nl2agent.installable_catalog import project_installable_catalog
-from tools.nl2agent.resource_ranking import _normalize_search_text, _rank_resource_catalog
-from tools.nl2agent.resource_recommendation import (
+from tools.nl2agent.resources.ranking import _normalize_search_text, _rank_resource_catalog
+from tools.nl2agent.resources.recommendation import (
     Nl2AgentResourceError,
     recommend_installed_resources,
     recommend_installable_resources,
@@ -37,7 +37,7 @@ from management.db.tool.repository import (
 )
 from management.services.agent.authorization import require_agent_draft_edit
 from tools.nl2agent.binding_facts import runtime_input_contract as _runtime_input_contract
-from tools.nl2agent.draft_fields import AgentDraftFields
+from tools.nl2agent.draft.fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
     INSTALLED_RESOURCE_SOURCES,
     InstalledMcpToolRecommendation,

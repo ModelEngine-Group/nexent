@@ -13,8 +13,8 @@ from contracts.errors.exceptions import AgentDraftEditError
 from contracts.access.roles import has_any_role
 from sqlalchemy import func, select, text
 
-from tools.nl2agent.draft_fields import AgentDraftFields
-from tools.nl2agent.draft_validation import (
+from tools.nl2agent.draft.fields import AgentDraftFields
+from tools.nl2agent.draft.validation import (
     Nl2AgentDraftSaveError,
     ordered_updated_fields,
     validate_draft_completion,

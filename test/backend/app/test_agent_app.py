@@ -29,7 +29,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from contracts.agent.requests import NL2AgentRunRequest
 from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActiveError
-from tools.nl2agent.draft_validation import Nl2AgentDraftSaveError
+from tools.nl2agent.draft.validation import Nl2AgentDraftSaveError
 from agentos.identity import ServicePrincipal
 # Load the Runtime dependencies before the local SDK stubs.
 import nexent.core.agents.prompt.selection
@@ -156,9 +156,9 @@ sys.modules['permission.authentication.session'] = MagicMock()
 sys.modules['permission.authentication.session'].get_current_user_id.return_value = ('test_user', 'test_tenant')
 sys.modules['management.services.configuration.tenant.settings'] = MagicMock()
 sys.modules['utils.thread_utils'] = MagicMock()
-sys.modules['telemetry.bootstrap'] = MagicMock()
-sys.modules['telemetry.bootstrap'].monitoring_manager = monitoring_manager_mock
-sys.modules['telemetry.bootstrap'].setup_fastapi_app = MagicMock(
+sys.modules['web.server.monitoring.bootstrap'] = MagicMock()
+sys.modules['web.server.monitoring.bootstrap'].monitoring_manager = monitoring_manager_mock
+sys.modules['web.server.monitoring.bootstrap'].setup_fastapi_app = MagicMock(
     return_value=True)
 sys.modules['management.services.agent.lifecycle'] = MagicMock()
 sys.modules['management.services.agent.lifecycle'].AgentRunAlreadyActiveError = AgentRunAlreadyActiveError

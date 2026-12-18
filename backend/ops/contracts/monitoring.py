@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from telemetry.monitoring.contracts import MAX_LONG, Fact, FactKind, Outcome, stable_key
-from telemetry.monitoring.facts import SkillFact
+from contracts.monitoring.events import MAX_LONG, Fact, FactKind, Outcome, stable_key
+from contracts.monitoring.facts import SkillFact
 
 
 @dataclass(frozen=True)

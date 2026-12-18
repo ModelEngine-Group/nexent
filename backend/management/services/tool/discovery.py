@@ -16,7 +16,7 @@ from contracts.agent.tool import ToolInfo, ToolSourceEnum
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from management.db.mcp.remote import get_mcp_records_by_tenant, get_mcp_ssl_verify_by_name_and_url
 from management.db.tool.repository import query_tool_instances_by_id, query_tools_by_ids
-from tools.mcp_execution import get_tenant_local_mcp_server
+from tools.snapshot.mcp import get_tenant_local_mcp_server
 from tools.local.catalog import get_local_tools_classes
 from management.services.tool.common import (
     _ALWAYS_HIDDEN_KNOWLEDGE_TOOLS,

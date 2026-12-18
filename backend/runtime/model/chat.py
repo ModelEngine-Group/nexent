@@ -3,7 +3,7 @@
 
 from agentos.protocol import ChatInvocation, ChatMessage, ChatOptions
 from agentos.identity import ServicePrincipal
-from plugins.model.adapter import get_adapter_from_config
+from model.adapter import get_adapter_from_config
 from infrastructure.rdb.model_invocation import read_invocation_model
 from runtime.model.inference import ModelService
 

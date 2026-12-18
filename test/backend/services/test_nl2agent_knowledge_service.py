@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from management.services.knowledge_base.recommendation import load_visible_knowledge
-from tools.nl2agent.knowledge_ranking import merge_selection, rank_knowledge
+from tools.nl2agent.resources.knowledge_ranking import merge_selection, rank_knowledge
 from tools.nl2agent.binding_facts import selection_values
 
 

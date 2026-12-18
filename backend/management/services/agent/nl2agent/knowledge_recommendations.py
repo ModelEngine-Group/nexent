@@ -6,11 +6,11 @@ from contracts.nl2agent.resources import KnowledgeRecommendationsRequest
 from management.services.agent.nl2agent import drafts as legacy
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.knowledge_base.recommendation import load_visible_knowledge
-from tools.nl2agent.knowledge_ranking import rank_knowledge
+from tools.nl2agent.resources.knowledge_ranking import rank_knowledge
 from tools.nl2agent.binding_facts import selection_values
 from management.services.model.resolver import resolve_model_record
 from nexent.core.concurrency import run_blocking
-from tools.nl2agent import semantic_retrieval as semantic
+from tools.nl2agent.resources import semantic_retrieval as semantic
 from infrastructure.redis.nl2agent_state import ResourceStateError, read_resource_state, require_current_card
 
 
@@ -93,7 +93,7 @@ def _revision(row):
 
 
 async def recommend(scope, request: KnowledgeRecommendationsRequest):
-    from tools.nl2agent.resource_flow import coverage_rows
+    from tools.nl2agent.resources.flow import coverage_rows
 
     state = require_current_card(await read_resource_state(scope), scope, "requirement_resources", request)
     rows = coverage_rows(state)

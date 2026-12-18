@@ -11,7 +11,7 @@ from agentos.protocol import AgentRunReference, PreparedAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from agentos.identity import ServicePrincipal
-from tools.mcp_execution import build_mcp_tool
+from tools.snapshot.mcp import build_mcp_tool
 from infrastructure.rdb import agent_snapshot_records as repository
 from web.server import mcp_snapshot_headers
 from management.services.agent.preparation import evaluation_snapshot, run
@@ -19,7 +19,7 @@ from management.services.model.run import controls as run_controls
 from runtime.agentos.prepared import evaluation as prepared_evaluation, mcp as prepared_mcp
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
-from plugins.model.configuration import create_model_config_from_record
+from model.configuration import create_model_config_from_record
 from nexent.core.agents.contracts.config import AgentConfig
 
 ACTOR = ServicePrincipal("actor", "tenant-a")
@@ -123,7 +123,7 @@ async def test_prepared_snapshot_attaches_tenant_monitoring_catalog(preparation,
     catalog = [{"url": BOUND, "mcp_server_id": 29, "mcp_server_name": "bound", "mcp_server_type": "remote"}]
     mocker.patch("contracts.constants.environment.OPS_MONITORING_ENABLED", True)
     mocker.patch("contracts.constants.environment.LOCAL_MCP_SERVER", "http://local.invalid/mcp")
-    mocker.patch("tools.mcp_execution.get_tenant_local_mcp_server",
+    mocker.patch("tools.snapshot.mcp.get_tenant_local_mcp_server",
                  side_effect=lambda tenant_id: f"http://local.invalid/mcp/{tenant_id}/sse")
     attach = mocker.patch("management.services.agent.preparation.monitoring_catalog.prepare_tenant_monitoring_catalog",
                           return_value=catalog)

@@ -9,7 +9,7 @@ from nexent.core.concurrency import run_blocking
 from runtime.agentos.nl2agent.catalog import project_creator_catalog
 
 from tools.nl2agent.binding_facts import verified_binding_facts
-from tools.nl2agent.draft_validation import AGENT_DRAFT_FIELD_ORDER
+from tools.nl2agent.draft.validation import AGENT_DRAFT_FIELD_ORDER
 from tools.nl2agent.prompt_workflow import (
     binding_revision,
     read_pending_prompt,

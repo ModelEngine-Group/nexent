@@ -12,7 +12,7 @@ import pytest
 from management.services.agent.nl2agent import prompt_service as prompts
 from management.services.agent.nl2agent import drafts as service
 from infrastructure.redis.nl2agent_state import ResourceScope
-from backend.tools.mcp import nl2agent_resource_tools as tools
+from backend.tools.mcp.nl2agent import resources as tools
 
 
 @pytest.fixture

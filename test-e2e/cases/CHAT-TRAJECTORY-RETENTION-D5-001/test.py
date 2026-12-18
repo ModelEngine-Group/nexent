@@ -51,7 +51,7 @@ from infrastructure.rdb.trajectory.models import (
     TrajectoryExecution,
     TrajectoryStatistics,
 )
-from telemetry.trajectory.store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryConflict,
     TrajectoryFileStore,

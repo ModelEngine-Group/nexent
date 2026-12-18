@@ -8,14 +8,14 @@ import httpx
 from contracts.constants.constants import DOCKER_INTERNAL_HOST, LOCALHOST_IP, LOCALHOST_NAME
 from contracts.model.requests import ModelConnectStatusEnum
 from infrastructure.rdb.model_records import get_model_by_display_name, update_model_record
-from plugins.model.adapter import build_adapter_fresh
+from model.adapter import build_adapter_fresh
 from management.services.model.probe import (
     _embedding_url_candidates,
     _infer_model_factory,
 )
 from nexent.core import MessageObserver
 from nexent.monitor import set_monitoring_context, set_monitoring_operation
-from plugins.model.voice import get_voice_service
+from model.voice import get_voice_service
 
 logger = logging.getLogger("model_health_service")
 
@@ -362,7 +362,7 @@ async def verify_model_config_connectivity(model_config: dict):
     if model_config.get("model_type") in {"llm", "chat"}:
         from datetime import datetime, timezone
 
-        from plugins.model.catalog import resolve_reasoning_capability
+        from model.catalog import resolve_reasoning_capability
         from nexent.core.model_service.compatibility.legacy_outlet import build_legacy_outlet_snapshot
         from management.services.model.profile_probe import probe_model_profile
 

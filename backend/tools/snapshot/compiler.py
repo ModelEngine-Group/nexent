@@ -24,11 +24,11 @@ from nexent.core.agents.orchestration.builtin_tools import (
     build_parallel_executor_tool_config, build_plan_tool_configs, build_store_memory_tool,
 )
 from tools.knowledge.search import MANAGED_KNOWLEDGE_TOOL_CLASSES
-from tools.langchain_plugins import (
+from tools.local.langchain import (
     discover_langchain_plugin_refs, read_bound_langchain_tools, read_skill_derived_langchain_tools,
 )
 from tools.local.execution import is_catalog_local_tool
-from tools.mcp_execution import (
+from tools.snapshot.mcp import (
     MCP_ARGUMENT_OVERRIDES, apply_mcp_argument_overrides, build_mcp_tool, mcp_binding_identity,
     mcp_execution_revision, select_mcp_server,
 )

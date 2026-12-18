@@ -4,7 +4,7 @@
 import pytest
 
 from agentos.protocol import PreparedEvaluationRun
-from plugins.model.configuration import create_model_config_from_record
+from model.configuration import create_model_config_from_record
 from agentos.identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig

@@ -88,7 +88,7 @@ with build_opener(ProxyHandler({})).open(sys.argv[1], timeout=2) as response:
 
 check_shared_monitoring() {
   docker exec "$1" sh -ec '
-    test -f /opt/backend/telemetry/monitoring/runtime.py
+    test -f /opt/web/server/monitoring/producer.py
     for launcher in /opt/web/*_service.py; do
       if [ -e "$launcher" ] || [ -L "$launcher" ]; then
         echo "Unexpected HTTP launcher: $launcher" >&2
@@ -121,8 +121,8 @@ docker exec "$prefix-management" sh -ec '
 docker exec "$prefix-management" python -c '
 import management.services.agent.nl2agent.knowledge_recommendations
 import management.services.agent.nl2agent.resource_flow
-import backend.tools.mcp.nl2agent_configuration_tools
-import backend.tools.mcp.nl2agent_resource_tools
+import backend.tools.mcp.nl2agent.configuration
+import backend.tools.mcp.nl2agent.resources
 '
 
 docker run -d --name "$prefix-runtime" --network "$prefix" --network-alias runtime \
@@ -176,8 +176,8 @@ from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
-from telemetry.bootstrap import monitoring_manager
-from telemetry.trajectory.store import CaptureIdentity
+from web.server.monitoring.bootstrap import monitoring_manager
+from nexent.monitor.trajectory.store import CaptureIdentity
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from nexent.monitor import AgentRunMetadata
 from runtime.execution.trajectory import configure_runtime_trajectory
@@ -249,7 +249,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from contracts.constants.environment import TRAJECTORY_ROOT_DIR
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from infrastructure.rdb.client import get_db_session
-from telemetry.trajectory.store import TrajectoryFileStore
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 
 TrajectoryFileStore.provision(TRAJECTORY_ROOT_DIR)

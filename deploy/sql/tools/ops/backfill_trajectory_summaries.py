@@ -10,8 +10,8 @@ import argparse
 import logging
 
 from contracts.constants import environment as config
-from telemetry.trajectory.runtime import authorize_capture
-from telemetry.trajectory.store import TrajectoryFileStore
+from infrastructure.rdb.trajectory.capture import authorize_capture
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
 from infrastructure.rdb.trajectory.repository import ExecutionRepository

@@ -3,8 +3,8 @@
 
 from collections.abc import Iterable
 
-from telemetry.monitoring.contracts import stable_key
-from telemetry.monitoring.facts import AgentFact
+from contracts.monitoring.events import stable_key
+from contracts.monitoring.facts import AgentFact
 from ops.contracts.monitoring import MonitoringKind
 
 

@@ -21,9 +21,9 @@ from infrastructure.rdb.client import db_client
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
 from infrastructure.rdb.trajectory.repository import ExecutionRepository, scope_uuid
-from telemetry import bootstrap
-from telemetry.trajectory import notifications as trajectory_notifications
-from telemetry.trajectory.store import CaptureIdentity
+from web.server.monitoring import bootstrap
+from infrastructure.redis import trajectory_notifications
+from nexent.monitor.trajectory.store import CaptureIdentity
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from ops.services.trajectory.lifecycle import create_maintenance_processor
 from ops.services.trajectory.primitives import Budget

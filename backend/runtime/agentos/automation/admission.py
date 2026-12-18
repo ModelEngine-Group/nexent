@@ -36,7 +36,7 @@ from runtime.agentos.lifecycle.commands import find_active
 from sqlalchemy.exc import SQLAlchemyError
 
 from web.server.automation import public_automation_run
-from plugins.model.configuration import validate_selected_record
+from model.configuration import validate_selected_record
 from agentos.identity import ServicePrincipal
 from tools.automation.capabilities import check_capability_bindings
 from tools.automation.execution import (

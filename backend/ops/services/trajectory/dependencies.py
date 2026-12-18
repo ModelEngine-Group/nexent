@@ -18,12 +18,12 @@ def get_service():
     global _service, _cache_client
     with _lock:
         if _service is None:
-            from telemetry.trajectory.io import (
+            from nexent.monitor.trajectory.io import (
                 TrajectoryConflict,
                 TrajectoryCorrupt,
             )
-            from telemetry.trajectory.runtime import capture_sources
-            from telemetry.trajectory.store import (
+            from infrastructure.rdb.trajectory.capture import capture_sources
+            from nexent.monitor.trajectory.store import (
                 TrajectoryFileStore,
             )
             from infrastructure.rdb.trajectory.repository import ExecutionRepository

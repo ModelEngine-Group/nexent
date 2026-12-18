@@ -103,7 +103,7 @@ def test_model_images_package_stt_connectivity_sample(role):
     common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     assert "COPY infrastructure /opt/infrastructure" in common.splitlines()
     for sample in ("test_voice.pcm", "test.wav"):
-        assert (ROOT / "backend/plugins/model/assets" / sample).stat().st_size > 0
+        assert (ROOT / "backend/model/assets" / sample).stat().st_size > 0
 
 
 def test_management_packages_creator_imports_without_sharing_them_with_runtime():
@@ -133,7 +133,7 @@ def test_only_ops_image_packages_ops_initializer_and_sql():
     assert "infrastructure" in sources
     assert not any(source.startswith("backend/ops") for source in sources)
     ops = (ROOT / "deploy/images/dockerfiles/ops/Dockerfile").read_text(encoding="utf-8")
-    assert "COPY backend/telemetry /opt/backend/telemetry" in ops
+    assert "COPY web/server/monitoring/producer.py /opt/web/server/monitoring/" in ops
     for target in (base, ops):
         assert "postgresql-client" in target
     for source in ("deploy/common/start-ops.sh", "deploy/common/run-ops-sql-migrations.sh",
@@ -345,7 +345,7 @@ def test_offline_application_collects_independent_service_images_and_mcp_proxy()
 def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     dockerfile = ROOT / "deploy/images/dockerfiles/ops/Dockerfile"
     instructions = dockerfile.read_text(encoding="utf-8").replace("\\\n", " ").splitlines()
-    for directory in ("backend/permission", "infrastructure/rdb/trajectory", "backend/telemetry"):
+    for directory in ("backend/permission", "infrastructure/rdb/trajectory"):
         assert f"COPY {directory} /opt/{directory}" in instructions
     sources = [
         ROOT / path
@@ -369,6 +369,7 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     assert "backend/management/launcher.py" not in files
     assert "backend/runtime/launcher.py" not in files
     assert not any(path.startswith("backend/data_process/") for path in files)
+    assert "backend/tools/snapshot/monitoring.py" in files
     assert "backend/ops/launcher.py" in files
     assert {path for path in files if path.startswith("deploy/sql/tools/")} == {
         "deploy/sql/tools/ops/backfill_trajectory_summaries.py",

@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from agentos.protocol import PreparedEvaluationRun
-from plugins.model.configuration import create_model_config_from_record
+from model.configuration import create_model_config_from_record
 from agentos.identity import ServicePrincipal
 from tools.local.execution import catalog_tool_parameters
 from tools.snapshot import local_tool

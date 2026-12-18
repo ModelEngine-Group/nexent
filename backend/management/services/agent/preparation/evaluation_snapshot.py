@@ -445,7 +445,7 @@ async def prepare_conversation_snapshot(
             snapshot = snapshot.model_copy(update={"mcp_header_metadata": transport})
     if snapshot is not None:
         from contracts.constants.environment import LOCAL_MCP_SERVER, OPS_MONITORING_ENABLED
-        from tools.mcp_execution import get_tenant_local_mcp_server
+        from tools.snapshot.mcp import get_tenant_local_mcp_server
         from management.services.agent.preparation.monitoring_catalog import prepare_tenant_monitoring_catalog
 
         if OPS_MONITORING_ENABLED:

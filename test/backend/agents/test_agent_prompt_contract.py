@@ -2,7 +2,7 @@
 
 """Single-prompt persistence and NL2Agent boundary regressions."""
 
-from tools.nl2agent.draft_fields import AgentDraftFields
+from tools.nl2agent.draft.fields import AgentDraftFields
 import json
 
 import pytest

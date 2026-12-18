@@ -23,7 +23,7 @@ from nexent.core.agents.orchestration.entry import agent_run
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from management.services.configuration.user.memory import get_memory_switch
-from plugins.model.adapter import restore_model_snapshot
+from model.adapter import restore_model_snapshot
 from smolagents import Tool
 from permission.authentication.session import generate_session_jwt
 

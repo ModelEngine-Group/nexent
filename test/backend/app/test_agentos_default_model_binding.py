@@ -9,8 +9,8 @@ from fastapi import HTTPException
 from agentos.protocol import RunModelBinding, TurnModelGeneration
 from agentos.settings import WorkbenchGenerationConfig
 from tools.snapshot import models as agent_snapshot_models
-from plugins.model.configuration import create_model_config_from_record, create_tenant_default_model_config
-from plugins.model.overrides import apply_turn_model_generation
+from model.configuration import create_model_config_from_record, create_tenant_default_model_config
+from model.overrides import apply_turn_model_generation
 from agentos.identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
 from runtime.agentos.prepared import evaluation as prepared_evaluation

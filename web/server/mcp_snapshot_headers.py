@@ -3,7 +3,7 @@
 
 from agentos.protocol import MCPExecutionBinding, SkillDerivedMCPBinding
 
-from tools.mcp_execution import LOCAL_MCP_NAME, select_mcp_server
+from tools.snapshot.mcp import LOCAL_MCP_NAME, select_mcp_server
 from web.server.mcp_header_passthrough import (
     extract_passthrough_headers,
     validate_mcp_header_passthrough,

@@ -2,8 +2,8 @@
 
 """Target Agent protocol policy, shared by both NL2Agent creator entries."""
 
-from tools.nl2agent.draft_fields import AgentDraftFields
-from tools.nl2agent.draft_validation import _requires_policy_clarification
+from tools.nl2agent.draft.fields import AgentDraftFields
+from tools.nl2agent.draft.validation import _requires_policy_clarification
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock

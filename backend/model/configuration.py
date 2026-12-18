@@ -1,0 +1,159 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Translate an already authorized model record into SDK configuration."""
+
+from datetime import datetime, timezone
+from typing import Any
+
+from contracts.constants.environment import MODEL_RESPONSE_DIAGNOSTIC_CHUNKS
+from contracts.errors.exceptions import RunModelControlsError
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
+from contracts.model.names import get_model_name_from_config
+from nexent.core.agents.contracts.config import ModelConfig
+from nexent.core.model_service.compatibility.legacy_config import (
+    legacy_extra_body,
+    legacy_reasoning_budget,
+    legacy_reasoning_effort,
+    legacy_thinking_enabled,
+)
+from nexent.core.models.prompt_cache import resolve_prompt_cache_profile
+
+from model.adapter import restore_model_snapshot
+
+def create_tenant_default_model_config(record: dict, alias: str, *, include_logprobs: bool) -> ModelConfig:
+    """Build the SDK profile used by legacy main_model and sub_model aliases."""
+    snapshot = restore_model_snapshot(record, record.get("tenant_id"))
+    if snapshot is not None:
+        return _resolved_model_config(
+            record, snapshot, cite_name=alias,
+            extra_body={"logprobs": True} if include_logprobs else None,
+        )
+    provider = record.get("model_factory")
+    return ModelConfig(
+        cite_name=alias,
+        api_key=record.get("api_key", ""),
+        model_name=get_model_name_from_config(record) if record.get("model_name") else "",
+        url=record.get("base_url", ""),
+        ssl_verify=record.get("ssl_verify", True),
+        model_factory=provider,
+        timeout_seconds=record.get("timeout_seconds"),
+        concurrency_limit=record.get("concurrency_limit"),
+        prompt_cache=resolve_prompt_cache_profile(provider),
+        extra_body={"logprobs": True} if include_logprobs else None,
+    )
+
+
+def normalize_model_revision(value: datetime | str | None) -> str:
+    """Compare catalog timestamps independent of the query's serialization format."""
+    if isinstance(value, str) and ("T" in value or " " in value):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+    if isinstance(value, datetime):
+        timestamp = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        return timestamp.isoformat().replace("+00:00", "Z")
+    return value or "legacy"
+
+
+def model_record_revision(record: dict) -> str:
+    return normalize_model_revision(record.get("update_time") or record.get("create_time"))
+
+
+def _resolve_reasoning_capability(
+    model_name: str,
+    base_url: str | None,
+    provider_hint: str | None,
+) -> dict[str, Any] | None:
+    """Resolve catalog reasoning metadata without coupling import-time setup."""
+    try:
+        from model.catalog import resolve_reasoning_capability
+    except ImportError:
+        return None
+    return resolve_reasoning_capability(
+        model_name=model_name,
+        base_url=base_url,
+        provider_hint=provider_hint,
+    )
+
+
+def create_model_config_from_record(record):
+    """Build a complete provider binding from one exact tenant model record."""
+    snapshot = restore_model_snapshot(record, record.get("tenant_id"))
+    if snapshot is not None:
+        return _resolved_model_config(record, snapshot)
+    model_name = add_repo_to_name(
+        model_repo=record["model_repo"],
+        model_name=record["model_name"],
+    )
+    reasoning_capability = _resolve_reasoning_capability(
+        model_name=model_name,
+        base_url=record.get("base_url"),
+        provider_hint=record.get("model_factory"),
+    )
+    return ModelConfig(cite_name=record["display_name"],
+                        diagnostic_chunks_enabled=MODEL_RESPONSE_DIAGNOSTIC_CHUNKS,
+                        api_key=record.get("api_key", ""),
+                        model_name=model_name,
+                        url=record["base_url"],
+                        ssl_verify=record.get("ssl_verify", True),
+                        model_factory=record.get("model_factory"),
+                        timeout_seconds=record.get("timeout_seconds"),
+                        concurrency_limit=record.get("concurrency_limit"),
+                        prompt_cache=resolve_prompt_cache_profile(
+                            record.get("model_factory")),
+                        # W1 step 6: pass capacity columns through so SDK can
+                        # honor operator-configured values end to end.
+                        max_output_tokens=record.get("max_output_tokens"),
+                        max_tokens=record.get("max_tokens"),
+                        context_window_tokens=record.get("context_window_tokens"),
+                        tokenizer_family=record.get("tokenizer_family"),
+                        capacity_source=record.get("capacity_source"),
+                        capability_profile_version=record.get("capability_profile_version"),
+                        # v2.6.0: pass inference params so model-level
+                        # temperature/top_p/extra_params flow into SDK.
+                        temperature=record.get("temperature"),
+                        top_p=record.get("top_p"),
+                        enable_thinking=legacy_thinking_enabled(record.get("extra_params")),
+                        reasoning_capability=reasoning_capability,
+                        reasoning_effort=legacy_reasoning_effort(
+                            record.get("extra_params"), reasoning_capability
+                        ),
+                        reasoning_budget_tokens=legacy_reasoning_budget(
+                            record.get("extra_params"), reasoning_capability
+                        ),
+                        extra_body=legacy_extra_body(record.get("extra_params")))
+
+
+def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None):
+    """Map one frozen outlet into the existing Agent configuration contract."""
+    from model.adapter import project_saved_outlet
+
+    return ModelConfig(
+        cite_name=cite_name if cite_name is not None else record["display_name"], api_key=record.get("api_key") or "",
+        model_name=snapshot.identity.request_model_id, url=snapshot.connection.base_url,
+        http_headers=record.get("http_headers") or {},
+        resolved_profile=snapshot, model_factory=snapshot.identity.provider_id,
+        reasoning_capability=project_saved_outlet(record)["reasoning_capability"],
+        temperature=snapshot.parameter_values.get("temperature"), top_p=snapshot.parameter_values.get("top_p"),
+        enable_thinking=snapshot.parameter_values.get("enable_thinking") is True,
+        reasoning_effort=(snapshot.parameter_values.get("reasoning_effort")
+                          if snapshot.parameter_values.get("reasoning_effort") in
+                          {"auto", "none", "minimal", "low", "medium", "high", "xhigh", "max"} else None),
+        reasoning_budget_tokens=snapshot.parameter_values.get("reasoning_budget_tokens"),
+        context_window_tokens=snapshot.capabilities.context.combined_window,
+        max_output_tokens=snapshot.capabilities.context.output_limit,
+        tokenizer_family=snapshot.context_configuration.tokenizer_family,
+        capacity_source=snapshot.context_configuration.capacity_source,
+        capability_profile_version=snapshot.context_configuration.capability_profile_version,
+        extra_body=extra_body,
+    )
+
+
+def validate_selected_record(record: dict | None) -> dict[str, Any]:
+    """Apply identical preflight policy to records resolved by existing callers."""
+    if not record or record.get("delete_flag") == "Y":
+        raise RunModelControlsError("model_not_available")
+    if record.get("model_type", "llm") not in {"llm", "chat"}:
+        raise RunModelControlsError("model_type_invalid")
+    return record

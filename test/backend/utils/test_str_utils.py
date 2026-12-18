@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import pytest
-from plugins.model.text import remove_think_blocks
+from nexent.core.models.response_text import remove_think_blocks
 from infrastructure.rdb.serialization import convert_list_to_string
 
 

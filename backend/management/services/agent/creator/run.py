@@ -17,7 +17,7 @@ from agentos.identity import ServicePrincipal
 from tools.nl2agent.creator_card import apply_creator_card
 from infrastructure.redis.nl2agent_state import ResourceScope
 from web.server.agentos_events import iter_sse_frames
-from tools.nl2agent.draft_validation import (
+from tools.nl2agent.draft.validation import (
     Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id,
     _requires_policy_clarification,
 )

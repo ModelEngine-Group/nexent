@@ -18,7 +18,7 @@ from management.services.skill import creation as skill_service
 from management.services.conversation.model_preferences import merge_model_preferences
 from management.services.model import creator_snapshot
 from permission.identity.context import identity_context
-from plugins.model import configuration as agent_model_config
+from model import configuration as agent_model_config
 from contracts.agent.requests import AgentRequest
 from contracts.errors.exceptions import ForbiddenError
 from management.services.model.run import controls as run_controls

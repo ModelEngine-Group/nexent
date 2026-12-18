@@ -52,8 +52,8 @@ _shared_tts = None
 
 def _reset_singleton():
     """Reset the voice service singleton between tests."""
-    import plugins.model.voice
-    plugins.model.voice._voice_service_instance = None
+    import model.voice
+    model.voice._voice_service_instance = None
 
 
 def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=None):
@@ -76,16 +76,16 @@ def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=N
         _shared_tts.generate_speech = AsyncMock(side_effect=tts_exc)
 
     patches = [
-        patch("plugins.model.voice.VolcSTTModel", return_value=_shared_stt),
-        patch("plugins.model.voice.AliSTTModel", return_value=_shared_stt),
-        patch("plugins.model.voice.VolcTTSModel", return_value=_shared_tts),
-        patch("plugins.model.voice.AliTTSModel", return_value=_shared_tts),
+        patch("model.voice.VolcSTTModel", return_value=_shared_stt),
+        patch("model.voice.AliSTTModel", return_value=_shared_stt),
+        patch("model.voice.VolcTTSModel", return_value=_shared_tts),
+        patch("model.voice.AliTTSModel", return_value=_shared_tts),
     ]
     return patches, _shared_stt, _shared_tts
 
 
-import plugins.model.voice
-from plugins.model.voice import VoiceService
+import model.voice
+from model.voice import VoiceService
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +226,7 @@ class TestGetTTSModelFromTenantConfig:
                 "model_name": "test_model"
             }
 
-            with patch('plugins.model.voice.get_bound_model') as mock_config_mgr:
+            with patch('model.voice.get_bound_model') as mock_config_mgr:
                 mock_config_mgr.return_value = mock_tts_config
 
                 with patch.object(service, '_get_tts_model_from_config') as mock_get_model:
@@ -253,8 +253,8 @@ class TestGetTTSModelFromTenantConfig:
                 "speed_ratio": 1.0
             }
 
-            with patch('plugins.model.voice.get_bound_model') as mock_config_mgr, \
-                 patch('plugins.model.voice.get_model_records') as mock_get_records:
+            with patch('model.voice.get_bound_model') as mock_config_mgr, \
+                 patch('model.voice.get_model_records') as mock_get_records:
                 mock_config_mgr.return_value = None
                 mock_get_records.return_value = [mock_record]
 
@@ -275,8 +275,8 @@ class TestGetTTSModelFromTenantConfig:
         try:
             service = VoiceService()
 
-            with patch('plugins.model.voice.get_bound_model') as mock_config_mgr, \
-                 patch('plugins.model.voice.get_model_records') as mock_get_records:
+            with patch('model.voice.get_bound_model') as mock_config_mgr, \
+                 patch('model.voice.get_model_records') as mock_get_records:
                 mock_config_mgr.return_value = None
                 mock_get_records.return_value = []
 
@@ -297,7 +297,7 @@ class TestGetTTSModelFromTenantConfig:
         try:
             service = VoiceService()
 
-            with patch('plugins.model.voice.get_bound_model') as mock_config_mgr:
+            with patch('model.voice.get_bound_model') as mock_config_mgr:
                 mock_config_mgr.side_effect = Exception("Database error")
 
                 with patch.object(service, '_get_tts_model_from_config') as mock_get_model:
@@ -506,10 +506,10 @@ class TestStreamTTSToWebSocket:
 
         _shared_tts = SyncIterTTSModel()
         patches = [
-            patch("plugins.model.voice.VolcTTSModel", return_value=_shared_tts),
-            patch("plugins.model.voice.AliTTSModel", return_value=_shared_tts),
-            patch("plugins.model.voice.VolcSTTModel", return_value=MockSTTModel()),
-            patch("plugins.model.voice.AliSTTModel", return_value=MockSTTModel()),
+            patch("model.voice.VolcTTSModel", return_value=_shared_tts),
+            patch("model.voice.AliTTSModel", return_value=_shared_tts),
+            patch("model.voice.VolcSTTModel", return_value=MockSTTModel()),
+            patch("model.voice.AliSTTModel", return_value=MockSTTModel()),
         ]
         for p in patches:
             p.start()
@@ -541,10 +541,10 @@ class TestStreamTTSToWebSocket:
         _reset_singleton()
         _shared_tts = SingleChunkTTSModel()
         patches = [
-            patch("plugins.model.voice.VolcTTSModel", return_value=_shared_tts),
-            patch("plugins.model.voice.AliTTSModel", return_value=_shared_tts),
-            patch("plugins.model.voice.VolcSTTModel", return_value=MockSTTModel()),
-            patch("plugins.model.voice.AliSTTModel", return_value=MockSTTModel()),
+            patch("model.voice.VolcTTSModel", return_value=_shared_tts),
+            patch("model.voice.AliTTSModel", return_value=_shared_tts),
+            patch("model.voice.VolcSTTModel", return_value=MockSTTModel()),
+            patch("model.voice.AliSTTModel", return_value=MockSTTModel()),
         ]
         for p in patches:
             p.start()

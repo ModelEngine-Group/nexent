@@ -362,7 +362,7 @@ result = chain_of_diagnosis(
 所有自定义工具定义在：
 
 ```
-backend/tools/mcp/local_mcp_service.py
+backend/tools/mcp/local.py
 ```
 
 使用 FastMCP 框架注册，通过 `@local_mcp_service.tool()` 装饰器定义。

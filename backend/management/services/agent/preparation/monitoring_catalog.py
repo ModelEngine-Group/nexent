@@ -2,14 +2,14 @@
 """Management adapter for the per-run MCP server catalog (OPS-MCP-TOOL-MONITORING-20261118).
 
 Tenant database lookups stay in Management; URL-to-identity assembly lives in
-``telemetry.monitoring.catalog`` so Runtime images never need this
+``tools.snapshot.monitoring`` so Runtime images never need this
 module. Lookups degrade to an omitted catalog because capture failures must
 never interrupt the business run.
 """
 
 import logging
 
-from telemetry.monitoring.catalog import (
+from tools.snapshot.monitoring import (
     build_mcp_server_catalog as _build_catalog,
     converted_tool_names_from_services,
     select_run_monitoring_catalog,

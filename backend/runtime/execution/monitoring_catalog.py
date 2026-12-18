@@ -7,8 +7,8 @@ from contracts.constants import environment
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from tools.mcp_execution import get_tenant_local_mcp_server
-from telemetry.monitoring.catalog import (
+from tools.snapshot.mcp import get_tenant_local_mcp_server
+from tools.snapshot.monitoring import (
     converted_tool_names_from_services,
     select_run_monitoring_catalog,
 )

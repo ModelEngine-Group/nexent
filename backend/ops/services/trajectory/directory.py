@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Administrator branch of the existing latest-Agent conversation directory."""
 
-from telemetry.trajectory.store import business_id
+from nexent.monitor.trajectory.store import business_id
 
 from .access import authorize
 from .primitives import QueryError

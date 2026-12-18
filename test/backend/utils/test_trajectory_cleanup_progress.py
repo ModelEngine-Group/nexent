@@ -7,7 +7,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from telemetry.trajectory.io import Directory, TrajectoryConflict
+from nexent.monitor.trajectory.io import Directory, TrajectoryConflict
 
 from test.backend.utils import test_trajectory_file_store as fixtures
 
@@ -59,7 +59,7 @@ def test_cleanup_limits_never_skip_a_file(
     # thousand-run manifest once per deletion in the scan-limit cases.
     retained_names = set()
     if count > expired_count:
-        from telemetry.trajectory.store import timestamp
+        from nexent.monitor.trajectory.store import timestamp
 
         with store._session(identity) as directory:
             meta = directory.read_json("meta.json")

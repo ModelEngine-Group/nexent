@@ -18,8 +18,8 @@ from nexent.memory import models as runtime_memory_models
 import nexent.core.model_service.compatibility.legacy_config
 from nexent.core.agents.prompt import selection as agent_prompt_catalog
 import nexent.core.agents.orchestration.builtin_tools
-import plugins.model.adapter
-from tools import mcp_execution
+import model.adapter
+from tools.snapshot import mcp as mcp_execution
 from nexent.core.agents.contracts.config import ModelConfig as RuntimeModelConfig
 import agentos.protocol
 from contracts.errors.exceptions import ValidationError as SkillValidationError
@@ -421,6 +421,7 @@ sys.modules['nexent.core.utils'] = _create_stub_module(
     __path__=[str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/utils")],
 )
 sys.modules['nexent.core.models'] = _create_stub_module("nexent.core.models")
+sys.modules["nexent.core.models"].__path__ = [str(Path(__file__).parents[3] / "sdk" / "nexent" / "core" / "models")]
 
 
 class MockSandboxConfig:
@@ -623,10 +624,10 @@ import management.services.agent.preparation.compiler as preparation_compiler
 import management.services.agent.preparation.resources as resource_preparation
 import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
-from plugins.model import budget as model_budget
-import plugins.model.configuration as model_bindings
-from plugins.model import bindings as agent_model_catalog
-from plugins.model import capacity_catalog as model_capacity_catalog
+from model import budget as model_budget
+import model.configuration as model_bindings
+from model import bindings as agent_model_catalog
+from model import capacity_catalog as model_capacity_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
 run_preparation.urljoin = MagicMock()
@@ -635,7 +636,7 @@ run_preparation.urljoin = MagicMock()
 from management.services.agent.preparation.tools import discover_langchain_tools
 from management.services.agent.preparation.tools import create_tool_config_list
 from management.services.agent.preparation.compiler import create_agent_config
-from plugins.model.bindings import load_agent_model_catalog
+from model.bindings import load_agent_model_catalog
 from management.services.agent.preparation.tools import filter_mcp_servers_and_tools
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
 from management.services.agent.preparation.inputs import prepare_prompt_templates
@@ -651,12 +652,12 @@ from management.services.agent.preparation.inputs import _build_internal_s3_url
 from web.server.agent_attachments import _format_minio_files_for_content
 
 from web.server.agent_attachments import _convert_history_with_minio_files
-from tools.portable import _normalize_tool_params_request
-from tools.portable import _get_agent_tool_overrides
-from tools.portable import _merge_tool_params
+from tools.snapshot.portable import _normalize_tool_params_request
+from tools.snapshot.portable import _get_agent_tool_overrides
+from tools.snapshot.portable import _merge_tool_params
 from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
-from plugins.model.budget import _resolve_input_budget
-from plugins.model.budget import _resolve_context_budget
+from model.budget import _resolve_input_budget
+from model.budget import _resolve_context_budget
 from management.services.agent.preparation.compiler import _get_external_provider_service_for_search
 from management.services.agent.preparation.run import create_agent_run_info
 
@@ -2258,7 +2259,7 @@ class TestCreateAgentConfig:
                     'management.services.memory.runtime_embedding': MagicMock(compute_runtime_embedding=AsyncMock()),
                 }), \
                 patch(
-                    'plugins.model.budget.ContextManagerConfig',
+                    'model.budget.ContextManagerConfig',
                     side_effect=lambda **kwargs: Mock(**kwargs),
                 ):
             mock_search_agent.return_value = {
@@ -4174,12 +4175,12 @@ class TestCreateModelConfigList:
     def test_reasoning_capability_resolver_delegates_to_catalog(self):
         module = model_bindings
         capability = {"status": "supported", "levels": ["low"], "default": "low"}
-        loader = types.ModuleType("plugins.model.catalog")
+        loader = types.ModuleType("model.catalog")
         resolver = MagicMock(return_value=capability)
         loader.resolve_reasoning_capability = resolver
         with patch.dict(
             sys.modules,
-            {"plugins.model.catalog": loader},
+            {"model.catalog": loader},
         ):
             assert module._resolve_reasoning_capability(
                 "openai/o3", "https://api.openai.com/v1", "openai"
@@ -4195,12 +4196,12 @@ class TestCreateModelConfigList:
         """Test case for model configuration list creation"""
         # Reset mock call count before test
         mock_model_config.reset_mock()
-        monkeypatch.setattr("plugins.model.configuration.ModelConfig", mock_model_config)
+        monkeypatch.setattr("model.configuration.ModelConfig", mock_model_config)
 
-        with patch('plugins.model.bindings.get_model_records') as mock_get_records, \
-                patch('plugins.model.bindings.get_bound_model') as mock_manager, \
-                patch('plugins.model.bindings.get_model_name_from_config') as mock_get_model_name, \
-                patch('plugins.model.configuration.add_repo_to_name') as mock_add_repo:
+        with patch('model.bindings.get_model_records') as mock_get_records, \
+                patch('model.bindings.get_bound_model') as mock_manager, \
+                patch('model.bindings.get_model_name_from_config') as mock_get_model_name, \
+                patch('model.configuration.add_repo_to_name') as mock_add_repo:
 
             # Mock database records
             mock_get_records.return_value = [
@@ -4276,13 +4277,13 @@ class TestCreateModelConfigList:
     @pytest.mark.asyncio
     async def test_load_agent_model_catalog_includes_reasoning_metadata(self, monkeypatch):
         mock_model_config.reset_mock()
-        monkeypatch.setattr("plugins.model.configuration.ModelConfig", mock_model_config)
+        monkeypatch.setattr("model.configuration.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
-        with patch('plugins.model.bindings.get_model_records') as records, \
-                patch('plugins.model.bindings.get_bound_model') as manager, \
-                patch('plugins.model.configuration.get_model_name_from_config', return_value="default"), \
-                patch('plugins.model.configuration.add_repo_to_name', return_value="openai/o3"), \
-                patch('plugins.model.configuration._resolve_reasoning_capability', return_value=capability):
+        with patch('model.bindings.get_model_records') as records, \
+                patch('model.bindings.get_bound_model') as manager, \
+                patch('model.configuration.get_model_name_from_config', return_value="default"), \
+                patch('model.configuration.add_repo_to_name', return_value="openai/o3"), \
+                patch('model.configuration._resolve_reasoning_capability', return_value=capability):
             records.return_value = [{
                 "display_name": "O3",
                 "api_key": "key",
@@ -4311,9 +4312,9 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('plugins.model.bindings.get_model_records') as mock_get_records, \
-                patch('plugins.model.bindings.get_bound_model') as mock_manager, \
-                patch('plugins.model.configuration.get_model_name_from_config') as mock_get_model_name:
+        with patch('model.bindings.get_model_records') as mock_get_records, \
+                patch('model.bindings.get_bound_model') as mock_manager, \
+                patch('model.configuration.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
@@ -4346,9 +4347,9 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('plugins.model.bindings.get_model_records') as mock_get_records, \
-                patch('plugins.model.bindings.get_bound_model') as mock_manager, \
-                patch('plugins.model.configuration.get_model_name_from_config') as mock_get_model_name:
+        with patch('model.bindings.get_model_records') as mock_get_records, \
+                patch('model.bindings.get_bound_model') as mock_manager, \
+                patch('model.configuration.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
@@ -4559,7 +4560,7 @@ class TestCreateAgentRunInfo:
         self, compiler, settings, effort, budget, expected,
     ):
         from agentos.protocol import TurnModelGeneration
-        from plugins.model.overrides import apply_turn_model_generation
+        from model.overrides import apply_turn_model_generation
 
         control = ({"type": "budget_tokens", "min": 100, "max": 8192} if budget else
                    {"type": "effort", "values": ["low", "high"]})
@@ -4961,9 +4962,9 @@ class TestAdditionalAgentInfoCoverage:
 
     def test_resolve_input_budget_rejects_unknown_capacity_without_fixed_fallback(self):
         model_budget._CAPACITY_WARNING_EMITTED.clear()
-        with patch('plugins.model.budget.resolve_capacity',
+        with patch('model.budget.resolve_capacity',
                    side_effect=MockProviderCapabilityUnknown("unknown provider")), \
-                patch('plugins.model.budget.logger') as mock_logger:
+                patch('model.budget.logger') as mock_logger:
             with pytest.raises(MockProviderCapabilityUnknown):
                 _resolve_input_budget({"model_id": 7, "model_name": "unknown"})
         mock_logger.warning.assert_called_once()
@@ -4973,7 +4974,7 @@ class TestAdditionalAgentInfoCoverage:
         calculator = MagicMock()
         calculator.calculate_context_budget.side_effect = MockUncertaintyReserveBasisUnknown("missing context")
         with patch(
-            'plugins.model.budget.ContextBudgetCalculator',
+            'model.budget.ContextBudgetCalculator',
             return_value=calculator,
         ):
             with pytest.raises(MockUncertaintyReserveBasisUnknown, match="missing context"):
@@ -7524,7 +7525,7 @@ def test_saved_outlet_window_and_request_default_control_capacity_without_agent_
              "max_input_tokens": 180000, "max_output_tokens": 32000,
              "default_max_output_tokens": 2048}
     snapshot = MockModelCapacitySnapshot(context_window_tokens=200000, provider_input_limit_tokens=200000)
-    with patch("plugins.model.budget.resolve_capacity", return_value=snapshot) as resolver:
+    with patch("model.budget.resolve_capacity", return_value=snapshot) as resolver:
         budget, monitoring, actual = _resolve_input_budget(model)
     assert actual is snapshot and budget == 200000
     assert resolver.call_args.kwargs["operator_overrides"] == {

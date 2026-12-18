@@ -15,17 +15,17 @@ import zipfile
 import zlib
 from dataclasses import dataclass
 
-from telemetry.trajectory.bodies import body_locations, file_chunks, inline_chunks
-from telemetry.trajectory.io import (
+from nexent.monitor.trajectory.bodies import body_locations, file_chunks, inline_chunks
+from nexent.monitor.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
-from telemetry.trajectory.reader import (
+from nexent.monitor.trajectory.reader import (
     JSONReader,
     Text,
     TrajectoryReadBudgetExceeded,
 )
-from telemetry.trajectory.store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
     component,

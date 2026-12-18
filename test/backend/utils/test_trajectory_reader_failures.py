@@ -5,8 +5,8 @@ import json
 from io import BytesIO
 
 import pytest
-from telemetry.trajectory.io import TrajectoryCorrupt
-from telemetry.trajectory.reader import JSONReader, read_text
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import JSONReader, read_text
 from ops.services.trajectory.quantiles import DiskQuantiles
 
 

@@ -9,12 +9,12 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from telemetry.trajectory.io import (
+from nexent.monitor.trajectory.io import (
     Directory,
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
-from telemetry.trajectory.store import (
+from nexent.monitor.trajectory.store import (
     TrajectoryFileStore,
     component,
     parse_time,

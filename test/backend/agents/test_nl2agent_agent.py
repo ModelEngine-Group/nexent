@@ -13,7 +13,7 @@ from smolagents import CodeAgent
 from smolagents.memory import TaskStep
 
 from agentos.identity import ServicePrincipal
-from tools.nl2agent.draft_fields import AgentDraftFields
+from tools.nl2agent.draft.fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
     DISCOVER_REQUIREMENTS_NAME,
     VERIFY_REQUIREMENTS_NAME,
@@ -41,7 +41,7 @@ from runtime.agentos.creator.config import (
     create_nl2agent_agent_config,
 )
 from runtime.agentos.prepared.agent_creator import _callback_tools
-from backend.tools.mcp.local_mcp_service import local_mcp_service
+from backend.tools.mcp.local import local_mcp_service
 
 
 @pytest.mark.parametrize(

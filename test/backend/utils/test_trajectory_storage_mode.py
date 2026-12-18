@@ -6,9 +6,9 @@ import runpy
 from types import SimpleNamespace
 
 import pytest
-from telemetry.trajectory.io import TrajectoryConflict
-from telemetry.trajectory.runtime import create_local_processor
-from telemetry.trajectory.store import TrajectoryFileStore
+from nexent.monitor.trajectory.io import TrajectoryConflict
+from runtime.execution.trajectory_capture import create_local_processor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 
 
 @pytest.mark.parametrize("mode", ["single_node", "shared_directory"])

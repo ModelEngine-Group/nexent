@@ -20,7 +20,7 @@ from contracts.errors.exceptions import AppException, WorkbenchError
 from agentos.settings import WorkbenchGenerationConfig
 from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
-from plugins.model.configuration import create_model_config_from_record, create_tenant_default_model_config
+from model.configuration import create_model_config_from_record, create_tenant_default_model_config
 from agentos.identity import ServicePrincipal
 from management.services.agent.runtime import client as runtime_client
 from management.services.agent import workbench

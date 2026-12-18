@@ -54,8 +54,8 @@ def test_gateway_authentication_and_management_route_ownership():
 
 
 def test_audio_constants_point_to_voice_assets():
-    assert Path(TEST_VOICE_PATH).resolve() == BACKEND.parent / "backend/plugins/model/assets/test.wav"
-    assert Path(TEST_PCM_PATH).resolve() == BACKEND.parent / "backend/plugins/model/assets/test_voice.pcm"
+    assert Path(TEST_VOICE_PATH).resolve() == BACKEND.parent / "backend/model/assets/test.wav"
+    assert Path(TEST_PCM_PATH).resolve() == BACKEND.parent / "backend/model/assets/test_voice.pcm"
 
 
 def test_oauth_provider_enablement_still_reads_current_environment(monkeypatch):

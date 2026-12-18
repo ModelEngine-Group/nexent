@@ -5,7 +5,7 @@
 from copy import deepcopy
 
 import pytest
-from plugins.model.configuration import create_model_config_from_record
+from model.configuration import create_model_config_from_record
 from management.services.model import management
 
 

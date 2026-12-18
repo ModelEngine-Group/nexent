@@ -105,7 +105,7 @@ def test_custom_values_use_saved_bindings_and_preserve_empty_objects(saved):
 
 def test_record_factory_and_request_overlay_preserve_trusted_outlet(saved, monkeypatch):
     """The refactored record factory must retain the Jiuwen outlet binding."""
-    from plugins.model.configuration import create_model_config_from_record
+    from model.configuration import create_model_config_from_record
     # MCP transport is unrelated to the in-memory root preference overlay.
     monkeypatch.setitem(sys.modules, "management.services.mcp.service",
                         SimpleNamespace(get_remote_mcp_server_list=Mock()))

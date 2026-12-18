@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from plugins.model import bindings as agent_model_catalog
-from plugins.model import configuration as agent_model_config
+from model import bindings as agent_model_catalog
+from model import configuration as agent_model_config
 from management.services.agent.preparation import compiler, run as run_preparation
 from test.backend.database.model_outlet_helpers import REGISTRY, profile  # noqa: F401
 

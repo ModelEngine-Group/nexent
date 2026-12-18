@@ -105,3 +105,15 @@ class CaptureCatalog:
         if len(rows) > limit:
             raise QueryError("source_coverage_budget_exceeded", 503, retry_after=2)
         return [str(row[0]) for row in rows]
+
+
+def authorize_capture(identity):
+    """Use the existing tenant membership and conversation ownership queries."""
+    CaptureCatalog().authorize(identity)
+
+
+def capture_sources(identity, upper=None):
+    """Read only scalar IDs from the same currently authorized conversation."""
+    return CaptureCatalog().source_messages(
+        identity.tenant_id, identity.owner_user_id, identity.conversation_id, upper=upper,
+    )

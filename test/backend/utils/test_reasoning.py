@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from plugins.model.reasoning import (
+from model.reasoning import (
     _control,
     _controls,
     normalize_reasoning_params,

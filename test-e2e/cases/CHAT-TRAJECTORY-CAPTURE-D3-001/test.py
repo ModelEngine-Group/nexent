@@ -563,7 +563,7 @@ def test_capture_actual_configuration_sinks_and_full_safety(runtime, telemetry_r
 @pytest.mark.parametrize('dual', [False, True])
 def test_capture_selected_exporter_faults_do_not_retry_business(runtime, telemetry_receiver, failed_sink, dual,
                                                                  monkeypatch):
-    from telemetry.trajectory.store import RunWriter
+    from nexent.monitor.trajectory.store import RunWriter
 
     sink = 'otlp' if dual or failed_sink == 'remote' else 'local_file'
     runtime.configure(sink, telemetry_receiver.endpoint, capture_local_traces=dual)

@@ -2,9 +2,9 @@
 """Reconcile durable manifests with the small PG execution projection."""
 
 from contracts.constants import environment as config
-from telemetry.trajectory.io import TrajectoryCorrupt
-from telemetry.trajectory.reader import JSONReader
-from telemetry.trajectory.store import parse_time
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import JSONReader
+from nexent.monitor.trajectory.store import parse_time
 
 from .archive import Archive
 from .nodes import build_nodes

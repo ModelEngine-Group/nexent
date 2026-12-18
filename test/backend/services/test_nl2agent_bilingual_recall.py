@@ -9,10 +9,10 @@ from pydantic import ValidationError
 
 from contracts.nl2agent.resources import RequirementDiscoveryInput, RequirementEdit, VerificationCheck
 from runtime.agentos.creator.config import build_nl2agent_system_prompt
-from tools.nl2agent import resource_flow as shared_flow
+from tools.nl2agent.resources import flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
-from backend.tools.mcp import nl2agent_resource_tools as tools
+from backend.tools.mcp.nl2agent import resources as tools
 
 
 PAIR = {"zh": "联网搜索", "en": "web search"}

@@ -35,7 +35,7 @@ from management.services.knowledge_base.service import (
     get_embedding_model_by_index_name,
     get_vector_db_core,
 )
-from tools.mcp_execution import get_tenant_local_mcp_server
+from tools.snapshot.mcp import get_tenant_local_mcp_server
 from management.services.model.adapter import get_vlm_adapter
 from management.services.model.resolver import get_rerank_model
 from tools.local.catalog import (

@@ -7,16 +7,16 @@ import logging
 import os
 from contextlib import contextmanager, nullcontext
 
-from telemetry.trajectory.io import (
+from nexent.monitor.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
     prefix_hash,
 )
-from telemetry.trajectory.sources import (
+from nexent.monitor.trajectory.sources import (
     unverified_sources,
     verified_sources,
 )
-from telemetry.trajectory.store import CaptureIdentity, uuid_string
+from nexent.monitor.trajectory.store import CaptureIdentity, uuid_string
 
 from .cache import ByteCache
 from .primitives import QueryError

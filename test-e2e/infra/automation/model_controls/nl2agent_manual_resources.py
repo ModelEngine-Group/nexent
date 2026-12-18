@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Exercise an uncovered requirement against persisted Skill and MCP resources."""
 
-from tools.nl2agent import resource_flow as nl2agent_resource_flow
+from tools.nl2agent.resources import flow as nl2agent_resource_flow
 import io
 import os
 from contextlib import ExitStack
@@ -18,7 +18,7 @@ from redis import Redis
 from sqlalchemy import create_engine, inspect
 
 from contracts.nl2agent.resources import RequirementDiscoveryInput, ResourceCardAction, VerificationCheck
-from tools.nl2agent import semantic_retrieval as semantic
+from tools.nl2agent.resources import semantic_retrieval as semantic
 from infrastructure.redis import nl2agent_retrieval_progress as progress, nl2agent_state as state_service
 from infrastructure.system_configuration import runtime as configuration
 from management.api.agent.creator import routes as creator

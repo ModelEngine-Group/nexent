@@ -4,7 +4,7 @@ import pytest
 from contracts.errors.exceptions import SnapshotCompilationError
 from fastapi import HTTPException
 
-from plugins.model.configuration import create_model_config_from_record
+from model.configuration import create_model_config_from_record
 from agentos.identity import ServicePrincipal
 from tools.snapshot import models as model_bindings
 from management.services.agent.preparation import evaluation_snapshot

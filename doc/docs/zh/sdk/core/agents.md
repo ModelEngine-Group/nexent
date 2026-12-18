@@ -114,7 +114,7 @@ sequenceDiagram
 Nexent 基于 [Model Context Protocol (MCP)](https://github.com/modelcontextprotocol/python-sdk) 实现工具系统。
 
 #### 开发新工具:
-1. 在 `backend/tools/mcp/local_mcp_service.py` 实现逻辑
+1. 在 `backend/tools/mcp/local.py` 实现逻辑
 2. 在 `local_mcp_service` 这个 FastMCP 实例上用 `@local_mcp_service.tool(...)` 装饰器注册
 3. 重启 MCP 服务
 

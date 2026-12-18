@@ -24,7 +24,7 @@ def test_management_create_persists_resolved_llm_without_legacy_row(monkeypatch)
     old = Mock(side_effect=AssertionError("LLM must not use legacy storage"))
     monkeypatch.setattr(outlets, "create_resolved_model_record", create)
     monkeypatch.setattr(configuration, "create_model_record", old)
-    monkeypatch.setattr("plugins.model.catalog.resolve_reasoning_capability", Mock(return_value=None))
+    monkeypatch.setattr("model.catalog.resolve_reasoning_capability", Mock(return_value=None))
     assert configuration.create_model_configuration(row(api_key="runtime-secret"), "owner", "tenant") == 43
     profile, user_id, tenant_id = create.call_args.args
     assert (user_id, tenant_id) == ("owner", "tenant")

@@ -4,13 +4,13 @@
 import time
 from datetime import timedelta
 
-from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
-from telemetry.trajectory.audit import cleanup_audit
-from telemetry.trajectory.io import (
+from nexent.monitor.trajectory.policy import MAX_TRAJECTORY_CLEANUP_DAYS
+from nexent.monitor.trajectory.audit import cleanup_audit
+from nexent.monitor.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
-from telemetry.trajectory.store import parse_time, timestamp
+from nexent.monitor.trajectory.store import parse_time, timestamp
 
 from .access import authorize
 from .archive import identity, storage_error

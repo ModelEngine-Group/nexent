@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from agentos.protocol import PreparedConversationScope, TurnModelGeneration
 from contracts.errors.exceptions import RunModelControlsError
 from agentos.settings import ToolParamsRequest
-from plugins.model.overrides import (
+from model.overrides import (
     apply_legacy_root_model_overrides,
     apply_turn_model_generation,
     bind_agent_model_profiles,
@@ -20,9 +20,9 @@ from management.db.agent.version import update_agent_snapshot
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.agent.preparation.compiler import create_agent_config
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
-from plugins.model.bindings import load_agent_model_catalog
+from model.bindings import load_agent_model_catalog
 from nexent.core.concurrency import run_blocking
-from plugins.model.budget import _OPERATOR_OVERRIDE_FIELDS
+from model.budget import _OPERATOR_OVERRIDE_FIELDS
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.monitor.phase_capture import capture_preparation
 
@@ -135,7 +135,7 @@ async def create_agent_run_info(
     memory_query_deadline: float | None = None,
 ):
     if override_model_id is not None:
-        from plugins.model.configuration import validate_selected_record
+        from model.configuration import validate_selected_record
 
         validate_selected_record(
             get_model_by_model_id(override_model_id, tenant_id=tenant_id)

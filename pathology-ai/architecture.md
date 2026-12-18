@@ -287,7 +287,7 @@ flowchart LR
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
-| `backend/tools/mcp/local_mcp_service.py` | 新增 | 15个医疗MCP工具 |
+| `backend/tools/mcp/local.py` | 新增 | 15个医疗MCP工具 |
 
 ### 前端修改
 

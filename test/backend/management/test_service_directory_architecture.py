@@ -123,6 +123,7 @@ MIGRATED_MODULES = {
     'evaluation/queries.py',
     'evaluation/reporting/fonts.py',
     'evaluation/reporting/report.py',
+    'evaluation/rules.py',
     'evaluation/runs.py',
     'evaluation/scoring.py',
     'evaluation/sets.py',
@@ -596,7 +597,7 @@ def test_shared_agent_execution_and_management_service_boundaries():
         "backend/tools/*.py", "backend/tools/nl2agent/**/*.py", "backend/contracts/**/*.py",
         "backend/permission/authorization/*.py", "sdk/nexent/core/agents/**/*.py",
         "web/server/**/*.py", "infrastructure/rdb/agent*.py", "backend/tools/snapshot/*.py",
-        "backend/tools/automation/*.py", "backend/plugins/model/*.py", "backend/tools/skill/*.py",
+        "backend/tools/automation/*.py", "backend/model/*.py", "backend/tools/skill/*.py",
     ):
         for source in PROJECT_ROOT.glob(pattern):
             check_imports(source, ("management.", "runtime.", "ops.", "gateway."))
@@ -652,3 +653,23 @@ def test_management_services_do_not_import_fastapi():
             if any(module.split(".")[0] == "fastapi" for module in modules):
                 violations.append((source.relative_to(MANAGEMENT_SERVICES), node.lineno))
     assert not violations
+
+
+def test_shared_scoring_and_trajectory_engines_are_sdk_only():
+    backend_packages = {
+        "contracts", "agentos", "gateway", "infrastructure", "management", "model",
+        "ops", "permission", "plugins", "runtime", "tools", "web",
+    }
+    for package in ("core/agents/evaluation", "monitor/trajectory"):
+        sources = list((PROJECT_ROOT / "sdk/nexent" / package).glob("*.py"))
+        assert sources
+        for source in sources:
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ImportFrom) and not node.level:
+                    names = [node.module]
+                elif isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                else:
+                    continue
+                for name in names:
+                    assert name.split(".")[0] not in backend_packages, (source, name)

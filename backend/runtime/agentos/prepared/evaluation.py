@@ -30,10 +30,10 @@ from tools.snapshot.a2a import (
 )
 from web.server.agent_attachments import validate_attachment_references
 from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
-from plugins.model.configuration import (
+from model.configuration import (
     create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
 )
-from plugins.model.overrides import (
+from model.overrides import (
     apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
 )
 from nexent.core.agents.orchestration.builtin_tools import (
@@ -363,7 +363,7 @@ def _build_run_monitoring_catalog(payload, mcp: PreparedMCP, debug: bool):
     is off, for debug runs, or when no MCP tools were materialized; filtering
     failures must never interrupt the business run.
     """
-    from telemetry.monitoring.catalog import filter_prepared_catalog
+    from tools.snapshot.monitoring import filter_prepared_catalog
 
     return filter_prepared_catalog(
         getattr(payload, "monitoring_mcp_servers", None), mcp.used_urls,

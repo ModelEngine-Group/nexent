@@ -33,7 +33,7 @@ from management.db.evaluation.sets import get_evaluation_set_cases_all, material
 from management.db.evaluation.evaluator import get_evaluator
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.thread_management import config_thread_manager
-from plugins.evaluation.scoring import (
+from nexent.core.agents.evaluation.scoring import (
     _EVALUATOR_FILENAME,
     _EVENT_LABELS,
     _SKIP_TYPES,
@@ -50,7 +50,6 @@ from nexent.core.agents.prompt.evaluation import (
     render_analysis_stats,
     render_evaluation_section,
 )
-from nexent.core.agents.sandbox.execution import _scan_shell_calls
 from nexent.core.concurrency import ManagedTaskSpec
 
 
@@ -356,7 +355,7 @@ from management.services.evaluation.queries import (
     list_agent_evaluation_cases_impl,
     list_agent_evaluations_by_agent_impl,
 )
-from plugins.evaluation.scoring import (
+from nexent.core.agents.evaluation.scoring import (
     _build_evaluator_prompt,
     _classify_step_event,
     _collect_llm_results,
@@ -368,13 +367,11 @@ from plugins.evaluation.scoring import (
     _format_stats_summary,
     _format_step_text,
     _group_events_by_step,
-    _is_all_pass,
     _run_code_evaluators,
-    _scan_evaluator_introspection,
     _trim_content,
     _truncate_actual_answer,
-    validate_code_evaluator,
 )
+from management.services.evaluation.rules import _is_all_pass, _scan_evaluator_introspection, validate_code_evaluator
 from management.services.evaluation.scoring import _call_one_llm_evaluator, _score_with_evaluators
 
 

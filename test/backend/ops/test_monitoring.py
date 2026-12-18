@@ -24,7 +24,7 @@ from ops.services.monitoring.mcp_tool import (
 )
 from ops.services.monitoring.model import MODEL_MONITORING, ModelFact, accumulate_model, summarize
 from ops.services.monitoring.model import MODEL_MONITORING, ModelFact, accumulate_model, accumulate_skill, summarize
-from telemetry.monitoring.runtime import Producer
+from web.server.monitoring.producer import Producer
 from ops.db.monitoring.index import delete_documents, install_templates
 from ops.services.monitoring.aggregation import CLEANUP_INTERVAL_SECONDS, Monitoring, _apply_revision, _merge_skill_usage
 

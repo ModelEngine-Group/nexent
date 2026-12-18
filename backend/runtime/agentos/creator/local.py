@@ -19,11 +19,11 @@ from web.server.agentos_events import iter_sse_frames
 from contracts.conversation.creator_history import validate_creator_card_action
 from web.server.creator_stream import bind_creator_trajectory, with_creator_progress
 from web.server.skill_creation import project_creation_events
-from tools.nl2agent.draft_validation import (
+from tools.nl2agent.draft.validation import (
     Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id, _requires_policy_clarification,
 )
 from tools.nl2agent.creator_card import apply_creator_card
-from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
+from tools.nl2agent.resources.recommendation import Nl2AgentResourceError
 from permission.authorization.nl2agent_tool_scope import (
     NL2AgentToolScope, NL2AgentToolScopeUnavailable, close_nl2agent_tool_grant, open_nl2agent_tool_grant,
 )

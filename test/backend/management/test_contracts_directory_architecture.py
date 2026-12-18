@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Business ownership and import boundaries of shared backend contracts."""
-import plugins.model.capacity_catalog as _relocated_management_services_model_catalog
+import model.capacity_catalog as _relocated_management_services_model_catalog
 
 import ast
 import os
@@ -59,7 +59,7 @@ def test_contracts_are_grouped_by_business_domain():
     assert {p.name for p in CONTRACTS.glob("*.py")} == {"__init__.py"}
     assert {p.parent.name for p in CONTRACTS.glob("*/*.py")} == {
         "access", "agent", "constants", "conversation", "errors", "evaluation",
-        "file", "integration", "knowledge", "model", "nl2agent", "system",
+        "file", "integration", "knowledge", "model", "monitoring", "nl2agent", "system",
     }
 
 

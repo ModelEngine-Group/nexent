@@ -6,8 +6,8 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from telemetry.trajectory.processor import LocalTrajectoryProcessor
-from telemetry.trajectory.store import (
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
@@ -18,7 +18,7 @@ def processor(mocker):
     ticker = [100.0]
     wall = [datetime(2026, 11, 1, 15, 59, 59, tzinfo=UTC)]
     mocker.patch(
-        "telemetry.trajectory.processor.time.monotonic",
+        "nexent.monitor.trajectory.processor.time.monotonic",
         side_effect=lambda: ticker[0],
     )
     identity = CaptureIdentity("tenant", "owner", "123", "7")

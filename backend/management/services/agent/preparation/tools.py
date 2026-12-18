@@ -17,7 +17,7 @@ from agentos.protocol import EvaluationAnalysisTool
 from contracts.errors.exceptions import ValidationError
 from agentos.settings import ToolParamsRequest
 from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
-from tools.portable import (
+from tools.snapshot.portable import (
     _get_agent_tool_overrides,
     _merge_tool_params,
     _normalize_tool_params_request,

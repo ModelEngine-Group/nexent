@@ -9,7 +9,7 @@ from agentos.protocol import ChatOptions
 from contracts.agent.automation import AutomationIntentContext, AutomationPromptContext, AutomationTaskContent
 from tools.automation.intent import LLMAutomationIntentStrategy, RuleBasedAutomationIntentStrategy
 from tools.automation.prompt_text import _fallback_title, _normalize_task_content, detect_instruction_language
-from plugins.model.text import remove_think_blocks
+from nexent.core.models.response_text import remove_think_blocks
 from infrastructure.rdb.model_bindings import get_bound_model
 from infrastructure.rdb.execution_models import get_model_by_model_id
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt

@@ -19,14 +19,14 @@ from nexent.core.concurrency import run_blocking
 from pydantic import ValidationError
 from agentos.identity import ServicePrincipal
 from tools.nl2agent.configuration_fields import ConfigurationError
-from tools.nl2agent.draft_fields import (
+from tools.nl2agent.draft.fields import (
     NL2AGENT_PROMPT_FIELDS,
     SaveAgentDraftFieldsError,
     SaveAgentDraftFieldsInput,
     SaveAgentDraftFieldsSuccess,
     serialize_agent_draft_save_result,
 )
-from tools.nl2agent.draft_validation import (
+from tools.nl2agent.draft.validation import (
     Nl2AgentCompletionError,
     Nl2AgentDraftSaveError,
 )

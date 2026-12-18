@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from telemetry.trajectory.processor import LocalTrajectoryProcessor
-from telemetry.trajectory.store import TrajectoryFileStore
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest
 from nexent.core.model_service.http_sender import HttpRequestSender

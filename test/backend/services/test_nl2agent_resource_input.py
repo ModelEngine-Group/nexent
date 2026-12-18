@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from management.services.agent.nl2agent import tools as tools
-from backend.tools.mcp import nl2agent_resource_tools as resource_tools
+from backend.tools.mcp.nl2agent import resources as resource_tools
 
 
 @pytest.mark.parametrize("search_query", [" ", "x" * 81])

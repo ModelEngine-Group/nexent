@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from telemetry.trajectory.store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
@@ -445,7 +445,7 @@ def test_pg_reader_construction_never_opens_or_provisions_the_file_root(mocker):
     mocker.patch.object(environment, "TRAJECTORY_READ_ENABLED", True)
     mocker.patch.object(environment, "REDIS_BACKEND_URL", "redis://test/1")
     provision = mocker.patch(
-        "telemetry.trajectory.store.TrajectoryFileStore.provision",
+        "nexent.monitor.trajectory.store.TrajectoryFileStore.provision",
         side_effect=AssertionError("List construction touched storage"),
     )
     service = runtime.get_service()

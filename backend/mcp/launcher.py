@@ -28,7 +28,7 @@ from backend.mcp.identity_router import TenantMCPRouter as _TenantMCPRouter
 from backend.mcp.thread_management import mcp_thread_manager
 from permission.identity.downstream import enabled as gateway_identity_enabled, signing_key as gateway_signing_key
 from infrastructure.system_configuration.runtime import start_system_configuration, stop_system_configuration
-from backend.tools.mcp.local_mcp_service import (
+from backend.tools.mcp.local import (
     LOCAL_MCP_TOOL_NAME_OVERRIDES,
     local_mcp_service,
 )

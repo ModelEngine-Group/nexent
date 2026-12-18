@@ -186,7 +186,7 @@ def test_management_model_consumers_do_not_load_provider_adapters():
     services = Path(__file__).resolve().parents[3] / "backend/management/services"
     forbidden = (
         "management.services.model.adapter", "management.services.model.invocation",
-        "plugins.model.adapter", "runtime.model",
+        "model.adapter", "runtime.model",
     )
     for domain in ("evaluation", "conversation", "knowledge_base/summary", "model/runtime_api.py"):
         root = services / domain
