@@ -20,7 +20,7 @@ ACTIONS: tuple[Action, ...] = (
     Action(code="delete", name_zh="删除", name_en="Delete"),
     Action(code="use", name_zh="使用", name_en="Use"),
     Action(code="audit", name_zh="审核", name_en="Review"),
-    Action(code="full_scope", name_zh="全部范围", name_en="All scope"),
+    Action(code="full_scope", name_zh="全租户", name_en="Tenant-wide"),
 )
 
 ACTION_BY_CODE = {action.code: action for action in ACTIONS}
