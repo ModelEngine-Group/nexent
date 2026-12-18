@@ -231,58 +231,61 @@ export function EditMappingDrawer({
         : undefined;
 
   return (
-    <TripleDrawer
-      {...drawer}
-      title={t("aidpKnowledge.graphEditMapping")}
-      submitLabel={t("common.save")}
-      disabled={drawer.disabled || !!error}
-      onSubmit={form.submit}
+    <Form
+      form={form}
+      component={false}
+      layout="vertical"
+      preserve={false}
+      disabled={drawer.busy || drawer.disabled}
+      onFinish={() => {
+        if (!error && !drawer.disabled && !drawer.busy) onSubmit(standard);
+      }}
     >
-      <div className="mb-5 break-words">
-        <Descriptions
-          size="small"
-          column={1}
-          colon={false}
-          styles={{ label: { width: 116 } }}
-          items={[
-            {
-              key: "alias",
-              label: t("aidpKnowledge.graphMappingEntity"),
-              children: mapping?.entity,
-            },
-            {
-              key: "standard",
-              label: t("aidpKnowledge.graphCurrentStandard"),
-              children: mapping?.standard,
-            },
-          ]}
-        />
-      </div>
-      <Form
-        className={drawerStyles.form}
-        form={form}
-        layout="vertical"
-        clearOnDestroy
-        disabled={drawer.busy || drawer.disabled}
-        onFinish={() => {
-          if (!error && !drawer.disabled && !drawer.busy) onSubmit(standard);
-        }}
+      <TripleDrawer
+        {...drawer}
+        title={t("aidpKnowledge.graphEditMapping")}
+        submitLabel={t("common.save")}
+        disabled={drawer.disabled || !!error}
+        onSubmit={form.submit}
       >
-        <Form.Item
-          name="standard"
-          label={t("aidpKnowledge.graphNewStandardLabel")}
-          required
-          validateStatus={error ? "error" : undefined}
-          help={error}
-          extra={t("aidpKnowledge.graphAliasStandardHint")}
-        >
-          <Input
-            maxLength={200}
-            aria-invalid={!!error}
-            placeholder={t("aidpKnowledge.graphNewStandard")}
+        <div className="mb-5 break-words">
+          <Descriptions
+            size="small"
+            column={1}
+            colon={false}
+            styles={{ label: { width: 116 } }}
+            items={[
+              {
+                key: "alias",
+                label: t("aidpKnowledge.graphMappingEntity"),
+                children: mapping?.entity,
+              },
+              {
+                key: "standard",
+                label: t("aidpKnowledge.graphCurrentStandard"),
+                children: mapping?.standard,
+              },
+            ]}
           />
-        </Form.Item>
-      </Form>
-    </TripleDrawer>
+        </div>
+        <div className={drawerStyles.form}>
+          <Form.Item
+            name="standard"
+            label={t("aidpKnowledge.graphNewStandardLabel")}
+            required
+            validateStatus={error ? "error" : undefined}
+            help={error}
+            extra={t("aidpKnowledge.graphAliasStandardHint")}
+          >
+            <Input
+              maxLength={200}
+              aria-invalid={!!error}
+              placeholder={t("aidpKnowledge.graphNewStandard")}
+              onPressEnter={form.submit}
+            />
+          </Form.Item>
+        </div>
+      </TripleDrawer>
+    </Form>
   );
 }
