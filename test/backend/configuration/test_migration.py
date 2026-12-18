@@ -54,6 +54,18 @@ LATER_SEEDS = {
     "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": BATCH2_MIGRATION,
 }
 
+
+def test_batch_two_keys_are_removed_from_the_deployment_example():
+    """Migrated keys leave the template; legacy .env values still import once."""
+    example = (ROOT / "deploy/env/.env.example").read_text(encoding="utf-8")
+    assignments = set(re.findall(r"(?m)^([A-Z0-9_]+)=", example))
+    batch_two = {
+        key for key, migration in LATER_SEEDS.items() if migration == BATCH2_MIGRATION
+    }
+    assert len(batch_two) == 23
+    assert batch_two.isdisjoint(assignments)
+
+
 SEED_ROW = r"\('([A-Z0-9_]+)',\s*'([^']+)'::jsonb\)"
 
 
