@@ -126,6 +126,12 @@ state = await client.stop_run(
 
 业务服务应让 HTTP 层消费流或关闭响应，不能建立上游连接后遗失响应对象。客户端的 StreamingResponse 通过迭代器 finally 和 background task 关闭上游。
 
+## 自动化任务能力查询
+
+Management 创建任务、确认提案或复核绑定时，通过 `AgentOSClient.resolve_automation_capabilities` 调用 Runtime 内部接口 `POST /internal/agentos/v1/automation/capabilities`。请求体只传 `agent_id`、`version_no`、`instruction` 和可选的 `model_id`。Runtime 从签名中取得用户和租户身份，按指定版本读取工具、技能、知识库及子 Agent 绑定。返回值 `CapabilityResolution` 包含可用能力、缺失项和 Agent 摘要。实际执行时仍会重新校验绑定。
+
+升级时先发布 Runtime，再发布 Management。回滚时顺序相反。Runtime 未提供此接口或返回不完整时，Management 会终止本次检查，不会在本地组装 Agent 兜底。
+
 ## 模型调用
 
 所有跨服务推理进入 `Model.invoke`。Management 的评估判分、评估集生成、提示词生成、知识摘要、意图识别等功能均调用同一能力，解释输出和业务流程留在 Management。

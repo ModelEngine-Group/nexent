@@ -20,7 +20,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
-from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
+from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
 from management.api.agent import conversation_run
 from web.server import conversation_submission
 from management.services.agent.prepared import turn as prepared_turn

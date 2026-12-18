@@ -135,8 +135,8 @@ def message(conversation, index, role, content, files=None, status="completed"):
 def record_output(conversation, index, output):
     from contracts.conversation.messages import MessageSource
     from infrastructure.rdb.conversation_projection import persist_prepared_assistant_projection
-    from agent_execution.output.prepared_projection import _collect_checkpoint
-    from agent_execution.output.stream import serialize_stream_unit_content
+    from web.server.prepared_projection import _collect_checkpoint
+    from web.server.message_stream import serialize_stream_unit_content
 
     answer = "".join(event.get("content", "") for event in output if event.get("type") == "final_answer")
     units, checkpoints = [], []
@@ -175,7 +175,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
         load_historical_context,
         persist_history_summary_candidate,
     )
-    from agent_execution.preparation.core_policy import apply_agent_core_policy
+    from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
     from nexent.core.agents.context.authorized_input import build_authorized_context_input
     from smolagents import Tool
 
@@ -277,7 +277,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
     manager.start()
     infos, outputs = [], []
     def info_for(query, current_mid, core):
-        from agent_execution.preparation.context_policy import build_agent_context_policy
+        from infrastructure.rdb.agent_context_policy import build_agent_context_policy
 
         version = query_current_version_no(42, "spike-tenant")
         saved = search_agent_info_by_agent_id(42, "spike-tenant", version)

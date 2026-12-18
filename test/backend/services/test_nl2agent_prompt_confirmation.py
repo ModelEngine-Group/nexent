@@ -2,7 +2,7 @@
 
 """Prompt replacement requires explicit, revision-scoped consent."""
 
-from agent_execution.nl2agent import prompt_workflow as nl2agent_prompt_workflow
+from infrastructure.redis import nl2agent_prompt_workflow
 import asyncio
 from contextlib import contextmanager
 from copy import deepcopy

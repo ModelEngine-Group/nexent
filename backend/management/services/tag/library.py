@@ -15,7 +15,7 @@ from management.db.tool.repository import query_tenant_tools_by_ids
 from management.db.skill.repository import get_skills_for_tag_read
 from management.db.knowledge_base.repository import get_knowledge_records_for_tag_read
 from management.services.knowledge_base.permission import resolve_knowledge_base_permissions
-from agent_execution.preparation.debug_access import resolve_agent_list_permission
+from permission.authorization.agent_debug import resolve_agent_list_permission
 from management.services.tag.resources import (
     DEFAULT_RESOURCE_LIBRARY_CODE,
     DEFAULT_TAG_RESOURCE_ADAPTER_REGISTRY,

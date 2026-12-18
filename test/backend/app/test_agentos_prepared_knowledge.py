@@ -8,7 +8,7 @@ from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from test.common.local_agent_tools import create_local_tool
 from runtime.agentos.prepared import evaluation as prepared_evaluation
 
-from agent_execution.preparation.model_config import create_model_config_from_record
+from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from test.backend.app.test_agentos_prepared_evaluation import (
     model_record,
@@ -112,7 +112,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
         agent_id=7, version_no=2, name="evaluation", description="", model_name=selected.cite_name,
         tools=[knowledge_tool],
     )
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[llm])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[llm])
     stub_resolved_model_catalog(mocker, llm)
     snapshot = evaluation_snapshot.compile_snapshot(
         agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
@@ -344,7 +344,7 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
 def test_runtime_compiler_binds_each_authorized_collection_and_file(mocker, knowledge_tool):
     from agentos.protocol import KnowledgeSearchBinding
     from agentos.knowledge.protocol import KnowledgeFileReference
-    from agent_execution.preparation import knowledge as native_compiler
+    from permission.authorization import knowledge_search as native_compiler
     from infrastructure import knowledge_tool_files
 
     indexes = [
@@ -388,7 +388,7 @@ def test_prepared_model_revision_matches_database_list_and_id_formats(mocker):
     selected = create_model_config_from_record(row)
     mocker.patch("runtime.model.parameters.read_agent_model_overrides", return_value={})
     listed = row | {"update_time": "2026-11-10T13:40:00Z"}
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[listed])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[listed])
     stub_resolved_model_catalog(mocker, listed)
     mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=row)
     agent = AgentConfig(agent_id=7, version_no=2, name="agent", description="", model_name=selected.cite_name, tools=[])

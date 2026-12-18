@@ -48,6 +48,7 @@ from nexent.core.concurrency import (
 )
 from runtime.execution.trajectory import configure_runtime_trajectory
 from runtime.agentos.routers.knowledge import create_knowledge_router
+from runtime.agentos.routers.automation import create_automation_router
 from runtime.agentos.routers.tools import create_tool_router
 from runtime.knowledge_base.ingestion.dispatch import knowledge_lifespan
 from runtime.execution.threads import (
@@ -224,6 +225,7 @@ app.add_middleware(ExceptionHandlerMiddleware)
 app.add_middleware(AgentOSMiddleware)
 
 app.include_router(create_model_router(ModelService(read_invocation_model, get_adapter_from_config, list_records=read_model_metadata)))
+app.include_router(create_automation_router())
 app.include_router(create_tool_router())
 app.include_router(create_memory_store_router())
 app.include_router(create_knowledge_router())

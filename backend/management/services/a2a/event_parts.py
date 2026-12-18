@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List
 
-from agent_execution.output.a2a import A2AOutput
+from contracts.integration.a2a_messages import A2AOutput
 
 
 def extract_final_answer(events: List[Dict[str, Any]]) -> str:

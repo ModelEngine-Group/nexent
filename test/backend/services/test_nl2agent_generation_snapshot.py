@@ -2,7 +2,7 @@
 
 """Generation facts and their revision share one set of binding reads."""
 
-from agent_execution.nl2agent import prompt_workflow as nl2agent_prompt_workflow
+from infrastructure.redis import nl2agent_prompt_workflow
 import json
 from copy import deepcopy
 from unittest.mock import AsyncMock

@@ -7,11 +7,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from agent_execution.preparation import model_config as agent_model_config
+from infrastructure import agent_model_config
 from infrastructure import model_adapter
 from management.services.agent.preparation import run as run_preparation
 from management.services.conversation import model_preferences
-from agent_execution.preparation import run_budget as model_budget
+from infrastructure import agent_capacity as model_budget
 
 
 @pytest.mark.parametrize("reserve,requested", [(None, 4096), (1024, 4096),

@@ -10,11 +10,11 @@ from fastapi import HTTPException
 
 from agentos.northbound.a2a import NorthboundA2ATask
 from contracts.integration.a2a import answer_artifact
-from agent_execution.output.a2a import (
+from contracts.integration.a2a_messages import (
     A2AOutput,
     a2a_agent_adapter as adapter,
 )
-from agent_execution.output.agentos_events import iter_sse_frames, present_ephemeral_stream
+from web.server.agentos_events import iter_sse_frames, present_ephemeral_stream
 from infrastructure.rdb.a2a_task_records import load_task_view, store_task_result
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.conversation.ingress import sign_outputs

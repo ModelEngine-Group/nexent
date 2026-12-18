@@ -16,7 +16,7 @@ from management.db.mcp import remote
 from management.db.skill import repository
 from management.services.skill import transfer
 from nexent.core import concurrency
-from agent_execution.nl2agent import resource_flow as shared_flow
+from tools.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 

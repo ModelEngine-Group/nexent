@@ -11,7 +11,7 @@ from nexent.core.utils.observer import MessageObserver
 from nexent.multi_modal.utils import is_url
 from runtime.adapters.nexent.text_cleanse import RunTextCleanser
 
-from agent_execution.preparation.model_config import (
+from infrastructure.agent_model_config import (
     model_record_revision,
     normalize_model_revision,
 )

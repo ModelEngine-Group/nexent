@@ -17,7 +17,7 @@ from contracts.knowledge.scope import (
 from agentos.settings import ToolParamsRequest
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_CLASS
 
-from agent_execution.preparation.knowledge import (
+from permission.authorization.knowledge_search import (
     resolve_knowledge_base_permissions,
 )
 from infrastructure.knowledge_search import (

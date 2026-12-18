@@ -125,8 +125,8 @@ def test_configured_collaboration(monkeypatch, parent, child, protocol, remote_p
 
 @pytest.mark.parametrize("remote_protocol", ["JSONRPC", "HTTP+JSON"])
 def test_native_a2a_stream_has_same_child_result_live_and_in_history(monkeypatch, remote_protocol):
-    from agent_execution.output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from agent_execution.output.nexent_output import NexentOutputAdapter
+    from web.server.message_stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
     from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     info, state, events, _ = asyncio.run(run_collaboration(
@@ -281,8 +281,8 @@ def test_parallel_roots_and_first_child_attempts_share_a_managed_runner_loop(mon
 
 
 def _assert_native_parallel_output(info, events, *, tool_count=9, child_count=3):
-    from agent_execution.output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from agent_execution.output.nexent_output import NexentOutputAdapter
+    from web.server.message_stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
     from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     output = NexentOutputAdapter()
@@ -440,8 +440,8 @@ def test_native_python_children_overlap_in_parent_workspace(monkeypatch, tmp_pat
 def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch, tmp_path, fail_generated, workflow):
     import docker
 
-    from agent_execution.output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from agent_execution.output.nexent_output import NexentOutputAdapter
+    from web.server.message_stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
     from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
     from nexent.core.agents.sandbox import execution as sandbox
 
@@ -621,8 +621,8 @@ def test_native_resource_batches_overlap_and_serialize_conflicts(monkeypatch, tm
 
 @pytest.mark.parametrize(("shared_budget", "expected_peak"), [(False, 4), (True, 3)])
 def test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch(monkeypatch, tmp_path, shared_budget, expected_peak):
-    from agent_execution.output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from agent_execution.output.nexent_output import NexentOutputAdapter
+    from web.server.message_stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
     from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     with resource_provider(tmp_path) as url:

@@ -14,7 +14,7 @@ from infrastructure.nl2agent_binding_facts import (
     _parse_tool_inputs,
     verified_binding_facts,
 )
-from agent_execution.nl2agent.catalog import _normalize_labels, build_creator_catalog, is_recommendable_tool
+from tools.nl2agent.catalog import _normalize_labels, build_creator_catalog, is_recommendable_tool
 from infrastructure.nl2agent_draft_validation import (
     AGENT_DRAFT_FIELD_ORDER,
     Nl2AgentDraftSaveError,
@@ -23,8 +23,8 @@ from infrastructure.nl2agent_draft_validation import (
     validate_draft_patch,
 )
 from infrastructure.nl2agent_installable_catalog import project_installable_catalog
-from agent_execution.nl2agent.resource_ranking import _normalize_search_text, _rank_resource_catalog
-from agent_execution.nl2agent.resource_recommendation import (
+from tools.nl2agent.resource_ranking import _normalize_search_text, _rank_resource_catalog
+from tools.nl2agent.resource_recommendation import (
     Nl2AgentResourceError,
     recommend_installed_resources,
     recommend_installable_resources,
@@ -455,7 +455,7 @@ async def _load_verified_nl2agent_state(
     )
     facts = verified_binding_facts(catalog, tools, skills, config_ready=_bound_config_ready)
     if include_binding_revision:
-        from agent_execution.nl2agent.prompt_workflow import binding_revision
+        from infrastructure.redis.nl2agent_prompt_workflow import binding_revision
 
         return draft, facts, binding_revision(facts, tools, skills)
     return draft, facts

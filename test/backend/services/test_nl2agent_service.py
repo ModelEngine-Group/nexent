@@ -21,7 +21,7 @@ from contracts.constants.environment import NEXENT_MCP_INTERNAL_TOKEN
 from contracts.conversation.messages import HistoryItem
 from contracts.agent.requests import NL2AgentRunRequest
 from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError, Nl2AgentDraftSaveError
-from agent_execution.nl2agent.resource_recommendation import Nl2AgentResourceError
+from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
 from management.services.agent.nl2agent.drafts import (
     _load_internal_uninstalled_resource_catalog,
     _load_installed_resource_catalog,
@@ -36,7 +36,7 @@ from management.services.agent.nl2agent.drafts import (
 )
 from infrastructure.nl2agent_binding_facts import _normalize_skill_config, _normalize_tool_config
 from infrastructure.nl2agent_installable_catalog import _redact_installation_snapshot
-from agent_execution.nl2agent.resource_ranking import _resource_similarity
+from tools.nl2agent.resource_ranking import _resource_similarity
 from infrastructure.nl2agent_draft_fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
     NL2AGENT_AGENT_ID_HEADER,

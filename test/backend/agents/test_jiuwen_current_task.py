@@ -7,7 +7,7 @@ import pytest
 from agentos.protocol import RunInput
 from contracts.conversation.messages import HistoryItem
 from infrastructure.agentos_identity import ServicePrincipal
-from agent_execution.snapshot.input import build_evaluation_input
+from infrastructure.agent_attachment_input import build_evaluation_input
 from runtime.agentos.prepared.attachments import materialize_evaluation_input
 
 

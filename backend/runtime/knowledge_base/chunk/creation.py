@@ -40,7 +40,7 @@ from runtime.knowledge_base.chunk.executor import (
     require_chunk_scope,
 )
 
-from agent_execution.preparation.model_config import normalize_model_revision
+from infrastructure.agent_model_config import normalize_model_revision
 from infrastructure.knowledge_chunk_mutations import knowledge_creation_vector_ports
 
 logger = logging.getLogger(__name__)

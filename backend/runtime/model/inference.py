@@ -31,7 +31,7 @@ from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from agent_execution.preparation.model_config import normalize_model_revision
+from infrastructure.agent_model_config import normalize_model_revision
 from infrastructure.agentos_identity import ServicePrincipal
 
 logger = logging.getLogger(__name__)

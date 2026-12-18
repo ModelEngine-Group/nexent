@@ -14,7 +14,7 @@ from agentos.protocol import EvaluationSkillTool, ToolBinding, WorkbenchSkillBin
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from infrastructure.agentos_identity import ServicePrincipal
-from agent_execution.snapshot.compiler import _workbench_skill_row
+from infrastructure.rdb.agent_snapshot.compiler import _workbench_skill_row
 from infrastructure.skill_execution import skill_execution_revision
 from management.services.agent.preparation import resource_resolver
 from management.services.agent import workbench

@@ -11,7 +11,7 @@ from infrastructure.local_tool_catalog import (
     get_local_tools_description_zh,
     project_catalog_tool,
 )
-from agent_execution.nl2agent.catalog import build_creator_catalog
+from tools.nl2agent.catalog import build_creator_catalog
 from infrastructure.nl2agent_installable_catalog import (
     filter_installable_catalog,
     project_installable_catalog,

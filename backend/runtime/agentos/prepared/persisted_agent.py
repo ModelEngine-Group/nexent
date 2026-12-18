@@ -13,7 +13,8 @@ from agentos.protocol import (
     RunInput,
 )
 from contracts.constants.constants import LANGUAGE
-from contracts.constants.environment import NEXENT_AGENT_CORE
+from contracts.constants import environment
+from contracts.constants.environment import NEXENT_AGENT_CORE, NEXENT_SANDBOX_DEFAULT_LEVEL
 from contracts.conversation.messages import HistoryItem
 from contracts.errors.exceptions import (
     ForbiddenError,
@@ -46,40 +47,40 @@ from infrastructure.a2a_execution import (
     build_external_agent_config,
     extract_url_from_card,
 )
-from agent_execution.preparation.context_inputs import build_context_inputs
-from agent_execution.preparation.context_policy import (
+from nexent.core.agents.prompt.context_inputs import build_context_inputs
+from infrastructure.rdb.agent_context_policy import (
     build_agent_context_policy,
     read_tenant_context_policy,
 )
-from agent_execution.preparation.core_policy import apply_agent_core_policy
-from agent_execution.preparation.knowledge_scope import build_runtime_knowledge_resources, resolve_tree_knowledge_scope
+from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
+from permission.authorization.knowledge_scope import build_runtime_knowledge_resources, resolve_tree_knowledge_scope
 from runtime.agentos.prepared.knowledge_tree import resolve_runtime_workbench_knowledge, snapshot_runtime_knowledge_tree
-from agent_execution.preparation.model_catalog import load_agent_model_catalog
-from agent_execution.preparation.model_config import validate_selected_record
-from agent_execution.preparation.model_overrides import (
+from infrastructure.rdb.agent_model_catalog import load_agent_model_catalog
+from infrastructure.agent_model_config import validate_selected_record
+from infrastructure.agent_model_overrides import (
     apply_legacy_root_model_overrides,
     bind_agent_model_profiles,
 )
-from agent_execution.preparation.portable_tools import compile_portable_tool_records
+from tools.portable import compile_portable_tool_records
 from runtime.agentos.prepared.tool_bindings import prepare_bound_portable_tools
-from agent_execution.preparation.skill_tools import build_fixed_skill_tools
-from agent_execution.preparation.tools import merge_runtime_tool_records
+from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
+from tools.bindings import merge_runtime_tool_records
 from runtime.agentos.prepared.tool_bindings import read_runtime_tool_records
-from agent_execution.preparation.prompt_catalog import (
+from nexent.core.agents.prompt.selection import (
     filter_agent_prompt_tools,
     load_agent_prompt_bundle,
     localized_system_prompt,
     resolve_prompt_runtime_flags,
     should_enable_automation_tool_policy,
 )
-from agent_execution.preparation.run_budget import (
+from infrastructure.agent_capacity import (
     _resolve_context_budget,
     _resolve_input_budget,
     build_context_manager_config,
 )
-from agent_execution.snapshot.compiler import compile_snapshot
-from agent_execution.snapshot.input import build_evaluation_input
-from agent_execution.preparation.tool_config import (
+from infrastructure.rdb.agent_snapshot.compiler import compile_snapshot
+from infrastructure.agent_attachment_input import build_evaluation_input
+from nexent.core.agents.orchestration.builtin_tools import (
     build_automation_proposal_tool,
     build_parallel_executor_tool_config,
     build_plan_tool_configs,
@@ -372,13 +373,13 @@ class _PersistedAgentPreparation:
             {**skill, "config_values": skill["config"]} for skill in read_bound_skills(agent_id, version, tenant)
         ]
         tools.extend(build_fixed_skill_tools(
-            agent_id, tenant, version, skills,
+            agent_id, tenant, version, skills, skills_path=environment.CONTAINER_SKILLS_PATH,
         ))
 
         tool_policy = info.get("prompt_tool_policy_snapshot")
         is_manager = bool(children or external)
         bundle = load_agent_prompt_bundle(is_manager=is_manager, language=self.language, portable=True)
-        verification, local_python = resolve_prompt_runtime_flags(info)
+        verification, local_python = resolve_prompt_runtime_flags(info, sandbox_level=NEXENT_SANDBOX_DEFAULT_LEVEL)
         prompt_tools = filter_agent_prompt_tools(tools, tool_policy)
         context = build_context_inputs(
             prompt=localized_system_prompt(info, self.language), language=self.language, is_manager=is_manager,

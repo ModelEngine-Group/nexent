@@ -10,11 +10,11 @@ from contextlib import suppress
 from contracts.constants.environment import APP_VERSION, RUNTIME_RUN_TTL_SECONDS
 from contracts.conversation.messages import ConversationTarget, MessageRequest
 from contracts.errors.exceptions import AgentRunAlreadyActiveError, ForbiddenError, RuntimeCoordinationUnavailableError
-from agent_execution.output.creator_history import (
+from contracts.conversation.creator_history import (
     creator_history_context,
     validate_creator_card_action,
 )
-from agent_execution.output.creator_stream import CreatorStream as _CreationStream
+from web.server.creator_stream import CreatorStream as _CreationStream
 from infrastructure.rdb.agent_execution import ACTIVE
 from infrastructure.redis.run_state import creator_runtime_state_service as runtime_state_service
 from management.db.conversation.repository import get_conversation_history
@@ -41,7 +41,7 @@ from management.services.conversation.creator.runtime import (
     wait_creator_step,
 )
 from management.services.conversation.creator.targets import authorize_target
-from agent_execution.output.nexent_output import adapt_nexent_stream
+from nexent.core.agents.output.stream_adapter import adapt_nexent_stream
 from management.services.conversation.service import get_conversation_service, save_message, update_message_status
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadManagerDraining, ThreadManagerNotRunning

@@ -9,9 +9,9 @@ from nexent.core.agents.prompt import get_builtin_tool_descriptions
 
 def build_fixed_skill_tools(
     agent_id: int, tenant_id: str, version_no: int, enabled_skills: list[dict], file_context: dict | None = None,
+    *, skills_path: str | None,
 ) -> list[ToolConfig]:
     """Use the same built-ins for executable configurations and capability inspection."""
-    from contracts.constants.environment import CONTAINER_SKILLS_PATH
 
     skill_context = {
         "agent_id": agent_id,
@@ -57,7 +57,7 @@ def build_fixed_skill_tools(
                     output_type="string",
                     params={
                         "local_skills_dir": skill_snapshot_root
-                        or CONTAINER_SKILLS_PATH,
+                        or skills_path,
                         "isolated_skills_root": bool(skill_snapshot_root),
                         "workspace_path": file_context.get("workspace_path"),
                         "authorized_skill_names": sorted(skill_config_values),
@@ -76,7 +76,7 @@ def build_fixed_skill_tools(
                     output_type="string",
                     params={
                         "local_skills_dir": skill_snapshot_root
-                        or CONTAINER_SKILLS_PATH,
+                        or skills_path,
                         "isolated_skills_root": bool(skill_snapshot_root),
                         "authorized_skill_names": sorted(skill_config_values),
                         "skill_name_to_id": skill_name_to_id,
@@ -94,7 +94,7 @@ def build_fixed_skill_tools(
                     output_type="string",
                     params={
                         "local_skills_dir": skill_snapshot_root
-                        or CONTAINER_SKILLS_PATH,
+                        or skills_path,
                         "config_overrides": skill_config_values,
                         "authorized_skill_names": sorted(skill_config_values),
                     },

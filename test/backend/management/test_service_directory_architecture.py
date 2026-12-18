@@ -471,7 +471,7 @@ def test_source_and_tests_do_not_reference_legacy_module_paths():
     )
     unexpected_references = []
 
-    for source_root in (BACKEND_ROOT, PROJECT_ROOT / "agent_execution", PROJECT_ROOT / "sdk", PROJECT_ROOT / "test"):
+    for source_root in (BACKEND_ROOT, PROJECT_ROOT / "infrastructure", PROJECT_ROOT / "web", PROJECT_ROOT / "sdk", PROJECT_ROOT / "test"):
         for source_file in _project_python_files(source_root):
             if source_file == Path(__file__):
                 continue
@@ -582,10 +582,15 @@ def test_shared_agent_execution_and_management_service_boundaries():
                 assert not name.startswith(forbidden), (source, node.lineno, module)
 
     assert not (BACKEND_ROOT / "agent_execution").exists()
-    shared = PROJECT_ROOT / "agent_execution"
-    assert shared.is_dir()
-    for source in shared.rglob("*.py"):
-        check_imports(source, ("management.", "runtime.", "ops.", "gateway."))
+    assert not (PROJECT_ROOT / "agent_execution").exists()
+    for pattern in (
+        "backend/tools/*.py", "backend/tools/nl2agent/**/*.py", "backend/contracts/**/*.py",
+        "backend/permission/authorization/*.py", "sdk/nexent/core/agents/**/*.py",
+        "web/server/**/*.py", "infrastructure/rdb/agent*.py", "infrastructure/rdb/agent_snapshot/*.py",
+        "infrastructure/agent*.py", "infrastructure/redis/nl2agent*.py", "infrastructure/redis/creator_replay.py",
+    ):
+        for source in PROJECT_ROOT.glob(pattern):
+            check_imports(source, ("management.", "runtime.", "ops.", "gateway."))
     for name in ("memory/access.py", "memory/dreaming/preferences.py", "evaluation/annotations.py"):
         check_imports(MANAGEMENT_SERVICES / name, ("fastapi.", "starlette.", "management.api."))
     for name in ("config", "dreaming", "record", "long_term"):

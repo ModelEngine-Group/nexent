@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from runtime.model.inference import ModelService
 from starlette.responses import JSONResponse
 
-from agent_execution.preparation.model_config import model_record_revision
+from infrastructure.agent_model_config import model_record_revision
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.memory_io import (
     memory_write_deadline,

@@ -2,15 +2,15 @@
 
 """Unit tests for Agent stream and skill-file helpers."""
 
-from agent_execution.output.artifacts import enrich_file_uploads_with_presigned_urls
-from agent_execution.output.artifacts import transform_skill_files_to_standard_format
+from contracts.conversation.artifacts import enrich_file_uploads_with_presigned_urls
+from contracts.conversation.artifacts import transform_skill_files_to_standard_format
 import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from agent_execution.output import artifacts as artifact_signing
-from agent_execution.output import stream as agent_stream_utils
+from contracts.conversation import artifacts as artifact_signing
+from web.server import message_stream as agent_stream_utils
 from management.services.agent import artifacts as agent_artifacts_backend
 
 

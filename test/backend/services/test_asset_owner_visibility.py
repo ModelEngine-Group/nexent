@@ -2,7 +2,7 @@
 
 """Unit tests for ASSET_OWNER visibility helpers."""
 
-from agent_execution.preparation import debug_access
+from permission.authorization import agent_debug as debug_access
 import sys
 from pathlib import Path
 from unittest.mock import patch

@@ -5,8 +5,6 @@
 import json
 from collections.abc import Iterable, Mapping
 
-from contracts.constants.constants import LANGUAGE
-from contracts.constants.environment import NEXENT_SANDBOX_DEFAULT_LEVEL
 from nexent.core.agents.contracts.config import AgentVerificationConfig
 from nexent.core.agents.prompt import AgentPromptBundle
 
@@ -52,12 +50,12 @@ def localized_system_prompt(snapshot: dict, language: str) -> str:
         except (TypeError, ValueError):
             return prompt
         if isinstance(variants, dict) and set(variants) == {"zh", "en"}:
-            return str(variants["en" if language == LANGUAGE["EN"] else "zh"])
+            return str(variants["en" if language == "en" else "zh"])
     return prompt
 
 
 def resolve_prompt_runtime_flags(
-    agent_info: dict, *, sandbox_level: str = NEXENT_SANDBOX_DEFAULT_LEVEL,
+    agent_info: dict, *, sandbox_level: str,
 ) -> tuple[AgentVerificationConfig, bool]:
     """Resolve prompt gates from Backend-owned configuration facts."""
     verification_config = AgentVerificationConfig.model_validate(

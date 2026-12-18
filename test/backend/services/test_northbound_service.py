@@ -233,7 +233,7 @@ knowledge_scope_service_mod.LOCAL_TOOL_CLASS = "KnowledgeBaseSearchTool"
 knowledge_scope_service_mod.AIDP_TOOL_CLASS = "AidpSearchTool"
 knowledge_scope_service_mod.get_agent_knowledge_capabilities = MagicMock()
 sys.modules["management.services.knowledge_base.scope"] = knowledge_scope_service_mod
-sys.modules["agent_execution.preparation.knowledge_scope"] = knowledge_scope_service_mod
+sys.modules["permission.authorization.knowledge_scope"] = knowledge_scope_service_mod
 
 vectordatabase_service_mod = types.ModuleType("management.services.knowledge_base.service")
 vectordatabase_service_mod.ElasticSearchService = MagicMock()

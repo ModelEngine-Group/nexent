@@ -8,9 +8,9 @@ from nexent.core.agents.output.answer import (
     normalize_public_answer,
 )
 
-from agent_execution.output.creator_events import unpack_creator_event
-from agent_execution.output.nexent_output import NexentOutputAdapter, _native
-from agent_execution.output.runtime_output import is_runtime_event
+from nexent.core.agents.output.creator_events import unpack_creator_event
+from nexent.core.agents.output.stream_adapter import NexentOutputAdapter, _native
+from nexent.core.agents.output.native_events import is_runtime_event
 
 
 def normalize_nexent_history(events, status=None):

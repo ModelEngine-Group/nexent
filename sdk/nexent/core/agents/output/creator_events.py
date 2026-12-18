@@ -3,7 +3,7 @@
 
 import json
 
-from agent_execution.output.runtime_output import is_runtime_event
+from nexent.core.agents.output.native_events import is_runtime_event
 
 
 _ENVELOPE_TYPES = {

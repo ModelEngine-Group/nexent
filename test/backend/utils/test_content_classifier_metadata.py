@@ -4,7 +4,7 @@
 
 import pytest
 
-from agent_execution.output.skill_content_classifier import ContentClassifier
+from nexent.core.agents.output.skill_content_classifier import ContentClassifier
 
 
 OPEN = "<skill_metadata>\n"

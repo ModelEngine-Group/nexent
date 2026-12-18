@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Exercise an uncovered requirement against persisted Skill and MCP resources."""
 
-from agent_execution.nl2agent import resource_flow as nl2agent_resource_flow
+from tools.nl2agent import resource_flow as nl2agent_resource_flow
 import io
 import os
 from contextlib import ExitStack

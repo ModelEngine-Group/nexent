@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from agent_execution.output.skill_stream_parser import _business_event
+from nexent.core.agents.output.skill_stream_parser import _business_event
 
 
 def _project_skill_history_unit(unit: dict[str, Any]) -> dict[str, Any]:

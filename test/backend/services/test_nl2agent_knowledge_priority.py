@@ -2,15 +2,15 @@
 
 """Knowledge resource recommendations use scores and the authorized resource catalog."""
 
-from agent_execution.nl2agent.resource_ranking import _score_resource_requirement
+from tools.nl2agent.resource_ranking import _score_resource_requirement
 from unittest.mock import AsyncMock
 
 import pytest
-from agent_execution.nl2agent import resource_ranking as ranking
+from tools.nl2agent import resource_ranking as ranking
 
 from contracts.nl2agent.resources import VerificationCheck
 from management.services.agent.nl2agent import drafts as legacy
-from agent_execution.nl2agent import resource_flow as shared_flow
+from tools.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 

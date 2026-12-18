@@ -49,10 +49,10 @@ from infrastructure.redis.workbench_debug_grant import (
     open_workbench_debug_grant,
 )
 from infrastructure.agentos_client import AgentOSClient
-from agent_execution.output.agentos_events import active_run_error_response, debug_preparation_events
+from web.server.agentos_events import active_run_error_response, debug_preparation_events
 from management.services.agent.runtime.events import present_ephemeral_stream, present_public_resume
 from nexent.core.concurrency import run_blocking
-from agent_execution.output.creator_stream import bind_creator_trajectory
+from web.server.creator_stream import bind_creator_trajectory
 
 logger = logging.getLogger(__name__)
 

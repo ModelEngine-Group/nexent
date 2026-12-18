@@ -2,7 +2,6 @@
 **
 !VERSION
 !backend/**
-!agent_execution/**
 !sdk/**
 !infrastructure/**
 !web/**

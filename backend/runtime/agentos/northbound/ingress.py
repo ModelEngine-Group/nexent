@@ -19,8 +19,8 @@ from agentos.protocol import (
 from contracts.errors.exceptions import LimitExceededError, NorthboundStopInProgressError
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agentos.northbound.chat import NorthboundChatAudit, NorthboundChatPreparation
-from agent_execution.output.agentos_events import active_run_error_response
-from agent_execution.output.northbound import announce_chat_creation, finish_chat_response
+from web.server.agentos_events import active_run_error_response
+from web.server.chat_stream import announce_chat_creation, finish_chat_response
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import read_pending_turn

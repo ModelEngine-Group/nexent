@@ -27,8 +27,8 @@ from contracts.knowledge.scope import (
 from agentos.runtime_metadata import validate_runtime_metadata
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.conversation.repository import resolve_conversation_runtime_metadata
-from agent_execution.output.agentos_events import knowledge_scope_event_content
-from agent_execution.preparation.context_inputs import prepend_current_time
+from web.server.agentos_events import knowledge_scope_event_content
+from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from management.services.agent.preparation.request import apply_workbench_runtime_plan
 from management.services.conversation.service import (
     create_new_conversation,
@@ -39,7 +39,7 @@ from management.services.conversation.service import (
     update_conversation_workbench_and_metadata_service,
     update_conversation_workbench_config_service,
 )
-from agent_execution.preparation.knowledge_scope import build_runtime_knowledge_resources
+from permission.authorization.knowledge_scope import build_runtime_knowledge_resources
 from management.services.knowledge_base.scope import resolve_knowledge_scope
 from nexent.core.concurrency import run_blocking
 

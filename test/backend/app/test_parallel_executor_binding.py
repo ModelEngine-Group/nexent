@@ -5,8 +5,8 @@ import pytest
 from pydantic import ValidationError
 
 from agentos.protocol import ParallelExecutorBinding, ToolBinding
-from agent_execution.snapshot.compiler import _export_parallel_executor_binding
-from agent_execution.preparation.tool_config import build_parallel_executor_tool_config
+from infrastructure.rdb.agent_snapshot.compiler import _export_parallel_executor_binding
+from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
 from infrastructure.system_configuration.env_import import _parse_environment_value
 from runtime.agentos.prepared.evaluation import _materialize_parallel_executor
 from test.common.local_agent_tools import create_local_tool

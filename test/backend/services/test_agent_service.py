@@ -518,7 +518,7 @@ tenant_settings_mock = MagicMock()
 tenant_settings_mock.tenant_config_manager = MagicMock()
 tenant_settings_mock.tenant_config_manager.get_model_config = MagicMock()
 sys.modules["management.services.configuration.tenant.settings"] = tenant_settings_mock
-sys.modules["agent_execution.preparation.prompt_catalog"] = MagicMock()
+sys.modules["nexent.core.agents.prompt.selection"] = MagicMock()
 sys.modules["management.services.model.invocation"] = MagicMock()
 sys.modules["infrastructure.trace.bootstrap"] = MagicMock()
 
@@ -664,10 +664,10 @@ from management.services.conversation.service import (
     update_unit_status,
     update_message_status,
 )
-from agent_execution.preparation.context_inputs import (
+from nexent.core.agents.prompt.context_inputs import (
     prepend_current_time,
 )
-from agent_execution.output.stream import (
+from web.server.message_stream import (
     AssistantMessageProjection,
 )
 from management.services.agent.read import (
@@ -10338,7 +10338,7 @@ def test_extract_skill_file_upload_payloads_no_path():
 
 def test_transform_skill_files_to_standard_format():
     """_transform_skill_files_to_standard_format should convert skill file format to frontend format."""
-    from agent_execution.output.artifacts import (
+    from contracts.conversation.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10364,7 +10364,7 @@ def test_transform_skill_files_to_standard_format():
 
 def test_transform_skill_files_to_standard_format_missing_fields():
     """_transform_skill_files_to_standard_format should handle missing fields gracefully."""
-    from agent_execution.output.artifacts import (
+    from contracts.conversation.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10872,7 +10872,7 @@ def test_delete_related_agent_impl_failure(mock_delete):
 
 def test_transform_skill_files_to_standard_format_ignores_preview_url():
     """An unapproved preview URL must not enter persisted attachment metadata."""
-    from agent_execution.output.artifacts import (
+    from contracts.conversation.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10891,7 +10891,7 @@ def test_transform_skill_files_to_standard_format_ignores_preview_url():
 
 def test_transform_skill_files_to_standard_format_empty_list():
     """_transform_skill_files_to_standard_format should return empty list for empty input."""
-    from agent_execution.output.artifacts import (
+    from contracts.conversation.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -11062,7 +11062,7 @@ def test_extract_json_objects_nested():
 # Tests for transform_skill_files with missing url fields
 def test_transform_skill_files_missing_url_fields():
     """_transform_skill_files_to_standard_format should handle missing URL fields."""
-    from agent_execution.output.artifacts import (
+    from contracts.conversation.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -11935,7 +11935,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_empty(self):
         """Test _transform_skill_files_to_standard_format returns empty list for empty input."""
-        from agent_execution.output.artifacts import (
+        from contracts.conversation.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -11944,7 +11944,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_full_fields(self):
         """Test _transform_skill_files_to_standard_format transforms complete upload results."""
-        from agent_execution.output.artifacts import (
+        from contracts.conversation.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -11970,7 +11970,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_ignores_preview_url(self):
         """Temporary preview URLs are not part of the permanent file contract."""
-        from agent_execution.output.artifacts import (
+        from contracts.conversation.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -11988,7 +11988,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_uses_size_fallback(self):
         """Test _transform_skill_files_to_standard_format uses 'size' as fallback for 'file_size'."""
-        from agent_execution.output.artifacts import (
+        from contracts.conversation.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12003,7 +12003,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_multiple(self):
         """Test _transform_skill_files_to_standard_format transforms multiple files."""
-        from agent_execution.output.artifacts import (
+        from contracts.conversation.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12960,7 +12960,7 @@ def test_inject_user_timezone_time_with_valid_timezone():
 
     request = MagicMock()
     request.headers = {"x-user-timezone": "Asia/Shanghai"}
-    with patch("agent_execution.preparation.context_inputs.ZoneInfo", return_value=timezone.utc):
+    with patch("nexent.core.agents.prompt.context_inputs.ZoneInfo", return_value=timezone.utc):
         result = prepend_current_time(
             "What time is it?", request.headers.get("x-user-timezone")
         )

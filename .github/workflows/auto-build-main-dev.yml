@@ -10,7 +10,6 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
       - 'backend/**'
-      - 'agent_execution/**'
       - 'infrastructure/**'
       - 'web/**'
       - 'sdk/**'
@@ -27,7 +26,6 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
       - 'backend/**'
-      - 'agent_execution/**'
       - 'infrastructure/**'
       - 'web/**'
       - 'sdk/**'

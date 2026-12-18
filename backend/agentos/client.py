@@ -53,6 +53,8 @@ from agentos.ingress.creator import (
     CreatorDraftCommand, CreatorDraftResult, CreatorPromptAction, CreatorPromptActionResult,
 )
 from agentos.ingress.automation import (
+    AutomationCapabilityQuery,
+    CapabilityResolution,
     AutomationCancellationResult,
     AutomationManualAdmission,
     AutomationManualCompletion,
@@ -420,6 +422,14 @@ class AgentOSClient:
     ) -> AutomationCancellationResult:
         result = await self._post_json(ManagementOperation.CANCEL_AUTOMATION_RUN, payload, user_id, tenant_id)
         return self._validate_result(AutomationCancellationResult, result)
+
+    async def resolve_automation_capabilities(
+        self, payload: AutomationCapabilityQuery, user_id: str, tenant_id: str,
+    ) -> CapabilityResolution:
+        result = await self._post_json(AgentOperation.AUTOMATION_CAPABILITIES, payload, user_id, tenant_id)
+        if not CapabilityResolution.model_fields.keys() <= result.keys():
+            raise RuntimeServiceUnavailableError("Incomplete automation capability response")
+        return self._validate_result(CapabilityResolution, result)
 
     async def prepare_automation_run(
         self, payload: AutomationManualPreparation, user_id: str, tenant_id: str,

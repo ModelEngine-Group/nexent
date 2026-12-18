@@ -10,6 +10,7 @@ from unittest.mock import Mock, AsyncMock
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 from starlette.responses import StreamingResponse
 
 from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
@@ -19,7 +20,7 @@ from contracts.errors.exceptions import AppException, WorkbenchError
 from agentos.settings import WorkbenchGenerationConfig
 from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
-from agent_execution.preparation.model_config import create_model_config_from_record, create_tenant_default_model_config
+from infrastructure.agent_model_config import create_model_config_from_record, create_tenant_default_model_config
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.runtime import client as runtime_client
 from management.services.agent import workbench
@@ -61,7 +62,7 @@ def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, 
         agent_id=7, version_no=2, name="agent", description="", tools=[],
         model_name=model.cite_name, sandbox_policy=policy,
     )
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "docker")
@@ -103,7 +104,7 @@ def test_snapshot_keeps_catalog_model_identity_across_duplicate_reordering(mocke
     second = model_record(model_id=12, model_name="second")
     models = [create_model_config_from_record(record) for record in [first, second]]
     current = {**first, "update_time": "revision-2"} if changed else first
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[second, current])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[second, current])
     stub_resolved_model_catalog(mocker, second, current)
     resource = SimpleNamespace(agent_id=7, version_no=2, model_alias="Evaluation")
     aliases = {"Evaluation": (11, "revision-1")}
@@ -253,7 +254,7 @@ async def test_workbench_debug_rejects_creation_modes_without_dispatch(mocker, m
         "query": "hello", "is_debug": True, "entrypoint": "workbench", "workbench": {"mode": mode},
     })
 
-    with pytest.raises(HTTPException) as rejected:
+    with pytest.raises(ConversationRunError) as rejected:
         await runtime_client.forward_conversation_run(payload, "actor", "tenant-a")
 
     assert (rejected.value.status_code, rejected.value.detail) == (
@@ -273,7 +274,7 @@ async def test_workbench_debug_denies_mount_without_dispatch(mocker):
         "workbench": {"mode": "single_agent_chat", "agent_mounts": [{"agent_id": 8, "version_no": 5}]},
     })
 
-    with pytest.raises(HTTPException) as denied:
+    with pytest.raises(ConversationRunError) as denied:
         await runtime_client.forward_conversation_run(payload, "actor", "tenant-a")
 
     assert denied.value.status_code == 403
@@ -341,7 +342,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     mocker.patch("infrastructure.rdb.outlets.get_resolved_model_record", return_value=model.resolved_profile)
     if legacy_default:
         model = create_tenant_default_model_config(record, "main_model", include_logprobs=True)
-        mocker.patch("agent_execution.snapshot.models.get_bound_model", return_value=record)
+        mocker.patch("infrastructure.rdb.agent_snapshot.models.get_bound_model", return_value=record)
         mocker.patch.object(compiler.tenant_config_manager, "get_model_config", return_value=record)
 
     agent_model_overrides = {"11": {"parameter_values": {"temperature": 0.2}}}
@@ -373,7 +374,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     mocker.patch.object(run, "load_agent_model_catalog", return_value=[model])
     if persisted_parameters:
         mocker.patch.object(run, "get_model_by_model_id", return_value=record)
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[] if legacy_default else [record])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[] if legacy_default else [record])
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     stub_resolved_model_catalog(mocker, record)
 
@@ -381,7 +382,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         assert tenant_id == "tenant-a"
         return agent_model_overrides if persisted_parameters and agent_id == 7 else {}
 
-    mocker.patch("agent_execution.snapshot.models.read_agent_model_overrides", side_effect=read_overrides)
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.read_agent_model_overrides", side_effect=read_overrides)
     mocker.patch("runtime.model.parameters.read_agent_model_overrides", side_effect=read_overrides)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-compiler-signing-key")
@@ -539,7 +540,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
             read_history.assert_called_once_with(42, 23, user, tenant)
             assert [item.id for item in info.context_input.items][-2:] == ["history_summary:51", "conversation_turn:21:22"]
     elif debug_planning:
-        from agent_execution.preparation import debug_access as authorization
+        from permission.authorization import agent_debug as authorization
 
         authorize = mocker.patch.object(authorization, "authorize_debug_version", return_value={})
         mocker.patch("management.services.model.run.controls.preflight_turn_controls")
@@ -884,7 +885,7 @@ async def test_debug_snapshot_uses_the_tenant_group_and_version_before_compilati
     mocker, version, member_group, permission, allowed, scoped, correlation_id,
 ):
     from contracts.errors.exceptions import ForbiddenError
-    from agent_execution.preparation import debug_access as agent_debug_access
+    from permission.authorization import agent_debug as agent_debug_access
     from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload
 
     draft = {"tenant_id": "tenant-a", "created_by": "someone-else", "group_ids": "9", "ingroup_permission": permission}

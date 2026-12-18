@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from agent_execution.nl2agent.resource_ranking import _score_resource_requirement
+from tools.nl2agent.resource_ranking import _score_resource_requirement
 from management.services.agent.nl2agent.drafts import search_installed_resources_impl
 from contracts.nl2agent.resource_tools import ResourceRequirement
 
@@ -113,6 +113,6 @@ def test_bonus_is_small_and_does_not_override_name_hints(mocker, hint):
         resource_name_hint=hint,
     )
     actual = _score_resource_requirement(requirement, resource)
-    mocker.patch("agent_execution.nl2agent.resource_ranking.MANAGED_KNOWLEDGE_NAMES", set())
+    mocker.patch("tools.nl2agent.resource_ranking.MANAGED_KNOWLEDGE_NAMES", set())
     baseline = _score_resource_requirement(requirement, resource)
     assert actual == pytest.approx(min(1.0, baseline + (0.02 if hint is None else 0)))

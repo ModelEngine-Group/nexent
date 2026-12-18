@@ -2,7 +2,7 @@
 
 """Assistant message projection persistence, independent of the execution engine."""
 
-from agent_execution.output.stream import canonicalize_assistant_units
+from web.server.message_stream import canonicalize_assistant_units
 from nexent.core.concurrency import ManagedTaskSpec
 
 

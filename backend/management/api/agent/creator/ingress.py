@@ -17,7 +17,7 @@ from management.api.system.agentos_request import read_agentos_callback
 from management.api.skill.creation import open_nl2skill_response
 from management.services.agent.authorization import can_create_resource
 from management.services.agent.creator.draft_commands import apply_owned_prompt
-from agent_execution.output.creator_stream import bind_creator_trajectory
+from web.server.creator_stream import bind_creator_trajectory
 from nexent.core.concurrency import run_blocking
 
 router = APIRouter()

@@ -9,7 +9,7 @@ from runtime.agentos.automation.capabilities import resolve_agent_capabilities
 from runtime.agentos.automation.proposals import execute_automation_proposal
 from runtime.execution.threads import runtime_thread_manager
 
-from agent_execution.preparation.tool_config import (
+from nexent.core.agents.orchestration.builtin_tools import (
     AUTOMATION_PROPOSAL_TOOL,
     build_automation_proposal_tool,
 )

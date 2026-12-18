@@ -2,8 +2,8 @@
 
 from nexent.core.agents.contracts.config import ToolConfig
 
-from agent_execution.preparation.portable_tools import compile_portable_tool_records
-from agent_execution.preparation.tools import merge_runtime_tool_records
+from tools.portable import compile_portable_tool_records
+from tools.bindings import merge_runtime_tool_records
 from infrastructure.rdb.agent_tool_records import (
     read_agent_tools,
     read_tool_definitions,

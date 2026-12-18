@@ -21,7 +21,7 @@ from management.db.agent.repository import (
     query_agent_records_for_nl2agent,
 )
 from management.db.identity.user_tenant import get_user_role_by_tenant
-from agent_execution.preparation.debug_access import resolve_agent_list_permission
+from permission.authorization.agent_debug import resolve_agent_list_permission
 
 
 def require_agent_draft_edit(

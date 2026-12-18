@@ -4,8 +4,8 @@ from unittest import mock
 
 import pytest
 
-from agent_execution.preparation import run_budget
-from agent_execution.preparation.run_budget import _resolve_context_budget
+from infrastructure import agent_capacity as run_budget
+from infrastructure.agent_capacity import _resolve_context_budget
 from nexent.core.models.capacity_budget import (
     CapacityReservePolicy,
     ContextBudgetSnapshot,

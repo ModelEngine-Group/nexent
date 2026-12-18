@@ -11,7 +11,7 @@ from contracts.agent.requests import AgentRequest
 from agentos.protocol import CompatibilityConversationRun, PreparedEvaluationRun
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agentos_identity import ServicePrincipal
-from agent_execution.preparation import debug_access as authorization
+from permission.authorization import agent_debug as authorization
 from management.services.agent.runtime import client as runtime_client
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls

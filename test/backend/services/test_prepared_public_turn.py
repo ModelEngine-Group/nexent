@@ -16,7 +16,7 @@ from agentos.protocol import (
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, NorthboundStopInProgressError, RuntimeMetadataVersionConflict
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
-from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
+from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client
 from management.services.automation import confirmation

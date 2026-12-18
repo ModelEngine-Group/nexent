@@ -121,6 +121,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
 
     for name, attribute in (
         ("runtime.agentos.routers.knowledge", "create_knowledge_router"),
+        ("runtime.agentos.routers.automation", "create_automation_router"),
         ("runtime.agentos.routers.tools", "create_tool_router"),
         ("runtime.agentos.memory.router", "create_memory_store_router"),
         ("runtime.agentos.routers.model", "create_model_router"),

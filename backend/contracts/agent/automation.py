@@ -6,6 +6,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
+from agentos.ingress.automation import CapabilityBinding, CapabilityResolution, CapabilityType
 from contracts.constants.constants import LANGUAGE
 from nexent.scheduler import ScheduleMode, ScheduleRuleType
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -43,15 +44,6 @@ class AutomationProposalStatus(StrEnum):
 
 class AutomationSource(StrEnum):
     CHAT_INTENT = "CHAT_INTENT"
-
-
-class CapabilityType(StrEnum):
-    TOOL = "TOOL"
-    SKILL = "SKILL"
-    KNOWLEDGE_BASE = "KNOWLEDGE_BASE"
-    WORKER_AGENT = "WORKER_AGENT"
-    EXTERNAL_A2A_AGENT = "EXTERNAL_A2A_AGENT"
-    MEMORY = "MEMORY"
 
 
 class ScheduleTrigger(BaseModel):
@@ -106,23 +98,6 @@ class ScheduleTrigger(BaseModel):
             ):
                 raise ValueError("INTERVAL schedule cannot include cron_expr")
         return self
-
-
-class CapabilityBinding(BaseModel):
-    type: CapabilityType
-    name: str
-    display_name: Optional[str] = None
-    binding_ref: str
-    reason: Optional[str] = None
-    required: bool = True
-
-
-class CapabilityResolution(BaseModel):
-    matched_capabilities: List[CapabilityBinding] = Field(default_factory=list)
-    missing_capabilities: List[Dict[str, Any]] = Field(default_factory=list)
-    optional_capabilities: List[CapabilityBinding] = Field(default_factory=list)
-    agent_snapshot: Dict[str, Any] = Field(default_factory=dict)
-    executable: bool = True
 
 
 class AutomationTaskCreateRequest(BaseModel):

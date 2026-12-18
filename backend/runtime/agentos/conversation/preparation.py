@@ -56,16 +56,16 @@ from runtime.agentos.lifecycle.commands import find_active
 from starlette.responses import Response
 
 from web.server.conversation_submission import submit_conversation
-from agent_execution.preparation.context_inputs import prepend_current_time
+from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from runtime.agentos.prepared.knowledge_tree import resolve_root_version, resolve_runtime_workbench_knowledge
-from agent_execution.preparation.model_config import validate_selected_record
-from agent_execution.output.agentos_events import knowledge_scope_event_content
-from agent_execution.snapshot.input import (
+from infrastructure.agent_model_config import validate_selected_record
+from web.server.agentos_events import knowledge_scope_event_content
+from infrastructure.agent_attachment_input import (
     build_evaluation_input,
     export_conversation_history,
 )
-from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
+from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.automation_chat_confirmation import route_chat_confirmation
 from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog

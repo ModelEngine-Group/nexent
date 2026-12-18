@@ -7,8 +7,8 @@ from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentResume
 from contracts.constants.environment import NEXENT_AGENT_CORE
-from agent_execution.output import agentos_events
-from agent_execution.output.artifacts import enrich_file_uploads_with_presigned_urls
+from web.server import agentos_events
+from contracts.conversation.artifacts import enrich_file_uploads_with_presigned_urls
 from nexent.core.concurrency import run_blocking
 
 

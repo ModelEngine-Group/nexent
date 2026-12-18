@@ -47,8 +47,8 @@ from agentos.protocol import AgentResume
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.services.agent.catalog import get_agent_by_name_impl
 from management.services.agent.runtime.client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
-from agent_execution.output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
-from agent_execution.output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
+from web.server.chat_stream import SSE_HEARTBEAT as _SSE_HEARTBEAT
+from web.server.chat_stream import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from management.services.agent.versions import list_published_agents_impl
 from management.services.conversation.service import (
     create_new_conversation,
@@ -63,7 +63,7 @@ from management.services.file.service import (
     upload_to_minio,
     validate_urls_access,
 )
-from agent_execution.preparation.knowledge_scope import AIDP_TOOL_CLASS, LOCAL_TOOL_CLASS
+from permission.authorization.knowledge_scope import AIDP_TOOL_CLASS, LOCAL_TOOL_CLASS
 from management.services.knowledge_base.scope import get_agent_knowledge_capabilities
 from management.services.knowledge_base.service import ElasticSearchService
 from management.services.model.management import list_models_for_tenant

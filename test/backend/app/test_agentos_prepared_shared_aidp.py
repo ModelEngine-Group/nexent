@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import sys
-from agent_execution.snapshot import compiler as agent_snapshot
+from infrastructure.rdb.agent_snapshot import compiler as agent_snapshot
 
 from pathlib import Path
 from runpy import run_path
@@ -28,7 +28,7 @@ def test_shared_aidp_permissions_import_without_management(monkeypatch):
 @pytest.mark.parametrize("mode", ["allowed", "revoked", "unavailable"])
 async def test_shared_aidp_rechecks_actor_and_configured_scope(mocker, mode):
     from ext_components.aidp.services import aidp_access_service
-    from agent_execution.snapshot import local_tool
+    from infrastructure.rdb.agent_snapshot import local_tool
     from management.services.agent.preparation import tools
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
@@ -90,7 +90,7 @@ async def test_workbench_mounts_tenant_catalog_aidp_with_signed_scope(mocker, mo
     from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
     from ext_components.aidp.services import aidp_access_service
     from management.services.agent import workbench
-    from agent_execution.snapshot import local_tool
+    from infrastructure.rdb.agent_snapshot import local_tool
     from management.services.agent.preparation import tools
     from management.services.knowledge_base import mount, scope
     from runtime.agentos.prepared import local_tool as prepared_local_tool
@@ -186,8 +186,8 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     from agentos.protocol import PreparedConversationScope, PreparedEphemeralRun
     from contracts.errors.exceptions import ValidationError
     from ext_components.aidp.services import aidp_access_service
-    from agent_execution.preparation.model_config import create_model_config_from_record
-    from agent_execution.snapshot import local_tool
+    from infrastructure.agent_model_config import create_model_config_from_record
+    from infrastructure.rdb.agent_snapshot import local_tool
     from management.services.agent.preparation import evaluation_snapshot, tools
     from management.services.knowledge_base import scope
     from nexent.core.agents.contracts.config import AgentConfig
@@ -237,7 +237,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
         accessible_id_set={"kb1", "outside"}, name_to_id={"One": "kb1"}, tenant_name_to_id={},
     ))
     model = model_record(model_id=11)
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[model])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[model])
     stub_resolved_model_catalog(mocker, model)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model)
     selected = create_model_config_from_record(model)
@@ -288,7 +288,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
 
     from infrastructure.local_tool_execution import build_local_tool
     from management.services.agent.preparation import evaluation_snapshot
-    from agent_execution.snapshot.local_tool import export_local_tool
+    from infrastructure.rdb.agent_snapshot.local_tool import export_local_tool
     from nexent.core.agents.contracts.config import AgentConfig
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
@@ -302,7 +302,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
     resource = SimpleNamespace(agent_id=8, version_no=3, origin=origin, tools=[binding])
     actor = ServicePrincipal("user-a", "tenant-a")
     tenant_rows = [row] if tenant_binding else []
-    catalog = mocker.patch("agent_execution.snapshot.compiler.read_bound_local_tools", side_effect=lambda *_: tenant_rows.copy())
+    catalog = mocker.patch("infrastructure.rdb.agent_snapshot.compiler.read_bound_local_tools", side_effect=lambda *_: tenant_rows.copy())
     export_platform = mocker.patch.object(
         agent_snapshot, "read_workbench_default_aidp_tools", return_value=[row],
     )
@@ -362,7 +362,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
 def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform_binding):
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-    from agent_execution.snapshot import local_tool
+    from infrastructure.rdb.agent_snapshot import local_tool
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
@@ -432,7 +432,7 @@ async def test_scoped_aidp_accepts_catalog_localization_only(mocker):
     from contextlib import nullcontext
 
     from management.db.tool import repository
-    from agent_execution.snapshot import local_tool
+    from infrastructure.rdb.agent_snapshot import local_tool
     from management.services.agent.preparation import tools
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
@@ -471,7 +471,7 @@ def test_scoped_aidp_rejects_untrusted_catalog_options(mocker, mode):
 
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-    from agent_execution.snapshot import local_tool
+    from infrastructure.rdb.agent_snapshot import local_tool
 
     row = {
         "tool_id": 7, "name": "aidp_search", "class_name": "AidpSearchTool", "source": "local",

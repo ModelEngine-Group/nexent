@@ -14,7 +14,7 @@ from agentos.errors import (
     RuntimeUpstreamError,
 )
 from contracts.agent.automation import ProjectedRun
-from agent_execution.output.prepared_projection import read_assistant_projection
+from web.server.prepared_projection import read_assistant_projection
 from infrastructure.rdb.conversation_projection import persist_prepared_assistant_projection
 
 from nexent.core.concurrency import run_blocking

@@ -27,7 +27,7 @@ from runtime.knowledge_base.chunk.view import ChunkReadView, validate_read_ports
 from runtime.knowledge_base.data_revision import knowledge_data_revision
 from runtime.knowledge_base.files.publication import published_files, published_job
 
-from agent_execution.preparation.model_config import normalize_model_revision
+from infrastructure.agent_model_config import normalize_model_revision
 from infrastructure.knowledge_runtime import knowledge_search_ports
 from infrastructure.vdb.native_knowledge import native_search_revisions
 from infrastructure.vdb.native_sample import sample_native_knowledge

@@ -2,7 +2,7 @@
 
 """Read-only shared identity and Workbench version selection."""
 
-from agent_execution.preparation import prompt_catalog
+from nexent.core.agents.prompt import selection as prompt_catalog
 from unittest.mock import MagicMock
 
 import pytest

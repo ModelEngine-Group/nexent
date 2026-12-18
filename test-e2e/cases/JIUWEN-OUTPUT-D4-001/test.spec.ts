@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 
 function project(events: unknown[], history = false, status = "completed") {
   const script = `import json,sys
-from agent_execution.output.nexent_output import NexentOutputAdapter
+from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
 from management.services.conversation.history_projection import normalize_nexent_history
 d=json.load(sys.stdin)
 if d["history"]:

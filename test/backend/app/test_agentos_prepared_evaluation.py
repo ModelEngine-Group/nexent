@@ -176,8 +176,8 @@ async def test_cancellation_keeps_run_registered_until_worker_exits(mocker):
 def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_clients(mocker):
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.context import ContextManagerConfig
-    from agent_execution.preparation.model_config import create_model_config_from_record
-    from agent_execution.snapshot.compiler import compile_snapshot
+    from infrastructure.agent_model_config import create_model_config_from_record
+    from infrastructure.rdb.agent_snapshot.compiler import compile_snapshot
 
     record = model_record(model_id=11)
     model = create_model_config_from_record(record)
@@ -191,7 +191,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
         )],
         context_manager_config=ContextManagerConfig(token_threshold=1234),
     )
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=record)
 
@@ -219,8 +219,8 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
 
 
 def test_exported_child_with_separate_model_and_explicit_overrides_round_trips(mocker):
-    from agent_execution.preparation.model_config import create_model_config_from_record
-    from agent_execution.snapshot.compiler import compile_snapshot
+    from infrastructure.agent_model_config import create_model_config_from_record
+    from infrastructure.rdb.agent_snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     records = {
@@ -327,8 +327,8 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
     from fastapi import HTTPException
 
     from infrastructure.a2a_execution import build_external_agent_config
-    from agent_execution.preparation.model_config import create_model_config_from_record
-    from agent_execution.snapshot.compiler import compile_snapshot
+    from infrastructure.agent_model_config import create_model_config_from_record
+    from infrastructure.rdb.agent_snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-agentos-a2a-key")
@@ -351,7 +351,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
         agent_id=8, version_no=1, name="root", description="", tools=[], model_name=model.cite_name,
         worker_agents=[child],
     )
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[model_row])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
     snapshot = compile_snapshot(root, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert snapshot is not None
@@ -398,10 +398,10 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mocker, change, status):
     from fastapi import HTTPException
 
-    from agent_execution.preparation.model_config import create_model_config_from_record
+    from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.mcp_execution import build_mcp_tool
     from management.services.agent.preparation import tools
-    from agent_execution.snapshot.compiler import compile_snapshot
+    from infrastructure.rdb.agent_snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-agentos-mcp-key")
@@ -445,10 +445,10 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         agent_id=7, version_no=2, name="agent", description="", model_name=model.cite_name,
         tools=compiled,
     )
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[model_row])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
-    mocker.patch("agent_execution.snapshot.compiler.read_bound_mcp_tools", return_value=[tool_row])
-    mocker.patch("agent_execution.snapshot.compiler.read_mcp_execution_servers", return_value=[server])
+    mocker.patch("infrastructure.rdb.agent_snapshot.compiler.read_bound_mcp_tools", return_value=[tool_row])
+    mocker.patch("infrastructure.rdb.agent_snapshot.compiler.read_mcp_execution_servers", return_value=[server])
     mocker.patch("infrastructure.tool_caller_identity._read_tenant_name", return_value="Tenant A")
     mocker.patch("infrastructure.tool_caller_identity._read_user_email", return_value="user@example.invalid")
     mocker.patch("infrastructure.tool_caller_identity._read_group_names", return_value=["Support"])
@@ -541,8 +541,8 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
     mocker, tmp_path, level, scope, workspace_mode, has_deployment_source, storage
 ):
     from contracts.constants import environment
-    from agent_execution.preparation.model_config import create_model_config_from_record
-    from agent_execution.snapshot.compiler import compile_snapshot
+    from infrastructure.agent_model_config import create_model_config_from_record
+    from infrastructure.rdb.agent_snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 
@@ -555,7 +555,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
             "metadata": {"authority": "platform", "layout_order": 32},
         }],
     )
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=record)
     mocker.patch("runtime.agentos.prepared.evaluation.AGENT_WORKSPACE_ROOT", str(tmp_path))

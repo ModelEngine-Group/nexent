@@ -15,15 +15,15 @@ from contracts.errors.exceptions import (
     AgentDraftEditError, AgentRunAlreadyActiveError, AppException, ForbiddenError, RunModelControlsError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError, UnauthorizedError, WorkbenchError,
 )
-from agent_execution.output.agentos_events import iter_sse_frames
-from agent_execution.output.creator_history import validate_creator_card_action
-from agent_execution.output.creator_stream import bind_creator_trajectory, with_creator_progress
-from agent_execution.output.skill_creation import project_creation_events
+from web.server.agentos_events import iter_sse_frames
+from contracts.conversation.creator_history import validate_creator_card_action
+from web.server.creator_stream import bind_creator_trajectory, with_creator_progress
+from web.server.skill_creation import project_creation_events
 from infrastructure.nl2agent_draft_validation import (
     Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id, _requires_policy_clarification,
 )
-from agent_execution.nl2agent.creator_card import apply_creator_card
-from agent_execution.nl2agent.resource_recommendation import Nl2AgentResourceError
+from infrastructure.redis.nl2agent_creator_card import apply_creator_card
+from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
 from infrastructure.nl2agent_tool_scope import (
     NL2AgentToolScope, NL2AgentToolScopeUnavailable, close_nl2agent_tool_grant, open_nl2agent_tool_grant,
 )

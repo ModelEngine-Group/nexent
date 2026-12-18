@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from agentos.protocol import RunInput
 from contracts.file.tickets import InvalidObjectTicket, open_object_ticket
 from infrastructure.agentos_identity import ServicePrincipal
-from agent_execution.snapshot.input import build_evaluation_input
+from infrastructure.agent_attachment_input import build_evaluation_input
 from runtime.agentos.prepared import attachments as prepared_attachments
 
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -124,7 +124,7 @@ def test_runtime_only_requests_links_when_needed(storage_boundary, presign):
 @pytest.mark.asyncio
 async def test_evaluation_compiler_exports_history_refs_without_pre_rendering_links(mocker, storage_boundary):
     from agentos.protocol import EvaluationAgentRun
-    from agent_execution.preparation.model_config import create_model_config_from_record
+    from infrastructure.agent_model_config import create_model_config_from_record
     from management.services.agent.preparation import evaluation_snapshot, run
     from nexent.core.agents.contracts.config import AgentConfig
 
@@ -136,7 +136,7 @@ async def test_evaluation_compiler_exports_history_refs_without_pre_rendering_li
     config = AgentConfig(
         agent_id=7, version_no=2, name="evaluation", description="", model_name=model.cite_name, tools=[],
     )
-    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[record])
+    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})

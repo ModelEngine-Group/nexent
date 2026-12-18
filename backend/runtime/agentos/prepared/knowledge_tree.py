@@ -9,7 +9,7 @@ from contracts.knowledge.scope import (
 )
 from runtime.agentos.prepared.tool_bindings import read_runtime_tool_records
 
-from agent_execution.preparation.knowledge_scope import (
+from permission.authorization.knowledge_scope import (
     STATIC_SCOPE_PATTERN,
     mount_knowledge_records,
     resolve_tree_knowledge_scope,

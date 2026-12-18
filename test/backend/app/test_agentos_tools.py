@@ -110,7 +110,7 @@ async def test_tool_router_scope_deadline_and_allowed_binding(mocker, caplog, mo
 @pytest.mark.asyncio
 async def test_management_compiles_trial_and_uses_agentos_only(mocker):
     from contracts.agent.tool import ToolValidateRequest
-    from agent_execution.preparation import analysis as agent_preparation_analysis
+    from infrastructure.rdb import analysis_tool_binding as agent_preparation_analysis
     from management.services.tool import text_validation
 
     lookup = mocker.patch.object(

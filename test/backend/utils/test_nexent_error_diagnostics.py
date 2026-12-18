@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from agent_execution.output.nexent_output import NexentOutputAdapter, NexentSSEAdapter
+from nexent.core.agents.output.stream_adapter import NexentOutputAdapter, NexentSSEAdapter
 from management.services.conversation.history_projection import normalize_nexent_history
 
 

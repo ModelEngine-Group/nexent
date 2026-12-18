@@ -11,7 +11,7 @@ from contextlib import aclosing
 from typing import Any
 
 from contracts.errors.exceptions import sampling_configuration_error_payload
-from agent_execution.output.skill_stream_parser import SkillStreamParser
+from nexent.core.agents.output.skill_stream_parser import SkillStreamParser
 
 logger = logging.getLogger(__name__)
 

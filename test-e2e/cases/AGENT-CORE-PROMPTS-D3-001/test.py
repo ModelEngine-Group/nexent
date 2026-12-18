@@ -13,15 +13,15 @@ from smolagents import Tool
 from sqlalchemy import insert
 
 import nexent.core.tools as tool_catalog
-from agent_execution.preparation.core_policy import apply_agent_core_policy
-from agent_execution.preparation.tool_config import build_automation_proposal_tool, build_parallel_executor_tool_config
+from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
+from nexent.core.agents.orchestration.builtin_tools import build_automation_proposal_tool, build_parallel_executor_tool_config
 from jiuwen_bridge_fixture import profile_for, provider
 from jiuwen_bridge_runtime import stop_infrastructure
 from jiuwen_context_runtime import context_database
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
-from agent_execution.preparation.context_inputs import build_context_inputs
-from agent_execution.preparation.prompt_catalog import load_agent_prompt_bundle
+from nexent.core.agents.prompt.context_inputs import build_context_inputs
+from nexent.core.agents.prompt.selection import load_agent_prompt_bundle
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.smolagents import agent as smolagents_runtime

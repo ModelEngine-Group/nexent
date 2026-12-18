@@ -486,7 +486,7 @@ async def recommend_resources(
     try:
         from contracts.errors.exceptions import AgentDraftEditError
         from management.services.agent.authorization import require_agent_draft_edit
-        from agent_execution.nl2agent.resource_recommendation import Nl2AgentResourceError
+        from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
         from management.services.agent.nl2agent.drafts import recommend_resources_impl
 
         user_id, tenant_id = _tool_actor()

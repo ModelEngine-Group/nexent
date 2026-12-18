@@ -28,10 +28,10 @@ from dotenv import load_dotenv  # noqa: E402
 # injects them into sys.path automatically - no manual path manipulation needed.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths  # noqa: E402, F401 - side-effect: adds sdk/, backend/ to sys.path
-from agent_execution.preparation.prompt_catalog import (
+from nexent.core.agents.prompt.selection import (
     load_agent_prompt_bundle,
 )
-from agent_execution.preparation.context_inputs import (
+from nexent.core.agents.prompt.context_inputs import (
     build_context_inputs,
 )
 

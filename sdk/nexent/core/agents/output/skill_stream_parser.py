@@ -5,7 +5,7 @@
 from copy import deepcopy
 from typing import Any
 
-from agent_execution.output.skill_content_classifier import ContentClassifier
+from nexent.core.agents.output.skill_content_classifier import ContentClassifier
 
 
 PARSABLE_MODEL_TYPES = frozenset(

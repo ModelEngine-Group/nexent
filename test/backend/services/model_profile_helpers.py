@@ -28,7 +28,7 @@ def canonical_record(record):
 
 
 def stub_resolved_model_catalog(mocker, *rows):
-    from agent_execution.snapshot import models as model_bindings
+    from infrastructure.rdb.agent_snapshot import models as model_bindings
     from runtime.model import parameters
 
     catalog = {(row["model_id"], row["tenant_id"]): row for row in rows}

@@ -2,7 +2,7 @@
 
 """Local MCP tools for the versioned resource workflow."""
 
-from agent_execution.nl2agent import resource_flow as nl2agent_resource_flow
+from tools.nl2agent import resource_flow as nl2agent_resource_flow
 import json
 import logging
 from typing import Literal
@@ -25,7 +25,7 @@ from contracts.nl2agent.resources import (
 from permission.authentication.session import get_current_user_id
 from management.services.agent.authorization import require_agent_draft_edit
 from management.services.agent.nl2agent import resource_flow as flow
-from agent_execution.nl2agent.resource_recommendation import Nl2AgentResourceError
+from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
 from management.services.agent.nl2agent.drafts import read_generation_state
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from management.services.agent.nl2agent.tools import (

@@ -99,6 +99,7 @@ class EvaluationAgentRun(BaseModel):
 
 
 class AgentOperation(str, Enum):
+    AUTOMATION_CAPABILITIES = NAMESPACE + "v1/automation/capabilities"
     INVOKE_TOOL = NAMESPACE + "v1/agent/tools/invoke"
     RUN = NAMESPACE + "v1/agent/run"
     RUN_EPHEMERAL = NAMESPACE + "v1/agent/run-ephemeral"

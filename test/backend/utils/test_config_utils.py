@@ -3,29 +3,19 @@ import pytest
 import json
 from unittest.mock import patch
 
-# Setup common mocks
-from test.common.test_mocks import setup_common_mocks, patch_minio_client_initialization
-
-# Initialize common mocks
-mocks = setup_common_mocks()
-
-
 from nexent.core.models.capacity_budget import InvalidReservePolicy
-
-# Patch storage factory before importing
-with patch_minio_client_initialization():
-    from agent_execution.preparation.context_policy import (
-        CONTEXT_COMPACTION_TRIGGER_RATIO_KEY,
-        LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY,
-        CONTEXT_POLICY_KEY,
-    )
-    from management.services.configuration.tenant.settings import (
-        safe_value,
-        safe_list,
-        get_env_key,
-        TenantConfigManager,
-    )
-    from contracts.model.names import get_model_name_from_config
+from infrastructure.rdb.agent_context_policy import (
+    CONTEXT_COMPACTION_TRIGGER_RATIO_KEY,
+    LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY,
+    CONTEXT_POLICY_KEY,
+)
+from management.services.configuration.tenant.settings import (
+    safe_value,
+    safe_list,
+    get_env_key,
+    TenantConfigManager,
+)
+from contracts.model.names import get_model_name_from_config
 
 
 class TestSafeValue:

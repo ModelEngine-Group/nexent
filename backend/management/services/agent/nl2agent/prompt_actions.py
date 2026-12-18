@@ -3,7 +3,7 @@
 import asyncio
 from uuid import uuid4
 
-from agent_execution.nl2agent.prompt_workflow import card_payload, revision
+from infrastructure.redis.nl2agent_prompt_workflow import card_payload, revision
 from infrastructure.redis.nl2agent_prompt_state import prompt_key as _key
 from infrastructure.redis.nl2agent_state import ResourceStateError
 

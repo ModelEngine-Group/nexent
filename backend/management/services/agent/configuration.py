@@ -64,7 +64,7 @@ from management.services.agent.naming import (
     generate_unique_agent_value,
     regenerate_agent_value,
 )
-from agent_execution.preparation.debug_access import authorize_debug_version
+from permission.authorization.agent_debug import authorize_debug_version
 from management.services.agent.read import (
     apply_deleted_model_reason,
     check_agent_availability,
@@ -76,7 +76,7 @@ from nexent.core.concurrency import run_blocking
 from management.services.agent.preparation.reasoning import (
     snapshot_agent_reasoning_config as build_reasoning_snapshot,
 )
-from agent_execution.preparation.debug_access import resolve_agent_list_permission
+from permission.authorization.agent_debug import resolve_agent_list_permission
 from management.services.agent.transfer import _get_user_group_ids
 from management.services.identity.display import enrich_cas_usernames
 from management.services.configuration.tenant.settings import tenant_config_manager

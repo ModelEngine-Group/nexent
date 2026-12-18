@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent_execution.output.stream import (
+from web.server.message_stream import (
     finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments,
     is_stream_unit_continuation as _is_continuation,
     rollback_model_attempt_units as _rollback_model_attempt_units,

@@ -16,10 +16,10 @@ from agentos.protocol import (
 from contracts.constants import environment
 from contracts.errors.exceptions import SnapshotCompilationError, ValidationError
 from infrastructure.a2a_execution import external_agent_execution_revision
-from agent_execution.snapshot.langchain import export_langchain_tool
-from agent_execution.snapshot.local_tool import export_local_tool, export_scoped_shared_aidp
-from agent_execution.snapshot.models import _load_default_llm, export_model_binding
-from agent_execution.preparation.tool_config import (
+from infrastructure.rdb.agent_snapshot.langchain import export_langchain_tool
+from infrastructure.rdb.agent_snapshot.local_tool import export_local_tool, export_scoped_shared_aidp
+from infrastructure.rdb.agent_snapshot.models import _load_default_llm, export_model_binding
+from nexent.core.agents.orchestration.builtin_tools import (
     AUTOMATION_PROPOSAL_TOOL, PLAN_TOOL_NAMES, STORE_MEMORY_TOOL, build_automation_proposal_tool,
     build_parallel_executor_tool_config, build_plan_tool_configs, build_store_memory_tool,
 )

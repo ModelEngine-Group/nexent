@@ -15,7 +15,7 @@ from management.services.agent.nl2agent.prompt_actions import (
     save_approved_prompt,
     serialize_prompt_action,
 )
-from agent_execution.nl2agent.prompt_workflow import (
+from infrastructure.redis.nl2agent_prompt_workflow import (
     binding_revision,
     read_pending_prompt,
     refresh_prompt_basis,

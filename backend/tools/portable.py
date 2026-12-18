@@ -10,8 +10,8 @@ from contracts.errors.exceptions import ValidationError
 from agentos.settings import ToolParamsRequest
 from nexent.core.agents.contracts.config import ToolConfig
 
-from agent_execution.preparation.analysis import prepare_analysis_tool
-from agent_execution.preparation.knowledge import prepare_knowledge_search
+from infrastructure.rdb.analysis_tool_binding import prepare_analysis_tool
+from permission.authorization.knowledge_search import prepare_knowledge_search
 from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES
 from infrastructure.local_tool_execution import (
     LOCAL_PARAMETER_OVERRIDES_METADATA, LOCAL_SDK_CLASS_NAMES,

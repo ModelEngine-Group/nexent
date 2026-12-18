@@ -16,9 +16,9 @@ from nexent.core.concurrency import run_blocking
 from permission.authorization.dac import resolve_knowledge_permissions
 
 from infrastructure.a2a_execution import extract_url_from_card
-from agent_execution.preparation.skill_tools import build_fixed_skill_tools
+from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
 from runtime.agentos.prepared.tool_bindings import read_runtime_tool_records
-from agent_execution.preparation.tool_config import build_parallel_executor_tool_config
+from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
 from infrastructure.automation_capabilities import assess_capabilities
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.account_access import (
@@ -124,6 +124,7 @@ def _load_capabilities(agent_id, version_no, tenant_id, user_id, instruction, mo
         tools.append(build_parallel_executor_tool_config(parallel_timeout))
         tools.extend(build_fixed_skill_tools(
             current_id, tenant_id, current_version, [{**skill, "config_values": skill["config"]} for skill in skills],
+            skills_path=environment.CONTAINER_SKILLS_PATH,
         ))
         workers = []
         for relation in read_child_agent_relations(current_id, tenant_id, current_version):

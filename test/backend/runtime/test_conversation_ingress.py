@@ -29,7 +29,7 @@ from agentos.protocol import (
 from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from agentos.errors import RuntimeServiceUnavailableError
-from agent_execution.preparation.model_config import create_model_config_from_record
+from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob

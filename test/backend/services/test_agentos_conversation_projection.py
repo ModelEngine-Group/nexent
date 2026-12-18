@@ -12,9 +12,9 @@ from starlette.responses import StreamingResponse
 from agentos.protocol import AgentRunReference
 from contracts.conversation.messages import MessageSource
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
-from agent_execution.output.prepared_projection import _collect_checkpoint
+from web.server.prepared_projection import _collect_checkpoint
 from management.services.agent.prepared import projection as prepared_projection
-from agent_execution.output.stream import AssistantMessageProjection
+from web.server.message_stream import AssistantMessageProjection
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
 

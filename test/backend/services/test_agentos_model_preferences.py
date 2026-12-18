@@ -8,9 +8,9 @@ import pytest
 from fastapi import HTTPException
 
 from agentos.protocol import AgentResource, RunModelBinding
-from agent_execution.preparation.model_config import create_model_config_from_record
+from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
-from agent_execution.snapshot import models as model_bindings
+from infrastructure.rdb.agent_snapshot import models as model_bindings
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from nexent.core.model_service.profiles.runtime_parameters import merge_runtime_parameters

@@ -7,6 +7,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
+from contracts.constants import environment
 from contracts.constants.environment import (
     AIDP_API_KEY,
     AIDP_SERVER_URL,
@@ -15,8 +16,8 @@ from contracts.constants.environment import (
 from agentos.protocol import EvaluationAnalysisTool
 from contracts.errors.exceptions import ValidationError
 from agentos.settings import ToolParamsRequest
-from agent_execution.preparation.skill_tools import build_fixed_skill_tools
-from agent_execution.preparation.portable_tools import (
+from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
+from tools.portable import (
     _get_agent_tool_overrides,
     _merge_tool_params,
     _normalize_tool_params_request,
@@ -38,7 +39,7 @@ from management.services.model.resolver import get_rerank_model
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.concurrency import run_blocking
 
-from agent_execution.preparation.tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs
+from nexent.core.agents.orchestration.builtin_tools import PLAN_TOOL_NAMES, build_plan_tool_configs
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.ind_aidp_images import create_ind_aidp_image_url_builder
 from infrastructure.local_tool_execution import (
@@ -89,7 +90,7 @@ def _get_skill_script_tools(
         enabled_skills = []
     try:
         return build_fixed_skill_tools(
-            agent_id, tenant_id, version_no, enabled_skills, runtime_file_context,
+            agent_id, tenant_id, version_no, enabled_skills, runtime_file_context, skills_path=environment.CONTAINER_SKILLS_PATH,
         )
     except Exception as exc:
         logger.warning(f"Failed to load skill script tool: {exc}")
@@ -153,7 +154,7 @@ async def create_tool_config_list(
 
     # Look up agent name for use in error messages.
     if runtime_knowledge_tools is not None:
-        from agent_execution.preparation.knowledge_scope import MANAGED_CLASSES
+        from permission.authorization.knowledge_scope import MANAGED_CLASSES
 
         tools_list = [
             tool for tool in tools_list if tool.get("class_name") not in MANAGED_CLASSES
@@ -304,7 +305,7 @@ async def create_tool_config_list(
 
         analysis_kind = EvaluationAnalysisTool.for_class_name(tool_config.class_name)
         if analysis_kind is EvaluationAnalysisTool.TEXT:
-            from agent_execution.preparation.analysis import (
+            from infrastructure.rdb.analysis_tool_binding import (
                 prepare_analysis_tool,
             )
 

@@ -64,7 +64,7 @@ from management.services.agent.read import (
     load_agent_list_context,
 )
 from management.services.model.resolver import is_model_configured
-from agent_execution.preparation.debug_access import (
+from permission.authorization.agent_debug import (
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames

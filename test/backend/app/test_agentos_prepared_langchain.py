@@ -14,7 +14,7 @@ from nexent.core.agents.cores.smolagents.agent import NexentAgent
 @pytest.mark.asyncio
 async def test_prepared_langchain_pins_plugin_and_authorized_binding(mocker, tmp_path, change):
     from infrastructure import langchain_plugins
-    from agent_execution.snapshot import langchain as langchain_tool
+    from infrastructure.rdb.agent_snapshot import langchain as langchain_tool
     from management.services.agent.preparation import tools
     from runtime.agentos.prepared import langchain as prepared_langchain
 

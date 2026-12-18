@@ -14,7 +14,7 @@ from nexent.core.ext_components.aidp.retrieval_config import (
     prepare_config,
 )
 
-from agent_execution.preparation.portable_tools import _get_agent_tool_overrides
+from tools.portable import _get_agent_tool_overrides
 from management.services.agent.preparation.config_clone import clone_runtime_config
 from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
 from contracts.errors.exceptions import ValidationError
@@ -27,8 +27,8 @@ from management.db.knowledge_base.repository import get_knowledge_info_by_ids_an
 from management.services.knowledge_base.service import ElasticSearchService
 
 
-from agent_execution.preparation import knowledge_scope as runtime_scope
-from agent_execution.preparation.knowledge_scope import (
+from permission.authorization import knowledge_scope as runtime_scope
+from permission.authorization.knowledge_scope import (
     AIDP_MAX_SELECT,
     AIDP_RANGE_PARAM,
     AIDP_TOOL_CLASS,

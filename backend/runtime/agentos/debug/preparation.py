@@ -43,12 +43,12 @@ from runtime.agentos.prepared.persisted_agent import (
     resolve_native_conversation_knowledge,
 )
 
-from agent_execution.preparation.context_inputs import prepend_current_time
-from agent_execution.preparation.debug_access import authorize_debug_version
+from nexent.core.agents.prompt.context_inputs import prepend_current_time
+from permission.authorization.agent_debug import authorize_debug_version
 from runtime.agentos.prepared.knowledge_tree import resolve_runtime_workbench_knowledge
-from agent_execution.preparation.model_config import validate_selected_record
-from agent_execution.output.agentos_events import debug_preparation_events
-from agent_execution.snapshot.input import build_evaluation_input
+from infrastructure.agent_model_config import validate_selected_record
+from web.server.agentos_events import debug_preparation_events
+from infrastructure.agent_attachment_input import build_evaluation_input
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.execution_models import (
     get_model_by_model_id,

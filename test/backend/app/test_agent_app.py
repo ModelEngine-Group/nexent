@@ -32,7 +32,7 @@ from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActi
 from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
 from infrastructure.agentos_identity import ServicePrincipal
 # Load the Runtime dependencies before the local SDK stubs.
-import agent_execution.preparation.prompt_catalog
+import nexent.core.agents.prompt.selection
 import runtime.agentos.lifecycle.ephemeral
 import management.services.model.adapter
 from management.api.northbound import routes as northbound

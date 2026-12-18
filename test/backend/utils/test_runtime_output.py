@@ -4,7 +4,7 @@
 
 import json
 import pytest
-from agent_execution.output.stream import finalize_buffered_unit_fragments, serialize_stream_unit_content, is_stream_unit_continuation
+from web.server.message_stream import finalize_buffered_unit_fragments, serialize_stream_unit_content, is_stream_unit_continuation
 
 
 def terminal(**kwargs):

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PRODUCTION_PATHS = (
     "backend/management/services/agent/prompt_generation.py",
     "backend/management/services/agent/naming.py",
-    "agent_execution/preparation/prompt_catalog.py",
+    "sdk/nexent/core/agents/prompt/selection.py",
     "backend/runtime/agentos/creator/config.py",
     "backend/management/services/conversation/service.py",
     "infrastructure/automation_intent.py",

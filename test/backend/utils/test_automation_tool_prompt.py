@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from agent_execution.preparation.prompt_catalog import (
+from nexent.core.agents.prompt.selection import (
     should_enable_automation_tool_policy,
 )
 

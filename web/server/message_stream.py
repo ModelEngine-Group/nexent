@@ -10,7 +10,7 @@ from typing import Any, Dict
 from agentos.knowledge.protocol import validate_knowledge_source_reference
 from starlette.responses import StreamingResponse
 
-from agent_execution.output.runtime_output import is_runtime_event
+from nexent.core.agents.output.native_events import is_runtime_event
 
 logger = logging.getLogger(__name__)
 

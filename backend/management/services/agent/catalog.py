@@ -54,7 +54,7 @@ from management.services.agent.read import (
     project_agent_models,
     load_agent_list_context,
 )
-from agent_execution.preparation.debug_access import (
+from permission.authorization.agent_debug import (
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames

@@ -3,7 +3,7 @@
 """The saved CM checkbox is authoritative at Agent policy precedence."""
 
 import pytest
-from agent_execution.preparation.context_policy import build_agent_context_policy
+from infrastructure.rdb.agent_context_policy import build_agent_context_policy
 from nexent.core.agents.context.policy import resolve_policy
 
 

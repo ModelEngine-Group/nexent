@@ -28,13 +28,13 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from agentos.errors import ConversationRunError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
+from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.rdb.agent_admission import AdmissionScopeError, conversation_claim_scope, set_conversation_admission
 from infrastructure.rdb.conversation_turn_metrics import finalize_turn_metrics, read_turn_metrics
 from management.db.conversation import prepared_turn as store
 from management.db.conversation.repository import get_conversation
 from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt
-from agent_execution.output.agentos_events import knowledge_scope_event_content, present_legacy_journal
+from web.server.agentos_events import knowledge_scope_event_content, present_legacy_journal
 from management.services.agent.runtime.events import present_public_resume
 from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot, prepare_native_knowledge

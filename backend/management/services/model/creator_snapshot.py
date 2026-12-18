@@ -4,12 +4,12 @@
 from contracts.agent.requests import NL2ModelControlsRequest
 from agentos.protocol import RunModelBinding
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
-from agent_execution.preparation.model_config import model_record_revision
+from infrastructure.agent_model_config import model_record_revision
 from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records
 from management.services.configuration.tenant.settings import tenant_config_manager
-from agent_execution.preparation.run_budget import _resolve_context_budget, _resolve_input_budget
+from infrastructure.agent_capacity import _resolve_context_budget, _resolve_input_budget
 from management.services.model.run.controls import preflight_turn_controls
-from agent_execution.preparation.model_config import validate_selected_record
+from infrastructure.agent_model_config import validate_selected_record
 
 
 def prepare_creator_model(request: NL2ModelControlsRequest, tenant_id: str) -> dict:

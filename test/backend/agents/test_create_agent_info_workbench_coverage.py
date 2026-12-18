@@ -88,8 +88,8 @@ def test_materialize_runtime_skill_snapshot_rejects_invalid_or_changed_source(sk
 
 @pytest.mark.asyncio
 async def test_create_agent_run_info_forwards_all_workbench_runtime_overrides(monkeypatch):
-    from agent_execution.snapshot import compiler as agent_snapshot
-    from agent_execution.preparation import model_config as run_controls
+    from infrastructure.rdb.agent_snapshot import compiler as agent_snapshot
+    from infrastructure import agent_model_config as run_controls
 
     frozen_snapshot = [{"name": "demo", "files": [("SKILL.md", b"Demo")]}]
     agent_config = MagicMock(model_name="model", agent_core="smolagents", worker_agents=[])
@@ -187,9 +187,9 @@ async def test_create_agent_config_filters_root_knowledge_tools_before_cycle_che
         lambda **_kwargs: {"name": "root"},
     )
     monkeypatch.setattr(preparation_compiler, "query_sub_agent_relations", lambda **_kwargs: [])
-    runtime_mount = types.ModuleType("agent_execution.preparation.knowledge_scope")
+    runtime_mount = types.ModuleType("permission.authorization.knowledge_scope")
     runtime_mount.MANAGED_CLASSES = {"knowledge_search"}
-    monkeypatch.setitem(sys.modules, "agent_execution.preparation.knowledge_scope", runtime_mount)
+    monkeypatch.setitem(sys.modules, "permission.authorization.knowledge_scope", runtime_mount)
 
     with pytest.raises(WorkbenchError, match="WORKBENCH_AGENT_CYCLE"):
         await preparation_compiler.create_agent_config(
