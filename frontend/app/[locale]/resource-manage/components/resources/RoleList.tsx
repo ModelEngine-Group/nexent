@@ -139,7 +139,6 @@ export default function RoleList({
         index={query.index}
         editable={editor.editable}
         saving={editor.saving}
-        autoAdded={editor.autoAdded}
         catalogFailed={query.catalogQuery.isError}
         tenantId={tenantId}
         roleTags={query.roleTags}

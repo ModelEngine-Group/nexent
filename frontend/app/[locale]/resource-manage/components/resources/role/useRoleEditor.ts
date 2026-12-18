@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { App } from "antd";
 import { useTranslation } from "react-i18next";
@@ -16,7 +16,6 @@ import type { RoleListQuery } from "./useRoleListQuery";
 import { useRoleMutations } from "./useRoleMutations";
 import { createUserPickerState, type UserPickerState } from "./UserPicker";
 import {
-  AUTO_ADDED_HIGHLIGHT_MS,
   createEmptyDraft,
   type RoleDraft,
   type RoleDrawerMode,
@@ -45,7 +44,6 @@ export interface RoleEditor {
   detailLoading: boolean;
   draft: RoleDraft;
   setDraft: (draft: RoleDraft) => void;
-  autoAdded: Set<string>;
   saving: boolean;
   editable: boolean;
   selectedUserIds: string[];
@@ -99,7 +97,6 @@ export function useRoleEditor(
   const [detail, setDetail] = useState<RoleDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [draft, setDraft] = useState<RoleDraft>(createEmptyDraft);
-  const [autoAdded, setAutoAdded] = useState<Set<string>>(() => new Set());
 
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [picker, setPicker] = useState<UserPickerState>(createUserPickerState);
@@ -113,32 +110,6 @@ export function useRoleEditor(
     setPicker((previous) => ({ ...previous, ...patch }));
   const patchMemberQuery = (patch: Partial<MemberQuery>) =>
     setMemberQuery((previous) => ({ ...previous, ...patch }));
-
-  const autoAddedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearAutoAdded = () => {
-    if (autoAddedTimer.current) clearTimeout(autoAddedTimer.current);
-    autoAddedTimer.current = null;
-    setAutoAdded(new Set());
-  };
-  const flashAutoAdded = (codes: string[]) => {
-    if (autoAddedTimer.current) clearTimeout(autoAddedTimer.current);
-    autoAddedTimer.current = null;
-    if (codes.length === 0) {
-      setAutoAdded(new Set());
-      return;
-    }
-    setAutoAdded(new Set(codes));
-    autoAddedTimer.current = setTimeout(
-      () => setAutoAdded(new Set()),
-      AUTO_ADDED_HIGHLIGHT_MS
-    );
-  };
-  useEffect(
-    () => () => {
-      if (autoAddedTimer.current) clearTimeout(autoAddedTimer.current);
-    },
-    []
-  );
 
   const editable =
     !readOnly &&
@@ -154,7 +125,6 @@ export function useRoleEditor(
     setCreateStep(0);
     setDetail(null);
     setDetailLoading(true);
-    clearAutoAdded();
     setDraft({
       ...createEmptyDraft(),
       name: displayRoleName(role, t),
@@ -197,7 +167,6 @@ export function useRoleEditor(
     setDrawerMode("create");
     setDrawerOpen(true);
     setCreateStep(0);
-    clearAutoAdded();
     setSelectedUserIds([]);
     setPicker(createUserPickerState());
     // A copy is a new role. Built-in status and members stay on the source.
@@ -231,7 +200,6 @@ export function useRoleEditor(
     setDrawerOpen(false);
     setCreateStep(0);
     setDetail(null);
-    clearAutoAdded();
   };
 
   const openMembers = (role: RoleSummary) => {
@@ -250,14 +218,11 @@ export function useRoleEditor(
   const togglePermission = (code: string, checked: boolean) => {
     const result = toggleDraftPermission(draft, code, checked, index);
     setDraft(result.draft);
-    flashAutoAdded(result.added.filter((item) => item !== code));
   };
 
   const bulkPermissions = (codes: string[], checked: boolean) => {
     const result = setDraftPermissions(draft, codes, checked, index);
     setDraft(result.draft);
-    const requested = new Set(codes);
-    flashAutoAdded(result.added.filter((item) => !requested.has(item)));
   };
 
   const copyRole = async (role: RoleSummary) => {
@@ -295,7 +260,6 @@ export function useRoleEditor(
     detailLoading,
     draft,
     setDraft,
-    autoAdded,
     saving: mutations.saving,
     editable,
     selectedUserIds,

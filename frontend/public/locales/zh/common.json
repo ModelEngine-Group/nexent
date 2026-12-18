@@ -8879,14 +8879,12 @@
   "tenantResources.roles.builtin.dev": "开发者",
   "tenantResources.roles.builtin.user": "普通用户",
   "tenantResources.roles.builtin.ops": "运维人员",
-  "tenantResources.roles.autoAdded": "已自动勾选：这是所选权限的必需依赖",
   "tenantResources.roles.emptyTitle": "还没有角色",
   "tenantResources.roles.emptyHint": "创建自定义角色，按菜单和操作精细授权。",
   "tenantResources.roles.emptyFilteredTitle": "没有匹配的角色",
   "tenantResources.roles.emptyFilteredHint": "换个关键词，或清除类型筛选后再试。",
   "tenantResources.roles.errorTitle": "角色数据加载失败",
   "tenantResources.roles.errorHint": "请检查网络后重试。",
-  "tenantResources.roles.missingDependenciesShort": "缺少必需依赖：{{dependencies}}",
   "tenantResources.roles.noMembersTitle": "该角色暂无成员",
   "tenantResources.roles.noMembersHint": "通过“绑定用户”为该角色添加成员。",
   "tenantResources.roles.noUsersTitle": "没有可选用户",
@@ -8935,5 +8933,6 @@
   "tenantResources.groups.batchDeleteConfirmCheckbox": "我已了解将删除 {{selected}}（含 {{descendants}}）并解除 {{members}}",
   "tenantResources.groups.batchDeleteConfirmCheckboxChildrenOnly": "我已了解将删除 {{selected}}（含 {{descendants}}）",
   "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "我已了解将删除 {{selected}}并解除 {{members}}",
-  "tenantResources.groups.subtreeMembersLabelPrefix": "含下级用户组共: "
+  "tenantResources.groups.subtreeMembersLabelPrefix": "含下级用户组共: ",
+  "tenantResources.roles.lockedDependency": "该权限是已选权限（{{dependents}}）的必要前提，取消请先取消对应权限。"
 }

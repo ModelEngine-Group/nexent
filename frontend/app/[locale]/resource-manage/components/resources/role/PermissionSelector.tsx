@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 
 import { Checkbox, Tooltip } from "antd";
-import { Link2, TriangleAlert } from "lucide-react";
+import { Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -34,8 +34,6 @@ interface PermissionSelectorProps {
   index: CatalogIndex;
   permissions: Set<string>;
   editable: boolean;
-  /** Points the last change added through a dependency. */
-  autoAdded: Set<string>;
   activePageKey: string | null;
   onActivePageChange: (key: string | null) => void;
   onToggle: (code: string, checked: boolean) => void;
@@ -59,7 +57,6 @@ export default function PermissionSelector({
   index,
   permissions,
   editable,
-  autoAdded,
   activePageKey,
   onActivePageChange,
   onToggle,
@@ -102,6 +99,20 @@ export default function PermissionSelector({
     });
   }, [catalog, isEnglish]);
 
+  // dependency code -> selected points that require it.
+  const lockedByMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    permissions.forEach((code) => {
+      (index.pointByCode.get(code)?.requires ?? []).forEach((dependency) => {
+        if (!index.pointByCode.has(dependency)) return;
+        const list = map.get(dependency) ?? [];
+        list.push(code);
+        map.set(dependency, list);
+      });
+    });
+    return map;
+  }, [permissions, index]);
+
   const pointLabel = (code: string) => {
     const resource = index.pageByResourceKey.get(pointResource(code));
     const name = resource
@@ -122,42 +133,31 @@ export default function PermissionSelector({
     if (!point) return null;
     const label = isEnglish ? action.name_en : action.name_zh;
     const checked = permissions.has(point.code);
-    const requires = point.requires ?? [];
-    const missing = requires.filter(
-      (dependency) =>
-        index.pointByCode.has(dependency) && !permissions.has(dependency)
-    );
-    const isAutoAdded = autoAdded.has(point.code);
+    // A point required by another selected point is locked on: it cannot be
+    // unchecked while its dependents stay selected.
+    const lockedBy = lockedByMap.get(point.code) ?? [];
+    const locked = lockedBy.length > 0;
+    const tooltip = locked
+      ? t("tenantResources.roles.lockedDependency", {
+          dependents: lockedBy.map(pointLabel).join("、"),
+        })
+      : isEnglish
+        ? point.description_en
+        : point.description_zh;
     return (
       <span className={styles.pointCellContent}>
-        <Tooltip
-          title={isEnglish ? point.description_en : point.description_zh}
-          styles={{ root: { pointerEvents: "none" } }}
-        >
+        <Tooltip title={tooltip} styles={{ root: { pointerEvents: "none" } }}>
           <Checkbox
             aria-label={`${rowName} · ${label}`}
-            checked={checked}
-            disabled={!editable}
+            checked={checked || locked}
+            disabled={!editable || locked}
             onChange={(event) => onToggle(point.code, event.target.checked)}
           />
         </Tooltip>
-        {isAutoAdded ? (
-          <Tooltip title={t("tenantResources.roles.autoAdded")}>
-            <span className={styles.autoBadge}>
-              <Link2 size={12} aria-hidden="true" />
-            </span>
-          </Tooltip>
-        ) : null}
-        {!isAutoAdded && checked && missing.length > 0 ? (
-          <Tooltip
-            title={t("tenantResources.roles.missingDependenciesShort", {
-              dependencies: missing.map(pointLabel).join("、"),
-            })}
-          >
-            <span className={styles.missingMark}>
-              <TriangleAlert size={12} aria-hidden="true" />
-            </span>
-          </Tooltip>
+        {locked ? (
+          <span className={styles.lockMark}>
+            <Lock size={11} aria-hidden="true" />
+          </span>
         ) : null}
       </span>
     );
@@ -209,17 +209,7 @@ export default function PermissionSelector({
                   <tr key={row.key}>
                     <td className={styles.resourceName}>{row.name}</td>
                     {actions.map((action) => (
-                      <td
-                        key={action.code}
-                        className={`${styles.pointCell} ${
-                          index.pointByCode.has(
-                            `${row.resource.key}:${action.code}`
-                          ) &&
-                          autoAdded.has(`${row.resource.key}:${action.code}`)
-                            ? styles.pointAuto
-                            : ""
-                        }`}
-                      >
+                      <td key={action.code} className={styles.pointCell}>
                         {renderPoint(row, action, row.name)}
                       </td>
                     ))}

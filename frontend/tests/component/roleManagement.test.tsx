@@ -285,7 +285,7 @@ describe("role draft rules", () => {
     expect([...draft.menus]).toEqual(["/resource-manage"]);
   });
 
-  it("keeps a removed dependency but reports it before saving", () => {
+  it("refuses to remove a dependency its dependent still needs", () => {
     const first = toggleDraftPermission(
       createEmptyDraft(),
       "user:create",
@@ -293,13 +293,27 @@ describe("role draft rules", () => {
       index
     ).draft;
     const second = toggleDraftPermission(first, "user:view", false, index);
-    expect([...second.draft.permissions]).toEqual(["user:create"]);
-    expect(second.added).toEqual([]);
-    expect(missingDependencies(second.draft.permissions, index)).toEqual([
+    expect([...second.draft.permissions].sort()).toEqual([
+      "user:create",
       "user:view",
     ]);
-    // user:create still opens the page, so its menu stays visible.
+    expect(second.added).toEqual([]);
+    expect(missingDependencies(second.draft.permissions, index)).toEqual([]);
     expect([...second.draft.menus]).toEqual(["/resource-manage"]);
+    // Removing the dependent first frees the dependency.
+    const third = toggleDraftPermission(
+      second.draft,
+      "user:create",
+      false,
+      index
+    );
+    const fourth = toggleDraftPermission(
+      third.draft,
+      "user:view",
+      false,
+      index
+    );
+    expect([...fourth.draft.permissions]).toEqual([]);
   });
 
   it("does not open a menu for a use-only point", () => {
@@ -358,7 +372,6 @@ function renderSelector(
       index={index}
       permissions={new Set(["user:view"])}
       editable
-      autoAdded={new Set()}
       activePageKey={null}
       onActivePageChange={noop}
       onToggle={onToggle}
@@ -406,21 +419,22 @@ describe("PermissionSelector", () => {
     expect(onBulk).toHaveBeenCalledWith(["model:view", "model:use"], true);
   });
 
-  it("marks a dependency added by the last change", async () => {
+  it("locks a required dependency while its dependent stays selected", async () => {
     const { container } = renderSelector({
       permissions: new Set(["user:create", "user:view"]),
-      autoAdded: new Set(["user:view"]),
     });
+    const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
+    expect(view).toBeChecked();
+    expect(view).toBeDisabled();
+    expect(container.querySelector("span[class*='lockMark']")).not.toBeNull();
+    fireEvent.mouseEnter(view);
     expect(
-      screen.getByRole("checkbox", { name: "用户管理 · 查看" })
-    ).toBeChecked();
-    const badge = container.querySelector("span[class*='autoBadge']");
-    expect(badge).not.toBeNull();
-    fireEvent.mouseEnter(badge!);
-    // jsdom cannot lay out the tooltip overlay, so assert its content only.
-    expect(
-      await screen.findByText("tenantResources.roles.autoAdded")
+      await screen.findByText("tenantResources.roles.lockedDependency")
     ).toHaveAttribute("role", "tooltip");
+    // The dependent itself stays editable.
+    expect(
+      screen.getByRole("checkbox", { name: "用户管理 · 新建" })
+    ).not.toBeDisabled();
   });
 
   it("disables every control in read-only mode", () => {
@@ -742,37 +756,27 @@ describe("RoleList", () => {
     expect(roleService.createRole).not.toHaveBeenCalled();
   });
 
-  it("warns before saving a role whose dependency was removed", async () => {
+  it("keeps the dependency checked when the user tries to uncheck it", async () => {
     renderRoleList();
     fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
     fireEvent.change(
       await screen.findByLabelText(/tenantResources\.roles\.name/),
-      {
-        target: { value: "缺依赖" },
-      }
+      { target: { value: "锁依赖" } }
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "用户管理 · 新建" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "用户管理 · 查看" }));
+    const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
+    expect(view).toBeChecked();
+    expect(view).toBeDisabled();
+    fireEvent.click(view);
+    expect(view).toBeChecked();
     fireEvent.click(
       screen.getByRole("button", { name: "tenantResources.roles.createSubmit" })
-    );
-
-    // jsdom does not run the dialog's fade-in, so assert presence, not visibility.
-    expect(
-      await screen.findByText("tenantResources.roles.dependencyTitle", {
-        selector: ".ant-modal-confirm-title",
-      })
-    ).toBeInTheDocument();
-    expect(document.querySelectorAll(".ant-modal")).toHaveLength(1);
-    expect(roleService.createRole).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole("button", { name: "tenantResources.roles.saveAnyway" })
     );
     await waitFor(() =>
       expect(roleService.createRole).toHaveBeenCalledWith(
         expect.objectContaining({
-          role_name: "缺依赖",
-          permissions: ["user:create"],
+          role_name: "锁依赖",
+          permissions: expect.arrayContaining(["user:create", "user:view"]),
         })
       )
     );

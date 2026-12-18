@@ -8891,14 +8891,12 @@
   "tenantResources.roles.builtin.dev": "Developer",
   "tenantResources.roles.builtin.user": "User",
   "tenantResources.roles.builtin.ops": "Operations",
-  "tenantResources.roles.autoAdded": "Added automatically: required by a permission you selected",
   "tenantResources.roles.emptyTitle": "No roles yet",
   "tenantResources.roles.emptyHint": "Create a custom role and grant access by menu and action.",
   "tenantResources.roles.emptyFilteredTitle": "No matching roles",
   "tenantResources.roles.emptyFilteredHint": "Try another keyword or clear the type filter.",
   "tenantResources.roles.errorTitle": "Could not load role data",
   "tenantResources.roles.errorHint": "Check your connection and try again.",
-  "tenantResources.roles.missingDependenciesShort": "Missing required permissions: {{dependencies}}",
   "tenantResources.roles.noMembersTitle": "This role has no members",
   "tenantResources.roles.noMembersHint": "Use \"Bind users\" to add members to this role.",
   "tenantResources.roles.noUsersTitle": "No users to choose from",
@@ -8956,5 +8954,6 @@
   "tenantResources.groups.batchDeleteConfirmCheckbox": "I understand {{selected}} will be deleted (including {{descendants}}) and {{members}} will be unbound",
   "tenantResources.groups.batchDeleteConfirmCheckboxChildrenOnly": "I understand {{selected}} will be deleted (including {{descendants}})",
   "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "I understand {{selected}} will be deleted and {{members}} will be unbound",
-  "tenantResources.groups.subtreeMembersLabelPrefix": "Members including child groups: "
+  "tenantResources.groups.subtreeMembersLabelPrefix": "Members including child groups: ",
+  "tenantResources.roles.lockedDependency": "Required by the selected permissions ({{dependents}}). Uncheck those first to remove it."
 }

@@ -402,32 +402,10 @@
   position: relative;
 }
 
-.pointAuto {
-  background: var(--color-select);
-  animation: auto-added 250ms ease;
-}
-
 .pointCellContent {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-
-.autoBadge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 4px;
-  border-radius: var(--radius-xs);
-  background: var(--color-select);
-  font-size: var(--font-body-1);
-  line-height: 18px;
-  color: var(--color-brand);
-  white-space: nowrap;
-}
-
-.missingMark {
-  display: inline-flex;
-  color: var(--color-warning-bold);
 }
 
 .requiresMark {
@@ -650,8 +628,11 @@
   .restoreButton {
     transition: none;
   }
+}
 
-  .pointAuto {
-    animation: none;
-  }
+/* A locked dependency reads as secondary, not as an error. */
+.lockMark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text-tertiary);
 }

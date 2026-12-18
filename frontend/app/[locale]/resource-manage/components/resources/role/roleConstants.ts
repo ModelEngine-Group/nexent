@@ -13,7 +13,6 @@ export const ROLE_NAME_MAX_LENGTH = 50;
 export const ROLE_DESCRIPTION_MAX_LENGTH = 200;
 
 /** How long a permission added by dependency stays highlighted. */
-export const AUTO_ADDED_HIGHLIGHT_MS = 2400;
 
 export const ROLE_COLUMN_KEYS = [
   "role_name",

@@ -62,6 +62,13 @@ export function toggleDraftPermission(
 ): RoleDraftResult {
   const before = draft.permissions;
   if (!checked) {
+    // A point still required by another selected point cannot be removed.
+    const dependents = [...before].filter((other) =>
+      (index.pointByCode.get(other)?.requires ?? []).includes(code)
+    );
+    if (dependents.length > 0) {
+      return { draft, added: [] };
+    }
     const next = new Set(before);
     next.delete(code);
     // Only the page of the unchecked point can lose its menu here; menus the

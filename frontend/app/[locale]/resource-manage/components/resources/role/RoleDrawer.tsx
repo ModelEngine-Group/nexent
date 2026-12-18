@@ -44,7 +44,6 @@ interface RoleDrawerProps {
   editable: boolean;
   saving: boolean;
   /** Points the last change added through a dependency. */
-  autoAdded: Set<string>;
   catalogFailed: boolean;
   tenantId: string;
   roleTags: RoleTagLabels;
@@ -79,7 +78,6 @@ export default function RoleDrawer({
   index,
   editable,
   saving,
-  autoAdded,
   catalogFailed,
   tenantId,
   roleTags,
@@ -186,7 +184,6 @@ export default function RoleDrawer({
               index={index}
               permissions={draft.permissions}
               editable={editable}
-              autoAdded={autoAdded}
               activePageKey={activePageKey}
               onActivePageChange={setActivePageKey}
               onToggle={onTogglePermission}
