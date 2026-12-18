@@ -25,7 +25,6 @@ interface TerminologyFields {
   source: string;
   relation: string;
   target: string;
-  groupId?: string;
 }
 
 export function AddTerminologyDrawer({
@@ -47,12 +46,11 @@ export function AddTerminologyDrawer({
         layout="vertical"
         clearOnDestroy
         disabled={drawer.busy || drawer.disabled}
-        onFinish={({ source, relation, target, groupId }) =>
+        onFinish={({ source, relation, target }) =>
           onSubmit({
             source: { term: source.trim() },
             relation: relation.trim(),
             target: { term: target.trim() },
-            ...(groupId?.trim() ? { group_id: groupId.trim() } : {}),
           })
         }
       >
@@ -127,12 +125,6 @@ export function AddTerminologyDrawer({
           <Input
             maxLength={200}
             placeholder={t("aidpKnowledge.graphTargetExample")}
-          />
-        </Form.Item>
-        <Form.Item name="groupId" label={t("aidpKnowledge.graphTripleGroupId")}>
-          <Input
-            maxLength={200}
-            placeholder={t("aidpKnowledge.graphGroupHint")}
           />
         </Form.Item>
       </Form>

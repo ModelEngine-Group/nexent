@@ -2,7 +2,7 @@
 
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Tag, Tooltip } from "antd";
+import { Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 
 import type {
@@ -28,9 +28,14 @@ function NameCell({
           {badge.label}
         </Tag>
       )}
-      <span className="truncate" title={name || undefined}>
+      <Typography.Text
+        className="min-w-0 flex-1"
+        ellipsis={{
+          tooltip: <span className="break-all">{name}</span>,
+        }}
+      >
         {name || DASH}
-      </span>
+      </Typography.Text>
     </div>
   );
 }

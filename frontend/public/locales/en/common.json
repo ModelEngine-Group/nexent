@@ -6744,7 +6744,6 @@
   "aidpKnowledge.graphSourceExample": "For example, Uninterruptible power supply",
   "aidpKnowledge.graphRelationExample": "For example, contains",
   "aidpKnowledge.graphTargetExample": "For example, Battery pack",
-  "aidpKnowledge.graphGroupHint": "Optional. Use the same ID for related triples.",
   "aidpKnowledge.graphAliasExample": "For example, UPS",
   "aidpKnowledge.graphSourceRequired": "Enter a source term.",
   "aidpKnowledge.graphRelationRequired": "Enter the relationship between the terms.",

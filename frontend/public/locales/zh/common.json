@@ -6672,7 +6672,6 @@
   "aidpKnowledge.graphSourceExample": "例如，不间断电源",
   "aidpKnowledge.graphRelationExample": "例如，包含",
   "aidpKnowledge.graphTargetExample": "例如，蓄电池组",
-  "aidpKnowledge.graphGroupHint": "选填，同一组关系填写相同的编号",
   "aidpKnowledge.graphAliasExample": "例如，UPS",
   "aidpKnowledge.graphSourceRequired": "请填写起始术语。",
   "aidpKnowledge.graphRelationRequired": "请填写两个术语之间的关系。",

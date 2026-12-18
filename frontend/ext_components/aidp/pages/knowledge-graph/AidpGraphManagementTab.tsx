@@ -7,17 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useTripleColumns } from "./hooks/useTripleColumns";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 
-import {
-  Alert,
-  Pagination,
-  App,
-  Button,
-  Empty,
-  Space,
-  Table,
-  Tabs,
-  Tooltip,
-} from "antd";
+import { Alert, App, Button, Empty, Space, Tabs, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
@@ -34,6 +24,7 @@ import type {
   AidpGraphTripleItem,
   AidpGraphTripleType,
 } from "@/ext_components/aidp/shared/types/graph";
+import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import log from "@/lib/logger";
@@ -51,6 +42,7 @@ import {
   EditMappingDrawer,
 } from "./TripleFormDrawers";
 import { TripleSpreadsheet } from "./TripleSpreadsheet";
+import { TripleTable, useTripleColumnWidths } from "./TripleTable";
 
 interface AidpGraphManagementTabProps {
   knowledgeBaseId: string;
@@ -518,10 +510,19 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     <Empty description={t("aidpKnowledge.graphTriplesEmpty")} />
   );
 
+  const ordinaryHeaders = useTripleColumnWidths(ordinaryColumns);
+  const termHeaders = useTripleColumnWidths(terminologyColumns);
+  const mappingHeaders = useTripleColumnWidths(mappingColumns);
+  const tableKey = `${activeTab}-${page}-${pageSize}`;
+  const tableProps = {
+    loading: triplesQuery.isFetching,
+    locale: { emptyText },
+  };
+
   return (
-    <div className="flex min-h-[400px] flex-col gap-3">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Tabs
-        destroyOnHidden
+        className="shrink-0 [&>.ant-tabs-content-holder]:hidden"
         activeKey={activeTab}
         onChange={(key) => {
           setActiveTab(key as TripleTab);
@@ -531,21 +532,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           {
             key: "ordinary",
             label: tabLabel("ordinary", t("aidpKnowledge.graphSubTabOrdinary")),
-            children: (
-              <>
-                {toolbar}
-                <Table<AidpGraphOrdinaryTripleRecord>
-                  rowKey="key"
-                  columns={ordinaryColumns}
-                  dataSource={ordinaryRows}
-                  loading={triplesQuery.isFetching}
-                  pagination={false}
-                  size="middle"
-                  scroll={{ x: 800 }}
-                  locale={{ emptyText }}
-                />
-              </>
-            ),
           },
           {
             key: "terminology",
@@ -553,75 +539,71 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
               "terminology",
               t("aidpKnowledge.graphSubTabTerminology")
             ),
-            children: (
-              <>
-                {toolbar}
-                <Table<AidpGraphTerminologyRecord>
-                  rowKey="key"
-                  columns={terminologyColumns}
-                  dataSource={terminologyRows}
-                  loading={triplesQuery.isFetching}
-                  rowSelection={{
-                    getCheckboxProps: (record) => ({
-                      disabled: writePending || !deletableTerm(record),
-                    }),
-                    selectedRowKeys: selectedKeys,
-                    onChange: setSelectedKeys,
-                  }}
-                  pagination={false}
-                  size="middle"
-                  scroll={{ x: 750 }}
-                  locale={{ emptyText }}
-                />
-              </>
-            ),
           },
           {
             key: "mappings",
             label: tabLabel("mappings", t("aidpKnowledge.graphSubTabMappings")),
-            children: (
-              <>
-                {toolbar}
-                <Table<AidpGraphMappingRecord>
-                  rowKey="key"
-                  columns={mappingColumns}
-                  dataSource={mappingRows}
-                  loading={triplesQuery.isFetching}
-                  rowSelection={{
-                    getCheckboxProps: (record) => ({
-                      disabled: writePending || !actionableMapping(record),
-                    }),
-                    selectedRowKeys: selectedKeys,
-                    onChange: setSelectedKeys,
-                  }}
-                  pagination={false}
-                  size="middle"
-                  scroll={{ x: 820 }}
-                  locale={{ emptyText }}
-                />
-              </>
-            ),
           },
         ]}
       />
+      <div className="shrink-0">{toolbar}</div>
+      {activeTab === "ordinary" ? (
+        <TripleTable<AidpGraphOrdinaryTripleRecord>
+          key={tableKey}
+          {...tableProps}
+          columns={ordinaryHeaders}
+          dataSource={ordinaryRows}
+        />
+      ) : activeTab === "terminology" ? (
+        <TripleTable<AidpGraphTerminologyRecord>
+          key={tableKey}
+          {...tableProps}
+          columns={termHeaders}
+          dataSource={terminologyRows}
+          rowSelection={{
+            getCheckboxProps: (record) => ({
+              disabled: writePending || !deletableTerm(record),
+            }),
+            selectedRowKeys: selectedKeys,
+            onChange: setSelectedKeys,
+          }}
+        />
+      ) : (
+        <TripleTable<AidpGraphMappingRecord>
+          key={tableKey}
+          {...tableProps}
+          columns={mappingHeaders}
+          dataSource={mappingRows}
+          rowSelection={{
+            getCheckboxProps: (record) => ({
+              disabled: writePending || !actionableMapping(record),
+            }),
+            selectedRowKeys: selectedKeys,
+            onChange: setSelectedKeys,
+          }}
+        />
+      )}
 
-      <div className="flex flex-wrap items-center justify-end gap-3">
+      <div className="mt-3 flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-gray-200 pt-3">
         {total != null && (
-          <span className="mr-auto">
+          <span className="mr-auto shrink-0">
             {t("common.pagination.total", { total })}
           </span>
         )}
         {total != null && total > 0 ? (
-          <Pagination
-            current={page}
-            pageSize={pageSize}
-            total={Math.min(total, 100000 + pageSize)}
-            pageSizeOptions={[10, 20, 50, 100]}
-            showSizeChanger
-            onChange={(next, size) =>
-              changePage(size === pageSize ? next : 1, size)
-            }
-          />
+          <div className="min-w-0 flex-1">
+            <AidpPagination
+              key={activeTab}
+              currentPage={page}
+              pageSize={pageSize}
+              total={Math.min(total, 100000 + pageSize)}
+              totalReliable
+              hasMore={!!hasNext}
+              showTotal={false}
+              onPageChange={(next) => changePage(next, pageSize)}
+              onPageSizeChange={(size) => changePage(1, size)}
+            />
+          </div>
         ) : (
           (page > 1 || hasNext) && (
             <Space>
