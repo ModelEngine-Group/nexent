@@ -9,7 +9,7 @@ import pytest
 
 from test.common.creator_runtime_boundary import isolate_creator_runtime
 
-from contracts.agent import NL2SkillRunRequest
+from contracts.agent.requests import NL2SkillRunRequest
 from management.api.skill import creation
 from management.services.conversation.creator import execution as creator_execution
 from management.services.conversation import model_preferences

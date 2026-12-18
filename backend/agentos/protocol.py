@@ -6,7 +6,7 @@ import binascii
 from enum import Enum
 from typing import Annotated, Literal
 
-from agentos.knowledge import KnowledgeFileReference, KnowledgeOperation
+from agentos.knowledge.protocol import KnowledgeFileReference, KnowledgeOperation
 from agentos.settings import WorkbenchGenerationConfig
 from agentos.runtime_metadata import validate_runtime_metadata
 from pydantic import (

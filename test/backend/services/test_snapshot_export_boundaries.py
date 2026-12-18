@@ -9,11 +9,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import EvaluationAnalysisTool, EvaluationFileTool, EvaluationSkillTool, PreparedMemorySearch
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ValidationError
-from contracts.knowledge import ResolvedKnowledgeScope
+from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
 from management.services.agent.preparation import evaluation_snapshot as snapshot
 from management.services.agent.preparation import run as preparation

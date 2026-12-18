@@ -10,7 +10,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException
-from contracts.roles import has_any_role, primary_role, roles_from_record
+from contracts.access.roles import has_any_role, primary_role, roles_from_record
 from management.db.conversation.repository import soft_delete_all_conversations_by_user
 from management.db.identity.account import delete_account
 from management.db.identity.group import (

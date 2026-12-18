@@ -16,7 +16,7 @@ import jwt
 from permission.identity import token_codec
 from fastapi import Depends, Header, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from contracts.authentication import (
+from contracts.access.authentication import (
     AuthenticatedIdentity,
     CredentialKind,
     NorthboundContext,
@@ -44,7 +44,7 @@ from contracts.errors.exceptions import (
     TokenExpiredError,
     UnauthorizedError,
 )
-from contracts.roles import (
+from contracts.access.roles import (
     has_any_role,
     normalize_roles,
     primary_role,

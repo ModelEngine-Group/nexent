@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from functools import partial
 
 from contracts.constants import environment
-from contracts.knowledge_maintenance import (
+from contracts.knowledge.maintenance import (
     BROKER_INVENTORY,
     LEGACY_INDEX_OWNER,
     LEGACY_INGESTION_INVENTORY,

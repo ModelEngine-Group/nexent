@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.model import ModelOutletValidationRequest
+from contracts.model.requests import ModelOutletValidationRequest
 from management.services.model import profiles as service
 from nexent.core.model_service.concurrency import model_concurrency_limiter
 from shared.model_service_profiles import resolved_profile_for_test

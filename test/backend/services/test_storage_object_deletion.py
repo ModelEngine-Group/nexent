@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.knowledge import KnowledgeStorageContext
+from contracts.knowledge.scope import KnowledgeStorageContext
 from nexent.storage.errors import Conflict, OutcomeUnknown, Unavailable
 from nexent.storage.models import DeleteReceipt, StorageScope, WriteOutcome
 

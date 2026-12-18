@@ -10,7 +10,7 @@ from starlette.responses import JSONResponse, Response
 from contracts.constants.constants import ASSET_OWNER_SKILL_VIEW_DENIED, _NOT_FOUND_TEXT
 from contracts.errors.exceptions import AppException, ForbiddenError, SkillException, UnauthorizedError
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.skill import SkillCreateRequest, SkillInstanceInfoRequest, SkillUpdateRequest
+from contracts.agent.skill import SkillCreateRequest, SkillInstanceInfoRequest, SkillUpdateRequest
 from permission.authorization.dependencies import require
 from permission.authorization.models import CurrentUser
 from contracts.errors.exceptions import RunModelControlsError
@@ -22,7 +22,7 @@ from management.services.conversation.creation_history import (
     prepare_creation_history,
     persist_creation_stream,
 )
-from contracts.skill import InstallSkillsRequest, SkillCreateRequest, SkillInstanceInfoRequest, SkillUpdateRequest
+from contracts.agent.skill import InstallSkillsRequest, SkillCreateRequest, SkillInstanceInfoRequest, SkillUpdateRequest
 from permission.authentication.session import get_current_user_id
 from management.services.skill.service import SkillService, UnsupportedSkillFilePreview
 from management.services.skill.transfer import get_official_skills_with_status, install_skills_from_zip_for_tenant, update_skill_list

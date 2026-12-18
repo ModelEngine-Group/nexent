@@ -12,8 +12,8 @@ from typing import Any, Dict, List, Literal, Optional
 from starlette.datastructures import UploadFile
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest
-from contracts.authentication import NorthboundContext
+from contracts.agent.requests import AgentRequest
+from contracts.access.authentication import NorthboundContext
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import (
     AIDP_API_KEY,

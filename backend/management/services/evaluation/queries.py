@@ -7,8 +7,8 @@ from typing import Any
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.evaluation import EvalPassStatus
-from contracts.roles import has_any_role, roles_from_record
+from contracts.evaluation.requests import EvalPassStatus
+from contracts.access.roles import has_any_role, roles_from_record
 from management.db.evaluation.runs import (
     get_agent_evaluation,
     get_evaluation_case_scores,

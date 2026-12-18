@@ -6,14 +6,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from agentos.protocol import ModelMetadata
-from agentos.knowledge import KnowledgeBaseState, KnowledgeJobState
-from contracts.knowledge_ingestion import (
+from agentos.knowledge.protocol import KnowledgeBaseState, KnowledgeJobState
+from contracts.knowledge.ingestion import (
     INGESTION_DATASET,
     LEGACY_FILE_ID_OCCUPANCY,
     KnowledgeIngestionIntent,
     canonical_legacy_file_id,
 )
-from contracts.knowledge_maintenance import (
+from contracts.knowledge.maintenance import (
     LegacyVectorFileLink,
     SourceFinding,
     SourceInspectionPage,

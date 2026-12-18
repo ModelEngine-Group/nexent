@@ -2,7 +2,7 @@
 """Physical cleanup requires its durable owner attempt and ended covered writers."""
 
 import pytest
-from agentos.knowledge import KnowledgeFileDelete
+from agentos.knowledge.protocol import KnowledgeFileDelete
 from nexent.storage.errors import Conflict, InvalidInput
 
 from test.backend.services.test_knowledge_jobs import lookup, started

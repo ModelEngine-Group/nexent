@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_deletion import DELETION_KNOWLEDGE_DATASET as KNOWLEDGE
+from contracts.knowledge.deletion import DELETION_KNOWLEDGE_DATASET as KNOWLEDGE
 from management.services.knowledge_base.deletion.journal import DeletionJournal
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import WriteReceipt

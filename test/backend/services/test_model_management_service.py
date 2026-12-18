@@ -17,7 +17,7 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 
-# Stub external modules required by contracts.agent before importing services
+# Stub external modules required by contracts.agent.requests before importing services
 if "nexent" not in sys.modules:
     sys.modules["nexent"] = mock.MagicMock()
 if "nexent.core" not in sys.modules:
@@ -75,8 +75,8 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 if "database" in sys.modules:
     setattr(sys.modules["database"], "client", database_client_mod)
 
-# Stub contracts.agent to avoid deep dependencies
-consts_model_mod = types.ModuleType("contracts.agent")
+# Stub contracts.agent.requests to avoid deep dependencies
+consts_model_mod = types.ModuleType("contracts.agent.requests")
 
 
 class _EnumItem:
@@ -110,7 +110,7 @@ class _ProcessParams:
 
 
 def _infer_model_type_from_name(model_name: str) -> str:
-    """Mock implementation mirroring the real contracts.model._infer_model_type_from_name."""
+    """Mock implementation mirroring the real contracts.model.requests._infer_model_type_from_name."""
     if not model_name:
         return "llm"
     name = model_name.lower()
@@ -301,8 +301,8 @@ utils_memory_mod = types.ModuleType("utils.memory_utils")
 utils_memory_mod.build_memory_config = lambda *args, **kwargs: {}
 sys.modules["utils.memory_utils"] = utils_memory_mod
 
-# Stub contracts.model_names used by service
-utils_name_mod = types.ModuleType("contracts.model_names")
+# Stub contracts.model.names used by service
+utils_name_mod = types.ModuleType("contracts.model.names")
 utils_name_mod.get_model_name_from_config = lambda cfg: (
     f"{cfg['model_repo']}/{cfg['model_name']}" if cfg.get("model_repo")
     else cfg.get("model_name", cfg.get("modelName", ""))
@@ -311,10 +311,6 @@ utils_name_mod.get_model_name_from_config = lambda cfg: (
 
 def _add_repo_to_name(model_repo, model_name):
     return f"{model_repo}/{model_name}" if model_repo else model_name
-
-
-def _split_display_name(model_name: str):
-    return model_name.split("/")[-1]
 
 
 def _split_repo_name(model_name: str):
@@ -330,10 +326,9 @@ def _sort_models_by_id(model_list):
 
 
 utils_name_mod.add_repo_to_name = _add_repo_to_name
-utils_name_mod.split_display_name = _split_display_name
 utils_name_mod.split_repo_name = _split_repo_name
 utils_name_mod.sort_models_by_id = _sort_models_by_id
-sys.modules["contracts.model_names"] = utils_name_mod
+sys.modules["contracts.model.names"] = utils_name_mod
 
 # Stub management.services.file.upload.utils so file_management_service can be imported
 # by other tests in the same pytest process without pulling auth/database deps.
@@ -395,7 +390,7 @@ db_mm_mod.get_models_by_tenant_factory_type = _get_models_by_tenant_factory_type
 
 
 def _get_model_by_model_id(model_id: int, tenant_id: str):
-    # Minimal model config stub for contracts.model_names.get_model_name_from_config usage
+    # Minimal model config stub for contracts.model.names.get_model_name_from_config usage
     return {
         "model_id": model_id,
         "model_repo": "openai",

@@ -3,7 +3,7 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge_ingestion import INGESTION_DATASET, LEGACY_FILE_ID_OCCUPANCY
+from contracts.knowledge.ingestion import INGESTION_DATASET, LEGACY_FILE_ID_OCCUPANCY
 from nexent.storage.errors import Unavailable
 from nexent.storage.models import StorageScope
 

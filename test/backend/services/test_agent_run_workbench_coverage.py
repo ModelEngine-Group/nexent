@@ -14,11 +14,11 @@ from httpx import ASGITransport, AsyncClient
 from starlette.responses import StreamingResponse
 
 from infrastructure.agentos_identity import ServicePrincipal
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import CompatibilityConversationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.knowledge import ResolvedKnowledgeScope
+from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
 from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
 from management.api.agent import conversation_run

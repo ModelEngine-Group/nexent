@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import (
     REPLAY_COUNT_HEADER,
     AgentLegacyResume,
@@ -26,7 +26,7 @@ from agentos.protocol import (
     PreparedEphemeralRun,
     WorkbenchDebugSkillLookup,
 )
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from agentos.errors import RuntimeServiceUnavailableError
 from agent_execution.preparation.model_config import create_model_config_from_record

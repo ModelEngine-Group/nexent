@@ -7,13 +7,13 @@ from collections import deque
 from typing import Optional
 from uuid import uuid4
 
-from contracts.agent import (
+from contracts.agent.requests import (
     AgentInfoRequest,
     AgentNameBatchCheckRequest,
     AgentNameBatchRegenerateRequest,
     AgentUnavailableReason,
 )
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from contracts.constants.constants import (
     CAN_EDIT_ALL_USER_ROLES,
     LANGUAGE,
@@ -29,9 +29,9 @@ from contracts.errors.exceptions import (
     ResourceBindingError,
     TenantResourceLimitError,
 )
-from contracts.roles import has_any_role, roles_from_record
-from contracts.skill import SkillInstanceInfoRequest
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.access.roles import has_any_role, roles_from_record
+from contracts.agent.skill import SkillInstanceInfoRequest
+from contracts.agent.tool import ToolInstanceInfoRequest
 from management.db.a2a import repository as a2a_agent_db
 from management.db.a2a.repository import query_external_sub_agents
 from management.db.agent.repository import (

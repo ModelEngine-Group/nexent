@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
-from agentos.knowledge_sources import KnowledgeSources, KnowledgeSourcesResult
+from agentos.knowledge.sources import KnowledgeSources, KnowledgeSourcesResult
 from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,
 )

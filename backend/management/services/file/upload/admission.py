@@ -7,9 +7,9 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
-from contracts.knowledge_admission import KnowledgeUploadFile
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.admission import KnowledgeUploadFile
 from management.services.knowledge_base.admission import (
     change_knowledge_admission,
     require_admission_actor,

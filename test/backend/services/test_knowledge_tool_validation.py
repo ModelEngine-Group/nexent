@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from agentos.protocol import AgentToolResult
-from contracts.tool import ToolValidateRequest
+from contracts.agent.tool import ToolValidateRequest
 from management.services.tool import knowledge_validation
 
 

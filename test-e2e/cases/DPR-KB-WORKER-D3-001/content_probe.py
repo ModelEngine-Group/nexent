@@ -4,9 +4,9 @@
 from io import BytesIO
 from types import SimpleNamespace
 
-from agentos.knowledge import CleanseArtifact, KnowledgeContentRequest
+from agentos.knowledge.protocol import CleanseArtifact, KnowledgeContentRequest
 from agentos.errors import RuntimeUpstreamError
-from contracts.knowledge_cleanse import KnowledgeCleanseRequest
+from contracts.knowledge.cleanse import KnowledgeCleanseRequest
 from management.services.file.cleanse.projection import cleanse_object
 from nexent.storage.models import ObjectRef, Revision
 from nexent.storage.objects import read_verified_object
@@ -76,7 +76,7 @@ def prepare_content(engine, source, policy, actor, context):
     assert policy.transition(
         handle, status="completed", artifact=artifact, context=context()
     )
-    from agentos.knowledge import KnowledgeFileGrant, KnowledgeFileSourceDisplay
+    from agentos.knowledge.protocol import KnowledgeFileGrant, KnowledgeFileSourceDisplay
 
     grant = KnowledgeFileGrant(
         knowledge_id=1,

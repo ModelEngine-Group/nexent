@@ -6,7 +6,7 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
 from contracts.constants.environment import APP_VERSION
 from management.services.conversation import creation_history
 from management.services.conversation.creator import execution as execution

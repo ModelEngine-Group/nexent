@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.knowledge_tool import knowledge_tool_info
+from contracts.knowledge.tool import knowledge_tool_info
 from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
 

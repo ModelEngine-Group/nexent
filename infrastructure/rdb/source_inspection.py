@@ -2,7 +2,7 @@
 """Read-only source/ledger projections are fixed to one selected KB before tenant scope."""
 
 import sqlalchemy as sa
-from contracts.knowledge_maintenance import INSPECTION_FILES, INSPECTION_LEDGER
+from contracts.knowledge.maintenance import INSPECTION_FILES, INSPECTION_LEDGER
 from nexent.storage.errors import InvalidInput, ScopeDenied
 
 from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle

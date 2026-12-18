@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, call
 
 import pytest
 
-from contracts.agent import NL2AgentRunRequest, SystemAgentRef
+from contracts.agent.requests import NL2AgentRunRequest, SystemAgentRef
 from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
 from management.services.conversation.creator import execution as execution
 from management.services.conversation.creator import runtime as runtime

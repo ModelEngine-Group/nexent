@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from nexent.multi_modal.utils import parse_s3_url
 
-from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from contracts.file.tickets import InvalidObjectTicket, issue_download_url
 from infrastructure.file_reads import read_attachment_size
 from infrastructure.object_storage.read_access import can_read_object
 

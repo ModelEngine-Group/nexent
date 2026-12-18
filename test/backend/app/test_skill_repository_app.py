@@ -21,7 +21,7 @@ sys.path.insert(0, backend_dir)
 sys.modules.setdefault("management.services.skill.repository", MagicMock())
 sys.modules.setdefault("permission.authentication.session", MagicMock())
 
-consts_model = types.ModuleType("contracts.agent")
+consts_model = types.ModuleType("contracts.agent.requests")
 
 
 class _SkillRepositoryListingCreateRequest(BaseModel):

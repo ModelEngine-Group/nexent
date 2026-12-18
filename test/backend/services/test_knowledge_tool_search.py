@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from agentos.protocol import ModelResult
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeBaseGrant,
     KnowledgeFileReference,
     KnowledgeSearchGrant,

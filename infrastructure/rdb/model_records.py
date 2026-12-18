@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import and_, desc, func, insert, select, update
 
 from contracts.constants.constants import DEFAULT_EXPECTED_CHUNK_SIZE, DEFAULT_MAXIMUM_CHUNK_SIZE
-from contracts.model import filter_extra_params
+from contracts.model.requests import filter_extra_params
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.model_record import ModelRecord

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """System discovery exposes known cleansing scopes without payload or writes."""
 
-from contracts.knowledge_cleanse import CLEANSE_DISPATCH_DATASET as DATASET
+from contracts.knowledge.cleanse import CLEANSE_DISPATCH_DATASET as DATASET
 from nexent.storage.models import StorageScope
 from sqlalchemy import select
 

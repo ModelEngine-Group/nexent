@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from contracts.errors.exceptions import RunModelControlsError
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.preparation import evaluation_snapshot, run

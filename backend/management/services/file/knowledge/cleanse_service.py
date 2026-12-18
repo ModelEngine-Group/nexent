@@ -2,7 +2,7 @@
 """KB-only admission; durable jobs are dispatched separately after record commit."""
 
 from contracts.constants import environment
-from contracts.knowledge_cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
+from contracts.knowledge.cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
 from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization
 from management.services.file.cleanse.cancellation import (
     cancel_knowledge_executions,

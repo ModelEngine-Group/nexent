@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.knowledge import SyncDatamateRequest
+from contracts.knowledge.scope import SyncDatamateRequest
 from contracts.errors.exceptions import DataMateConnectionError, TokenExpiredError
 import logging
 from typing import Optional

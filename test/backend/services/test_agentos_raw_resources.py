@@ -9,9 +9,9 @@ import pytest
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import CompatibilityConversationRun, PreparedEphemeralRun
-from contracts.knowledge import ResolvedKnowledgeScope
+from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.runtime import client as runtime_client

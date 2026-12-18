@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Construct parser and scoped storage in a child; retain job ownership in Management."""
 
-from agentos.knowledge import ObjectReference
-from contracts.knowledge_cleanse import parse_cleanse_request
+from agentos.knowledge.protocol import ObjectReference
+from contracts.knowledge.cleanse import parse_cleanse_request
 from nexent.storage.errors import (
     CapabilityUnsupported,
     DeadlineExceeded,

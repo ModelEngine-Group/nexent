@@ -4,13 +4,13 @@
 import logging
 from http import HTTPStatus
 
-from contracts.configuration import (
+from contracts.system.configuration import (
     SystemConfigurationChangesRequest,
     SystemConfigurationRecommendationRequest,
 )
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from contracts.resource_denylist import GlobalDenylistUpdate
+from contracts.access.denylist import GlobalDenylistUpdate
 from permission.resources.denylist import DenylistConflict, read_denylist, update_denylist
 from permission.authentication.session import authenticate
 from infrastructure.system_configuration.catalog import (

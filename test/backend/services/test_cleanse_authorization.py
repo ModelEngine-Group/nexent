@@ -3,7 +3,7 @@
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_cleanse import KnowledgeCleanseLookup
+from contracts.knowledge.cleanse import KnowledgeCleanseLookup
 from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
@@ -215,7 +215,7 @@ def test_execution_preserves_original_request_identity(resources, field, value):
 
 
 def test_source_only_deletion_fence_stops_execution_while_preserving_history_read(resources):
-    from agentos.knowledge import KnowledgeFileReference
+    from agentos.knowledge.protocol import KnowledgeFileReference
 
     authorize, update, _, _ = resources
     update("cleanse_files", status="COMPLETED", deletion_request={"scope": "source_only"})

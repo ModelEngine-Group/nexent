@@ -29,10 +29,10 @@ _MOCKED_MODULE_NAMES = (
     "permission.authentication.session",
     "management.services.configuration.tenant.settings",
     "utils.memory_utils",
-    "contracts.model_names",
+    "contracts.model.names",
     "consts",
     "contracts.constants.environment",
-    "contracts.agent",
+    "contracts.agent.requests",
     "contracts.constants.constants",
     "nexent",
     "nexent.core",
@@ -67,7 +67,7 @@ sys.modules['utils'] = MockModule()
 sys.modules['permission.authentication.session'] = MockModule()
 sys.modules['management.services.configuration.tenant.settings'] = MockModule()
 sys.modules['utils.memory_utils'] = MockModule()
-sys.modules['contracts.model_names'] = MockModule()
+sys.modules['contracts.model.names'] = MockModule()
 sys.modules['consts'] = MockModule()
 consts_const_module = MockModule()
 consts_const_module.LOCALHOST_IP = "127.0.0.1"
@@ -128,13 +128,6 @@ class ModelConnectStatusEnum:
     DETECTING = "detecting"
 
 # Define a ModelResponse class for testing
-
-
-class ModelResponse:
-    def __init__(self, code, message="", data=None):
-        self.code = code
-        self.message = message
-        self.data = data or {}
 
 
 # Now import the module under test

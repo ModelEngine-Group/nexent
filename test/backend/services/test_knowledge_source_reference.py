@@ -4,7 +4,7 @@
 import json
 
 import pytest
-from agentos.knowledge import KnowledgeSourceReference
+from agentos.knowledge.protocol import KnowledgeSourceReference
 from agent_execution.output.stream import AssistantMessageProjection
 from pydantic import ValidationError
 

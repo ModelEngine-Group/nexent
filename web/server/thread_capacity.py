@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from permission.identity.context import trusted_identity
 
 if TYPE_CHECKING:

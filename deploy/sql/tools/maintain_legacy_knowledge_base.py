@@ -20,7 +20,7 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge_maintenance import (
+from contracts.knowledge.maintenance import (
     PENDING_CHECKS,
     RUNTIME_PENDING_CHECKS,
     TASK_PENDING_CHECKS,

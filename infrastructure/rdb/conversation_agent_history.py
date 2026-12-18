@@ -7,7 +7,7 @@ from typing import Any, Optional
 from sqlalchemy import and_, case, desc, exists, false, func, or_, select
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.conversation import (
+from contracts.conversation.messages import (
     conversation_time_as_utc,
     decode_agent_conversation_cursor,
     decode_agent_group_cursor,

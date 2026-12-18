@@ -1,9 +1,11 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Capacity catalog fallbacks and optional telemetry regression tests."""
 
 from unittest.mock import MagicMock, mock_open
 
 import pytest
-from contracts.model import CapacitySuggestionMatchKind
+from contracts.model.requests import CapacitySuggestionMatchKind
 from management.services.model import capacity
 
 

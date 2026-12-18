@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, call
 from uuid import UUID
 
 import pytest
-from contracts.agent import WorkbenchSessionConfig
+from contracts.agent.requests import WorkbenchSessionConfig
 from agentos.protocol import (
     EvaluationAgentResult,
     ManagementOperation,
@@ -24,7 +24,7 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from agentos.errors import RuntimeServiceUnavailableError
-from contracts.evaluation import AgentEvaluationTrialRunRequest
+from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity

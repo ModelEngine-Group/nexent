@@ -4,7 +4,7 @@
 import asyncio
 
 import anyio
-from contracts.file_types import get_content_type
+from contracts.file.types import get_content_type
 from management.services.file.streaming import open_object_stream
 
 

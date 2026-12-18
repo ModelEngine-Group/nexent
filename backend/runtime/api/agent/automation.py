@@ -6,8 +6,8 @@ import logging
 
 from anyio import CancelScope
 from agentos.protocol import AgentRunReference, AgentStop
-from contracts.automation import AutomationResponse
-from agentos.automation_ingress import AutomationManualCompletion
+from contracts.agent.automation import AutomationResponse
+from agentos.ingress.automation import AutomationManualCompletion
 from contracts.errors.exceptions import AgentAutomationError
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from fastapi import APIRouter, HTTPException

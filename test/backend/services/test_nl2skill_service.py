@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.agent import NL2SkillRunRequest
+from contracts.agent.requests import NL2SkillRunRequest
 from management.services.skill import creation as skill_service
 from management.services.model import creator_snapshot
 from agent_execution.output.skill_creation import (

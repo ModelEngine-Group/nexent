@@ -4,7 +4,7 @@
 import math
 from time import monotonic
 
-from contracts.knowledge_cleanse import parse_cleanse_request
+from contracts.knowledge.cleanse import parse_cleanse_request
 from nexent.storage.errors import InvalidInput, OperationCancelled, ScopeDenied
 
 

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from agentos.knowledge_documents import KnowledgeDocument, KnowledgeDocumentsAppended
+from agentos.knowledge.documents import KnowledgeDocument, KnowledgeDocumentsAppended
 from management.services.knowledge_base import document_append
 from nexent.storage.errors import Conflict, DeadlineExceeded
 
@@ -60,7 +60,7 @@ async def test_embedding_batch_setting_is_preserved_within_physical_batch_limit(
 
 @pytest.mark.parametrize("model_id", [2, 3])
 async def test_pinned_model_version_must_match_current_kb_before_rpc(writer, model_id):
-    from agentos.knowledge import ModelVersion
+    from agentos.knowledge.protocol import ModelVersion
 
     s = writer
     binding = ModelVersion(model_id=model_id, revision="fixed-r1")

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
 from management.services.file.upload.admission import KnowledgeUploadAdmission
 from management.services.knowledge_base.base_deletion.execute import (
     request_knowledge_base_deletion,

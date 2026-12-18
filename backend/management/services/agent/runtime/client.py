@@ -11,7 +11,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
 from web.client import create_httpx_client
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import (
     AgentLegacyResume,
     AgentResume,
@@ -33,7 +33,7 @@ from contracts.constants.environment import (
     NEXENT_AGENT_CORE,
     RUNTIME_SERVICE_URL,
 )
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import (
     NorthboundStopInProgressError,
     RunModelControlsError,
@@ -68,7 +68,7 @@ async def apply_creator_prompt_in_runtime(scope, action, data, *, resume_confirm
     """Use old in-process confirmation only for a Runtime without the new operation."""
     import json
 
-    from agentos.creator_ingress import CreatorPromptAction
+    from agentos.ingress.creator import CreatorPromptAction
     from contracts.errors.exceptions import AgentDraftEditError, RuntimeCoordinationUnavailableError
     from infrastructure.redis.nl2agent_state import ResourceStateError
 

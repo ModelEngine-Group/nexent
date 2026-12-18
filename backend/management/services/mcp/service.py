@@ -28,8 +28,8 @@ from contracts.errors.exceptions import (
     McpPortConflictError,
     McpValidationError,
 )
-from contracts.roles import has_any_role, roles_from_record
-from contracts.tool import MCPConfigRequest
+from contracts.access.roles import has_any_role, roles_from_record
+from contracts.agent.tool import MCPConfigRequest
 from web.client import create_httpx_client
 from infrastructure.mcp_visibility import filter_visible_mcp_records
 from management.db.identity.group import query_group_ids_by_user

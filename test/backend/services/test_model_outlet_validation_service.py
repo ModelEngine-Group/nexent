@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from contracts.errors.exceptions import ModelOutletConflictError
-from contracts.model import ModelOutletCreateRequest, ModelOutletValidationRequest
+from contracts.model.requests import ModelOutletCreateRequest, ModelOutletValidationRequest
 from nexent.core.model_service.contracts import AssistantMessage, ModelError, ModelEvent
 from nexent.core.model_service.service import ModelServiceError
 from management.services.model.profiles import build_outlet_draft, validate_model_outlet

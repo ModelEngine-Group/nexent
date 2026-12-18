@@ -22,8 +22,8 @@ from typing import Callable, Optional
 from fastapi import APIRouter, Depends, Path as PathParam, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from contracts.authentication import AuthenticatedIdentity
-from contracts.northbound_exposure import nb_exposed
+from contracts.access.authentication import AuthenticatedIdentity
+from contracts.integration.exposure import nb_exposed
 from contracts.errors.exceptions import ForbiddenError
 from management.api.identity.dependency import unified_identity
 from management.api.identity.gate_policies import (

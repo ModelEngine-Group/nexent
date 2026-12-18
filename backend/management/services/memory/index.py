@@ -3,7 +3,7 @@
 
 from typing import Optional
 
-from contracts.knowledge import VectorDatabaseType
+from contracts.knowledge.scope import VectorDatabaseType
 from infrastructure.vdb.memory_index import MemoryIndexService as StorageMemoryIndex
 from management.services.knowledge_base.service import get_vector_db_core
 

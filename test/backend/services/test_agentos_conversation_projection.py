@@ -10,7 +10,7 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentRunReference
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agent_execution.output.prepared_projection import _collect_checkpoint
 from management.services.agent.prepared import projection as prepared_projection

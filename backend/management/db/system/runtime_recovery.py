@@ -4,7 +4,7 @@
 
 from sqlalchemy import func, update
 
-from contracts.evaluation import EvalRunStatus
+from contracts.evaluation.requests import EvalRunStatus
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.sandbox_recovery import _positive_id, fail_exact_owned_work as _fail_exact_owned_work
 from management.db.models import AgentEvaluation

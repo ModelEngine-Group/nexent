@@ -18,10 +18,10 @@ from contextlib import ExitStack
 from time import monotonic
 from uuid import uuid4
 
-from agentos.knowledge import KnowledgeChunksGrant, KnowledgeContentRequest
+from agentos.knowledge.protocol import KnowledgeChunksGrant, KnowledgeContentRequest
 from contracts.constants import environment
 from agentos.errors import RuntimeUpstreamError
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeCollectionAuthorization,
     KnowledgeCollectionGrant,
 )

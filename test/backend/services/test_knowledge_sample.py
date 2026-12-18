@@ -6,7 +6,7 @@ from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
-from agentos.knowledge import KnowledgeSample, KnowledgeSearchGrant
+from agentos.knowledge.protocol import KnowledgeSample, KnowledgeSearchGrant
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import (
     FieldPatch,

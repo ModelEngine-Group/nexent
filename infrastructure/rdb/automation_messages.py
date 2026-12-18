@@ -5,8 +5,8 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from agentos.automation_ingress import AutomationPreparedSource
-from contracts.conversation import MessageSource
+from agentos.ingress.automation import AutomationPreparedSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import (
     AutomationCapabilityBindingInvalidError,
     AutomationNotFoundError,

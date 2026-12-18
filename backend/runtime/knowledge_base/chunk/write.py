@@ -6,10 +6,10 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from agentos.knowledge import KnowledgeChunksGrant
+from agentos.knowledge.protocol import KnowledgeChunksGrant
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from agentos.errors import RuntimeServiceTimeoutError
-from agentos.knowledge_chunk_mutation import (
+from agentos.knowledge.mutation import (
     ChunkCreateData,
     ChunkMutationAuthorization,
     ChunkMutationGrant,
@@ -18,7 +18,7 @@ from agentos.knowledge_chunk_mutation import (
     ChunkMutationState,
     ChunkMutationTarget,
 )
-from agentos.knowledge_chunk_projection import public_id_matches
+from agentos.knowledge.projection import public_id_matches
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import Comparison, OperationContext, VectorKey

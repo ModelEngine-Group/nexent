@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
 from agent_execution.preparation.model_config import create_model_config_from_record
 from agent_execution.preparation import debug_access as authorization

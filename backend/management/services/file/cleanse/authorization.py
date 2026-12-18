@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Current source checks for cleansing on top of the shared Management DAC."""
 
-from agentos.knowledge import ObjectReference
-from contracts.knowledge_cleanse import (
+from agentos.knowledge.protocol import ObjectReference
+from contracts.knowledge.cleanse import (
     KnowledgeCleanseLookup,
     KnowledgeCleanseRequest,
     parse_cleanse_request,

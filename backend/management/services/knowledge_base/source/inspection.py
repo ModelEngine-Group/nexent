@@ -4,10 +4,10 @@
 import hashlib
 import re
 
-from agentos.knowledge import ObjectReference
+from agentos.knowledge.protocol import ObjectReference
 from contracts.constants import environment
-from contracts.knowledge_deletion import NULL_SOURCE_VERSION, is_immutable_source_version
-from contracts.knowledge_maintenance import (
+from contracts.knowledge.deletion import NULL_SOURCE_VERSION, is_immutable_source_version
+from contracts.knowledge.maintenance import (
     INSPECTION_FILES,
     INSPECTION_LEDGER,
     SourceFinding,

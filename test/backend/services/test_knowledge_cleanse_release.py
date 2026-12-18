@@ -7,13 +7,13 @@ from time import monotonic
 from types import SimpleNamespace
 
 import pytest
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     CleanseBlock,
     ObjectReference,
     cleanse_output_prefix,
 )
-from contracts.knowledge_cleanse import cleanse_lookup
+from contracts.knowledge.cleanse import cleanse_lookup
 from nexent.storage.errors import (
     Conflict,
     DeadlineExceeded,

@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from agentos.knowledge_collections import KnowledgeCollectionsAuthorization
+from agentos.knowledge.collections import KnowledgeCollectionsAuthorization
 from management.services.knowledge_base.collection.metadata_authorization import (
     authorize_collection_metadata,
 )

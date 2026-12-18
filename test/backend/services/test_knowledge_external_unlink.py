@@ -6,19 +6,19 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge import STORAGE_LEDGER_DATASET as LEDGER
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
-from contracts.knowledge_base_metadata import (
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET as LEDGER
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.metadata import (
     KNOWLEDGE_CONVERSATIONS as CONVERSATIONS,
 )
-from contracts.knowledge_base_metadata import (
+from contracts.knowledge.metadata import (
     KNOWLEDGE_TAG_ASSIGNMENTS as TAGS,
 )
-from contracts.knowledge_base_metadata import (
+from contracts.knowledge.metadata import (
     KNOWLEDGE_TAG_PROJECTIONS as PROJECTIONS,
 )
-from contracts.knowledge_base_metadata import (
+from contracts.knowledge.metadata import (
     KNOWLEDGE_TOOL_BINDINGS as TOOLS,
 )
 from management.services.knowledge_base import external_unlink as service

@@ -8,7 +8,7 @@ import pytest
 from management.services.evaluation.dispatch import EvaluationRunMissing, EvaluationStateConflict
 
 from contracts.errors.exceptions import AppException
-from contracts.evaluation import EvalRunStatus
+from contracts.evaluation.requests import EvalRunStatus
 from management.services.evaluation import dispatch as service, execution
 from management.services.evaluation.dispatch import EvaluationSubmissionError, dispatch_agent_evaluation_run
 

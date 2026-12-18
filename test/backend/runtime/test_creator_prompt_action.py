@@ -5,7 +5,7 @@ import httpx
 import pytest
 from agentos.protocol import AgentOperation
 from contracts.constants import environment
-from agentos.creator_ingress import CreatorPromptAction
+from agentos.ingress.creator import CreatorPromptAction
 from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI

@@ -14,7 +14,7 @@ import jwt
 from pydantic import EmailStr, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-from contracts.authentication import PendingOAuthIdentity
+from contracts.access.authentication import PendingOAuthIdentity
 from contracts.constants.constants import (
     ASSET_OWNER_INVITE_CODE_TYPE,
     ASSET_OWNER_ROLE,
@@ -38,7 +38,7 @@ from contracts.errors.exceptions import (
     OAuthProviderError,
     TenantResourceLimitError,
 )
-from contracts.roles import (
+from contracts.access.roles import (
     has_any_role,
     invitation_roles,
     primary_role,

@@ -18,10 +18,10 @@ from typing import Annotated, Callable
 from fastapi import APIRouter, Depends, Path as PathParam, Request
 from fastapi.responses import JSONResponse
 
-from contracts.authentication import AuthenticatedIdentity
-from contracts.conversation import BatchDeleteConversationRequest
+from contracts.access.authentication import AuthenticatedIdentity
+from contracts.conversation.messages import BatchDeleteConversationRequest
 from contracts.errors.exceptions import ValidationError
-from contracts.northbound_exposure import nb_exposed
+from contracts.integration.exposure import nb_exposed
 from management.api.identity.dependency import unified_identity
 from management.api.identity.gate_policies import (
     audit_hook,

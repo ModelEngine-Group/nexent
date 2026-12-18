@@ -2,7 +2,7 @@
 """Authenticated tenant administration endpoints for API keys."""
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException, UnauthorizedError, ValidationError
-from contracts.identity import ApiKeyTargetRequest
+from contracts.access.identity import ApiKeyTargetRequest
 import logging
 from http import HTTPStatus
 from typing import Any, Dict, Optional

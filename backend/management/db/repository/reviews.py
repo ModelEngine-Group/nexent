@@ -2,7 +2,7 @@
 
 """Authorized review-table queries and legacy repository mappings."""
 
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.db.agent.models import AgentRepository
 from infrastructure.rdb.mcp_execution_records import McpMarketRecord
 from infrastructure.rdb.resource_review_model import ResourceReview

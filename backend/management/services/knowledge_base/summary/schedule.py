@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from contracts.constants.constants import VALID_SUMMARY_FREQUENCIES
-from contracts.knowledge_summary import (
+from contracts.knowledge.summary import (
     SUMMARY_DATASET,
     SummaryAttempt,
     SummarySchedule,

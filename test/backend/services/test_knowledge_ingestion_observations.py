@@ -2,8 +2,8 @@
 """Management persists child observations so read-only callers need no owner impersonation."""
 
 import pytest
-from agentos.knowledge import KnowledgeJobState
-from contracts.knowledge_cleanse import KnowledgeCleanseState
+from agentos.knowledge.protocol import KnowledgeJobState
+from contracts.knowledge.cleanse import KnowledgeCleanseState
 from nexent.storage.errors import Conflict
 
 from management.services.knowledge_base.file.projection import public_file_state

@@ -7,7 +7,7 @@ from redis.exceptions import RedisError
 from agentos.protocol import MAX_REQUEST_BYTES, ManagementOperation, NL2AgentToolCall
 from management.api.system.agentos_request import read_agentos_callback
 from management.services.agent.creator.draft_commands import apply_owned_prompt, execute_draft_command
-from agentos.creator_ingress import CreatorDraftCommand, CreatorDraftResult, CreatorPromptAction, CreatorPromptActionResult
+from agentos.ingress.creator import CreatorDraftCommand, CreatorDraftResult, CreatorPromptAction, CreatorPromptActionResult
 from contracts.errors.exceptions import AgentDraftEditError
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from infrastructure.nl2agent_tool_scope import NL2AgentToolScopeUnavailable

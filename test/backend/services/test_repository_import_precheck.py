@@ -35,7 +35,7 @@ sys.modules.setdefault("management.db.identity.group", MagicMock())
 sys.modules.setdefault("management.db.identity.user_tenant", MagicMock())
 sys.modules.setdefault("infrastructure.rdb.client", MagicMock())
 
-_consts_model = types.ModuleType("contracts.agent")
+_consts_model = types.ModuleType("contracts.agent.requests")
 
 
 class _RepositoryImportRequirementType(str):

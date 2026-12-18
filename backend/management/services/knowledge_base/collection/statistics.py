@@ -4,7 +4,7 @@
 import logging
 
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeCollectionsUsage,
     KnowledgeCollectionsUsageResult,
 )

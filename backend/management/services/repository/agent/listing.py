@@ -8,10 +8,10 @@ from contracts.constants.constants import OWNERSHIP_ALL, OWNERSHIP_CREATED, OWNE
 from contracts.constants.constants import SYSTEM_TENANT_ID
 from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role
-from contracts.agent import AgentRepositorySnapshot
-from contracts.knowledge import KnowledgeBaseResolution
-from contracts.skill import SkillResolution
+from contracts.access.roles import has_any_role
+from contracts.agent.requests import AgentRepositorySnapshot
+from contracts.knowledge.scope import KnowledgeBaseResolution
+from contracts.agent.skill import SkillResolution
 from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, RESOURCE_TYPE_AGENT_REPOSITORY
 from management.db.agent.repository import delete_agent_by_id
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id

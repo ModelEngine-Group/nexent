@@ -1,14 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Management half of direct Runtime conversation admission."""
 
-from contracts.conversation import NO_ASSISTANT_MESSAGE
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 from anyio import CancelScope
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError as RequestValidationError
 from redis.exceptions import RedisError
 from starlette.responses import JSONResponse
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import (
     MAX_REQUEST_BYTES,
     AgentLegacyResume,

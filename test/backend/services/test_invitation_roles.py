@@ -8,7 +8,7 @@ import pytest
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import DuplicateError, ForbiddenError, UnauthorizedError, ValidationError
-from contracts.identity import (
+from contracts.access.identity import (
     InvitationCreateRequest,
     InvitationUpdateRequest,
     UserUpdateRequest,

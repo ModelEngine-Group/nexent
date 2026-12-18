@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from contracts.errors.exceptions import ReviewConflictError
-from contracts.review import ReviewSubmissionRequest
+from contracts.system.review import ReviewSubmissionRequest
 from management.services.repository import reviews
 from sqlalchemy.dialects import postgresql
 

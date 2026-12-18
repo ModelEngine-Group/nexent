@@ -20,7 +20,7 @@ All endpoints scope results by ``tenant_id`` derived from the auth token.
 
 from __future__ import annotations
 
-from contracts.memory import ProviderConfigCreate, ProviderConfigUpdate, TestIngestRequest, TestSearchRequest
+from contracts.conversation.memory import ProviderConfigCreate, ProviderConfigUpdate, TestIngestRequest, TestSearchRequest
 
 import logging
 from http import HTTPStatus

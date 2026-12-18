@@ -188,10 +188,10 @@ try:
                 "source_hashes": {
                     name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
                     for name, path in {
-                        "agentos.knowledge": "/opt/backend/agentos/knowledge.py",
+                        "agentos.knowledge.protocol": "/opt/backend/agentos/knowledge/protocol.py",
                         "management.db.conversation.models": "/opt/backend/management/db/conversation/models.py",
                         "management.db.conversation.repository": "/opt/backend/management/db/conversation/repository.py",
-                        "agent_execution.output.stream": "/opt/backend/agent_execution/output/stream.py",
+                        "agent_execution.output.stream": "/opt/agent_execution/output/stream.py",
                     }.items()
                 },
             }

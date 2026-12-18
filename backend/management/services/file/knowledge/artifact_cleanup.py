@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Verify the complete private inventory before issuing any one-shot deletes."""
 
-from agentos.knowledge import CleanseArtifact
+from agentos.knowledge.protocol import CleanseArtifact
 from nexent.storage.errors import Conflict, InvalidInput, OutcomeUnknown
 from nexent.storage.models import PageRequest, WriteOutcome
 from nexent.storage.objects import read_verified_object

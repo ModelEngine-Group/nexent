@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from agentos.protocol import ModelMetadata
-from agentos.knowledge import ObjectReference
-from agentos.knowledge_collections import KnowledgeCollectionEnsured
+from agentos.knowledge.protocol import ObjectReference
+from agentos.knowledge.collections import KnowledgeCollectionEnsured
 from management.services.knowledge_base import documents as module
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 

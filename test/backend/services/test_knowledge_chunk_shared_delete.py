@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from agentos.knowledge_chunk_mutation import ChunkMutationGrant, ChunkMutationLookup
+from agentos.knowledge.mutation import ChunkMutationGrant, ChunkMutationLookup
 from nexent.storage.models import DeleteReceipt
 from runtime.knowledge_base.chunk.admission import ChunkMutationAdmission
 from runtime.knowledge_base.chunk.write import ChunkMutationService

@@ -16,9 +16,11 @@ MANAGEMENT_SERVICES = BACKEND_ROOT / "management" / "services"
 MIGRATED_MODULES = {
     'agent/nl2agent/configuration.py',
     'agent/nl2agent/knowledge_recommendations.py',
+    'agent/nl2agent/prompt_actions.py',
     'agent/nl2agent/prompt_service.py',
     'agent/nl2agent/resource_flow.py',
     'agent/nl2agent/receipts.py',
+    'a2a/event_parts.py',
     'a2a/catalog.py',
     'a2a/registry.py',
     'a2a/http_client.py',
@@ -31,6 +33,7 @@ MIGRATED_MODULES = {
     'agent/authorization.py',
     'agent/background/dispatch.py',
     'agent/background/standard.py',
+    'agent/preparation/config_clone.py',
     'agent/preparation/context.py',
     'agent/runtime/ownership.py',
     'agent/conversation/preparation.py',
@@ -97,6 +100,8 @@ MIGRATED_MODULES = {
     'conversation/creator/targets.py',
     'conversation/model_preferences.py',
     'conversation/pins.py',
+    'conversation/skill_history.py',
+    'conversation/history_projection.py',
     'conversation/service.py',
     'conversation/sharing.py',
     'evaluation/analysis.py',
@@ -466,7 +471,7 @@ def test_source_and_tests_do_not_reference_legacy_module_paths():
     )
     unexpected_references = []
 
-    for source_root in (BACKEND_ROOT, PROJECT_ROOT / "sdk", PROJECT_ROOT / "test"):
+    for source_root in (BACKEND_ROOT, PROJECT_ROOT / "agent_execution", PROJECT_ROOT / "sdk", PROJECT_ROOT / "test"):
         for source_file in _project_python_files(source_root):
             if source_file == Path(__file__):
                 continue
@@ -523,7 +528,7 @@ def test_agent_shared_types_and_utilities_have_canonical_locations():
     shared_types = {
         "AgentModelProjection", "AgentRunContext", "SystemAgentRef", "WorkbenchReleaseManifest",
     }
-    contract = ast.parse((BACKEND_ROOT / "contracts/agent.py").read_text(encoding="utf-8"))
+    contract = ast.parse((BACKEND_ROOT / "contracts/agent/requests.py").read_text(encoding="utf-8"))
     # The business file also owns the API request models after their migration.
     assert shared_types <= {node.name for node in contract.body if isinstance(node, ast.ClassDef)}
     for source in (MANAGEMENT_SERVICES / "agent").glob("*.py"):
@@ -576,7 +581,10 @@ def test_shared_agent_execution_and_management_service_boundaries():
                 name = module.removeprefix("backend.")
                 assert not name.startswith(forbidden), (source, node.lineno, module)
 
-    for source in (BACKEND_ROOT / "agent_execution").rglob("*.py"):
+    assert not (BACKEND_ROOT / "agent_execution").exists()
+    shared = PROJECT_ROOT / "agent_execution"
+    assert shared.is_dir()
+    for source in shared.rglob("*.py"):
         check_imports(source, ("management.", "runtime.", "ops.", "gateway."))
     for name in ("memory/access.py", "memory/dreaming/preferences.py", "evaluation/annotations.py"):
         check_imports(MANAGEMENT_SERVICES / name, ("fastapi.", "starlette.", "management.api."))

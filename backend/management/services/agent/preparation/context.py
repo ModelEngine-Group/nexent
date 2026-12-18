@@ -2,7 +2,7 @@
 
 """Authorized Agent context, time context and monitoring preparation."""
 
-from contracts.agent import AgentRunContext
+from contracts.agent.requests import AgentRunContext
 from contracts.constants.environment import APP_VERSION, OPS_MONITORING_ENABLED
 from nexent.monitor import AgentRunMetadata
 

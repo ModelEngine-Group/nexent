@@ -127,7 +127,7 @@ else:
     assert not Path("/opt/models/yolox").exists()
     assert not Path("/opt/models/table-transformer-structure-recognition").exists()
     assert importlib.util.find_spec("unstructured_inference") is None
-    from agentos.knowledge import (
+    from agentos.knowledge.protocol import (
         CleanseArtifact,
         CleanseBlock,
         ObjectReference,
@@ -227,8 +227,8 @@ if role == "management":
                     "management.services.file.local_source_staging", "infrastructure.local_source_staging",
                     "infrastructure.rdb.local_source_staging"])
 
-modules.extend(["nexent.multi_modal.image_codec", "agentos.protocol", "agentos.knowledge", "contracts.knowledge_tool",
-                "infrastructure.knowledge_content", "contracts.knowledge_cleanse", "contracts.knowledge_ingestion",
+modules.extend(["nexent.multi_modal.image_codec", "agentos.protocol", "agentos.knowledge.protocol", "contracts.knowledge.tool",
+                "infrastructure.knowledge_content", "contracts.knowledge.cleanse", "contracts.knowledge.ingestion",
                 "infrastructure.rdb.knowledge_file_record", "contracts.constants.environment"])
 
 evidence["source_hashes"] = {

@@ -3,7 +3,7 @@
 
 from contextlib import contextmanager
 
-from agentos.knowledge import KnowledgeFileDelete, KnowledgeFileUpload
+from agentos.knowledge.protocol import KnowledgeFileDelete, KnowledgeFileUpload
 from nexent.storage.errors import ScopeDenied
 from runtime.knowledge_base.jobs import KnowledgeJobs
 

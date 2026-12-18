@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from unicodedata import normalize
 
-from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalStatus
+from contracts.agent.automation import AutomationProposalConfirmRequest, AutomationProposalStatus
 from contracts.errors.exceptions import (
     AgentAutomationError, AutomationCapabilityNotReadyError, AutomationConversationAlreadyBoundError,
     AutomationNotFoundError, AutomationScheduleInvalidError,

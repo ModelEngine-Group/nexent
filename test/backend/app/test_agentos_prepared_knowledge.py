@@ -38,7 +38,7 @@ def metadata_client(mocker):
 
 @pytest.fixture
 def knowledge_tool(mocker):
-    from agentos.knowledge import KnowledgeFileReference
+    from agentos.knowledge.protocol import KnowledgeFileReference
     mocker.patch("management.services.agent.preparation.knowledge_search.prepare_tool_files", return_value=[
         KnowledgeFileReference(knowledge_id=7, file_id="a" * 32, file_version=0)])
     return ToolConfig(
@@ -52,7 +52,7 @@ def test_materialized_tool_keeps_live_resource_namespace(mocker, shared):
     from types import SimpleNamespace
 
     from agentos.protocol import KnowledgeSearchBinding
-    from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
+    from agentos.knowledge.protocol import KnowledgeBaseGrant, KnowledgeSearchGrant
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
     from runtime.agentos.prepared import knowledge as prepared_knowledge
 
@@ -126,7 +126,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
         model_lookup.assert_called_once_with(12, "user-a", "tenant-a")
 
     runtime_records = [] if change == "foreign" else [dict(index, embedding_model_id=13) if change == "stale" else index]
-    from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
+    from agentos.knowledge.protocol import KnowledgeBaseGrant, KnowledgeSearchGrant
     from agentos.errors import RuntimeUpstreamError
 
     from infrastructure.knowledge_search import knowledge_search_revision
@@ -212,7 +212,7 @@ async def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mock
     assert "private-named-reranker" not in binding.model_dump_json()
     assert "private-default-reranker" not in binding.model_dump_json()
 
-    from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
+    from agentos.knowledge.protocol import KnowledgeBaseGrant, KnowledgeSearchGrant
 
     from infrastructure.knowledge_search import knowledge_search_revision
     mocker.patch.object(prepared_knowledge, "_current_grant", return_value=KnowledgeSearchGrant(knowledge_bases=[
@@ -237,7 +237,7 @@ async def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mock
 async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy_clients(mocker, mode, knowledge_tool, metadata_client):
     from types import SimpleNamespace
 
-    from contracts.agent import AgentRequest, WorkbenchSessionConfig
+    from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
     from agentos.settings import ToolParamsRequest
     from management.services.agent import workbench
     from management.services.agent.preparation import knowledge_search
@@ -343,7 +343,7 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
 
 def test_runtime_compiler_binds_each_authorized_collection_and_file(mocker, knowledge_tool):
     from agentos.protocol import KnowledgeSearchBinding
-    from agentos.knowledge import KnowledgeFileReference
+    from agentos.knowledge.protocol import KnowledgeFileReference
     from agent_execution.preparation import knowledge as native_compiler
     from infrastructure import knowledge_tool_files
 

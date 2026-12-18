@@ -28,7 +28,7 @@ from management.services.agent.nl2agent.tools import (
     SEARCH_INSTALLED_RESOURCES_NAME,
     SEARCH_UNINSTALLED_RESOURCES_NAME,
 )
-from contracts.nl2agent_resource_tools import (
+from contracts.nl2agent.resource_tools import (
     RecommendResourcesInput,
     RequirementClarificationPayload,
     ResourceCandidate,

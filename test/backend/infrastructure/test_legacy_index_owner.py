@@ -2,7 +2,7 @@
 """A legacy physical index cannot be reused across known KB or tenant history."""
 
 import pytest
-from contracts.knowledge_maintenance import LEGACY_INDEX_OWNER
+from contracts.knowledge.maintenance import LEGACY_INDEX_OWNER
 from nexent.storage.errors import ScopeDenied
 
 from infrastructure.agentos_identity import ServicePrincipal

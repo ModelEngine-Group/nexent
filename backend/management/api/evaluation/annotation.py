@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Annotation schema management + annotation data API."""
 
-from contracts.evaluation import BatchUpsertRequest, CreateSchemaRequest
+from contracts.evaluation.requests import BatchUpsertRequest, CreateSchemaRequest
 import logging
 from http import HTTPStatus
 from typing import Any

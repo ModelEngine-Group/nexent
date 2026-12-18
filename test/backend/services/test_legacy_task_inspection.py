@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.knowledge_maintenance import LEGACY_TASKS
+from contracts.knowledge.maintenance import LEGACY_TASKS
 from management.services.knowledge_base.legacy.tasks import LegacyTaskInspector
 from nexent.storage.errors import Conflict, ScopeDenied, Unavailable
 from nexent.storage.models import Page, StorageScope
@@ -46,7 +46,7 @@ def scan(s):
 
 
 def test_modern_ingestion_references_are_not_read_from_legacy_redis(inspection):
-    from contracts.knowledge_cleanse import cleanse_job_id
+    from contracts.knowledge.cleanse import cleanse_job_id
 
     from test.backend.services.test_knowledge_ingestion_contract import intent
     s=inspection;value=intent()

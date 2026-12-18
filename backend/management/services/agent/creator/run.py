@@ -10,7 +10,7 @@ from uuid import uuid4
 from anyio import CancelScope
 from redis.exceptions import RedisError
 
-from contracts.agent import NL2AgentRunRequest
+from contracts.agent.requests import NL2AgentRunRequest
 from agentos.protocol import PreparedAgentCreatorRun
 from agent_execution.output.creator_stream import with_creator_progress
 from infrastructure.agentos_identity import ServicePrincipal

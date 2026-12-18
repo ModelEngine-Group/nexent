@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from management.services.agent import transfer
 
 IDENTITY = AuthenticatedIdentity(user_id="user", tenant_id="tenant", role="USER")

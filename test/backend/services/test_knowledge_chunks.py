@@ -33,7 +33,7 @@ from test.backend.services.test_knowledge_sample import (
     {'native_documents': True, 'file_ids': []},
 ])
 def test_chunk_request_rejects_invalid_windows_and_file_scope(updates):
-    from agentos.knowledge import KnowledgeChunks
+    from agentos.knowledge.protocol import KnowledgeChunks
 
     with pytest.raises(ValidationError):
         KnowledgeChunks(**{'knowledge_id': 1, 'expected_revision': 'a' * 64, **updates})
@@ -41,7 +41,7 @@ def test_chunk_request_rejects_invalid_windows_and_file_scope(updates):
 
 @pytest.fixture
 def browse(sample):
-    from agentos.knowledge import KnowledgeChunks, KnowledgeChunksGrant
+    from agentos.knowledge.protocol import KnowledgeChunks, KnowledgeChunksGrant
     from runtime.knowledge_base.chunk.browse import KnowledgeChunksService
 
     s, original, grant, record, samples = sample
@@ -77,7 +77,7 @@ async def test_window_beyond_total_does_not_scan_physical_vectors(browse):
 
 
 async def test_native_window_keeps_physical_id_and_no_fabricated_manifest(browse, mocker):
-    from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+    from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
 
     s, request, grant, _, service = browse
     storage = mocker.patch("runtime.knowledge_base.chunk.browse.native_chunk_window", return_value=(

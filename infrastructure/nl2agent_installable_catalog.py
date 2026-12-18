@@ -5,7 +5,7 @@ import json
 from typing import Any
 from urllib.parse import quote
 
-from contracts.nl2agent_resource_tools import ResourceInstallationOption
+from contracts.nl2agent.resource_tools import ResourceInstallationOption
 
 from infrastructure.nl2agent_binding_facts import _collapse_whitespace, _flatten_resource_text, _normalize_labels
 from infrastructure.resource_denylist import ToolDenylist

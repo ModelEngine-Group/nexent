@@ -8,7 +8,7 @@ import logging
 from contracts.errors.exceptions import AgentBackgroundError
 from pydantic import ValidationError
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal

@@ -7,7 +7,7 @@ import re
 import sys
 from collections import Counter
 
-from contracts.knowledge_maintenance import (
+from contracts.knowledge.maintenance import (
     LEGACY_DOCUMENTS,
     LEGACY_FILE_CHUNK_FIELDS,
     LEGACY_VECTOR_METADATA,

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_admission import OWNER_CLEANUP_IDENTITIES as DATASET
+from contracts.knowledge.admission import OWNER_CLEANUP_IDENTITIES as DATASET
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, FieldPatch, PageRequest, RecordQuery
 

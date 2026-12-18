@@ -4,7 +4,7 @@
 from contextlib import contextmanager
 from dataclasses import replace
 
-from contracts.knowledge import STORAGE_LEDGER_DATASET
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET
 from nexent.storage.models import StorageScope
 
 from infrastructure.knowledge_catalog import bind_knowledge_catalog

@@ -47,19 +47,19 @@ from agentos.protocol import (
     RuntimeRecoveryStatus,
     WorkbenchDebugSkillLookup,
 )
-from agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
-from agentos.northbound_a2a import NorthboundA2AResult, NorthboundA2ATask
-from agentos.creator_ingress import (
+from agentos.northbound.chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
+from agentos.northbound.a2a import NorthboundA2AResult, NorthboundA2ATask
+from agentos.ingress.creator import (
     CreatorDraftCommand, CreatorDraftResult, CreatorPromptAction, CreatorPromptActionResult,
 )
-from agentos.automation_ingress import (
+from agentos.ingress.automation import (
     AutomationCancellationResult,
     AutomationManualAdmission,
     AutomationManualCompletion,
     AutomationManualPreparation,
     AutomationRunCancellation,
 )
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     FileCleanseReleased,
     FileCleanseState,
     KnowledgeBaseState,
@@ -79,16 +79,16 @@ from agentos.errors import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from agentos.knowledge_base_deletion import (
+from agentos.knowledge.deletion import (
     KnowledgeBaseDeleteGrant,
     KnowledgeBaseDeleteState,
 )
-from agentos.knowledge_chunk_mutation import (
+from agentos.knowledge.mutation import (
     ChunkMutationGrant,
     ChunkMutationState,
     ChunkMutationTarget,
 )
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeCollectionEnsured,
     KnowledgeCollectionGrant,
     KnowledgeCollectionsDescribed,
@@ -97,8 +97,8 @@ from agentos.knowledge_collections import (
     KnowledgeCollectionsUsageResult,
     KnowledgeUntrackedSourceDeleted,
 )
-from agentos.knowledge_documents import KnowledgeDocumentsAppended
-from agentos.knowledge_sources import KnowledgeSourcesResult
+from agentos.knowledge.documents import KnowledgeDocumentsAppended
+from agentos.knowledge.sources import KnowledgeSourcesResult
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
 from starlette.responses import Response, StreamingResponse

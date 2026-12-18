@@ -8,7 +8,7 @@ from fastapi import APIRouter, Header, HTTPException, Path, Request
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import McpNameConflictError, ReviewConflictError, UnauthorizedError
-from contracts.review import (
+from contracts.system.review import (
     ResourceType,
     ReviewDecisionRequest,
     ReviewListQuery,

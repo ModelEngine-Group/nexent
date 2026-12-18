@@ -20,12 +20,12 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge_ingestion import (
+from contracts.knowledge.ingestion import (
     KnowledgeIngestionIntent,
     is_canonical_file_id,
     is_historical_file_id,
 )
-from contracts.knowledge_ingestion import (
+from contracts.knowledge.ingestion import (
     legacy_ingestion_plan_hash as plan_hash,
 )
 from management.services.knowledge_base.legacy.migration import LegacyMigrationService

@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 import asyncio
 import json
 import sys
@@ -18,8 +18,8 @@ from nexent.core.utils.observer import ProcessType
 from pydantic import ValidationError
 
 from contracts.constants.environment import NEXENT_MCP_INTERNAL_TOKEN
-from contracts.conversation import HistoryItem
-from contracts.agent import NL2AgentRunRequest
+from contracts.conversation.messages import HistoryItem
+from contracts.agent.requests import NL2AgentRunRequest
 from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError, Nl2AgentDraftSaveError
 from agent_execution.nl2agent.resource_recommendation import Nl2AgentResourceError
 from management.services.agent.nl2agent.drafts import (
@@ -49,7 +49,7 @@ from management.services.agent.nl2agent.tools import (
     NL2A_WRAPPER_NAME,
     SAVE_AGENT_DRAFT_FIELDS_NAME,
 )
-from contracts.nl2agent_resource_tools import ResourceCandidate, ResourceRequirement
+from contracts.nl2agent.resource_tools import ResourceCandidate, ResourceRequirement
 from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
 from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 

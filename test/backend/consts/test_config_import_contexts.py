@@ -43,9 +43,10 @@ def test_environment_catalog_defaults_need_no_legacy_const_directory(tmp_path, v
     backend = tmp_path / "backend"
     constants = backend / "contracts/constants"
     constants.mkdir(parents=True)
+    (backend / "contracts/system").mkdir()
     for package in (backend / "contracts", constants):
         (package / "__init__.py").write_text("", encoding="utf-8")
-    shutil.copy2(ROOT / "backend/contracts/configuration.py", backend / "contracts/configuration.py")
+    shutil.copy2(ROOT / "backend/contracts/system/configuration.py", backend / "contracts/system/configuration.py")
     shutil.copy2(ROOT / "backend/contracts/constants/environment.py", constants / "environment.py")
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(backend)

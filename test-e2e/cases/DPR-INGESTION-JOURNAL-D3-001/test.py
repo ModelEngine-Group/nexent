@@ -11,9 +11,9 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from agentos.knowledge import KnowledgeJobState, knowledge_job_id
-from contracts.knowledge_cleanse import KnowledgeCleanseState, cleanse_job_id
-from contracts.knowledge_ingestion import INGESTION_DATASET, KnowledgeIngestionIntent
+from agentos.knowledge.protocol import KnowledgeJobState, knowledge_job_id
+from contracts.knowledge.cleanse import KnowledgeCleanseState, cleanse_job_id
+from contracts.knowledge.ingestion import INGESTION_DATASET, KnowledgeIngestionIntent
 from management.services.knowledge_base.ingestion.journal import IngestionJournal
 from nexent.storage.errors import Conflict
 from nexent.storage.models import FieldPatch, OperationContext, Revision, StorageScope

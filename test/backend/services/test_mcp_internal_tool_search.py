@@ -54,7 +54,7 @@ from management.services.agent.nl2agent.tools import (
     search_installed_resources,
     search_uninstalled_resources,
 )
-from contracts.nl2agent_resource_tools import (
+from contracts.nl2agent.resource_tools import (
     InstalledResourceBindingPayload,
     RecommendResourcesOutput,
     SearchUninstalledResourcesInput,

@@ -9,7 +9,7 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from agent_execution.output.creator_events import CreatorAnswer, creator_event_content, unit_event, unpack_creator_event
-from agent_execution.output.nexent_output import normalize_nexent_history
+from management.services.conversation.history_projection import normalize_nexent_history
 from infrastructure.agent_stream_channels import StreamingChannel
 from management.services.conversation.creator import checkpoints as checkpoints
 from management.services.conversation.creator import runtime as runtime

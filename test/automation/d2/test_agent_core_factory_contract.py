@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse
 
 from contracts.errors.exceptions import ForbiddenError, TenantResourceLimitError
-from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo
-from contracts.authentication import AuthenticatedIdentity
+from contracts.agent.requests import AgentInfoRequest, ExportAndImportAgentInfo
+from contracts.access.authentication import AuthenticatedIdentity
 from management.db.models import AgentInfo
 
 

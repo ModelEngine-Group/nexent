@@ -10,15 +10,15 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeFileReference,
     KnowledgeJobLookup,
     ObjectReference,
 )
 from agentos.errors import RuntimeUpstreamError
-from contracts.knowledge_cleanse import KnowledgeCleanseLookup
-from contracts.knowledge_ingestion import KnowledgeIngestionIntent
+from contracts.knowledge.cleanse import KnowledgeCleanseLookup
+from contracts.knowledge.ingestion import KnowledgeIngestionIntent
 from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization
 from management.services.knowledge_base.ingestion.journal import (
     MODEL_CHANGED,

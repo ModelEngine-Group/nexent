@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.model import GlobalConfig
+from contracts.model.requests import GlobalConfig
 from contracts.errors.exceptions import TokenExpiredError
 import logging
 from http import HTTPStatus

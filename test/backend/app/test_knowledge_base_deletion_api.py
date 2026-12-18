@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 from agentos.protocol import ManagementOperation
-from agentos.knowledge import KnowledgeOperation
+from agentos.knowledge.protocol import KnowledgeOperation
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError
-from agentos.knowledge_base_deletion import (
+from agentos.knowledge.deletion import (
     KnowledgeBaseDelete,
     KnowledgeBaseDeleteAuthorization,
     KnowledgeBaseDeleteGrant,

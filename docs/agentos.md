@@ -223,7 +223,7 @@ KB 的 PICTURE_WEB 返回 images_url 空数组及 images_ref 列表，每项保�
 
 `/memory/store` 使用 `store_agent_memory`，接收 `AgentMemoryStore` 并返回 `AgentMemoryReceipt`。当前 Memory.search 由运行资源绑定中的 Runtime 工具执行，尚未暴露独立 HTTP search 操作。
 
-Runtime 调用 Management 时使用 `ManagementOperation`，包括自动化提案、Memory 写入通知、Workbench Skill 挂载查询。NL2Agent 草稿命令使用 `agentos/creator_ingress.py` 中的专用契约。Management 必须校验运行、租户、用户和被授权资源，不能因调用带有效服务签名就省略资源权限校验。
+Runtime 调用 Management 时使用 `ManagementOperation`，包括自动化提案、Memory 写入通知、Workbench Skill 挂载查询。NL2Agent 草稿命令使用 `agentos/ingress/creator.py` 中的专用契约。Management 必须校验运行、租户、用户和被授权资源，不能因调用带有效服务签名就省略资源权限校验。
 
 ## 鉴权、错误与超时
 

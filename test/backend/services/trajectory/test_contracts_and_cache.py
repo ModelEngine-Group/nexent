@@ -4,7 +4,7 @@
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from contracts.trajectory import CleanupRequest, RecordsQuery
+from contracts.system.trajectory import CleanupRequest, RecordsQuery
 from infrastructure.trace.trajectory_io import (
     TrajectoryConflict,
     TrajectoryCorrupt,

@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
-from contracts.knowledge_admission import KnowledgeOwnerCleanup
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.admission import KnowledgeOwnerCleanup
 from management.services.knowledge_base.base_deletion import execute as module
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import FieldPatch

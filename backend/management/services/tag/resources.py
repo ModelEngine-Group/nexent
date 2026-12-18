@@ -17,8 +17,8 @@ from typing import Any, Protocol, TypeVar
 
 from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_READ
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
-from contracts.roles import has_any_role
-from contracts.tag import (
+from contracts.access.roles import has_any_role
+from contracts.system.tag import (
     AuthenticatedCaller,
     CanonicalResourceIdentity,
     ResolvedTagResource,

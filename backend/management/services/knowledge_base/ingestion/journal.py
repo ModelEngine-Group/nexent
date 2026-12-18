@@ -5,14 +5,14 @@ import logging
 import re
 from datetime import datetime, timezone
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeJobState,
     knowledge_job_id,
 )
-from contracts.knowledge_cleanse import KnowledgeCleanseState, cleanse_job_id
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
-from contracts.knowledge_ingestion import (
+from contracts.knowledge.cleanse import KnowledgeCleanseState, cleanse_job_id
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
+from contracts.knowledge.ingestion import (
     INGESTION_DATASET,
     KnowledgeIngestionIntent,
     LegacyFileState,

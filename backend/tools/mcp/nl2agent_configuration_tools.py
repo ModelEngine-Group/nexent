@@ -14,8 +14,8 @@ from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.exceptions import (
     AgentDraftEditError, TagManagementConflictError, TagManagementNotFoundError, UnauthorizedError,
 )
-from contracts.nl2agent_configuration import ConfigurationSection
-from contracts.tag import AuthenticatedCaller
+from contracts.nl2agent.configuration import ConfigurationSection
+from contracts.system.tag import AuthenticatedCaller
 from permission.authentication.session import get_current_user_context
 from infrastructure.nl2agent_configuration_fields import ConfigurationError
 from management.services.agent.nl2agent.configuration import read_configuration, save_configuration
@@ -35,7 +35,7 @@ def _context():
         raise ConfigurationError("invalid_configuration_context")
     if (scope := _tool_scope.get()) is not None:
         from infrastructure.rdb.membership import get_user_tenant_by_user_id
-        from contracts.roles import roles_from_record
+        from contracts.access.roles import roles_from_record
         record = get_user_tenant_by_user_id(scope.user_id)
         if not record or record.get("tenant_id") != scope.tenant_id:
             raise UnauthorizedError("Tenant membership changed")

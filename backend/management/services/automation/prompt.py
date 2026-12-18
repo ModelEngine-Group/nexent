@@ -12,7 +12,7 @@ from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 logger = logging.getLogger("agent_automation.prompt_generator")
 
 
-from contracts.automation import AutomationPromptContext, AutomationTaskContent
+from contracts.agent.automation import AutomationPromptContext, AutomationTaskContent
 from infrastructure.automation_prompt_text import _fallback_title, _normalize_task_content
 
 
@@ -60,7 +60,7 @@ class LLMAutomationPromptStrategy(AutomationPromptStrategy):
     ) -> str:
         from nexent.core.models import OpenAIModel
         from nexent.core.utils.observer import MessageObserver
-        from contracts.model_names import get_model_name_from_config
+        from contracts.model.names import get_model_name_from_config
 
         values = {"instruction": context.instruction.strip()}
         prompt = compose_auxiliary_prompt(context.language, "automation_task_content", values)

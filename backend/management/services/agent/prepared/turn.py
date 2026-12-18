@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Own prepared public turns and reconcile Runtime output through signed AgentOS."""
 
-from contracts.conversation import NO_ASSISTANT_MESSAGE
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 from infrastructure.rdb import conversation_admission_state
 import json
 import logging
@@ -14,8 +14,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
-from contracts.conversation import MessageSource
-from contracts.knowledge import ResolvedKnowledgeScope
+from contracts.conversation.messages import MessageSource
+from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (

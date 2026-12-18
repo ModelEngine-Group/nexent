@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import ValidationError
 
-from contracts.a2a import DiscoverExternalAgentFromUrlRequest as DiscoverFromUrlRequest
+from contracts.integration.a2a import DiscoverExternalAgentFromUrlRequest as DiscoverFromUrlRequest
 from management.services.a2a import catalog
 
 

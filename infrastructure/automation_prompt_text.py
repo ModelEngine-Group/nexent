@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Any, Dict
 
-from contracts.automation import AutomationTaskContent
+from contracts.agent.automation import AutomationTaskContent
 from contracts.constants.constants import LANGUAGE
 
 logger = logging.getLogger("agent_automation.prompt_generator")

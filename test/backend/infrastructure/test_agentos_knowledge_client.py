@@ -6,7 +6,7 @@ import asyncio
 import httpx
 import pytest
 from agentos.protocol import ManagementOperation
-from agentos.knowledge import KnowledgeAuthorizationRequest
+from agentos.knowledge.protocol import KnowledgeAuthorizationRequest
 from contracts.constants import environment
 from agentos.errors import (
     RuntimeServiceTimeoutError,
@@ -74,7 +74,7 @@ async def test_callback_uses_reverse_body_bound_signature_and_validates_response
 
 
 async def test_search_total_deadline_closes_the_only_client(monkeypatch):
-    from agentos.knowledge import KnowledgeSearch
+    from agentos.knowledge.protocol import KnowledgeSearch
 
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-search-client-key")
     monkeypatch.setattr("agentos.client._KNOWLEDGE_SEARCH_DEADLINE_SECONDS", 0.05)
@@ -97,8 +97,8 @@ async def test_search_total_deadline_closes_the_only_client(monkeypatch):
 
 @pytest.mark.parametrize('mutation', [False, True])
 async def test_knowledge_total_deadline_cancels_and_closes_without_retry(monkeypatch, mutation):
-    from agentos.knowledge import KnowledgeOperation, KnowledgeSample
-    from agentos.knowledge_chunk_mutation import ChunkMutationIntent
+    from agentos.knowledge.protocol import KnowledgeOperation, KnowledgeSample
+    from agentos.knowledge.mutation import ChunkMutationIntent
 
     monkeypatch.setattr(environment, 'JWT_SECRET', 'synthetic-sample-client-key')
     monkeypatch.setattr('agentos.client._KNOWLEDGE_SEARCH_DEADLINE_SECONDS', 0.1)
@@ -126,7 +126,7 @@ async def test_knowledge_total_deadline_cancels_and_closes_without_retry(monkeyp
 
 
 async def test_chunks_use_standard_signature_and_close_transport(monkeypatch):
-    from agentos.knowledge import KnowledgeChunks, KnowledgeOperation
+    from agentos.knowledge.protocol import KnowledgeChunks, KnowledgeOperation
 
     monkeypatch.setattr(environment,'JWT_SECRET','synthetic-chunks-client-key')
     clients=[]
@@ -144,8 +144,8 @@ async def test_chunks_use_standard_signature_and_close_transport(monkeypatch):
 
 
 async def test_chunk_target_metadata_budget_closes_only_client_without_retry(monkeypatch):
-    from agentos.knowledge import KnowledgeOperation
-    from agentos.knowledge_chunk_mutation import ChunkMutationLookup
+    from agentos.knowledge.protocol import KnowledgeOperation
+    from agentos.knowledge.mutation import ChunkMutationLookup
 
     monkeypatch.setattr(environment,'JWT_SECRET','synthetic-target-client-key')
     monkeypatch.setattr('agentos.client._KNOWLEDGE_DEADLINE_SECONDS',.05)

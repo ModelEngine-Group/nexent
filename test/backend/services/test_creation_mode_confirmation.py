@@ -9,7 +9,7 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import text
 
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from contracts.errors.exceptions import AppException, ConversationNotFoundError
 from management.db.conversation import creation_mode, repository
 from test.backend.services.test_clarification_response import storage  # noqa: F401

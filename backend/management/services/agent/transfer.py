@@ -20,9 +20,9 @@ from nexent.core.agent_names import validate_agent_name
 from management.services.agent.preparation.tools import create_tool_config_list
 from contracts.constants.constants import LANGUAGE, MODEL_CONFIG_MAPPING
 from contracts.errors.exceptions import ForbiddenError, SkillDuplicateError
-from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo
-from contracts.skill import SkillInstanceInfoRequest, SkillResolution, SkillZipEntry
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.agent.requests import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo
+from contracts.agent.skill import SkillInstanceInfoRequest, SkillResolution, SkillZipEntry
+from contracts.agent.tool import ToolInstanceInfoRequest
 from management.db.skill import repository as skill_db
 from management.db.agent.repository import (
     create_agent,
@@ -44,7 +44,7 @@ from management.services.agent.naming import (
 )
 from management.services.skill.service import SkillService
 from management.services.agent.versions import publish_version_impl
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.skill.naming import build_skill_import_conflicts
 from infrastructure.rdb.serialization import convert_list_to_string

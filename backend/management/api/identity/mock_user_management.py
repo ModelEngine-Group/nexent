@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.identity import UserSignInRequest, UserSignUpRequest
+from contracts.access.identity import UserSignInRequest, UserSignUpRequest
 import logging
 from datetime import datetime, timedelta
 
@@ -10,7 +10,7 @@ from http import HTTPStatus
 
 from contracts.constants.constants import MOCK_USER, MOCK_SESSION
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.identity import UserSignInRequest, UserSignUpRequest
+from contracts.access.identity import UserSignInRequest, UserSignUpRequest
 from management.services.identity.authentication import get_user_info
 
 logger = logging.getLogger("mock_user_management_app")

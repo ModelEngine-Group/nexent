@@ -3,8 +3,8 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.cleanse_resources import TABLES, bind_cleanse_resources

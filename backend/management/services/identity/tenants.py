@@ -36,7 +36,7 @@ from contracts.errors.exceptions import (
     ValidationError,
 )
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.db.agent.repository import (
     delete_agent_by_id,
     delete_agent_relationship,

@@ -6,9 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from agentos.knowledge import KnowledgeJobState
-from contracts.knowledge_deletion import DELETION_DATASET
-from contracts.knowledge_ingestion import INGESTION_DATASET
+from agentos.knowledge.protocol import KnowledgeJobState
+from contracts.knowledge.deletion import DELETION_DATASET
+from contracts.knowledge.ingestion import INGESTION_DATASET
 from management.services.knowledge_base.deletion.journal import DeletionJournal
 from management.services.knowledge_base.ingestion.journal import IngestionJournal
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied

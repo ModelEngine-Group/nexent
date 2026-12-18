@@ -7,7 +7,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from contracts.memory import ActivateVersionRequest, CreateVersionRequest
+from contracts.conversation.memory import ActivateVersionRequest, CreateVersionRequest
 from permission.authentication.session import get_current_user_id
 from management.services.memory.access import can_manage_tenant_memory
 from management.services.memory.long_term import (

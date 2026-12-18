@@ -4,7 +4,7 @@
 import logging
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_GROUP_ID
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.services.knowledge_base.collection.metadata_authorization import (
     metadata_identity,
     metadata_permission,

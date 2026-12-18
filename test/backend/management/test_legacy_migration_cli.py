@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.knowledge_ingestion import (
+from contracts.knowledge.ingestion import (
     LegacyIngestionSnapshot,
     canonical_legacy_file_id,
 )

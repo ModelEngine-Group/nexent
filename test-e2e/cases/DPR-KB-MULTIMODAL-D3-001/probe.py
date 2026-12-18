@@ -20,7 +20,7 @@ import boto3
 import httpx
 from aiohttp import web
 from botocore.config import Config
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     KnowledgeFileGrant,
     KnowledgeFileUpload,

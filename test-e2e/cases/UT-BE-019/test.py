@@ -30,7 +30,7 @@ STAGE = pytest.mark.stage("D1")
 @pytest.mark.case_id("UT-BE-019")
 def test_automation_fifth_failure_auto_pauses_and_releases_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     from management.services.automation import runner as runner
-    from contracts.automation import AutomationRunStatus
+    from contracts.agent.automation import AutomationRunStatus
 
     now = datetime.now(timezone.utc)
     task = {

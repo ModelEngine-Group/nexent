@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
-from contracts.file_types import get_content_type
+from contracts.file.types import get_content_type
 from management.db.conversation.repository import get_conversation
 from management.db.conversation.share import (
     create_conversation_share,

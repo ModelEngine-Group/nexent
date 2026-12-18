@@ -105,7 +105,7 @@ async def test_scheduler_rejects_unbounded_or_busy_loop_intervals(interval):
 
 
 def test_port_claims_exact_owner_tenant_state_and_revision(publication):
-    from contracts.knowledge import INTERRUPTED_UPLOADS
+    from contracts.knowledge.scope import INTERRUPTED_UPLOADS
     from nexent.storage.models import Revision
 
     from infrastructure.rdb.interrupted_uploads import bind_interrupted_uploads

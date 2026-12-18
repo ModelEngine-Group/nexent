@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.errors.exceptions import ModelOutletValidationError
-from contracts.conversation import ConversationModelPreferencePatch
+from contracts.conversation.messages import ConversationModelPreferencePatch
 from management.services.conversation import model_preferences as service
 from management.services.model.profiles import build_outlet_draft
 

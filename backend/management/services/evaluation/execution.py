@@ -5,7 +5,7 @@ from typing import Any
 from agentos.protocol import EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
-from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
+from contracts.evaluation.requests import EvalCaseStatus, EvalPassStatus, EvalRunStatus
 from contracts.errors.exceptions import AppException
 from agentos.errors import RuntimeUpstreamError
 

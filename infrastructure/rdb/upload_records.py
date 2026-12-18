@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Tenant-scoped source and storage-ledger records in one local transaction domain."""
 
-from contracts.knowledge import KEY_TENANT_HARD_LIMIT_BYTES
+from contracts.knowledge.scope import KEY_TENANT_HARD_LIMIT_BYTES
 from sqlalchemy import select
 
 from infrastructure.rdb.record_store import SQLRecordStore

@@ -1,13 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Run-file cleansing admission; no parser, broker, model or Runtime table access."""
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     FileCleanseLookup,
     FileCleanseReleased,
     FileCleanseRequest,
 )
 from contracts.constants import environment
-from contracts.knowledge_cleanse import parse_cleanse_request
+from contracts.knowledge.cleanse import parse_cleanse_request
 from management.services.file.cleanse.release import release_artifacts
 from management.services.file.cleanse.service import CleanseService
 from management.services.file.run_cleanse.authorization import RunCleanseAuthorization

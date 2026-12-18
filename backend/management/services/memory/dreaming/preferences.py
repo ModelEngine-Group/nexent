@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from contracts.automation import ScheduleTrigger
+from contracts.agent.automation import ScheduleTrigger
 from contracts.constants.constants import USER_DREAMING_SCOPE
 from contracts.constants.environment import (
     DREAMING_LONG_TERM_LENGTH_TOLERANCE_PERCENT,
@@ -12,8 +12,8 @@ from contracts.constants.environment import (
     DREAMING_SOURCE_LIMIT,
     DREAMING_SUMMARIZATION_MAX_ATTEMPTS,
 )
-from contracts.memory import DreamingScheduleRequest
-from contracts.roles import roles_from_record
+from contracts.conversation.memory import DreamingScheduleRequest
+from contracts.access.roles import roles_from_record
 from infrastructure.rdb.role_permissions import check_role_permission
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.services.configuration.user.memory import set_dreaming_switch

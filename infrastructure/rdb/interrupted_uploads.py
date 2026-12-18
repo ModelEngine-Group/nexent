@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Read and compare-and-set interrupted uploads within their owner scope."""
 
-from contracts.knowledge import INTERRUPTED_UPLOADS
+from contracts.knowledge.scope import INTERRUPTED_UPLOADS
 from nexent.storage.errors import InvalidInput
 from nexent.storage.models import StorageScope
 from sqlalchemy import or_, select

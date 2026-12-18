@@ -23,7 +23,7 @@ from management.services.automation.capabilities import resolve_agent_capabiliti
 from management.services.automation.conversation import automation_conversation_adapter
 from contracts.errors.exceptions import AutomationCapabilityBindingInvalidError, AutomationCapabilityNotReadyError, AutomationConversationAlreadyBoundError, AutomationNotFoundError, AutomationScheduleInvalidError
 from management.services.automation.intent.service import automation_intent_analyzer
-from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalStatus, AutomationRunStatus, AutomationTaskCreateRequest, AutomationTaskPatchRequest, AutomationTaskStatus, ScheduleTrigger
+from contracts.agent.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalStatus, AutomationRunStatus, AutomationTaskCreateRequest, AutomationTaskPatchRequest, AutomationTaskStatus, ScheduleTrigger
 from management.services.automation.prompt import (
     automation_prompt_generator,
 )

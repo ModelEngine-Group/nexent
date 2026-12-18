@@ -11,7 +11,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge_cleanse import CLEANSE_DISPATCH_DATASET, CLEANSE_HANDLER
+from contracts.knowledge.cleanse import CLEANSE_DISPATCH_DATASET, CLEANSE_HANDLER
 from management.services.file.cleanse.execution import (
     consume_cleanse_once,
     execute_cleanse,

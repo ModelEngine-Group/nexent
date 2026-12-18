@@ -2,11 +2,11 @@
 
 """All Agent updates must enforce edit authorization before mutation."""
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 import pytest
 
 from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError
-from contracts.agent import AgentInfoRequest
+from contracts.agent.requests import AgentInfoRequest
 from management.services.agent import configuration as service
 
 

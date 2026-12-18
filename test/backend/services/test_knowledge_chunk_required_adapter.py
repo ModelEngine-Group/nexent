@@ -2,8 +2,8 @@
 """UT-BE-DPR-DOC-EMBED-01 keeps required inference under trusted caller control."""
 
 import pytest
-from contracts.knowledge import ChunkCreateRequest
-from agentos.knowledge_chunk_mutation import ChunkCreateData
+from contracts.knowledge.scope import ChunkCreateRequest
+from agentos.knowledge.mutation import ChunkCreateData
 from management.services.knowledge_base.chunk.creation import create_manual_chunk
 from nexent.storage.errors import InvalidInput
 from pydantic import ValidationError

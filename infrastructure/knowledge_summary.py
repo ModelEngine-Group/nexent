@@ -3,7 +3,7 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge_summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
+from contracts.knowledge.summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.cleanse_resources import TABLES, bind_cleanse_resources

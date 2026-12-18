@@ -3,7 +3,7 @@
 
 import json
 
-from contracts.knowledge_maintenance import BROKER_INVENTORY
+from contracts.knowledge.maintenance import BROKER_INVENTORY
 from nexent.storage.errors import CapabilityUnsupported, ScopeDenied, Unavailable
 from nexent.storage.models import CapabilitySet, ReadConsistency
 from redis.backoff import NoBackoff

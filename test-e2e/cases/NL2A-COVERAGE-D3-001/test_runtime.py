@@ -27,7 +27,7 @@ from infrastructure.redis.nl2agent_prompt_state import PromptScope
 from infrastructure.redis.nl2agent_state import ResourceScope
 from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 from infrastructure import nl2agent_resource_index as storage
-from contracts.nl2agent_resource_tools import ResourceInstallationOption
+from contracts.nl2agent.resource_tools import ResourceInstallationOption
 
 pytestmark = [pytest.mark.case_id("NL2A-COVERAGE-D3-001"), pytest.mark.stage("D3")]
 PATH = "/api/agent/nl2agent/run"
@@ -46,9 +46,9 @@ def assessed_check(state, key, accepted):
 
 def test_tool_denylist_filters_catalog_and_rejects_stale_card(monkeypatch):
     from contracts.errors.exceptions import ResourceBindingError
-    from contracts.nl2agent_resources import ResourceCardAction
-    from contracts.resource_denylist import GlobalDenylistUpdate, TenantDenylistUpdate
-    from contracts.tool import ToolInstanceInfoRequest
+    from contracts.nl2agent.resources import ResourceCardAction
+    from contracts.access.denylist import GlobalDenylistUpdate, TenantDenylistUpdate
+    from contracts.agent.tool import ToolInstanceInfoRequest
     from infrastructure.rdb.mcp_execution_records import ToolInfo
     from management.db.tool.repository import create_or_update_tool_by_tool_info
     from permission.resources import denylist
@@ -160,9 +160,9 @@ def test_tool_denylist_filters_catalog_and_rejects_stale_card(monkeypatch):
 
 def test_mcp_and_skill_denylist_persistence_and_binding(monkeypatch):
     from contracts.errors.exceptions import ResourceBindingError
-    from contracts.resource_denylist import GlobalDenylistUpdate, TenantDenylistUpdate
-    from contracts.skill import SkillInstanceInfoRequest
-    from contracts.tool import ToolInstanceInfoRequest
+    from contracts.access.denylist import GlobalDenylistUpdate, TenantDenylistUpdate
+    from contracts.agent.skill import SkillInstanceInfoRequest
+    from contracts.agent.tool import ToolInstanceInfoRequest
     from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo
     from infrastructure.rdb.skill_execution_records import SkillInfo
     from management.db.skill.repository import create_or_update_skill_by_skill_info
@@ -289,7 +289,7 @@ def test_search_alternatives_runtime(monkeypatch):
             assert [row["candidate_ref"] for row in snapshot["requirements"]["r1"]["installed"]] == ["tool:701", "tool:702", "tool:703"]
             check = assessed_check(snapshot, "r1", [item["candidate_ref"] for item in offered])
             # A missing assessment must not advance or alter the batch.
-            from contracts.nl2agent_resources import VerificationCheck
+            from contracts.nl2agent.resources import VerificationCheck
             invalid = {**check, "assessments": check["assessments"][:-1]}
             with pytest.raises(flow.ResourceStateError, match="verification_assessments_incomplete"):
                 shared_flow.validate_checks(snapshot, snapshot["batch"]["id"], [VerificationCheck(**invalid)])

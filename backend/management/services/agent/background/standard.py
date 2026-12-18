@@ -1,9 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Own standard execution for old background callers without an automation source."""
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, TrackedBackgroundResult
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.exceptions import (
     AgentBackgroundError,

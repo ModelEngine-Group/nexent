@@ -4,7 +4,7 @@
 
 import pytest
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference
 from contracts.errors.exceptions import ForbiddenError
 from management.services.agent.preparation import evaluation_snapshot, run

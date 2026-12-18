@@ -5,12 +5,10 @@
 from agent_execution.output.artifacts import enrich_file_uploads_with_presigned_urls
 from agent_execution.output.artifacts import transform_skill_files_to_standard_format
 import json
-import os
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
 from agent_execution.output import artifacts as artifact_signing
 from agent_execution.output import stream as agent_stream_utils
 from management.services.agent import artifacts as agent_artifacts_backend
@@ -260,38 +258,3 @@ async def test_process_uploads_recovers_empty_derived_file_name(tmp_path):
         )
 
     assert upload.call_args.kwargs["file_name"] == "fallback.txt"
-
-
-def test_safe_agent_stream_error_chunk_is_sanitized():
-    chunk = agent_stream_utils.safe_agent_stream_error_chunk()
-    assert chunk.startswith("data: ")
-    assert chunk.endswith("\n\n")
-    assert json.loads(chunk[6:].strip()) == {
-        "type": "error",
-        "content": SAFE_AGENT_STREAM_ERROR_MESSAGE,
-    }
-
-
-def test_safe_agent_stream_error_chunk_exposes_reasoning_configuration_error():
-    error = RuntimeError("provider rejected reasoning_effort")
-    error.is_reasoning_configuration_error = True
-
-    chunk = agent_stream_utils.safe_agent_stream_error_chunk(error)
-    payload = json.loads(chunk[6:].strip())
-
-    assert payload["type"] == "error"
-    assert payload["code"] == "MODEL_REASONING_CONFIG_INVALID"
-    assert "思考挡位参数配置错误" in payload["content"]
-
-
-def test_safe_agent_stream_error_chunk_follows_exception_chain():
-    cause = RuntimeError("provider rejected reasoning_effort")
-    cause.is_reasoning_configuration_error = True
-    error = RuntimeError("request failed")
-    error.__cause__ = cause
-
-    payload = json.loads(
-        agent_stream_utils.safe_agent_stream_error_chunk(error)[6:].strip()
-    )
-
-    assert payload["code"] == "MODEL_REASONING_CONFIG_INVALID"

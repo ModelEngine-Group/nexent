@@ -21,13 +21,13 @@ import tempfile
 import zipfile
 from typing import Dict, List, Optional
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import OFFICIAL_AGENTS_PATH
-from contracts.knowledge import KnowledgeBaseResolution
-from contracts.agent import KnowledgeBaseSeedDoc, OfficialAgentAgentInfo, OfficialAgentBundle, OfficialAgentInstallItem, OfficialAgentInstallStep, OfficialAgentListItem, OfficialAgentMcpPreview
-from contracts.model import ModelConnectStatusEnum
-from contracts.skill import SkillResolution, SkillZipEntry
+from contracts.knowledge.scope import KnowledgeBaseResolution
+from contracts.agent.requests import KnowledgeBaseSeedDoc, OfficialAgentAgentInfo, OfficialAgentBundle, OfficialAgentInstallItem, OfficialAgentInstallStep, OfficialAgentListItem, OfficialAgentMcpPreview
+from contracts.model.requests import ModelConnectStatusEnum
+from contracts.agent.skill import SkillResolution, SkillZipEntry
 from management.services.agent.naming import (
     check_agent_value_duplicate,
     generate_unique_agent_value,
@@ -788,7 +788,7 @@ def _update_existing_agent_kb_refs(
     user_id: str,
 ) -> None:
     """Repair KB tool references on an Agent from an earlier partial install."""
-    from contracts.tool import ToolInstanceInfoRequest
+    from contracts.agent.tool import ToolInstanceInfoRequest
     from management.db.tool.repository import create_or_update_tool_by_tool_info, query_all_tools, query_tool_instances_by_agent_id
 
     bundle_tools = {

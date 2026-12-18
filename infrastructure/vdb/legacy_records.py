@@ -11,9 +11,9 @@ from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge_maintenance import LEGACY_DOCUMENTS as DOCS
-from contracts.knowledge_maintenance import LEGACY_FILE_CHUNK_FIELDS
-from contracts.knowledge_maintenance import LEGACY_VECTOR_METADATA as META
+from contracts.knowledge.maintenance import LEGACY_DOCUMENTS as DOCS
+from contracts.knowledge.maintenance import LEGACY_FILE_CHUNK_FIELDS
+from contracts.knowledge.maintenance import LEGACY_VECTOR_METADATA as META
 from elastic_transport import TransportError
 from elasticsearch import ApiError
 from nexent.storage.errors import (

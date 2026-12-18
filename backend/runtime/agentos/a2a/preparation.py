@@ -4,10 +4,10 @@
 import logging
 from uuid import uuid4
 
-from contracts.a2a import A2AExecutionContext
-from contracts.agent import AgentRequest
+from contracts.integration.a2a import A2AExecutionContext
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import PreparedEphemeralRun
-from agentos.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
+from agentos.northbound.a2a import NorthboundA2APrepare, NorthboundA2APrepared
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking

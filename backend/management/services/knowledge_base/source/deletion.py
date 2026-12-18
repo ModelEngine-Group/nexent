@@ -4,14 +4,14 @@
 import hashlib
 from datetime import UTC, datetime
 
-from contracts.knowledge import STORAGE_LEDGER_DATASET as LEDGER
-from contracts.knowledge import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
-from contracts.knowledge_deletion import (
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET as LEDGER
+from contracts.knowledge.scope import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
+from contracts.knowledge.deletion import (
     DELETION_KNOWLEDGE_DATASET,
     NULL_SOURCE_VERSION,
     is_immutable_source_version,
 )
-from contracts.knowledge_ingestion import KnowledgeIngestionIntent
+from contracts.knowledge.ingestion import KnowledgeIngestionIntent
 from management.services.file.source.publish import validate_scope
 from management.services.knowledge_base.deletion.journal import (
     DeletionJournal,

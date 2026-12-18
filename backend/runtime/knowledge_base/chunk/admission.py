@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Admit chunk writes only against current published files and an open KB."""
 
-from agentos.knowledge_chunk_mutation import ChunkMutationIntent
+from agentos.knowledge.mutation import ChunkMutationIntent
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from runtime.knowledge_base.chunk.journal import (
     ChunkMutationJournal,

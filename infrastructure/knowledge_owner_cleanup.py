@@ -4,7 +4,7 @@
 from contextlib import contextmanager
 
 import sqlalchemy as sa
-from contracts.knowledge_admission import OWNER_CLEANUP_IDENTITIES as DATASET
+from contracts.knowledge.admission import OWNER_CLEANUP_IDENTITIES as DATASET
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.account_record import UserAccount, UserTenant

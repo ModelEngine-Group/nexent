@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_deletion import DELETION_KNOWLEDGE_DATASET as DATASET
+from contracts.knowledge.deletion import DELETION_KNOWLEDGE_DATASET as DATASET
 from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import (
     Comparison,

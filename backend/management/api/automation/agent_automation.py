@@ -9,7 +9,7 @@ from contracts.errors.exceptions import UnauthorizedError
 from contracts.errors.exceptions import AgentAutomationError
 from web.server.automation import automation_http_error as _map_error, public_automation_run as _public_run
 from management.services.automation.service import agent_automation_facade
-from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationResponse, AutomationTaskPatchRequest
+from contracts.agent.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationResponse, AutomationTaskPatchRequest
 from permission.authentication.session import get_current_user_id
 
 logger = logging.getLogger("agent_automation_app")

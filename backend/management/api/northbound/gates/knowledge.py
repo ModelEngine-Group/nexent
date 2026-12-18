@@ -12,14 +12,14 @@ gate.
 import logging
 from typing import Annotated, Literal
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.errors.exceptions import (
     AppException,
     ForbiddenError,
     NotFoundException,
 )
-from contracts.northbound_exposure import nb_exposed
+from contracts.integration.exposure import nb_exposed
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpKbNotFoundError,
     AidpKbPermissionDeniedError,

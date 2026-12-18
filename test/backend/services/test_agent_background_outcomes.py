@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from contracts.errors.exceptions import AgentBackgroundError
 
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from agentos.errors import RuntimeServiceUnavailableError
 from management.services.agent.background import dispatch as background
 from management.services.agent.prepared import projection as prepared_projection

@@ -2,8 +2,8 @@
 """Missing closure evidence is unknown; truthy strings are never trusted."""
 
 import pytest
-from agentos.knowledge import KnowledgeJobState
-from contracts.knowledge_cleanse import KnowledgeCleanseState, cleanse_state
+from agentos.knowledge.protocol import KnowledgeJobState
+from contracts.knowledge.cleanse import KnowledgeCleanseState, cleanse_state
 from pydantic import ValidationError
 
 

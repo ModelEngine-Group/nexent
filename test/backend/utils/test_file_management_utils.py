@@ -18,8 +18,8 @@ def stub_project_modules(monkeypatch, tmp_path):
     sys.modules["contracts.constants.environment"] = const_mod
     install_business_constant_stubs(const_mod)
 
-    # contracts.agent
-    model_mod = types.ModuleType("contracts.agent")
+    # contracts.agent.requests
+    model_mod = types.ModuleType("contracts.agent.requests")
     install_business_contract_stubs(model_mod)
 
     # management.db.file.attachment

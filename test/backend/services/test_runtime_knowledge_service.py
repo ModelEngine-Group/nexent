@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from agentos.protocol import ModelMetadata
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeFileGrant,
     KnowledgeFileUpload,
     KnowledgeJobLookup,

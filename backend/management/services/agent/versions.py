@@ -3,7 +3,7 @@
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from contracts.agent import AgentUnavailableReason
+from contracts.agent.requests import AgentUnavailableReason
 from contracts.constants.constants import (
     CAN_EDIT_ALL_USER_ROLES,
     SOURCE_TYPE_NORMAL,
@@ -12,7 +12,7 @@ from contracts.constants.constants import (
     STATUS_RELEASED,
 )
 from contracts.errors.exceptions import ValidationError
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
 from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, OperationCancelled, ScopeDenied
 
-from contracts.knowledge import ChangeSummaryRequest, VectorDatabaseType
+from contracts.knowledge.scope import ChangeSummaryRequest, VectorDatabaseType
 from agentos.errors import RuntimeServiceTimeoutError
 from contracts.errors.exceptions import TokenExpiredError
 from permission.authorization.models import CurrentUser

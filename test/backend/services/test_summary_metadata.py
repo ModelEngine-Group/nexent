@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge_summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
+from contracts.knowledge.summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
 from management.services.knowledge_base.summary import metadata as module
 from nexent.storage.errors import Conflict, NotFound, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import OperationContext, StorageScope, WriteOutcome

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from agent_execution.nl2agent import resource_ranking as ranking
 
-from contracts.nl2agent_resources import VerificationCheck
+from contracts.nl2agent.resources import VerificationCheck
 from management.services.agent.nl2agent import drafts as legacy
 from agent_execution.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
@@ -65,7 +65,7 @@ def test_equal_scores_use_stable_reference_order(setup_policy):
 
 
 def test_native_bonus_is_small_and_uses_resource_identity(setup_policy, monkeypatch):
-    from contracts.nl2agent_resource_tools import ResourceRequirement
+    from contracts.nl2agent.resource_tools import ResourceRequirement
 
     requirement = ResourceRequirement(requirement_id="r", query="retrieve documents")
     monkeypatch.setattr(ranking, "_resource_similarity",

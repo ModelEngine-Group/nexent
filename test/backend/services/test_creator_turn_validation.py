@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
 from management.services.conversation.creator import execution as execution
 from test.common.creator_runtime_boundary import isolate_creator_runtime
 

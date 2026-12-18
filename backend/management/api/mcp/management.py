@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from contracts.errors.exceptions import MCPConnectionError, McpNameConflictError, McpNotFoundError, McpValidationError, UnauthorizedError
-from contracts.tool import CommunityListRequest, CommunityPublishRequest, CommunityReviewActionRequest, CommunityReviewListRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
+from contracts.agent.tool import CommunityListRequest, CommunityPublishRequest, CommunityReviewActionRequest, CommunityReviewListRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
 import logging
 from typing import Annotated, Optional
 
@@ -23,7 +23,7 @@ from management.services.repository.mcp.service import (
 from functools import partial
 from management.services.repository.mcp.service import record_market_download
 from contracts.errors.exceptions import ForbiddenError
-from contracts.tool import McpBatchDeleteRequest
+from contracts.agent.tool import McpBatchDeleteRequest
 from management.services.mcp.service import delete_mcp_service
 from web.server.security_audit import record_security_event
 from permission.authentication.session import get_current_user_info

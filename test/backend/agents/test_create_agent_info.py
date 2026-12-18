@@ -38,7 +38,7 @@ consts_const.NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS = (
     "KnowledgeBaseSearchTool", "ReadSkillMdTool", "ReadSkillConfigTool", "AidpSearchTool",
 )
 
-# Mock contracts.agent module with HistoryItem class
+# Mock contracts.agent.requests module with HistoryItem class
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 
@@ -82,7 +82,7 @@ class ToolExecutionException(Exception):
     pass
 
 
-consts_model_module = types.ModuleType("contracts.agent")
+consts_model_module = types.ModuleType("contracts.agent.requests")
 consts_model_module.HistoryItem = HistoryItem
 
 
@@ -332,7 +332,7 @@ sys.modules['services.tenant_config_service'] = MagicMock()
 sys.modules['management.services.configuration.tenant.settings'] = MagicMock()
 sys.modules['web.client'] = MagicMock()
 sys.modules['management.services.tool.langchain'] = MagicMock()
-sys.modules['contracts.model_names'] = MagicMock()
+sys.modules['contracts.model.names'] = MagicMock()
 sys.modules['langchain_core.tools'] = MagicMock()
 # Build services module hierarchy with minimal functionality
 services_module = _create_stub_module("services")
@@ -587,9 +587,9 @@ _redis_utils_mod.get_redis_client = MagicMock(return_value=MagicMock())
 sys.modules["infrastructure.redis.client"] = _redis_utils_mod
 setattr(_utils_pkg, "redis_utils", _redis_utils_mod)
 
-_model_name_utils_mod = _create_stub_module("contracts.model_names")
+_model_name_utils_mod = _create_stub_module("contracts.model.names")
 _model_name_utils_mod.add_repo_to_name = lambda name, repo=None, **kwargs: name
-sys.modules["contracts.model_names"] = _model_name_utils_mod
+sys.modules["contracts.model.names"] = _model_name_utils_mod
 setattr(_utils_pkg, "model_name_utils", _model_name_utils_mod)
 
 _prompt_template_utils_mod = _create_stub_module("agent_execution.preparation.prompt_catalog")
@@ -711,8 +711,8 @@ def test_ut_be_dpr_007_prompt_runtime_flags_follow_backend_configuration(
     assert verification.enabled is verification_enabled
     assert is_local is expected_local
 
-# Import HistoryItem for testing (from mocked contracts.agent)
-HistoryItem = sys.modules["contracts.conversation"].HistoryItem
+# Import HistoryItem for testing (from mocked contracts.agent.requests)
+HistoryItem = sys.modules["contracts.conversation.messages"].HistoryItem
 
 # Import ValidationError for testing (from mocked contracts.errors.exceptions)
 ValidationError = sys.modules["contracts.errors.exceptions"].ValidationError

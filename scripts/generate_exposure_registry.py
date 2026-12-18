@@ -76,7 +76,7 @@ def _route_id(method: str, path: str, transport: str) -> str:
 def _audit_dependency_present(endpoint) -> bool:
     # Single source of truth: the declaration module owns the audit-signature
     # rule; the generator only consumes it.
-    from contracts.northbound_exposure import gate_has_audit_dependency
+    from contracts.integration.exposure import gate_has_audit_dependency
 
     return gate_has_audit_dependency(endpoint)
 

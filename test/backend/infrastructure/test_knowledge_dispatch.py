@@ -4,7 +4,7 @@
 from datetime import timedelta
 
 import pytest
-from agentos.knowledge import KnowledgeFileDelete
+from agentos.knowledge.protocol import KnowledgeFileDelete
 from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery, StorageScope
 from runtime.knowledge_base.jobs import KnowledgeJobs

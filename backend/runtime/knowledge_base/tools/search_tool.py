@@ -4,11 +4,11 @@ import logging
 from threading import Lock
 from typing import List, Optional
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeContentRequest,
     KnowledgeLegacyImageRequest,
 )
-from contracts.knowledge_tool import knowledge_tool_info
+from contracts.knowledge.tool import knowledge_tool_info
 from nexent.core.utils.observer import MessageObserver, ProcessType
 from nexent.core.utils.pydantic_utils import unwrap_field_info
 from nexent.core.utils.tools_common_message import (

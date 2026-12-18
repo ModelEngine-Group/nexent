@@ -6,8 +6,8 @@ from unittest.mock import Mock
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
-from agentos.knowledge import FileCleanseRequest
-from contracts.knowledge_cleanse import (
+from agentos.knowledge.protocol import FileCleanseRequest
+from contracts.knowledge.cleanse import (
     KnowledgeCleanseLookup,
     KnowledgeCleanseRequest,
     parse_cleanse_request,

@@ -12,8 +12,8 @@ from contracts.errors.exceptions import (
     TagManagementNotFoundError,
     ValidationError,
 )
-from contracts.roles import has_any_role
-from contracts.tag import (
+from contracts.access.roles import has_any_role
+from contracts.system.tag import (
     TAG_CONFLICT_RESPONSES,
     AgentTagAssignmentBatchRequest,
     KnowledgeTagAssignmentBatchRequest,

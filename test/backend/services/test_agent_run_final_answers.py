@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from agent_execution.output.agentos_events import iter_sse_frames
 from management.services.agent.runtime import events as agentos_events
 from management.services.agent.prepared import projection as prepared_projection

@@ -3,17 +3,17 @@
 
 from dataclasses import dataclass
 
-from contracts.agent import ToolParamsRequest, WorkbenchSessionConfig
+from contracts.agent.requests import ToolParamsRequest, WorkbenchSessionConfig
 from agentos.protocol import (
     PreparedAgentRun,
     PreparedConversationScope,
     RunHistoryMessage,
     RunInput,
 )
-from agentos.automation_ingress import AutomationPreparedSource
+from agentos.ingress.automation import AutomationPreparedSource
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import WorkbenchError
-from contracts.knowledge import ConversationKnowledgeScopeRequest
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from pydantic import ValidationError
 from runtime.agentos.prepared.persisted_agent import (
@@ -22,7 +22,7 @@ from runtime.agentos.prepared.persisted_agent import (
 )
 
 from agent_execution.preparation.context_inputs import prepend_current_time
-from agent_execution.preparation.knowledge_scope import resolve_root_version
+from runtime.agentos.prepared.knowledge_tree import resolve_root_version
 from agent_execution.snapshot.input import export_conversation_history
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog

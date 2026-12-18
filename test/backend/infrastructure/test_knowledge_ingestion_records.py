@@ -3,7 +3,7 @@
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_ingestion import INGESTION_DATASET
+from contracts.knowledge.ingestion import INGESTION_DATASET
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import FieldPatch, Revision, StorageScope
 

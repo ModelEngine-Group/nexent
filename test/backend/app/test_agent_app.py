@@ -5,7 +5,7 @@ Unit tests for management.api.agent.configuration module.
 
 Tests all agent management API endpoints including runtime and configuration operations.
 """
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 import atexit
 import json
 from http import HTTPStatus
@@ -27,7 +27,7 @@ from contracts.constants.constants import AGENT_PROMPTS_HIDDEN_FLAG
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
-from contracts.agent import NL2AgentRunRequest
+from contracts.agent.requests import NL2AgentRunRequest
 from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActiveError
 from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
 from infrastructure.agentos_identity import ServicePrincipal
@@ -88,7 +88,7 @@ for p in patches:
 # Import target endpoints with all external dependencies patched
 
 # Mock external dependencies before importing the modules that use them
-# Stub agent model types used by contracts.agent and Workbench knowledge services.
+# Stub agent model types used by contracts.agent.requests and Workbench knowledge services.
 agent_model_stub = types.ModuleType("agent_model")
 
 
@@ -315,7 +315,7 @@ async def test_workbench_bootstrap_is_unavailable_when_disabled(mocker):
 @pytest.fixture(autouse=True)
 def creator_history_boundary(mocker, monkeypatch):
     mocker.patch("permission.resources.access.get_current_user_context", return_value=("test_user", "test_tenant", ("DEV",)))
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from management.services.conversation.creator import execution as creator_execution
     mocker.patch.object(creator_execution.system_agent_provider, "get_creator_ref", return_value=SystemAgentRef("shared", "nl2agent_main", 77, 0))
     mocker.patch.object(creator_execution, "authorize_target", side_effect=lambda target, *_: target)
@@ -533,6 +533,7 @@ async def test_cursorless_resume_uses_existing_projection_before_legacy_runtime(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("conversation_id,is_debug", [(None, False), (0, False), (-1, False), (42, True)])
 async def test_invalid_resume_never_reaches_runtime(mocker, conversation_id, is_debug):
+    from agentos.errors import ConversationRunError
     from agentos.protocol import CompatibilityConversationRun
     from management.services.agent.runtime import client as forwarder
 
@@ -540,7 +541,7 @@ async def test_invalid_resume_never_reaches_runtime(mocker, conversation_id, is_
     payload = CompatibilityConversationRun(
         request={"query": "", "conversation_id": conversation_id, "is_debug": is_debug}, resume=True,
     )
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await forwarder.forward_conversation_run(payload, "actor", "tenant")
 
     assert (error.value.status_code, error.value.detail) == (422, {"code": "AGENTOS_INVALID_RESUME_REQUEST"})

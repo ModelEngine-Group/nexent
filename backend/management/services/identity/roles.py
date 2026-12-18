@@ -4,7 +4,7 @@
 import logging
 
 from contracts.errors.exceptions import NotFoundException
-from contracts.roles import ORDINARY_ROLES, roles_from_record
+from contracts.access.roles import ORDINARY_ROLES, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.membership import (
     api_only_account,

@@ -4,7 +4,7 @@
 from unittest.mock import Mock
 
 import pytest
-from agentos.knowledge import FileCleanseLookup
+from agentos.knowledge.protocol import FileCleanseLookup
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import ObjectMetadata, ObjectRef, Revision
 

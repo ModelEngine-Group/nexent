@@ -7,7 +7,7 @@ from dataclasses import replace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from contracts.knowledge_maintenance import LEGACY_TASKS
+from contracts.knowledge.maintenance import LEGACY_TASKS
 from nexent.core.concurrency import RunCancellationScope
 from nexent.storage.errors import (
     CapabilityUnsupported,

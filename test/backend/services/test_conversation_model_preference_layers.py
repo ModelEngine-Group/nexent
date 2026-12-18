@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.conversation import ConversationModelPreferencePatch
+from contracts.conversation.messages import ConversationModelPreferencePatch
 from contracts.errors.exceptions import ConversationNotFoundError, ModelOutletValidationError
 from management.services.conversation import model_preferences as service
 from test.backend.services.test_conversation_model_preferences_service import profile, persistence

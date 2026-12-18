@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Current actor and exact owner/run source scope for the reverse FileCleanse API."""
 
-from agentos.knowledge import FileCleanseLookup, FileCleanseRequest
-from contracts.knowledge_cleanse import parse_cleanse_request
+from agentos.knowledge.protocol import FileCleanseLookup, FileCleanseRequest
+from contracts.knowledge.cleanse import parse_cleanse_request
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 

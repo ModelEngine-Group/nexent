@@ -4,8 +4,8 @@
 from dataclasses import replace
 
 import pytest
-from agentos.knowledge import KnowledgeSearchHit
-from agentos.knowledge_chunk_mutation import ChunkMutationIntent
+from agentos.knowledge.protocol import KnowledgeSearchHit
+from agentos.knowledge.mutation import ChunkMutationIntent
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import (
     Revision,

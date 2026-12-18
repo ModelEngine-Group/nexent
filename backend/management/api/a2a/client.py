@@ -5,7 +5,7 @@ A2A Client API endpoints.
 These endpoints allow users to discover and manage external A2A agents.
 Used internally for configuring A2A sub-agents.
 """
-from contracts.a2a import AddRelationRequest, ChatRequest, CreateNacosConfigRequest, DiscoverExternalAgentFromNacosRequest as DiscoverFromNacosRequest, DiscoverExternalAgentFromUrlRequest as DiscoverFromUrlRequest, TestNacosConnectionRequest, UpdateAgentProtocolRequest, UpdateExternalAgentSecurityCredentialsRequest, UpdateNacosConfigRequest
+from contracts.integration.a2a import AddRelationRequest, ChatRequest, CreateNacosConfigRequest, DiscoverExternalAgentFromNacosRequest as DiscoverFromNacosRequest, DiscoverExternalAgentFromUrlRequest as DiscoverFromUrlRequest, TestNacosConnectionRequest, UpdateAgentProtocolRequest, UpdateExternalAgentSecurityCredentialsRequest, UpdateNacosConfigRequest
 import asyncio
 import logging
 import uuid

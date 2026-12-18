@@ -6,7 +6,7 @@ import json
 import logging
 
 from agentos.protocol import ChatOptions
-from contracts.automation import AutomationIntentContext, AutomationPromptContext, AutomationTaskContent
+from contracts.agent.automation import AutomationIntentContext, AutomationPromptContext, AutomationTaskContent
 from infrastructure.automation_intent import LLMAutomationIntentStrategy, RuleBasedAutomationIntentStrategy
 from infrastructure.automation_prompt_text import _fallback_title, _normalize_task_content, detect_instruction_language
 from infrastructure.model_text import remove_think_blocks

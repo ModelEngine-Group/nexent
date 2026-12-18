@@ -3,7 +3,7 @@
 
 import re
 
-from agentos.knowledge import KnowledgeLegacyImageRequest
+from agentos.knowledge.protocol import KnowledgeLegacyImageRequest
 from contracts.constants import environment
 from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,

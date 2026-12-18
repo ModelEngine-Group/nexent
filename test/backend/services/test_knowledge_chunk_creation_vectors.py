@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from agentos.protocol import ModelMetadata
-from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
 from nexent.storage.errors import InvalidInput
 
 from test.backend.services.test_knowledge_chunk_creation import context

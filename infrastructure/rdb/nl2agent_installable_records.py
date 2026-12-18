@@ -4,7 +4,7 @@
 from contextlib import nullcontext
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 
 from infrastructure.mcp_visibility import filter_visible_mcp_records
 from sqlalchemy import and_, func, or_, select

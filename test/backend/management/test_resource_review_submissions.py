@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
-from contracts.review import ReviewDecisionRequest, ReviewListQuery
+from contracts.system.review import ReviewDecisionRequest, ReviewListQuery
 from management.db.agent.models import AgentRepository
 from infrastructure.rdb.mcp_execution_records import McpMarketRecord
 from infrastructure.rdb.skill_execution_records import SkillRepository

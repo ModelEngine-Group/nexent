@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
-from agentos.knowledge import KnowledgeSampleResult
-from contracts.knowledge_summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
+from agentos.knowledge.protocol import KnowledgeSampleResult
+from contracts.knowledge.summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
 from management.services.knowledge_base.summary.coordinator import (
     SummaryCoordinator,
     is_due,

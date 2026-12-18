@@ -16,7 +16,7 @@ import time
 import uuid
 from typing import Any
 
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.constants.constants import NORTHBOUND_PATH_PREFIX
 from contracts.constants.environment import (
     NORTHBOUND_RATE_LIMIT_ENABLED,

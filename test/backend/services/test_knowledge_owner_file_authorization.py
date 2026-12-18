@@ -4,13 +4,13 @@
 from unittest.mock import Mock
 
 import pytest
-from agentos.knowledge import KnowledgeAuthorizationRequest, ObjectReference
-from contracts.knowledge_admission import (
+from agentos.knowledge.protocol import KnowledgeAuthorizationRequest, ObjectReference
+from contracts.knowledge.admission import (
     KnowledgeBaseDeletionIntent,
     KnowledgeOwnerCleanup,
     KnowledgeTenantCleanup,
 )
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from management.services.knowledge_base.authorization import KnowledgeAuthorization
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope

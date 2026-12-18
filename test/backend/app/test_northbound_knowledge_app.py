@@ -175,7 +175,7 @@ class HybridSearchRequest(BaseModel):
     weight_accurate: float = Field(0.5, ge=0.0, le=1.0)
 
 
-consts_model_module = types.ModuleType("contracts.agent")
+consts_model_module = types.ModuleType("contracts.agent.requests")
 consts_model_module.ProcessParams = type(
     "ProcessParams",
     (),

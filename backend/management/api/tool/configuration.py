@@ -14,7 +14,7 @@ from contracts.errors.exceptions import (
     ValidationError,
 )
 from agentos.errors import RuntimeServiceTimeoutError
-from contracts.tool import (
+from contracts.agent.tool import (
     ToolInstanceInfoRequest,
     ToolInstanceSearchRequest,
     ToolValidateRequest,

@@ -6,11 +6,8 @@ import json
 
 import pytest
 
-from agent_execution.output.nexent_output import (
-    NexentOutputAdapter,
-    NexentSSEAdapter,
-    normalize_nexent_history,
-)
+from agent_execution.output.nexent_output import NexentOutputAdapter, NexentSSEAdapter
+from management.services.conversation.history_projection import normalize_nexent_history
 
 
 @pytest.mark.parametrize("category", ["MODEL_TIMEOUT", "mcp_auth_failed", "tool_execution_error", "sandbox_timeout"])

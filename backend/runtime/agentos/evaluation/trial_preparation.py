@@ -6,7 +6,7 @@ import logging
 from agentos.protocol import PreparedEvaluationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, SnapshotCompilationError
-from contracts.evaluation import AgentEvaluationTrialRunRequest
+from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.prepared.persisted_agent import compile_persisted_snapshot
 

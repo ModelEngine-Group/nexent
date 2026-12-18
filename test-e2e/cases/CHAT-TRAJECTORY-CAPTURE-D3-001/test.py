@@ -801,7 +801,7 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from contracts.constants import environment
     from management.api.agent.creator import routes as agent_api
     from management.api.skill import creation as skill_api

@@ -1,14 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Management attests file scope and confirmed cleansing outputs to Runtime."""
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeAuthorizationRequest,
     KnowledgeFileGrant,
     KnowledgeFileSourceDisplay,
     ObjectReference,
 )
-from contracts.knowledge_cleanse import knowledge_artifact_prefix, parse_cleanse_request
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from contracts.knowledge.cleanse import knowledge_artifact_prefix, parse_cleanse_request
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )

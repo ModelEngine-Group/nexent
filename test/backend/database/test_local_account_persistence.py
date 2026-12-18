@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from contracts.errors.exceptions import AccountConflictError, ForbiddenError
-from contracts.roles import SPECIAL_ROLES
+from contracts.access.roles import SPECIAL_ROLES
 from management.utils.account_passwords import hash_password
 from management.db.identity import account
 from management.db.models import UserAccount

@@ -7,7 +7,7 @@ import os
 # Add the project root to the Python path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../')))
 
-from contracts.model_names import split_repo_name, split_display_name, sort_models_by_id
+from contracts.model.names import split_repo_name, sort_models_by_id
 from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 
 class TestModelNameUtils:
@@ -30,15 +30,6 @@ class TestModelNameUtils:
             assert result == "THUDM/chatglm3-6b"
             assert "already contains repository information" in caplog.text
 
-    def test_split_display_name(self):
-        """Test the split_display_name function"""
-        assert split_display_name("chatglm3-6b") == "chatglm3-6b"
-        assert split_display_name("THUDM/chatglm3-6b") == "chatglm3-6b"
-        assert split_display_name("Pro/THUDM/GLM-4.1V-9B-Thinking") == "Pro/GLM-4.1V-9B-Thinking"
-        assert split_display_name("Pro/moonshotai/Kimi-K2-Instruct") == "Pro/Kimi-K2-Instruct"
-        assert split_display_name("Pro/Qwen/Qwen2-7B-Instruct") == "Pro/Qwen2-7B-Instruct"
-        assert split_display_name("A/B/C/D") == "A/D"
-        assert split_display_name("") == ""
 
     def test_sort_models_by_id(self):
         """Test the sort_models_by_id function"""

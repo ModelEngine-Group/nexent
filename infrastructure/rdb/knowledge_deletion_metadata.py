@@ -4,7 +4,7 @@
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from contracts.knowledge_deletion import DELETION_KNOWLEDGE_DATASET
+from contracts.knowledge.deletion import DELETION_KNOWLEDGE_DATASET
 from sqlalchemy.dialects.postgresql import JSONB
 
 from infrastructure.rdb.record_audit import RecordAudit, timestamp

@@ -3,8 +3,8 @@
 
 import pytest
 import sqlalchemy as sa
-from agentos.knowledge_base_deletion import KnowledgeBaseDeleteAuthorization
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from agentos.knowledge.deletion import KnowledgeBaseDeleteAuthorization
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from management.services.knowledge_base.base_deletion.execute import (
     request_knowledge_base_deletion,
 )

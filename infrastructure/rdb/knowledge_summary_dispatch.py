@@ -2,7 +2,7 @@
 """Cross-tenant discovery exposes only attested summary scheduling identities."""
 
 import sqlalchemy as sa
-from contracts.knowledge_summary import SUMMARY_DISPATCH_DATASET
+from contracts.knowledge.summary import SUMMARY_DISPATCH_DATASET
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.knowledge_deletion_metadata import knowledge

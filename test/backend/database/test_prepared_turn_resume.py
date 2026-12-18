@@ -2,7 +2,7 @@
 
 """Read the current resumable turn without reviving an older assistant message."""
 
-from contracts.conversation import NO_ASSISTANT_MESSAGE
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 from infrastructure.rdb import conversation_admission_state
 from datetime import datetime, timedelta, timezone
 

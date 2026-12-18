@@ -10,7 +10,7 @@ from infrastructure.nl2agent_binding_facts import _flatten_resource_text
 from nexent.core import concurrency
 from nexent.core.tools.send_email_tool import SendEmailTool
 
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     RequirementEdit, ResourceCardAction, ResourceInstallationRequest, ResourceLinkRequest, VerificationCheck,
 )
 from backend.mcp.thread_management import mcp_thread_manager

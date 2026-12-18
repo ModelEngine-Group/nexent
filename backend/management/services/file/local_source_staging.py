@@ -3,7 +3,7 @@
 
 import re
 
-from contracts.knowledge_ingestion import LOCAL_SOURCE_DATASET as DATASET
+from contracts.knowledge.ingestion import LOCAL_SOURCE_DATASET as DATASET
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,

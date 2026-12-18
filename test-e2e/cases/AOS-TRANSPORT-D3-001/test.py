@@ -16,7 +16,7 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 from starlette.responses import StreamingResponse
 
-from contracts.conversation import NO_ASSISTANT_MESSAGE
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 from infrastructure.rdb import automation_execution, conversation_admission_state, workbench_mounts
 from management.db.automation import repository as automation_repository
 from management.db.conversation import prepared_turn as turn_store
@@ -519,7 +519,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
 
 
 async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runtime_client_instance, model, runs):
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
     from infrastructure import memory_io
     from agent_execution.preparation.model_config import create_model_config_from_record
@@ -977,7 +977,7 @@ async def test_knowledge_catalog_alias_over_signed_agentos(monkeypatch, tmp_path
 async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *, legacy_top_k=4, analysis_name="analyze_image", knowledge_name="knowledge_base_search"):
     from types import SimpleNamespace
     from infrastructure import agent_attachments
-    from contracts.object_tickets import issue_object_ticket, open_object_ticket
+    from contracts.file.tickets import issue_object_ticket, open_object_ticket
     from agent_execution.preparation.model_config import create_model_config_from_record
     from agent_execution.preparation.tool_config import build_parallel_executor_tool_config
     from infrastructure import ind_aidp_images
@@ -1166,7 +1166,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from fastapi import HTTPException
     from agentos.callbacks import read_agentos_callback
     from agentos.protocol import ManagementOperation, ModelMetadata
-    from agentos.knowledge import (
+    from agentos.knowledge.protocol import (
         KnowledgeFileReference, KnowledgeSearchAuthorization, KnowledgeSearchGrant, KnowledgeSearchHit,
     )
     from agent_execution.preparation.model_config import model_record_revision
@@ -1780,9 +1780,9 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from pathlib import Path
     from unittest.mock import AsyncMock, Mock
 
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     from agentos.protocol import AgentMemoryReceipt, AgentMemoryStored, ManagementOperation, PreparedMemorySearch
-    from contracts.conversation import MessageSource
+    from contracts.conversation.messages import MessageSource
     from agentos.errors import RuntimeServiceUnavailableError
     from agent_execution.preparation.model_config import create_model_config_from_record
     from agent_execution.preparation.tool_config import build_store_memory_tool
@@ -2611,8 +2611,8 @@ async def _assert_public_prepared_turn_over_signed_http(
     check_cursorless_resume=False, raw_prior_users=None, requested_model_id=None,
 ):
     from agentos.protocol import CompatibilityConversationRun
-    from contracts.agent import WorkbenchSessionConfig
-    from contracts.clarification import ClarificationResponse
+    from contracts.agent.requests import WorkbenchSessionConfig
+    from contracts.agent.clarification import ClarificationResponse
     from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
     from infrastructure.redis.agent_events import START
@@ -2995,7 +2995,7 @@ async def _assert_public_prepared_turn_over_signed_http(
 async def _assert_northbound_prepared_turn(management, monkeypatch, reference, actor, metadata, prepare_followup):
     from unittest.mock import AsyncMock, Mock, call
 
-    from contracts.authentication import NorthboundContext
+    from contracts.access.authentication import NorthboundContext
     from management.api.northbound import routes as northbound_api
     from management.services.northbound import service as northbound_service
     from management.services.agent.prepared import turn as prepared_turn
@@ -3134,9 +3134,9 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from threading import Event
     from unittest.mock import AsyncMock, Mock
 
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     from agentos.protocol import PreparedEphemeralRun
-    from contracts.knowledge import ResolvedKnowledgeScope
+    from contracts.knowledge.scope import ResolvedKnowledgeScope
     from agentos.settings import ToolParamsRequest
     from management.api.agent import conversation_run
     from management.services.agent.runtime import events as agentos_events
@@ -3567,7 +3567,7 @@ async def _assert_automation_proposal_callback(monkeypatch):
 async def test_nl2skill_creation_over_signed_agentos(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from management.api.skill import creation
     from management.services.agent.runtime import client as runtime_client
     from management.services.conversation.creator import checkpoints as creator_checkpoints
@@ -3912,7 +3912,7 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
     from infrastructure.rdb.conversation_admission_state import SavedUserTurn
     from management.services.agent.background import dispatch as background
     from management.services.agent.runtime import client as runtime_client
-    from contracts.conversation import HistoryItem
+    from contracts.conversation.messages import HistoryItem
 
     actor = ServicePrincipal("background-user", "background-tenant")
     reference = AgentRunReference(run_id="8" * 32, conversation_id=42)

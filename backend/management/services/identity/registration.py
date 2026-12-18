@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 
 from contracts.errors.exceptions import IncorrectInviteCodeException
-from contracts.roles import invitation_roles, primary_role
+from contracts.access.roles import invitation_roles, primary_role
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import create_account
 from management.db.identity.group import add_user_to_group

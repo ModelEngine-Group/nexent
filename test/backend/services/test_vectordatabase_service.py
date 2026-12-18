@@ -1282,7 +1282,7 @@ class TestRethrowOrPlain(unittest.TestCase):
     def test_get_vector_db_core_datamate_type(self, mock_datamate_core, mock_tenant_config_manager):
         """get_vector_db_core returns DataMateCore for DATAMATE type."""
         from management.services.knowledge_base.service import get_vector_db_core
-        from contracts.knowledge import VectorDatabaseType
+        from contracts.knowledge.scope import VectorDatabaseType
         from contracts.constants.constants import DATAMATE_URL
 
         # Setup mocks
@@ -1302,7 +1302,7 @@ class TestRethrowOrPlain(unittest.TestCase):
     def test_get_vector_db_core_datamate_success(self, mock_datamate_core, mock_tenant_config_manager):
         """get_vector_db_core returns DataMateCore when DATAMATE type with valid tenant_id and configured URL."""
         from management.services.knowledge_base.service import get_vector_db_core
-        from contracts.knowledge import VectorDatabaseType
+        from contracts.knowledge.scope import VectorDatabaseType
 
         # Setup mocks
         mock_tenant_config_manager.return_value = "https://datamate.example.com"
@@ -1323,7 +1323,7 @@ class TestRethrowOrPlain(unittest.TestCase):
     def test_get_vector_db_core_datamate_no_url_configured(self, mock_tenant_config_manager):
         """get_vector_db_core raises ValueError when DATAMATE type with tenant_id but no URL configured."""
         from management.services.knowledge_base.service import get_vector_db_core
-        from contracts.knowledge import VectorDatabaseType
+        from contracts.knowledge.scope import VectorDatabaseType
 
         # Setup mock to return None (no URL configured)
         mock_tenant_config_manager.return_value = None
@@ -1340,7 +1340,7 @@ class TestRethrowOrPlain(unittest.TestCase):
     def test_get_vector_db_core_datamate_no_tenant_id(self):
         """get_vector_db_core raises ValueError when DATAMATE type without tenant_id."""
         from management.services.knowledge_base.service import get_vector_db_core
-        from contracts.knowledge import VectorDatabaseType
+        from contracts.knowledge.scope import VectorDatabaseType
 
         # Execute and Assert
         with self.assertRaises(ValueError) as exc:

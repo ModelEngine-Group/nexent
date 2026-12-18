@@ -5,7 +5,7 @@ Database operations for group management
 
 from typing import Any, Dict, List, Optional, Union
 
-from contracts.identity import normalize_group_name
+from contracts.access.identity import normalize_group_name
 from infrastructure.rdb import account_access
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session

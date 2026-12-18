@@ -8,8 +8,8 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge_summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
-from contracts.roles import has_any_role
+from contracts.knowledge.summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
+from contracts.access.roles import has_any_role
 from management.services.knowledge_base.collection.metadata_authorization import (
     metadata_identity,
     metadata_permission,

@@ -8,14 +8,14 @@ from time import monotonic
 from uuid import uuid4
 
 from agentos.protocol import ModelMetadata
-from agentos.knowledge import ModelVersion
+from agentos.knowledge.protocol import ModelVersion
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeCollectionEnsure,
     KnowledgeCollectionEnsured,
 )
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.services.knowledge_base.catalog_policy import enforce_catalog_creation
 from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,

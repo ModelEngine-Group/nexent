@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, call
 
 import pytest
 from agentos.protocol import AgentRunReference
-from contracts.automation import CapabilityResolution
+from contracts.agent.automation import CapabilityResolution
 from runtime.agentos.automation import proposals as automation_proposals
 
 from infrastructure.agentos_identity import ServicePrincipal

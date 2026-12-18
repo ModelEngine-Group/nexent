@@ -7,16 +7,16 @@ from time import monotonic
 from uuid import uuid4
 
 from agentos.protocol import ManagementOperation
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeAuthorizationRequest,
     KnowledgeChunksAuthorization,
     KnowledgeContentRequest,
     KnowledgeLegacyImageAuthorization,
     KnowledgeSearchAuthorization,
 )
-from agentos.knowledge_base_deletion import KnowledgeBaseDeleteAuthorization
-from agentos.knowledge_chunk_mutation import ChunkMutationAuthorization
-from agentos.knowledge_collections import (
+from agentos.knowledge.deletion import KnowledgeBaseDeleteAuthorization
+from agentos.knowledge.mutation import ChunkMutationAuthorization
+from agentos.knowledge.collections import (
     KnowledgeCollectionAuthorization,
     KnowledgeCollectionsAuthorization,
 )

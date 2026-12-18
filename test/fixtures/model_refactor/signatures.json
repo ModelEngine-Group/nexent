@@ -353,7 +353,7 @@
       "returns": null
     },
     {
-      "path": "backend/contracts/model_names.py",
+      "path": "backend/contracts/model/names.py",
       "name": "split_repo_name",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='full_name', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
@@ -367,14 +367,7 @@
       "returns": "Name(id='str', ctx=Load())"
     },
     {
-      "path": "backend/contracts/model_names.py",
-      "name": "split_display_name",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='full_name', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
-      "returns": null
-    },
-    {
-      "path": "backend/contracts/model_names.py",
+      "path": "backend/contracts/model/names.py",
       "name": "sort_models_by_id",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_list', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
@@ -409,7 +402,7 @@
       "returns": "Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/contracts/model_names.py",
+      "path": "backend/contracts/model/names.py",
       "name": "get_model_name_from_config",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_config', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",

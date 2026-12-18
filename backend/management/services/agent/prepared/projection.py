@@ -7,13 +7,13 @@ import logging
 from agentos.protocol import (
     AgentRunReference,
 )
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from agentos.errors import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from contracts.automation import ProjectedRun
+from contracts.agent.automation import ProjectedRun
 from agent_execution.output.prepared_projection import read_assistant_projection
 from infrastructure.rdb.conversation_projection import persist_prepared_assistant_projection
 

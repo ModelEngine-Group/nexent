@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
-from contracts.model_administration import ModelProbe, ModelUpdate
+from contracts.model.administration import ModelProbe, ModelUpdate
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import model_records
 from management.services.model import commands as model_administration

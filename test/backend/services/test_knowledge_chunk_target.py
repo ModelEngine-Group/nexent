@@ -4,7 +4,7 @@
 from contextlib import contextmanager
 
 import pytest
-from agentos.knowledge_chunk_mutation import ChunkMutationLookup
+from agentos.knowledge.mutation import ChunkMutationLookup
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Revision, VectorKey, VectorRecord
 
@@ -149,7 +149,7 @@ async def test_active_admission_refuses_lookup_before_native_read(target):
 
 
 async def test_target_rechecks_file_visibility_after_remote_grant(target):
-    from agentos.knowledge import KnowledgeFileDelete
+    from agentos.knowledge.protocol import KnowledgeFileDelete
 
     s = target
     handle = await s.s.db(publish, s.s.s)
@@ -206,7 +206,7 @@ def test_absent_epoch_preserves_existing_intent_digest(target):
 async def test_public_alias_returns_real_key_only_when_explicitly_requested(
     target, alias
 ):
-    from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+    from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
     from nexent.storage.models import Page
 
     s = target
@@ -236,7 +236,7 @@ async def test_public_alias_returns_real_key_only_when_explicitly_requested(
 async def test_default_lookup_does_not_resolve_public_id_and_real_key_has_priority(
     target,
 ):
-    from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+    from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
 
     s = target
     value = s.s.value.model_copy(
@@ -279,7 +279,7 @@ async def test_provider_read_failure_never_starts_alias_scan(target):
 async def test_alias_scan_never_returns_foreign_or_unconfirmed_content(target, fault):
     from dataclasses import replace
 
-    from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+    from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
     from nexent.storage.models import Page
 
     s = target

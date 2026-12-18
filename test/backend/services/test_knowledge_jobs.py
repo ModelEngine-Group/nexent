@@ -6,13 +6,13 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeFileDelete,
     KnowledgeFileUpload,
     KnowledgeJobLookup,
     knowledge_job_id,
 )
-from contracts.knowledge_deletion import runtime_file_delete_request
+from contracts.knowledge.deletion import runtime_file_delete_request
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,

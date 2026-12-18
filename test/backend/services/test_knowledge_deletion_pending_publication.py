@@ -4,10 +4,10 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from agentos.knowledge import KnowledgeJobState, ObjectReference
-from contracts.knowledge import STORAGE_LEDGER_DATASET as LEDGER
-from contracts.knowledge import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
-from contracts.knowledge_deletion import (
+from agentos.knowledge.protocol import KnowledgeJobState, ObjectReference
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET as LEDGER
+from contracts.knowledge.scope import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
+from contracts.knowledge.deletion import (
     DELETION_DATASET,
     DELETION_KNOWLEDGE_DATASET,
     KnowledgeDeletionIntent,

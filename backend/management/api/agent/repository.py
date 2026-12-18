@@ -5,16 +5,16 @@ import logging
 from http import HTTPStatus
 from typing import Annotated, Literal, Optional
 
-from contracts.agent import AgentRepositoryListingCreateRequest
+from contracts.agent.requests import AgentRepositoryListingCreateRequest
 from contracts.errors.exceptions import (
     AgentToolImportError,
     SkillDuplicateError,
     UnauthorizedError,
 )
-from contracts.knowledge import KnowledgeBaseResolution
-from contracts.roles import has_any_role
-from contracts.skill import SkillResolution
-from contracts.tag import TagAssignmentFilter
+from contracts.knowledge.scope import KnowledgeBaseResolution
+from contracts.access.roles import has_any_role
+from contracts.agent.skill import SkillResolution
+from contracts.system.tag import TagAssignmentFilter
 from fastapi import (
     APIRouter,
     Body,

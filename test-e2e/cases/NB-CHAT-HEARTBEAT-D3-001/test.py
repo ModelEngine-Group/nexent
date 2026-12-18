@@ -15,7 +15,7 @@ from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentResume, AgentRunReference, PreparedAgentRun, PreparedConversationIngress
 from contracts.constants import environment
-from agentos.northbound_chat import NorthboundPreparedChat
+from agentos.northbound.chat import NorthboundPreparedChat
 from gateway.application import create_gateway_app
 from gateway.utils.configuration import GatewaySettings
 from permission.identity.middleware import GatewayIdentityMiddleware

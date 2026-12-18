@@ -11,12 +11,12 @@ from httpx import ConnectError
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from agentos.protocol import EmbeddingInvocation
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     KnowledgeFileSourceDisplay,
     KnowledgeFileUpload,
 )
-from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (
     CapabilityUnsupported,

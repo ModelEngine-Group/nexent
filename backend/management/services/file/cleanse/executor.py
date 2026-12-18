@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Process-local structural cleansing, composed with a scoped object capability."""
 
-from contracts.knowledge_cleanse import KnowledgeCleanseRequest, cleanse_lookup
+from contracts.knowledge.cleanse import KnowledgeCleanseRequest, cleanse_lookup
 from management.services.file.cleanse.projection import cleanse_object
 
 

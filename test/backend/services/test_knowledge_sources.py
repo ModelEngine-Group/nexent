@@ -9,8 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from agentos.knowledge import KnowledgeChunksGrant
-from agentos.knowledge_sources import KnowledgeSources, KnowledgeSourcesResult
+from agentos.knowledge.protocol import KnowledgeChunksGrant
+from agentos.knowledge.sources import KnowledgeSources, KnowledgeSourcesResult
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,

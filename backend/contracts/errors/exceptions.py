@@ -89,11 +89,6 @@ class AppException(Exception):
         return ERROR_CODE_HTTP_STATUS.get(self.error_code, 500)
 
 
-def raise_error(error_code: ErrorCode, message: str = None, details: dict = None):
-    """Raise an AppException with the given error code."""
-    raise AppException(error_code, message, details)
-
-
 # ==================== Legacy Framework: Simple Exception Classes ====================
 # These are simple exceptions that work with the old calling pattern.
 # The exception handler automatically maps class names to ErrorCode.
@@ -105,12 +100,6 @@ def raise_error(error_code: ErrorCode, message: str = None, details: dict = None
 #
 # These do NOT require ErrorCode - they are simple Exception subclasses.
 # Exception handler will infer ErrorCode from class name.
-
-
-class AgentRunException(Exception):
-    """Exception raised when agent run fails."""
-
-    pass
 
 
 class NorthboundStopInProgressError(Exception):
@@ -156,12 +145,6 @@ class ForbiddenError(Exception):
 
 class SignatureValidationError(Exception):
     """Raised when X-Signature header is missing or does not match the expected HMAC value."""
-
-    pass
-
-
-class MemoryPreparationException(Exception):
-    """Raised when memory preprocessing or retrieval fails prior to agent run."""
 
     pass
 
@@ -343,12 +326,6 @@ class AgentRelationValidationError(ValueError):
 
 class AgentNotFoundError(NotFoundException, ValueError):
     """Raised when an Agent is absent from the caller's visible query scope."""
-
-    pass
-
-
-class MEConnectionException(Exception):
-    """Raised when ME connection fails."""
 
     pass
 
@@ -597,10 +574,6 @@ class RuntimeCoordinationUnavailableError(RuntimeError):
     """The authoritative execution state could not be read or written."""
 
 
-class RuntimeUserMessagePersistenceError(RuntimeError):
-    """An admitted Runtime turn could not persist the user message."""
-
-
 def __getattr__(name):
     if name in {"ModelOutletConflictError", "ModelOutletValidationError"}:
         from nexent.core.model_service.profiles import configuration_errors
@@ -692,10 +665,6 @@ class ResourceBindingError(Exception):
 
 class HistorySummaryPersistenceError(ValueError):
     """Raised when a history-summary candidate violates persistence rules."""
-
-
-class StorageObjectConflictError(ValueError):
-    """Raised when an object identity is already bound to different accounting data."""
 
 
 class ReviewConflictError(Exception):

@@ -18,7 +18,7 @@ from contracts.errors.exceptions import (
     PlatformQuotaConflictError,
     TokenExpiredError,
 )
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Path, Query
 from fastapi.responses import JSONResponse
 from management.services.knowledge_base.inventory import (

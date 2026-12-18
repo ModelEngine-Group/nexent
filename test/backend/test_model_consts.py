@@ -1,21 +1,21 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import contracts.model as _relocated_contracts_model
+import contracts.model.requests as _relocated_contracts_model
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts import conversation as model_consts_conversation
-from contracts import identity as model_consts_identity
-from contracts import knowledge as model_consts_knowledge
-from contracts import memory as model_consts_memory
-from contracts import model as model_consts_model
-from contracts import skill as model_consts_skill
+from contracts.conversation import messages as model_consts_conversation
+from contracts.access import identity as model_consts_identity
+from contracts.knowledge import scope as model_consts_knowledge
+from contracts.conversation import memory as model_consts_memory
+from contracts.model import requests as model_consts_model
+from contracts.agent import skill as model_consts_skill
 from agentos.settings import AgentToolParamsRequest, ToolParamsRequest
-from contracts import tool as model_consts_tool
-from contracts import voice as model_consts_voice
+from contracts.agent import tool as model_consts_tool
+from contracts.conversation import voice as model_consts_voice
 from contracts.constants import constants as model_consts_model_constants
 import pytest
 from pydantic import ValidationError
 
-from contracts import agent as model_consts
+from contracts.agent import requests as model_consts
 
 
 def test_model_connect_status_enum_defaults_and_get_value():
@@ -545,16 +545,6 @@ def test_rename_request():
     assert req.name == "New Name"
 
 
-def test_batch_task_request():
-    """Test BatchTaskRequest"""
-    sources = [
-        {"source": "file1.pdf", "source_type": "minio"},
-        {"source": "file2.pdf", "source_type": "minio"}
-    ]
-    req = model_consts_knowledge.BatchTaskRequest(sources=sources)
-    assert len(req.sources) == 2
-
-
 def test_indexing_response():
     """Test IndexingResponse"""
     resp = model_consts_knowledge.IndexingResponse(
@@ -625,21 +615,6 @@ def test_hybrid_search_request():
             index_names=["index1"],
             weight_accurate=1.5
         )
-
-
-def test_convert_state_request():
-    """Test ConvertStateRequest"""
-    req = model_consts.ConvertStateRequest(
-        process_state="SUCCESS",
-        forward_state="PENDING"
-    )
-    assert req.process_state == "SUCCESS"
-    assert req.forward_state == "PENDING"
-
-    # Empty values allowed
-    req = model_consts.ConvertStateRequest()
-    assert req.process_state == ""
-    assert req.forward_state == ""
 
 
 def test_retired_data_process_request_is_not_a_public_contract():
@@ -826,36 +801,6 @@ def test_community_list_request():
     assert req.limit == 50
 
 
-def test_capacity_bare_model():
-    """Test CapacityCoverageBareModel"""
-    model = model_consts_model.CapacityCoverageBareModel(
-        model_id=1,
-        model_name="gpt-4",
-        model_type="llm",
-        max_tokens=8192,
-        suggestion_available=True
-    )
-    assert model.model_id == 1
-    assert model.suggestion_available is True
-
-
-def test_capacity_coverage_response():
-    """Test CapacityCoverageResponse"""
-    resp = model_consts_model.CapacityCoverageResponse(
-        total_llm_vlm=10,
-        bare_count=3,
-        bare_models=[
-            model_consts_model.CapacityCoverageBareModel(
-                model_id=1,
-                model_name="model1",
-                model_type="llm"
-            )
-        ]
-    )
-    assert resp.total_llm_vlm == 10
-    assert len(resp.bare_models) == 1
-
-
 def test_memory_agent_share_mode():
     """Test MemoryAgentShareMode enum"""
     assert model_consts_memory.MemoryAgentShareMode.default() == model_consts_memory.MemoryAgentShareMode.NEVER
@@ -942,11 +887,6 @@ def test_version_management_requests():
     assert publish_req.version_name == "v1.0.0"
     assert publish_req.release_note == "Initial release"
 
-    rollback_req = model_consts.VersionRollbackRequest(
-        version_name="Rollback v1",
-        release_note="Rolling back"
-    )
-    assert rollback_req.version_name == "Rollback v1"
 
     compare_req = model_consts.VersionCompareRequest(
         version_no_a=1,
@@ -1012,16 +952,6 @@ def test_skill_repository_requests():
         target_name="my-installed-skill"
     )
     assert install_req.target_name == "my-installed-skill"
-
-    listing_req = model_consts_skill.SkillRepositoryListingDetailResponse(
-        skill_repository_id=1,
-        name="shared-skill",
-        status="approved",
-        tags=["featured"],
-        tool_ids=[1, 2]
-    )
-    assert listing_req.status == "approved"
-
 
 def test_manage_tenant_model_requests():
     """Test manage tenant model request models"""
@@ -1279,21 +1209,6 @@ def test_list_mcp_services_query():
     assert req.tag == "ai"
 
 
-def test_port_conflict_check_request():
-    """Test PortConflictCheckRequest"""
-    req = model_consts_tool.PortConflictCheckRequest(
-        port=8080
-    )
-    assert req.port == 8080
-
-    # Invalid port range
-    with pytest.raises(ValidationError):
-        model_consts_tool.PortConflictCheckRequest(port=0)
-
-    with pytest.raises(ValidationError):
-        model_consts_tool.PortConflictCheckRequest(port=70000)
-
-
 def test_community_review_requests():
     """Test community review request models"""
     review_list = model_consts_tool.CommunityReviewListRequest(
@@ -1356,16 +1271,6 @@ def test_tool_validate_request():
     assert req.params["max_results"] == 10
 
 
-def test_update_knowledge_list_request():
-    """Test UpdateKnowledgeListRequest"""
-    req = model_consts_knowledge.UpdateKnowledgeListRequest(
-        nexent=["index1", "index2"],
-        datamate=["dm-index1"]
-    )
-    assert len(req.nexent) == 2
-    assert req.datamate == ["dm-index1"]
-
-
 def test_mcp_update_request():
     """Test MCPUpdateRequest"""
     req = model_consts_tool.MCPUpdateRequest(
@@ -1387,21 +1292,6 @@ def test_invitation_list_request():
     )
     assert req.page == 2
     assert req.page_size == 50
-
-
-def test_invitation_response():
-    """Test InvitationResponse"""
-    resp = model_consts_identity.InvitationResponse(
-        invitation_id=1,
-        invitation_code="INV123",
-        code_type="ADMIN_INVITE",
-        group_ids=[1, 2],
-        capacity=10,
-        status="active",
-        created_at="2025-01-01"
-    )
-    assert resp.status == "active"
-    assert len(resp.group_ids) == 2
 
 
 def test_manage_tenant_model_list_response():
@@ -1434,19 +1324,6 @@ def test_agent_repository_listing_requests():
     assert req.downloads == 100
 
 
-def test_agent_repository_listing_detail_response():
-    """Test AgentRepositoryListingDetailResponse"""
-    resp = model_consts.AgentRepositoryListingDetailResponse(
-        agent_repository_id=1,
-        name="great-agent",
-        status="approved",
-        downloads=500,
-        tools=["search", "write"]
-    )
-    assert resp.downloads == 500
-    assert len(resp.tools) == 2
-
-
 def test_community_publish_update_requests():
     """Test CommunityPublishRequest and CommunityUpdateRequest"""
     publish = model_consts_tool.CommunityPublishRequest(
@@ -1470,14 +1347,6 @@ def test_community_status_update_request():
         content="Approved for community"
     )
     assert req.status == "shared"
-
-
-def test_delete_mcp_service_request():
-    """Test DeleteMcpServiceRequest"""
-    req = model_consts_tool.DeleteMcpServiceRequest(
-        mcp_id=42
-    )
-    assert req.mcp_id == 42
 
 
 def test_reasoning_capability_normalizes_unsupported_profiles():

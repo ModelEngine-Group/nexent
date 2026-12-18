@@ -2,7 +2,7 @@
 """UT-BE-DPR-SHARED-SEARCH-01 uses real own/asset SI projections and actual DAC."""
 
 import pytest
-from agentos.knowledge import KnowledgeSearchAuthorization
+from agentos.knowledge.protocol import KnowledgeSearchAuthorization
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.knowledge_base.search_authorization import (
     authorize_knowledge_search,

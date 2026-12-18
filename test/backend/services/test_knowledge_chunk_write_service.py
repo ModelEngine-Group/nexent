@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from agentos.knowledge_chunk_mutation import ChunkMutationGrant
+from agentos.knowledge.mutation import ChunkMutationGrant
 from nexent.storage.errors import (
     Conflict,
     DeadlineExceeded,

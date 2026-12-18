@@ -9,10 +9,10 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge import STORAGE_LEDGER_DATASET as LEDGER
-from contracts.knowledge import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
-from contracts.knowledge_deletion import DELETION_DATASET, DELETION_KNOWLEDGE_DATASET
-from contracts.knowledge_ingestion import LegacyIngestionSnapshot
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET as LEDGER
+from contracts.knowledge.scope import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
+from contracts.knowledge.deletion import DELETION_DATASET, DELETION_KNOWLEDGE_DATASET
+from contracts.knowledge.ingestion import LegacyIngestionSnapshot
 from management.services.knowledge_base.deletion.journal import DeletionJournal
 from management.services.knowledge_base.source.deletion import SourceDeletion
 from nexent.storage.errors import Conflict, NotFound, OutcomeUnknown, ScopeDenied

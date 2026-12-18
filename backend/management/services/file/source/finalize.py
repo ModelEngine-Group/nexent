@@ -3,7 +3,7 @@
 
 from datetime import datetime, timezone
 
-from contracts.knowledge import KEY_TENANT_HARD_LIMIT_BYTES
+from contracts.knowledge.scope import KEY_TENANT_HARD_LIMIT_BYTES
 from management.services.file.source.publish import (
     DATASET,
     binding_values,

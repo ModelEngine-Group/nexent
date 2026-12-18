@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 from agentos.protocol import ManagementOperation
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeChunksAuthorization,
     KnowledgeChunksGrant,
 )

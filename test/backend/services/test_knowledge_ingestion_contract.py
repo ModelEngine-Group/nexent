@@ -2,13 +2,13 @@
 """Frozen Management intent and shared child identities survive process boundaries."""
 
 import pytest
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     FileCleanseRequest,
     KnowledgeFileDelete,
     knowledge_job_id,
 )
-from contracts.knowledge_cleanse import cleanse_job_id
-from contracts.knowledge_ingestion import KnowledgeIngestionIntent
+from contracts.knowledge.cleanse import cleanse_job_id
+from contracts.knowledge.ingestion import KnowledgeIngestionIntent
 from pydantic import ValidationError
 
 

@@ -2,7 +2,7 @@
 
 """Authorize creator targets independently of the shared executor identity."""
 
-from contracts.conversation import ConversationTarget
+from contracts.conversation.messages import ConversationTarget
 from management.db.agent.repository import query_agent_records_for_nl2agent
 from management.db.conversation.repository import bind_creation_conversation_target, get_conversation_history
 from management.db.skill import repository as skill_db

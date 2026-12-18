@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from anyio import CancelScope
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import (
     MAX_REQUEST_BYTES,
     AgentRunSpec,
@@ -16,14 +16,14 @@ from agentos.protocol import (
     WorkbenchSkillMounts,
 )
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.conversation import format_annotations_for_llm
+from contracts.conversation.messages import format_annotations_for_llm
 from contracts.errors.exceptions import (
     RunModelControlsError,
     SnapshotCompilationError,
     UnknownMCPArgumentOverrideError,
     WorkbenchError,
 )
-from contracts.knowledge import ResolvedKnowledgeScope
+from contracts.knowledge.scope import ResolvedKnowledgeScope
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
@@ -45,7 +45,7 @@ from runtime.agentos.prepared.persisted_agent import (
 
 from agent_execution.preparation.context_inputs import prepend_current_time
 from agent_execution.preparation.debug_access import authorize_debug_version
-from agent_execution.preparation.knowledge_scope import resolve_runtime_workbench_knowledge
+from runtime.agentos.prepared.knowledge_tree import resolve_runtime_workbench_knowledge
 from agent_execution.preparation.model_config import validate_selected_record
 from agent_execution.output.agentos_events import debug_preparation_events
 from agent_execution.snapshot.input import build_evaluation_input

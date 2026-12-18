@@ -3,7 +3,7 @@
 
 from hashlib import sha256
 
-from contracts.resource_denylist import GlobalDenylist, TenantDenylist
+from contracts.access.denylist import GlobalDenylist, TenantDenylist
 from infrastructure.rdb import denylist_editor as repository
 
 from infrastructure.nl2agent_installable_catalog import filter_installable_catalog

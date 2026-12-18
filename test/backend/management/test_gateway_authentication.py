@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from contracts.authentication import CredentialKind
+from contracts.access.authentication import CredentialKind
 from contracts.errors.exceptions import TokenExpiredError
 from permission.authentication import session as identity, session as internal, northbound
 from permission.authentication.session import extract_bearer_token

@@ -2,7 +2,7 @@
 """Management-owned public conversation admission and projection markers."""
 
 
-from contracts.agent import WorkbenchSessionConfig
+from contracts.agent.requests import WorkbenchSessionConfig
 from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import WorkbenchError

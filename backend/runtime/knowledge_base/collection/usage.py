@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Project only physical quota counters; no body, model or credential access."""
 
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeCollectionsUsage,
     KnowledgeCollectionsUsageResult,
     KnowledgeCollectionUsage,

@@ -5,7 +5,7 @@
 import argparse
 import json
 
-from contracts.agent import SystemAgentRef
+from contracts.agent.requests import SystemAgentRef
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchAgentError
 from management.db.agent.system import (

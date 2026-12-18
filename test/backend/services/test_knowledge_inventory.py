@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from agentos.errors import RuntimeUpstreamError
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeCollectionDescription,
     KnowledgeCollectionMetrics,
     KnowledgeCollectionsDescribed,

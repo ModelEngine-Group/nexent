@@ -4,7 +4,7 @@
 from sqlalchemy import select
 
 from contracts.errors.exceptions import AccountConflictError
-from contracts.roles import normalize_roles
+from contracts.access.roles import normalize_roles
 from infrastructure.rdb.account_record import UserAccount
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict

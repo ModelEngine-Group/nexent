@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from sqlalchemy.exc import IntegrityError
 
-from contracts.automation import (
+from contracts.agent.automation import (
     AutomationIntentContext, AutomationPromptContext, AutomationProposalCreateRequest,
     AutomationProposalStatus, AutomationTaskContent,
 )

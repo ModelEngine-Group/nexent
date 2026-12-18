@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from management.services.memory.dreaming import preferences
 from management.api.memory import dreaming as memory_dreaming_app
-from contracts import memory as memory_dreaming_app_management_memory_memory_dreaming
+from contracts.conversation import memory as memory_dreaming_app_management_memory_memory_dreaming
 
 
 @pytest.fixture(autouse=True)

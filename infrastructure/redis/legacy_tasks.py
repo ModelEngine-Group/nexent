@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from threading import Lock
 from uuid import uuid4
 
-from contracts.knowledge_maintenance import LEGACY_TASKS
+from contracts.knowledge.maintenance import LEGACY_TASKS
 from nexent.storage.errors import (
     CapabilityUnsupported,
     InvalidInput,

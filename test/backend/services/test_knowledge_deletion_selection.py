@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from contracts.knowledge_deletion import DELETION_DATASET, KnowledgeDeletionIntent
-from contracts.knowledge_ingestion import (
+from contracts.knowledge.deletion import DELETION_DATASET, KnowledgeDeletionIntent
+from contracts.knowledge.ingestion import (
     ACTIVE_LEGACY_FILE_IDS,
     LegacyIngestionSnapshot,
 )

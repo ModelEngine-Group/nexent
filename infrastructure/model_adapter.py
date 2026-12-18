@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
-from contracts.model_names import get_model_name_from_config
+from contracts.model.names import get_model_name_from_config
 from nexent import MessageObserver
 from nexent.core.gateway import (
     EmbeddingContext,

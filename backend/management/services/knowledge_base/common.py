@@ -18,8 +18,8 @@ import logging
 from typing import Any, Optional
 
 from contracts.constants.environment import ES_API_KEY, ES_HOST
-from contracts.knowledge import VectorDatabaseType
-from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_FIELDS
+from contracts.knowledge.scope import VectorDatabaseType
+from agentos.knowledge.projection import PUBLIC_CHUNK_FIELDS
 from infrastructure.vdb.client import create_datamate_core, create_elasticsearch_core
 from management.db.knowledge_base.repository import get_knowledge_record
 from management.services.model.resolver import (

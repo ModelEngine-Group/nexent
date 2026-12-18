@@ -133,7 +133,7 @@ def message(conversation, index, role, content, files=None, status="completed"):
 
 
 def record_output(conversation, index, output):
-    from contracts.conversation import MessageSource
+    from contracts.conversation.messages import MessageSource
     from infrastructure.rdb.conversation_projection import persist_prepared_assistant_projection
     from agent_execution.output.prepared_projection import _collect_checkpoint
     from agent_execution.output.stream import serialize_stream_unit_content

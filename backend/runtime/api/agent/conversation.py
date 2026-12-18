@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from starlette.responses import Response
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import (
     EVENT_ID_PATTERN,
     IDEMPOTENCY_KEY_PATTERN,

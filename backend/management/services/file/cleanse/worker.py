@@ -7,8 +7,8 @@ from datetime import datetime
 from time import monotonic
 from types import MappingProxyType
 
-from agentos.knowledge import ObjectReference
-from contracts.knowledge_cleanse import CLEANSE_HANDLER, parse_cleanse_request
+from agentos.knowledge.protocol import ObjectReference
+from contracts.knowledge.cleanse import CLEANSE_HANDLER, parse_cleanse_request
 from nexent.storage.errors import (
     InvalidInput,
     OperationCancelled,

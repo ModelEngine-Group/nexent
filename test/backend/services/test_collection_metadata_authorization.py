@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from agentos.knowledge_collections import KnowledgeCollectionsAuthorization
+from agentos.knowledge.collections import KnowledgeCollectionsAuthorization
 from management.services.knowledge_base.collection import metadata_authorization as module
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import OperationContext

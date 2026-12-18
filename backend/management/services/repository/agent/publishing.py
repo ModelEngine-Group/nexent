@@ -4,7 +4,7 @@
 from typing import Any, Dict, Optional
 from management.db.repository.transactions import repository_transaction, repository_unit_of_work
 
-from contracts.agent import AgentRepositorySnapshot
+from contracts.agent.requests import AgentRepositorySnapshot
 from contracts.constants.constants import (
     EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
     RESOURCE_TYPE_AGENT_REPOSITORY,
@@ -15,7 +15,7 @@ from contracts.constants.constants import (
     VALID_REPOSITORY_STATUSES,
 )
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.db.agent.catalog import (
     get_agent_repository_by_agent_id,
     get_agent_repository_by_id,

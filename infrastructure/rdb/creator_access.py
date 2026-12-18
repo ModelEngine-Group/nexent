@@ -5,9 +5,9 @@ from contextlib import nullcontext
 
 from sqlalchemy import func, select
 
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from contracts.constants.constants import PERMISSION_EDIT
-from contracts.conversation import ConversationTarget
+from contracts.conversation.messages import ConversationTarget
 
 from infrastructure.rdb.account_access import get_user_role_by_tenant, query_group_ids_by_user_in_tenant
 from infrastructure.rdb.account_record import RolePermission

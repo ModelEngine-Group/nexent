@@ -17,7 +17,7 @@ from contracts.constants.environment import (
 from contracts.constants.constants import VALID_SUMMARY_FREQUENCIES
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, DuplicateError
-from contracts.roles import has_any_role, normalize_roles
+from contracts.access.roles import has_any_role, normalize_roles
 from infrastructure.rdb.client import get_db_session
 from management.db.models import KnowledgeRecord, UserTenant
 from infrastructure.rdb.orm import as_dict

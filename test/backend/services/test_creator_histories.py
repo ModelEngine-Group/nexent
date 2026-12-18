@@ -4,7 +4,7 @@
 
 import pytest
 
-from contracts.agent import SystemAgentRef
+from contracts.agent.requests import SystemAgentRef
 from management.services.conversation.creator import histories as service
 
 

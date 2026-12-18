@@ -4,7 +4,7 @@
 from datetime import UTC, datetime
 
 import pytest
-from agentos.knowledge import KnowledgeFileGrant, KnowledgeFileSourceDisplay
+from agentos.knowledge.protocol import KnowledgeFileGrant, KnowledgeFileSourceDisplay
 from nexent.storage.errors import InvalidInput
 from pydantic import ValidationError
 

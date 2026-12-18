@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agent import NL2SkillRunRequest, SystemAgentRef
+from contracts.agent.requests import NL2SkillRunRequest, SystemAgentRef
 from contracts.errors.exceptions import ForbiddenError, RuntimeCoordinationUnavailableError
 from management.services.agent.runtime import ownership as control
 from management.services.conversation.creator import execution as creator_execution

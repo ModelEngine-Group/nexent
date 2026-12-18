@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict
 
 from fastapi import Depends, Request
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from management.api.identity.dependency import unified_identity
 from web.server.northbound import northbound_envelope
 from web.server.request_context import get_request_id

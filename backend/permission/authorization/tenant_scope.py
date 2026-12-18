@@ -5,7 +5,7 @@ from http import HTTPStatus
 
 from fastapi import HTTPException
 
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from permission.authorization.models import CurrentUser
 
 

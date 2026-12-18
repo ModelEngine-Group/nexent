@@ -6,9 +6,9 @@ import uuid
 from datetime import datetime
 from typing import Any, BinaryIO, Dict, Optional
 
-from contracts import file_types
+from contracts.file import types as file_types
 from contracts.constants.constants import S3_URL_PREFIX
-from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from contracts.file.tickets import InvalidObjectTicket, issue_download_url
 from nexent.storage.errors import StorageError
 
 from infrastructure.attachment_upload import put_attachment

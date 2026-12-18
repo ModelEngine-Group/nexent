@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.knowledge_admission import (
+from contracts.knowledge.admission import (
     KnowledgeBaseDeletionIntent,
     KnowledgeOwnerCleanup,
 )

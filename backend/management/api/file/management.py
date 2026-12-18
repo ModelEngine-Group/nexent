@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from contracts.file.tickets import InvalidObjectTicket, issue_download_url
 from management.api.file.http import ObjectStreamingResponse
 from management.services.file.download import open_download, open_preview, read_download
 

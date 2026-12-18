@@ -217,7 +217,7 @@ def test_draft_result_survives_actual_create_edit_and_request_change(database, m
     """AC-05: draft status and config CAS share the actual commit."""
     import asyncio
     from unittest.mock import AsyncMock
-    from contracts.model import ModelOutletCreateRequest, ModelOutletValidationRequest
+    from contracts.model.requests import ModelOutletCreateRequest, ModelOutletValidationRequest
     from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model import profiles as service
 
@@ -258,7 +258,7 @@ def test_draft_result_survives_actual_create_edit_and_request_change(database, m
 def test_explicit_profile_reselection_commits_one_identity_and_preserves_credentials(database):
     """AEU-01/04/05: actual service, compiler and SQL CAS agree on profile replacement."""
     client, db, model, conflict, _ = database
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from nexent.core.model_service.profiles.configuration_inputs import (
         ModelOutletPatchRequest,
         ModelProfileSelection,
@@ -322,7 +322,7 @@ def test_explicit_profile_reselection_commits_one_identity_and_preserves_credent
 
 
 def test_custom_other_tool_status_round_trips_after_create_and_patch(database):
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model import profiles as service
 

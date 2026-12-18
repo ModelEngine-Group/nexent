@@ -98,7 +98,7 @@ def sample_model_data():
 @pytest.mark.asyncio
 async def test_suggest_capacity_success(client, auth_header, user_credentials, mocker):
     """Test standalone capacity suggestion endpoint."""
-    from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestionFields, ModelCapacitySuggestionResponse
+    from contracts.model.requests import CapacitySuggestionRequestFields as CapacitySuggestionFields, ModelCapacitySuggestionResponse
 
     mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     mock_suggest = mocker.patch(
@@ -146,7 +146,7 @@ async def test_suggest_capacity_success(client, auth_header, user_credentials, m
 def test_suggest_capacity_includes_reasoning_capability(mocker):
     """The shared model/base-URL lookup is returned to custom-access callers."""
     from management.api.model.management import _suggest_capacity_for_request
-    from contracts.model import ModelCapacitySuggestionRequest
+    from contracts.model.requests import ModelCapacitySuggestionRequest
     from management.services.model.capacity import (
         CapacitySuggestionMatchKind,
         CapacitySuggestionResult,

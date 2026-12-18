@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     FileCleanseLookup,
     ObjectReference,

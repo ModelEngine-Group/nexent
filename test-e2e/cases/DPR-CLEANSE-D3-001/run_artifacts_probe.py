@@ -4,7 +4,7 @@
 import hashlib
 from io import BytesIO
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     FileCleanseLookup,
     FileCleanseRequest,

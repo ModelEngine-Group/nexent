@@ -5,7 +5,7 @@
 from unittest.mock import MagicMock
 
 import pytest
-from contracts.review import ReviewListQuery
+from contracts.system.review import ReviewListQuery
 from management.db.repository import reviews as queries
 from sqlalchemy.dialects import postgresql
 

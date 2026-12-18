@@ -95,7 +95,7 @@ with patch('management.db.file.attachment.minio_client', minio_client_mock):
     )
 
 
-from contracts.file_types import get_content_type
+from contracts.file.types import get_content_type
 
 from infrastructure.object_storage.read_access import normalize_object_location
 

@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.knowledge import ChunkUpdateRequest
-from agentos.knowledge_chunk_mutation import ChunkMutationState, ChunkMutationTarget
-from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from contracts.knowledge.scope import ChunkUpdateRequest
+from agentos.knowledge.mutation import ChunkMutationState, ChunkMutationTarget
+from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
 from management.services.knowledge_base.chunk.update import update_manual_chunk
 from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,

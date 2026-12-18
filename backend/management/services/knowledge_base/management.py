@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from contracts.constants.constants import (
     PERMISSION_PRIVATE,
 )
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.db.agent.repository import query_knowledge_binding_agents
 from management.db.knowledge_base.repository import (
     get_knowledge_record,

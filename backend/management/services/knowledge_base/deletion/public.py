@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Project persistent deletion outcomes into the existing public response."""
 
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from nexent.storage.errors import Conflict
 
 

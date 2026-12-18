@@ -16,15 +16,15 @@ from contracts.constants.constants import (
 )
 from contracts.errors.exceptions import AppException, DuplicateError, TokenExpiredError
 from agentos.errors import RuntimeServiceTimeoutError
-from contracts.knowledge import (
+from contracts.knowledge.scope import (
     ChunkCreateRequest,
     ChunkUpdateRequest,
     HybridSearchRequest,
     IndexingResponse,
     VectorDatabaseType,
 )
-from agentos.knowledge_collections import KnowledgeListStatisticsRequest
-from contracts.roles import has_any_role
+from agentos.knowledge.collections import KnowledgeListStatisticsRequest
+from contracts.access.roles import has_any_role
 from fastapi import (
     APIRouter,
     Body,

@@ -5,7 +5,7 @@ from time import monotonic
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_maintenance import LEGACY_INGESTION_INVENTORY, LEGACY_TASK_REFERENCES
+from contracts.knowledge.maintenance import LEGACY_INGESTION_INVENTORY, LEGACY_TASK_REFERENCES
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import OperationContext, StorageScope
 

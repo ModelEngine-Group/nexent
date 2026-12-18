@@ -6,16 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from agentos.knowledge_base_deletion import (
+from agentos.knowledge.deletion import (
     BASE_DELETION_DATASET as BASE,
 )
-from agentos.knowledge_base_deletion import (
+from agentos.knowledge.deletion import (
     RUNTIME_FILES as FILES,
 )
-from agentos.knowledge_base_deletion import (
+from agentos.knowledge.deletion import (
     RUNTIME_JOBS as JOBS,
 )
-from agentos.knowledge_base_deletion import (
+from agentos.knowledge.deletion import (
     KnowledgeBaseDelete,
     KnowledgeBaseDeleteGrant,
     KnowledgeBaseDeleteLookup,

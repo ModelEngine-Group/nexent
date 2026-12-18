@@ -190,12 +190,12 @@ sys.modules["management.services.knowledge_base.ingestion.admission"] = fmu_stub
 setattr(utils_pkg, "file_management_utils", fmu_stub)
 
 
-# Stub contracts.knowledge.ProcessParams
+# Stub contracts.knowledge.scope.ProcessParams
 consts_pkg = types.ModuleType("consts")
 consts_pkg.__path__ = [os.path.join(BACKEND_ROOT, "consts")]
 sys.modules.setdefault("consts", consts_pkg)
 
-model_stub = types.ModuleType("contracts.agent")
+model_stub = types.ModuleType("contracts.agent.requests")
 class ProcessParams:  # minimal stub
     def __init__(
         self,
@@ -211,7 +211,7 @@ class ProcessParams:  # minimal stub
         self.authorization = authorization
         self.model_id = model_id
 model_stub.ProcessParams = ProcessParams
-sys.modules.setdefault("contracts.agent", model_stub)
+sys.modules.setdefault("contracts.agent.requests", model_stub)
 setattr(consts_pkg, "model", model_stub)
 
 # Stub contracts.errors.exceptions with real exception classes so isinstance checks work

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from contracts.constants import environment
 from contracts.errors.exceptions import NotFoundException
-from contracts.object_tickets import InvalidObjectTicket, open_object_ticket
+from contracts.file.tickets import InvalidObjectTicket, open_object_ticket
 from fastapi import HTTPException
 from management.api.file.http import (
     ObjectStreamingResponse,

@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.agent import NL2AgentRunRequest, SystemAgentRef
+from contracts.agent.requests import NL2AgentRunRequest, SystemAgentRef
 from agentos.protocol import AgentVersionReference
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from agent_execution.output import creator_stream

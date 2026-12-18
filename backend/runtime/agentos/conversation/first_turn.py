@@ -11,14 +11,14 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import MAX_REQUEST_BYTES, AgentResume
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, SAFE_AGENT_STREAM_ERROR_MESSAGE
 from contracts.errors.exceptions import (
     AGENT_QUEUE_TIMEOUT_MESSAGE, AGENT_THREAD_POOL_TERMINATION_MESSAGES, LEGACY_THREAD_POOL_ERROR_CODES,
     THREAD_POOL_QUEUE_TIMEOUT,
 )
-from agent_execution.preparation.knowledge_scope import resolve_root_version
+from runtime.agentos.prepared.knowledge_tree import resolve_root_version
 from agent_execution.output.agentos_events import present_public_resume
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
 from infrastructure.rdb.first_conversation_submission import (

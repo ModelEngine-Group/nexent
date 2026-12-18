@@ -1,12 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Validate a reserved completed run's immutable manifest before any cleanup writes."""
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     ObjectReference,
     cleanse_output_prefix,
 )
-from contracts.knowledge_cleanse import parse_cleanse_request
+from contracts.knowledge.cleanse import parse_cleanse_request
 from nexent.storage.errors import InvalidInput, OutcomeUnknown
 from nexent.storage.models import ObjectRef, Revision, WriteOutcome
 from nexent.storage.objects import read_verified_object

@@ -13,7 +13,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 from nexent.core.agents.contracts.config import AgentConfig
 
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.workbench_plan import (
     ResolvedAgentPlan,
@@ -37,9 +37,9 @@ from contracts.errors.exceptions import (
     WorkbenchConfigVersionConflict,
     WorkbenchError,
 )
-from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.roles import has_any_role
-from agent_execution.preparation.runtime_config import clone_runtime_config
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
+from contracts.access.roles import has_any_role
+from management.services.agent.preparation.config_clone import clone_runtime_config
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db

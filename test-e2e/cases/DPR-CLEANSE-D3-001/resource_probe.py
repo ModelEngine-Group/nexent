@@ -2,7 +2,7 @@
 """Real resource records, tenant-scoped catalogs and Management DAC authorization."""
 
 from contracts.constants import environment
-from contracts.knowledge_cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
+from contracts.knowledge.cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
 from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization
 from management.services.file.cleanse.jobs import CleanseJobs
 from management.services.file.knowledge.cleanse_service import KnowledgeCleanseService

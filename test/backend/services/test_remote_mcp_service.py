@@ -136,7 +136,7 @@ patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 # Import exception classes
 from contracts.errors.exceptions import MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError
 from contracts.constants.constants import PERMISSION_READ, PERMISSION_EDIT
-from contracts.tool import MCPConfigRequest
+from contracts.agent.tool import MCPConfigRequest
 
 # Functions to test
 from management.services.mcp.service import (

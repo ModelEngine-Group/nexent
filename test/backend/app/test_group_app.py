@@ -34,7 +34,7 @@ patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 # Import exception classes and models
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError, UnauthorizedError
-from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest
+from contracts.access.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest
 
 # Import the modules we need
 from fastapi.testclient import TestClient

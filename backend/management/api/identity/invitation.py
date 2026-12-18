@@ -18,7 +18,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     ValidationError,
 )
-from contracts.identity import (
+from contracts.access.identity import (
     InvitationCreateRequest,
     InvitationListRequest,
     InvitationUpdateRequest,

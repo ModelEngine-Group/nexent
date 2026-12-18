@@ -4,7 +4,7 @@
 import hashlib
 import io
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     CleanseBlock,
     ObjectReference,

@@ -5,7 +5,7 @@ Unit tests for management.api.skill.skill module.
 """
 from test.common.contract_stubs import install_shared_contract_stub
 from test.common.contract_stubs import install_business_constant_stubs, install_business_contract_stubs
-from contracts import skill as skill_app_management_skill_skill_skill
+from contracts.agent import skill as skill_app_management_skill_skill_skill
 # Resolve ownership exceptions before this endpoint suite replaces environment modules.
 from contracts.errors.exceptions import AgentRunAlreadyActiveError  # noqa: F401
 import sys
@@ -115,7 +115,7 @@ nexent_skills_mock.SkillManager = MockSkillManager
 # Mock consts
 consts_mock = types.ModuleType('consts')
 consts_exceptions_mock = types.ModuleType('contracts.errors.exceptions')
-consts_model_mock = types.ModuleType('contracts.agent')
+consts_model_mock = types.ModuleType('contracts.agent.requests')
 consts_const_mock = types.ModuleType('contracts.constants.environment')
 consts_agent_mock = types.ModuleType('contracts.constants.constants')
 consts_agent_mock.SAFE_AGENT_STREAM_ERROR_MESSAGE = "Agent execution failed. Please try again later."
@@ -198,12 +198,6 @@ class MockSkillUpdateRequest(BaseModel):
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
 
-class MockSkillResponse(BaseModel):
-    skill_id: Optional[int] = None
-    name: Optional[str] = None
-    description: Optional[str] = None
-    content: Optional[str] = None
-
 class MockNL2SkillRunRequest(BaseModel):
     query: str
     request_id: Optional[str] = None
@@ -219,7 +213,6 @@ class MockNL2SkillRunRequest(BaseModel):
 
 consts_model_mock.SkillCreateRequest = MockSkillCreateRequest
 consts_model_mock.SkillUpdateRequest = MockSkillUpdateRequest
-consts_model_mock.SkillResponse = MockSkillResponse
 consts_model_mock.NL2SkillRunRequest = MockNL2SkillRunRequest
 
 # Mock services

@@ -3,7 +3,7 @@
 
 import pytest
 
-from contracts.roles import has_any_role, invitation_roles, normalize_roles, primary_role, roles_from_record
+from contracts.access.roles import has_any_role, invitation_roles, normalize_roles, primary_role, roles_from_record
 
 
 @pytest.mark.parametrize("values", [[], [None], [""], ["SPEED"], ["DEV", "UNKNOWN"], ["SU", "OPS"]])

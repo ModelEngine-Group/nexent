@@ -12,9 +12,9 @@ from starlette.responses import Response
 
 from infrastructure.rdb import conversation_admission_state
 from management.db.conversation import prepared_turn as turn_store
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import AgentStop, ToolBinding
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,

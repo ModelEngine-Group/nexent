@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentRunReference
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_turn_metrics import confirm_turn_metrics
 from management.services.agent.prepared import turn as prepared_turn

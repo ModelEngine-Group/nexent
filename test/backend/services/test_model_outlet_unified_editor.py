@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletValidationError
-from contracts.model import ModelOutletCreateRequest, ModelProfilePreviewInput
+from contracts.model.requests import ModelOutletCreateRequest, ModelProfilePreviewInput
 from nexent.core.model_service.profiles.configuration_inputs import (
     ModelOutletPatchRequest,
     ModelProfilePreviewRequest,

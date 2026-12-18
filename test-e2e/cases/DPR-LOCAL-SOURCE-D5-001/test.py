@@ -24,7 +24,7 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
     ]
     import sqlalchemy as sa
     from contracts.constants import environment
-    from contracts.knowledge_ingestion import INGESTION_DATASET
+    from contracts.knowledge.ingestion import INGESTION_DATASET
     from management.services.file.local_knowledge_source import publish_local_source
     from management.services.knowledge_base.ingestion.selection import (
         resolve_ingestion_file,

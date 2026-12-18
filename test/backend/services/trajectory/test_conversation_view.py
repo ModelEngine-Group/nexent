@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 import test_collection as collection_fixtures
-from contracts.trajectory import RecordsQuery
+from contracts.system.trajectory import RecordsQuery
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.collection import records
 from ops.services.trajectory.primitives import QueryError

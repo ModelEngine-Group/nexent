@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
 from contracts.constants.environment import MINIO_DEFAULT_BUCKET
-from contracts.knowledge import StorageObjectReference
+from contracts.knowledge.scope import StorageObjectReference
 
 
 def resolve_storage_reference(path_or_url: str | None) -> StorageObjectReference | None:

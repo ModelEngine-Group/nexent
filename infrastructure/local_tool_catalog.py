@@ -100,7 +100,7 @@ def describe_local_tools(tools_classes: list[type]) -> dict:
             "params": init_params_list,
             "inputs": inputs_complete
         }
-    from contracts.knowledge_tool import knowledge_tool_info
+    from contracts.knowledge.tool import knowledge_tool_info
 
     definition = knowledge_tool_info()
     result[definition.name] = {

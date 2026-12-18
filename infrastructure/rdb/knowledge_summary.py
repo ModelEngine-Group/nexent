@@ -2,7 +2,7 @@
 """Finite summary metadata and credential-free tenant-default model projections."""
 
 import sqlalchemy as sa
-from contracts.knowledge_summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
+from contracts.knowledge.summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
 from nexent.storage.errors import ScopeDenied
 
 from infrastructure.rdb.knowledge_deletion_metadata import knowledge

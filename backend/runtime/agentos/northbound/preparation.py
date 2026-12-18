@@ -8,7 +8,7 @@ from hashlib import sha256
 from time import monotonic
 
 from anyio import CancelScope
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import MAX_REQUEST_BYTES, CompatibilityConversationRun
 from contracts.constants.environment import (
     NORTHBOUND_EXTERNAL_URL,
@@ -18,7 +18,7 @@ from contracts.errors.codes import ErrorCode
 from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import AgentNotFoundError, AppException, LimitExceededError
 from agentos.errors import RuntimeMetadataValidationError
-from agentos.northbound_chat import NorthboundChatPreparation, NorthboundPreparedChat
+from agentos.northbound.chat import NorthboundChatPreparation, NorthboundPreparedChat
 from agentos.runtime_metadata import runtime_metadata_hash, validate_runtime_metadata
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking

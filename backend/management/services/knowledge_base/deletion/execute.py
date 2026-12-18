@@ -7,8 +7,8 @@ from uuid import uuid4
 
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError
-from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
-from agentos.knowledge_collections import (
+from contracts.knowledge.admission import KnowledgeBaseDeletionIntent
+from agentos.knowledge.collections import (
     KnowledgeCollectionAuthorization,
     KnowledgeUntrackedSourceDelete,
     KnowledgeUntrackedSourceDeleted,

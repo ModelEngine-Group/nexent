@@ -94,7 +94,7 @@ mcpadapt_smolagents_adapter_mock._sanitize_function_name = lambda name: name
 sys.modules['mcpadapt'] = mcpadapt_mock
 sys.modules['mcpadapt.smolagents_adapter'] = mcpadapt_smolagents_adapter_mock
 
-# Patch smolagents and its sub-modules before importing contracts.agent to avoid ImportError
+# Patch smolagents and its sub-modules before importing contracts.agent.requests to avoid ImportError
 mock_smolagents = MagicMock()
 sys.modules['smolagents'] = mock_smolagents
 
@@ -607,7 +607,7 @@ patch('management.db.knowledge_base.repository.get_knowledge_name_map_by_index_n
 
 # Ensure this module always uses the real tool contracts instead of mocks
 # injected by other test files. The business owner is importable directly.
-_tool_contracts = importlib.import_module("contracts.tool")
+_tool_contracts = importlib.import_module("contracts.agent.tool")
 importlib.reload(_tool_contracts)
 
 # Reload service module so ToolInfo/ToolSourceEnum bind to the real tool contracts.
@@ -625,7 +625,7 @@ def _default_system_configuration(monkeypatch):
 patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name', MagicMock()).start()
 
 # Import consts after patching dependencies
-from contracts.tool import ToolInfo, ToolSourceEnum, ToolInstanceInfoRequest, ToolValidateRequest
+from contracts.agent.tool import ToolInfo, ToolSourceEnum, ToolInstanceInfoRequest, ToolValidateRequest
 
 
 class TestPythonTypeToJsonSchema:

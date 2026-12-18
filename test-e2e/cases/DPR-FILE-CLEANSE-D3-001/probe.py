@@ -17,7 +17,7 @@ import httpx
 import sqlalchemy as sa
 import uvicorn
 from agentos.protocol import ManagementOperation
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     FileCleanseLookup,
     FileCleanseRequest,
     ObjectReference,

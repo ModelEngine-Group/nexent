@@ -5,7 +5,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 import pytest
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeContentGrant,
     KnowledgeLegacyImageRequest,
     ObjectReference,

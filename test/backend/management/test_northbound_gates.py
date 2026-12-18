@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from web.server.app_factory import create_app
 
 IDENTITY = AuthenticatedIdentity("user-1", "tenant-1", kind=CredentialKind.API_KEY, token_id=42)

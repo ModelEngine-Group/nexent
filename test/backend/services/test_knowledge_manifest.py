@@ -4,7 +4,7 @@
 from contextlib import contextmanager
 
 import pytest
-from agentos.knowledge import KnowledgeBaseInspect
+from agentos.knowledge.protocol import KnowledgeBaseInspect
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import FieldPatch, PageRequest, RecordQuery, StorageScope
 from runtime.knowledge_base.files.manifest import KnowledgeManifestService

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 from fastapi import HTTPException
 
-from contracts.agent import NL2AgentRunRequest
+from contracts.agent.requests import NL2AgentRunRequest
 from agentos.protocol import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from management.api.agent.creator import routes as creator

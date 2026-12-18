@@ -2,7 +2,7 @@
 from test.common.contract_stubs import install_shared_contract_stub
 from test.common.contract_stubs import install_business_constant_stubs
 from test.backend.management.import_patching import set_import_attribute
-from contracts.errors.exceptions import AppException, AgentRunException, LimitExceededError, MCPConnectionError, MCPNameIllegal, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, MemoryPreparationException, NoInviteCodeException, IncorrectInviteCodeException, OfficeConversionException, UnsupportedFileTypeException, FileTooLargeException, UserRegistrationException, TimeoutException, SignatureValidationError, UnauthorizedError, TokenExpiredError, ValidationError, NotFoundException, MEConnectionException, VoiceServiceException, VoiceConfigException, STTConnectionException, TTSConnectionException, ToolExecutionException, MCPContainerError, DuplicateError, DataMateConnectionError, SkillDuplicateError, SkillException, OAuthProviderError, OAuthLinkError, TaskNotFoundError, UnsupportedOperationError
+from contracts.errors.exceptions import AppException, LimitExceededError, MCPConnectionError, MCPNameIllegal, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, NoInviteCodeException, IncorrectInviteCodeException, OfficeConversionException, UnsupportedFileTypeException, FileTooLargeException, UserRegistrationException, TimeoutException, SignatureValidationError, UnauthorizedError, TokenExpiredError, ValidationError, NotFoundException, VoiceServiceException, VoiceConfigException, STTConnectionException, TTSConnectionException, ToolExecutionException, MCPContainerError, DuplicateError, DataMateConnectionError, SkillDuplicateError, SkillException, OAuthProviderError, OAuthLinkError, TaskNotFoundError, UnsupportedOperationError
 import time
 import sys
 import os
@@ -152,7 +152,6 @@ install_business_constant_stubs(consts_const_mock)
 consts_exceptions_mock = MagicMock()
 for _exc_name in (
     "AppException",
-    "AgentRunException",
     "LimitExceededError",
     "MCPConnectionError",
     "MCPNameIllegal",
@@ -160,7 +159,6 @@ for _exc_name in (
     "McpValidationError",
     "McpNameConflictError",
     "McpPortConflictError",
-    "MemoryPreparationException",
     "NoInviteCodeException",
     "IncorrectInviteCodeException",
     "OfficeConversionException",
@@ -173,7 +171,6 @@ for _exc_name in (
     "TokenExpiredError",
     "ValidationError",
     "NotFoundException",
-    "MEConnectionException",
     "VoiceServiceException",
     "VoiceConfigException",
     "STTConnectionException",

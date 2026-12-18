@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from contracts.errors.exceptions import AgentDraftEditError
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     ResourceInstallationAttemptRequest,
     ResourceInstallationRequest,
     ResourceLinkRequest,
@@ -79,7 +79,7 @@ async def test_read_only_draft_cannot_reach_resource_operation(boundary, error):
 
 @pytest.mark.asyncio
 async def test_knowledge_recommendations_use_the_authorized_card_operation_boundary(boundary, monkeypatch):
-    from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
+    from contracts.nl2agent.resources import KnowledgeRecommendationsRequest
     from management.services.agent.nl2agent import knowledge_recommendations as knowledge
     request, _, authorize = boundary
     operation = AsyncMock(return_value={"resources": []})

@@ -9,7 +9,7 @@ from typing import Dict, Optional
 
 from fastapi import HTTPException, Request
 
-from contracts.authentication import (
+from contracts.access.authentication import (
     AuthenticatedIdentity,
     CredentialKind,
     NorthboundContext,
@@ -19,7 +19,7 @@ from contracts.errors.exceptions import (
     TokenExpiredError,
     UnauthorizedError,
 )
-from contracts.roles import roles_from_record
+from contracts.access.roles import roles_from_record
 from permission.authentication.credentials import (
     extract_bearer_token,
     require_active_account,

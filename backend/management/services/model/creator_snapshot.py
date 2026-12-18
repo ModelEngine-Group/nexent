@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Compile the selected model and capacity policy for creator modes."""
 
-from contracts.agent import NL2ModelControlsRequest
+from contracts.agent.requests import NL2ModelControlsRequest
 from agentos.protocol import RunModelBinding
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from agent_execution.preparation.model_config import model_record_revision

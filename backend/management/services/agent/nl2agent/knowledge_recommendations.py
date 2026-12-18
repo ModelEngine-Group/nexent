@@ -2,7 +2,7 @@
 """Private UI recommendations over currently authorized selectable KB metadata."""
 
 from contracts.constants.environment import NL2AGENT_KNOWLEDGE_MIN_SIMILARITY
-from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
+from contracts.nl2agent.resources import KnowledgeRecommendationsRequest
 from management.services.agent.nl2agent import drafts as legacy
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.knowledge_base.recommendation import load_visible_knowledge

@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import NL2AgentRunRequest
+from contracts.agent.requests import NL2AgentRunRequest
 from agentos.protocol import AgentVersionReference
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, ForbiddenError, RuntimeCapacityExceededError,
@@ -23,8 +23,8 @@ from management.services.agent.creator.run import _apply_card_action, create_nl2
 from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
 from agent_execution.nl2agent.resource_recommendation import Nl2AgentResourceError
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
-from contracts.nl2agent_resources import ResourceInstallationRequest, ResourceInstallationAttemptRequest, ResourceLinkRequest
-from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
+from contracts.nl2agent.resources import ResourceInstallationRequest, ResourceInstallationAttemptRequest, ResourceLinkRequest
+from contracts.nl2agent.resources import KnowledgeRecommendationsRequest
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
 from permission.authentication.session import get_current_user_info
 from nexent.core.concurrency import run_blocking

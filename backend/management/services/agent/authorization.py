@@ -3,7 +3,7 @@
 
 from management.db.identity.user_tenant import get_user_tenant_in_tenant
 from permission.authorization.rbac import has_permission
-from contracts.roles import roles_from_record
+from contracts.access.roles import roles_from_record
 from typing import Any
 
 from contracts.constants.constants import (
@@ -15,7 +15,7 @@ from contracts.errors.exceptions import (
     AgentNotFoundError,
     ForbiddenError,
 )
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.db.agent.repository import (
     is_system_agent,
     query_agent_records_for_nl2agent,

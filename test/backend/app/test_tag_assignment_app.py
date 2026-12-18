@@ -3,7 +3,7 @@
 import pytest
 from management.api.tag import management as tag_management_app
 from contracts.errors.exceptions import TagManagementNotFoundError
-from contracts.tag import TagAssignmentBulkTarget, TagAssignmentReplaceRequest
+from contracts.system.tag import TagAssignmentBulkTarget, TagAssignmentReplaceRequest
 from fastapi import FastAPI, HTTPException
 from gateway.application import create_gateway_app
 from gateway.utils.configuration import GatewaySettings

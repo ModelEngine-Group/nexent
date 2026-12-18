@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.errors.exceptions import ValidationError, WorkbenchError
-from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
+from contracts.agent.requests import SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench as workbench_service
 
@@ -420,7 +420,7 @@ def test_resolve_skill_mounts_skips_unrelated_tool_values(monkeypatch):
 
 
 def test_portable_workbench_keeps_tools_required_by_mounted_skills(monkeypatch):
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
 
     config = WorkbenchSessionConfig(mode="generic_chat", skill_mounts=[{"skill_id": 11}])
     request = AgentRequest(entrypoint="workbench", query="work", workbench=config)

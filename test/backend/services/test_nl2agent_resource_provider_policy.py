@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from agent_execution.nl2agent.resource_ranking import _score_resource_requirement
 from management.services.agent.nl2agent.drafts import search_installed_resources_impl
-from contracts.nl2agent_resource_tools import ResourceRequirement
+from contracts.nl2agent.resource_tools import ResourceRequirement
 
 
 @pytest.fixture

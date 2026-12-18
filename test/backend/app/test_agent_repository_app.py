@@ -27,7 +27,7 @@ importlib.import_module("management.services.repository.agent.sync")
 sys.modules.setdefault("management.services.repository.agent.listing", MagicMock())
 sys.modules.setdefault("permission.authentication.session", MagicMock())
 
-consts_model = types.ModuleType("contracts.agent")
+consts_model = types.ModuleType("contracts.agent.requests")
 
 
 class _AgentRepositoryListingCreateRequest(BaseModel):

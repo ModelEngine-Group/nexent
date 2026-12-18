@@ -9,12 +9,12 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop
-from agentos.automation_ingress import AutomationManualCompletion
+from agentos.ingress.automation import AutomationManualCompletion
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import AutomationNotFoundError
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from contracts.automation import ProjectedRun
+from contracts.agent.automation import ProjectedRun
 from agent_execution.output.prepared_projection import read_assistant_projection
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.automation_execution import ACTIVE_RUN_STATUSES, finish_prepared_projection, finish_prepared_run_state

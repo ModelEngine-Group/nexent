@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agent import WorkbenchSessionConfig
+from contracts.agent.requests import WorkbenchSessionConfig
 from agentos.protocol import AgentRunReference, BackgroundRun
 from contracts.errors.exceptions import AgentBackgroundError
 from agentos.errors import RuntimeServiceUnavailableError

@@ -3,12 +3,12 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge import STORAGE_LEDGER_DATASET
-from contracts.knowledge_admission import (
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET
+from contracts.knowledge.admission import (
     KNOWLEDGE_ADMISSION_DATASET,
     UPLOAD_ADMISSION_DATASET,
 )
-from contracts.knowledge_base_metadata import (
+from contracts.knowledge.metadata import (
     KNOWLEDGE_CONVERSATIONS,
     KNOWLEDGE_TAG_ASSIGNMENTS,
     KNOWLEDGE_TAG_PROJECTIONS,

@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, PreparedAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException

@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from agentos.knowledge import KnowledgeContentGrant, ObjectReference
+from agentos.knowledge.protocol import KnowledgeContentGrant, ObjectReference
 from agentos.errors import RuntimeUpstreamError
-from agentos.knowledge_collections import KnowledgeCollectionGrant
+from agentos.knowledge.collections import KnowledgeCollectionGrant
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Page, Revision, VectorKey, VectorRecord, WriteReceipt
 from runtime.knowledge_base.chunk.view import ChunkReadView

@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from uuid import uuid4
 
-from contracts.agent import NL2SkillRunRequest
+from contracts.agent.requests import NL2SkillRunRequest
 from agentos.protocol import PreparedSkillCreatorRun
 from agent_execution.output.agentos_events import iter_sse_frames
 from agent_execution.snapshot.input import build_evaluation_input

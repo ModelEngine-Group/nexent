@@ -2,7 +2,7 @@
 """Source maintenance records cannot write or escape the selected tenant/KB."""
 
 import pytest
-from contracts.knowledge_maintenance import INSPECTION_FILES, INSPECTION_LEDGER
+from contracts.knowledge.maintenance import INSPECTION_FILES, INSPECTION_LEDGER
 from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import (
     Comparison,

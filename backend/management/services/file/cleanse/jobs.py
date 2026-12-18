@@ -6,13 +6,13 @@ import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     FileCleanseLookup,
     FileCleanseRequest,
     ObjectReference,
     cleanse_output_prefix,
 )
-from contracts.knowledge_cleanse import (
+from contracts.knowledge.cleanse import (
     KnowledgeCleanseLookup,
     KnowledgeCleanseRequest,
     cleanse_job_id,

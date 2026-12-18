@@ -267,7 +267,7 @@ services_package.knowledge_scope_service = knowledge_scope_service_mod
 services_package.vectordatabase_service = vectordatabase_service_mod
 sys.modules["services"] = services_package
 
-# Mock contracts.agent - create stub classes
+# Mock contracts.agent.requests - create stub classes
 class AgentRequestStub:
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
@@ -276,13 +276,13 @@ class AgentRequestStub:
 class ToolParamsRequestStub:
     pass
 
-consts_model_mod = types.ModuleType("contracts.agent")
+consts_model_mod = types.ModuleType("contracts.agent.requests")
 consts_model_mod.AgentRequest = AgentRequestStub
 consts_model_mod.ToolParamsRequest = ToolParamsRequestStub
 install_business_contract_stubs(consts_model_mod)
 
 # Now import the module under test
-from contracts.object_tickets import InvalidObjectTicket
+from contracts.file.tickets import InvalidObjectTicket
 from management.services.northbound import service as ns
 
 

@@ -19,8 +19,8 @@ from management.services.identity.authentication import check_auth_service_healt
 from management.services.identity.users import delete_user_and_cleanup
 from web.server.security_audit import record_security_event
 from contracts.errors.exceptions import AccountConflictError, AppException, IncorrectInviteCodeException, NoInviteCodeException, TenantResourceLimitError, UnauthorizedError, UserRegistrationException, ValidationError, tenant_resource_limit_error_payload
-from contracts.identity import UpdatePasswordRequest, UserSignInRequest, UserSignUpRequest
-from contracts.roles import has_any_role
+from contracts.access.identity import UpdatePasswordRequest, UserSignInRequest, UserSignUpRequest
+from contracts.access.roles import has_any_role
 from management.services.identity.local_session import InvalidRefreshRequestId, RefreshConflict
 from permission.identity.token_codec import is_local_session_id
 from management.services.identity.local_session import revoke_login_session

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from contracts.agent import AgentUnavailableReason as Reason
+from contracts.agent.requests import AgentUnavailableReason as Reason
 from management.services.agent import catalog as management, read, versions
 
 

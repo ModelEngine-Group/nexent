@@ -12,11 +12,11 @@ from http import HTTPStatus
 from typing import Annotated, Any, Dict, List, Literal, Optional
 from uuid import UUID
 
-from contracts.a2a import JSONRPCRequest
-from contracts.agent import reject_legacy_agent_fields
-from contracts.authentication import NorthboundContext
+from contracts.integration.a2a import JSONRPCRequest
+from contracts.agent.requests import reject_legacy_agent_fields
+from contracts.access.authentication import NorthboundContext
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, RATE_LIMIT_EXCEEDED_DETAIL, CONFIG_SERVICE_NAME
-from contracts.conversation import GenerateTitleRequest
+from contracts.conversation.messages import GenerateTitleRequest
 from contracts.errors.exceptions import (
     AppException,
     ConversationNotFoundError,
@@ -31,7 +31,7 @@ from contracts.errors.exceptions import (
 )
 from management.api.system.agentos_request import conversation_http_error
 from agentos.errors import ConversationRunError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from contracts.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
+from contracts.access.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
 from agentos.settings import ToolParamsRequest
 from fastapi import (
     APIRouter,
@@ -58,7 +58,7 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from contracts.errors.exceptions import ManagementReadBusyError
 from pydantic import ValidationError as PydanticValidationError
 from contracts.constants.constants import NORTHBOUND_SERVICE_NAME
-from contracts.knowledge import HybridSearchRequest
+from contracts.knowledge.scope import HybridSearchRequest
 from management.services.permission.api_keys import api_key_actor
 from management.services.a2a.service import (
     A2AServerServiceError,
@@ -797,7 +797,7 @@ async def fetch_file_from_presigned_url(
 ):
     """Redeem an application ticket or reauthorize a legacy object reference."""
     from contracts.constants import environment
-    from contracts.object_tickets import TICKET_PREFIX
+    from contracts.file.tickets import TICKET_PREFIX
     from management.api.file.http import legacy_storage_object_name
     from management.api.file.knowledge_content import read_image_ticket
     from management.api.file.ticket import (

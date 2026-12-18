@@ -15,9 +15,10 @@ from nexent.core.ext_components.aidp.retrieval_config import (
 )
 
 from agent_execution.preparation.portable_tools import _get_agent_tool_overrides
+from management.services.agent.preparation.config_clone import clone_runtime_config
 from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
 from contracts.errors.exceptions import ValidationError
-from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
 from management.db.agent.repository import query_sub_agent_relations, resolve_sub_agent_version_no
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
@@ -307,6 +308,62 @@ def resolve_executable_knowledge_scope(
             version_no=None, is_debug=False, runtime_agent_tree=agent_tree,
         )
 
-    return runtime_scope.resolve_executable_knowledge_scope(
-        root, scope, tenant_id=tenant_id, user_id=user_id, resolve_tree_scope=resolve_tree,
-    )
+    compiled = clone_runtime_config(root)
+    nodes: dict[str, AgentConfig] = {}
+    projection: list[dict[str, Any]] = []
+
+    def visit(agent: AgentConfig) -> None:
+        runtime_ref = agent.runtime_ref
+        if not runtime_ref or runtime_ref in nodes:
+            raise ValidationError("Executable Agent runtime references must be present and unique")
+        nodes[runtime_ref] = agent
+        projection.append({
+            "runtime_ref": runtime_ref,
+            "tools": [
+                {
+                    "class_name": tool.class_name,
+                    "name": tool.name,
+                    "params": [
+                        {"name": name, "default": clone_runtime_config(value)}
+                        for name, value in (tool.params or {}).items()
+                        if name in (LOCAL_RANGE_PARAM, AIDP_RANGE_PARAM)
+                    ],
+                }
+                for tool in agent.tools
+                if tool.class_name in (LOCAL_TOOL_CLASS, AIDP_TOOL_CLASS)
+            ],
+        })
+        for child in agent.worker_agents:
+            visit(child)
+
+    visit(compiled)
+    resolved = resolve_tree(scope, tenant_id=tenant_id, user_id=user_id, agent_tree=projection)
+    overrides = resolved.tool_params.model_dump(mode="python")["agents"]
+    for runtime_ref, agent in nodes.items():
+        tool_overrides = overrides.get(runtime_ref, {}).get("tools", {})
+        for tool in agent.tools:
+            params = tool_overrides.get(tool.name or tool.class_name)
+            if params is None:
+                continue
+            tool.params = {**(tool.params or {}), **deepcopy(params)}
+            metadata = dict(tool.metadata or {})
+            if tool.class_name == LOCAL_TOOL_CLASS:
+                allowed = list(params[LOCAL_RANGE_PARAM])
+                metadata["allowed_index_names"] = allowed
+                metadata["display_name_to_index_map"] = {
+                    name: index for name, index in metadata.get("display_name_to_index_map", {}).items()
+                    if index in allowed
+                }
+                metadata["index_name_to_display_map"] = {
+                    index: name for index, name in metadata.get("index_name_to_display_map", {}).items()
+                    if index in allowed
+                }
+            elif tool.class_name == AIDP_TOOL_CLASS:
+                allowed = list(params[AIDP_RANGE_PARAM])
+                metadata["allowed_kds_set"] = allowed
+                metadata["kds_name_to_id_map"] = {
+                    name: value for name, value in metadata.get("kds_name_to_id_map", {}).items()
+                    if value in allowed
+                }
+            tool.metadata = metadata
+    return compiled, resolved

@@ -5,7 +5,7 @@ import logging
 import pytest
 
 from management.services.model import resolver as resolver
-from contracts.model import ModelConnectStatusEnum
+from contracts.model.requests import ModelConnectStatusEnum
 
 
 class _FakeTenantConfigManager:

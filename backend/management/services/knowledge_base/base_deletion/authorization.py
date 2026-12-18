@@ -1,14 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Attest only a fenced KB whose exact full-file deletions are confirmed."""
 
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
-from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
-from agentos.knowledge_base_deletion import (
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.admission import KnowledgeBaseDeletionIntent
+from agentos.knowledge.deletion import (
     KnowledgeBaseDeleteAuthorization,
     KnowledgeBaseDeleteGrant,
 )
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from management.services.knowledge_base.admission import require_admission_actor
 from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
-from contracts.authentication import AuthenticatedIdentity
+from contracts.agent.requests import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
+from contracts.access.authentication import AuthenticatedIdentity
 from infrastructure.nl2agent_draft_fields import AgentDraftFields
 
 

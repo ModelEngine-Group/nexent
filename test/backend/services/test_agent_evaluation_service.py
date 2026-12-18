@@ -286,9 +286,9 @@ _db_models_module.ModelRecord = MagicMock()
 sys.modules["management.db.models"] = _db_models_module
 _db_pkg.db_models = _db_models_module
 
-# contracts.agent referenced by the service
+# contracts.agent.requests referenced by the service
 _consts_pkg = _register_package("consts")
-_consts_model_module = types.ModuleType("contracts.agent")
+_consts_model_module = types.ModuleType("contracts.agent.requests")
 _consts_model_module.AgentRequest = MagicMock()
 install_business_contract_stubs(_consts_model_module)
 _consts_pkg.model = _consts_model_module

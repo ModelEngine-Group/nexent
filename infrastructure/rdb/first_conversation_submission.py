@@ -9,7 +9,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from agentos.protocol import AgentRunReference, CompatibilityConversationRun
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import (

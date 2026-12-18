@@ -23,7 +23,7 @@ STAGE = pytest.mark.stage("D1")
 @pytest.mark.case_id("UT-BE-028")
 def test_model_catalog_custom_json_and_http_credentials_follow_the_v260_contract() -> None:
     from management.api.model.management import _sanitize_model_credentials
-    from contracts.model import filter_extra_params
+    from contracts.model.requests import filter_extra_params
     from infrastructure.model_catalog_loader import _normalize_catalog
 
     catalog = _normalize_catalog({

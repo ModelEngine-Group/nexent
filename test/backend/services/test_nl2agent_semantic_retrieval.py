@@ -169,7 +169,7 @@ def workflow(mocker):
 
 
 async def test_hybrid_union_is_not_truncated_after_each_route(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
     candidates = [(0.8, resource(i)) for i in range(6)]
@@ -187,7 +187,7 @@ async def test_hybrid_union_is_not_truncated_after_each_route(workflow, mocker):
 
 
 async def test_embedding_failure_resumes_text_without_retrying_embedding(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     resolver = mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
     provider = mocker.patch.object(shared_flow.semantic, "retrieve", side_effect=TimeoutError("private"))
@@ -210,7 +210,7 @@ def test_name_fragment_does_not_bypass_threshold(workflow, mocker):
 
 
 async def test_hybrid_deduplicates_without_comparing_scores(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
     mocker.patch.object(shared_flow, "_rank", side_effect=lambda *a, **kw: [shared_flow._candidate(resource(1), .51)] if a[2] else [])
@@ -224,7 +224,7 @@ async def test_hybrid_deduplicates_without_comparing_scores(workflow, mocker):
 
 
 async def test_no_model_flow_never_calls_vector_path(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=None)
     provider = mocker.patch.object(shared_flow.semantic, "retrieve")
@@ -239,7 +239,7 @@ async def test_no_model_flow_never_calls_vector_path(workflow, mocker):
 
 
 async def test_resolution_error_does_not_claim_configured_semantic_failure(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     mocker.patch.object(shared_flow.semantic, "resolve_model", side_effect=RuntimeError("model config unreadable"))
     provider = mocker.patch.object(shared_flow.semantic, "retrieve")
@@ -470,7 +470,7 @@ async def test_removed_resource_is_not_reintroduced_by_cache(environment):
 
 
 async def test_candidate_revoked_during_es_search_is_not_disclosed(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     from infrastructure.redis.nl2agent_state import ResourceStateError
     flow, state, scope = workflow
     initial = [resource(1)]

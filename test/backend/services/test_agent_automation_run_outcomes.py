@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.automation import ProjectedRun
+from contracts.agent.automation import ProjectedRun
 from test.backend.services.test_agent_automation_runner import _base_task, _load_runner_with_stubs
 
 

@@ -274,7 +274,7 @@ def test_llm_strategy_builds_model_request_from_tenant_configuration(monkeypatch
             return SimpleNamespace(content='{"title":"A","instruction":"B"}')
 
     monkeypatch.setattr("nexent.core.models.OpenAIModel", FakeModel)
-    monkeypatch.setattr("contracts.model_names.get_model_name_from_config", lambda config: "resolved-model")
+    monkeypatch.setattr("contracts.model.names.get_model_name_from_config", lambda config: "resolved-model")
     monkeypatch.setattr(
         prompt_generator,
         "compose_auxiliary_prompt",

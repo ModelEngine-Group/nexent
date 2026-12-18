@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func, outerjoin
 
-from contracts.roles import invitation_roles
+from contracts.access.roles import invitation_roles
 from infrastructure.rdb.client import get_db_session
 from management.db.models import TenantInvitationCode, TenantInvitationRecord
 from infrastructure.rdb.orm import as_dict

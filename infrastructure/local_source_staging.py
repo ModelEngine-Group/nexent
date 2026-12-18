@@ -3,7 +3,7 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge_ingestion import LOCAL_SOURCE_DATASET
+from contracts.knowledge.ingestion import LOCAL_SOURCE_DATASET
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.composition import close_owned, record_engine

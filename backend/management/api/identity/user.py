@@ -19,7 +19,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     tenant_resource_limit_error_payload,
 )
-from contracts.identity import UserListRequest, UserUpdateRequest
+from contracts.access.identity import UserListRequest, UserUpdateRequest
 from permission.authentication.session import (
     extract_session_id_from_authorization,
     get_current_user_context,

@@ -25,7 +25,7 @@ with patch_minio_client_initialization():
         get_env_key,
         TenantConfigManager,
     )
-    from contracts.model_names import get_model_name_from_config
+    from contracts.model.names import get_model_name_from_config
 
 
 class TestSafeValue:

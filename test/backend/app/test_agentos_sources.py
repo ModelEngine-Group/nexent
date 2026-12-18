@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from agentos.knowledge import KnowledgeOperation
+from agentos.knowledge.protocol import KnowledgeOperation
 from contracts.constants import environment
 from agentos.errors import RuntimeUpstreamError
 from fastapi import FastAPI

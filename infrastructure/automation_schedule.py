@@ -3,7 +3,7 @@
 
 from datetime import datetime, timezone
 
-from contracts.automation import ScheduleTrigger
+from contracts.agent.automation import ScheduleTrigger
 from contracts.constants.environment import AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
 from contracts.errors.exceptions import AutomationScheduleInvalidError
 from nexent.scheduler import ScheduleSpec, compute_next_fire_at as compute_sdk_next_fire_at, is_valid_cron_expression

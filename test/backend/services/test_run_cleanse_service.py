@@ -2,7 +2,7 @@
 """UT-BE-DPR-FILE-ACCESS-01/02: actual scoped admission and current source grants."""
 
 import pytest
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     FileCleanseLookup,
     FileCleanseRequest,
     ObjectReference,

@@ -90,7 +90,7 @@ def load_file(relative, name):
 
 def _project_python_sources(root):
     """Prune dependency/runtime artifacts before visiting project Python sources."""
-    for folder in ("backend", "test/backend", "test-e2e/cases", "test-e2e/infra/automation"):
+    for folder in ("backend", "agent_execution", "test/backend", "test-e2e/cases", "test-e2e/infra/automation"):
         for directory, directories, filenames in os.walk(root / folder):
             directories[:] = [
                 name for name in directories
@@ -312,7 +312,7 @@ def test_factory_owns_local_observer_and_stop_event(monkeypatch):
 
 
 def test_assistant_projection_is_a_separate_responsibility():
-    shared = ROOT / "backend/agent_execution/output/prepared_projection.py"
+    shared = ROOT / "agent_execution/output/prepared_projection.py"
     tree = ast.parse(shared.read_text(encoding="utf-8"))
     assert not any(
         node.module and node.module.startswith(("management", "runtime"))

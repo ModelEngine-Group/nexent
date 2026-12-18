@@ -29,7 +29,7 @@ def install_business_contract_stubs(source):
         # Tool request types also appear in real Pydantic schemas imported by other
         # components. An unconfigured MagicMock is not a valid field type.
         _register_business_module(
-            name, _BusinessContractStub(name, source, exports, explicit=name == "contracts.tool")
+            name, _BusinessContractStub(name, source, exports, explicit=name == "contracts.agent.tool")
         )
 
 
@@ -51,7 +51,7 @@ def install_business_constant_stubs(source):
 for _module in [
     "contracts.constants.constants",
     "infrastructure.model_capacity_catalog",
-    "contracts.evaluation",
+    "contracts.evaluation.requests",
     "contracts.errors.codes",
     "contracts.errors.exceptions",
 ]:

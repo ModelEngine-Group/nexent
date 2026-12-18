@@ -28,7 +28,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     import httpx
     import sqlalchemy as sa
     import uvicorn
-    from agentos.knowledge import (
+    from agentos.knowledge.protocol import (
         KnowledgeFileDelete,
         KnowledgeFileUpload,
         KnowledgeJobLookup,
@@ -37,8 +37,8 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     )
     from contracts.constants import environment
     from agentos.errors import RuntimeUpstreamError
-    from contracts.knowledge_cleanse import KnowledgeCleanseRequest
-    from contracts.knowledge_deletion import KnowledgeDeletionIntent
+    from contracts.knowledge.cleanse import KnowledgeCleanseRequest
+    from contracts.knowledge.deletion import KnowledgeDeletionIntent
     from coordinator_probe import check_management_coordinator
     from fastapi import FastAPI
     from management.api.knowledge_base.agentos_authorization import (

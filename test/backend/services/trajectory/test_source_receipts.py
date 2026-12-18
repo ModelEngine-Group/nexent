@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from management.services.agent.preparation import context
 
 

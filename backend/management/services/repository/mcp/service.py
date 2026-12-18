@@ -22,7 +22,7 @@ from contracts.errors.exceptions import (
     McpValidationError,
     UnauthorizedError,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from management.db.repository.transactions import repository_transaction
 from management.db.identity.group import query_group_ids_by_user
 from infrastructure.rdb.membership import get_user_tenant_by_user_id

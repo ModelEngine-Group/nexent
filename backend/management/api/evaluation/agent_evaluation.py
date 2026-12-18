@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.evaluation import CreateEvaluationRequest, AgentEvaluationTrialRunRequest as TrialRunRequest
+from contracts.evaluation.requests import CreateEvaluationRequest, AgentEvaluationTrialRunRequest as TrialRunRequest
 from contracts.constants.constants import _AUTH_REQUIRED_MSG, _UNKNOWN_ID
 import logging
 from http import HTTPStatus

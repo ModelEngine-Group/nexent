@@ -6,7 +6,7 @@ Database operations for role permission management
 
 from typing import Any, Dict, List, Optional
 
-from contracts.roles import normalize_roles
+from contracts.access.roles import normalize_roles
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.account_record import RolePermission
 from infrastructure.rdb.orm import as_dict

@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.file_types import get_content_type
+from contracts.file.types import get_content_type
 
 """Management prepares previews through SI with one bounded conversion budget."""
 

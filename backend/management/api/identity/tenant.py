@@ -19,9 +19,9 @@ from fastapi import APIRouter, Body, Header, HTTPException, Request
 from http import HTTPStatus
 from starlette.responses import JSONResponse
 
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from contracts.constants.constants import SU_ROLES
-from contracts.identity import PaginationRequest, TenantCreateRequest, TenantUpdateRequest
+from contracts.access.identity import PaginationRequest, TenantCreateRequest, TenantUpdateRequest
 from web.server.security_audit import record_security_event
 from management.services.identity.tenants import (
     create_tenant,

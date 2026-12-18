@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException, Request
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from contracts.errors.exceptions import WorkbenchConfigVersionConflict, WorkbenchError
 from management.api.agent import configuration as agent_app
 from management.api.agent import conversation_run

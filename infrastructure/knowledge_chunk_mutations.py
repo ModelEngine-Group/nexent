@@ -4,7 +4,7 @@
 from contextlib import contextmanager
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from agentos.knowledge_chunk_mutation import CHANGES, STATES
+from agentos.knowledge.mutation import CHANGES, STATES
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 

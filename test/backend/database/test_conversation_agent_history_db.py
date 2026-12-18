@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from contracts.conversation import (
+from contracts.conversation.messages import (
     decode_agent_conversation_cursor,
     decode_agent_group_cursor,
     encode_agent_conversation_cursor,
@@ -346,7 +346,7 @@ def test_cursor_rejects_invalid_identity(kind, identity):
 def test_cursor_rejects_naive_timestamp(kind):
     import base64
     import json
-    from contracts.conversation import _search_fingerprint
+    from contracts.conversation.messages import _search_fingerprint
 
     payload = ["2026-01-01T00:00:00", 7]
     if kind == "conversation":

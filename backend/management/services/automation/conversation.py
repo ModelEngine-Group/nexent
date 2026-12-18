@@ -3,8 +3,8 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, TypedDict
 
-from contracts.conversation import HistoryItem, MessageRequest, MessageUnit
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import HistoryItem, MessageRequest, MessageUnit
+from contracts.conversation.messages import MessageSource
 from infrastructure.rdb.conversation_admission_state import PreparedTurnConflict
 from management.db.conversation.prepared_turn import read_saved_user_turn_by_id
 from infrastructure.rdb.automation_messages import create_run_message

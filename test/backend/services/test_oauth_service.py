@@ -59,7 +59,7 @@ class _FakeOAuthProviderDefinition:
 
 
 model_mock.OAuthProviderDefinition = _FakeOAuthProviderDefinition
-sys.modules["contracts.identity"] = model_mock
+sys.modules["contracts.access.identity"] = model_mock
 
 GITHUB_DEF = _FakeOAuthProviderDefinition(
     name="github",

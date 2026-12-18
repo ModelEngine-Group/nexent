@@ -13,7 +13,7 @@ from uuid import UUID, uuid5
 
 from sqlalchemy import func, or_, select, text, update
 
-from contracts.automation import ScheduleTrigger
+from contracts.agent.automation import ScheduleTrigger
 from contracts.constants.environment import (
     AGENT_AUTOMATION_LEASE_SECONDS, AGENT_AUTOMATION_MAX_CONCURRENT_RUNS, POSTGRES_HOST, RUNTIME_STATE_REDIS_URL,
 )

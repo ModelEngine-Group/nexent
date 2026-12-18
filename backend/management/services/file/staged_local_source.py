@@ -7,7 +7,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.file import UploadFilesResult
+from contracts.file.upload import UploadFilesResult
 from management.services.file.local_source_staging import LocalSourceStaging
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, OutcomeUnknown

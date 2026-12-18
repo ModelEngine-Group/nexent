@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from agentos.knowledge import KnowledgeSearchHit
+from agentos.knowledge.protocol import KnowledgeSearchHit
 from fastapi import FastAPI
 from management.api.file import knowledge_content as module
 from management.services.knowledge_base import image_ticket
@@ -187,7 +187,7 @@ async def test_northbound_fetch_uses_current_api_key_identity_for_image_ticket(i
 
 @pytest.mark.asyncio
 async def test_legacy_image_ticket_uses_existing_get_endpoint_and_current_actor(image_hit, mocker):
-    from agentos.knowledge import KnowledgeLegacyImageRequest
+    from agentos.knowledge.protocol import KnowledgeLegacyImageRequest
     from management.services.knowledge_base.image_ticket import issue_image_url
 
     request = KnowledgeLegacyImageRequest(knowledge_id=3, chunk_key="old-physical-key", index_uuid="origin",
@@ -211,7 +211,7 @@ async def test_legacy_image_ticket_uses_existing_get_endpoint_and_current_actor(
 @pytest.mark.asyncio
 async def test_sdk_authorizes_legacy_image_over_signed_agentos_then_reads_via_existing_post(image_hit, mocker):
     from agentos.protocol import ManagementOperation
-    from agentos.knowledge import (
+    from agentos.knowledge.protocol import (
         KnowledgeLegacyImageLocator,
         KnowledgeLegacyImageRequest,
     )

@@ -2,8 +2,8 @@
 """One scoped transaction domain for KB admission and preallocated upload files."""
 
 import sqlalchemy as sa
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
 from nexent.storage.errors import ScopeDenied
 
 from infrastructure.rdb.knowledge_deletion_metadata import knowledge

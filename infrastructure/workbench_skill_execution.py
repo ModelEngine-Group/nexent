@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
 from contracts.errors.exceptions import WorkbenchError
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 
 
 def _to_group_id_set(group_ids: Any) -> set[int]:

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.errors.exceptions import ResourceBindingError
-from contracts.resource_denylist import GlobalDenylistUpdate, TenantDenylistUpdate
+from contracts.access.denylist import GlobalDenylistUpdate, TenantDenylistUpdate
 from infrastructure import resource_denylist as policy_checks
 from infrastructure.resource_denylist import ToolDenylist
 from permission.resources import denylist

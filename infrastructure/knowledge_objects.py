@@ -4,8 +4,8 @@
 import re
 from contextlib import contextmanager
 
-from agentos.knowledge import CleanseArtifact, KnowledgeFileGrant
-from contracts.knowledge_cleanse import knowledge_artifact_prefix
+from agentos.knowledge.protocol import CleanseArtifact, KnowledgeFileGrant
+from contracts.knowledge.cleanse import knowledge_artifact_prefix
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef, Revision, StorageScope
 

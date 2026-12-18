@@ -4,7 +4,7 @@
 import logging
 from typing import Any, Dict, Optional
 
-from contracts.automation import AutomationIntentContext
+from contracts.agent.automation import AutomationIntentContext
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from infrastructure.automation_intent import (
     AutomationIntentAnalysisStrategy,

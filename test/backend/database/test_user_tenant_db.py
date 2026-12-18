@@ -904,7 +904,7 @@ def test_soft_delete_users_by_tenant_id_database_error(monkeypatch, mock_session
 
 def test_soft_delete_users_by_tenant_id_excludes_special_identities(monkeypatch, mock_session):
     """A tenant-wide sweep must never reach platform-scoped SU/ASSET_OWNER accounts."""
-    from contracts.roles import SPECIAL_ROLES
+    from contracts.access.roles import SPECIAL_ROLES
 
     session, _ = mock_session
     mock_query = MagicMock()

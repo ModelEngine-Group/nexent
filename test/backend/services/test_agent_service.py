@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 import importlib.machinery
 from pathlib import Path
 import sys
@@ -527,7 +527,7 @@ sys.modules["infrastructure.trace.bootstrap"] = MagicMock()
 # =============================================================================
 
 from nexent.core.agents.contracts.config import ToolConfig
-from contracts.agent import AgentNameBatchCheckItem, AgentNameBatchCheckRequest, AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
+from contracts.agent.requests import AgentNameBatchCheckItem, AgentNameBatchCheckRequest, AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
 
 # Set up mock for nexent.monitor
 monitoring_manager_mock = MagicMock()
@@ -603,7 +603,7 @@ sys.modules[
 # Other test modules may have imported the production model module before this
 # file installs its lightweight SDK types. Reload it against this file's
 # ``MockToolConfig`` so model validation uses one consistent class identity.
-sys.modules.pop("contracts.agent", None)
+sys.modules.pop("contracts.agent.requests", None)
 if hasattr(sys.modules.get("consts"), "model"):
     delattr(sys.modules["consts"], "model")
 
@@ -674,7 +674,7 @@ from management.services.agent.read import (
     apply_duplicate_name_availability_rules as _apply_duplicate_name_availability_rules,
 )
 from nexent.core.agents.prompt.meta import render_name_template as _render_prompt_template
-from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo, AgentRequest
+from contracts.agent.requests import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo, AgentRequest
 
 @pytest.fixture(autouse=True)
 def mock_agent_edit_permission(mocker, request):
@@ -6718,7 +6718,7 @@ async def test_import_agent_impl_dfs_import_order(monkeypatch):
     import_agent_impl should handle DFS ordering and establish relationships correctly.
     This covers the branch where managed agents are not yet imported (agent_stack.extend path).
     """
-    from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat
+    from contracts.agent.requests import ExportAndImportAgentInfo, ExportAndImportDataFormat
     root_agent = ExportAndImportAgentInfo(agent_id=1, name='root', display_name='Root', description='root', business_description='root', max_steps=5, provide_run_summary=False, prompt=None, enabled=True, tools=[], managed_agents=[2])
     child_agent = ExportAndImportAgentInfo(agent_id=2, name='child', display_name='Child', description='child', business_description='child', max_steps=5, provide_run_summary=False, prompt=None, enabled=True, tools=[], managed_agents=[])
     export_data = ExportAndImportDataFormat(agent_id=1, agent_info={'1': root_agent, '2': child_agent}, mcp_info=[])
@@ -6752,7 +6752,7 @@ async def test_import_agent_impl_dfs_import_order(monkeypatch):
 async def test_check_agent_name_conflict_batch_impl_detects_conflicts(monkeypatch):
     existing_agents = [{'agent_id': 10, 'name': 'dup_name', 'display_name': 'Dup Display'}, {'agent_id': 11, 'name': 'unique', 'display_name': 'Unique'}]
     monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
-    from contracts.agent import AgentNameBatchCheckItem, AgentNameBatchCheckRequest
+    from contracts.agent.requests import AgentNameBatchCheckItem, AgentNameBatchCheckRequest
     request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(name='dup_name', display_name='Another'), AgentNameBatchCheckItem(name='', display_name=None)])
     result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result[0]['name_conflict'] is True
@@ -6813,7 +6813,7 @@ async def test_regenerate_agent_name_batch_impl_uses_llm(monkeypatch):
 async def test_regenerate_agent_name_batch_impl_no_model(monkeypatch):
     monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [], raising=False)
     monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: None, raising=False)
-    from contracts.agent import AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
+    from contracts.agent.requests import AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
     request = AgentNameBatchRegenerateRequest(items=[AgentNameBatchRegenerateItem(agent_id=1, name='dup', display_name='Dup')])
     with pytest.raises(ValueError):
         await agent_service.regenerate_agent_name_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
@@ -9097,7 +9097,7 @@ def _bridge_legacy_model_lookup_patch():
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_skill_update_exception(mock_query_skills, mock_create_skill):
     """Test that exception in skill update is raised as ValueError."""
-    from contracts.agent import AgentInfoRequest
+    from contracts.agent.requests import AgentInfoRequest
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
     mock_request.name = 'Test'
@@ -9192,7 +9192,7 @@ async def test_export_agent_with_skills_impl_with_zip(mock_collect_skills, mock_
     """Test export_agent_with_skills_impl returns ZIP when agent has skills."""
     from management.services.agent.transfer import export_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
-    from contracts.skill import SkillZipEntry
+    from contracts.agent.skill import SkillZipEntry
     import io
     import zipfile
     mock_search_info.return_value = {'name': 'my_agent', 'display_name': 'My Agent'}
@@ -9263,7 +9263,7 @@ async def test_import_agent_with_skills_impl_reuses_existing_skills():
     """A use-existing resolution links the existing skill instead of failing."""
     from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
-    from contracts.skill import SkillResolution
+    from contracts.agent.skill import SkillResolution
     existing_skills = [{'name': 'ExistingSkill', 'skill_id': 99}]
     skills = [MagicMock(skill_name='ExistingSkill', skill_zip_base64='SGVsbG8gV29ybGQ='), MagicMock(skill_name='NewSkill', skill_zip_base64='SGVsbG8gV29ybGQ=')]
     mock_agent_info = MagicMock()
@@ -9328,7 +9328,7 @@ async def test_import_agent_with_skills_impl_no_main_agent():
 @pytest.mark.parametrize(("language", "suffix"), [("zh", "副本"), ("en", "Copy")])
 async def test_import_agent_with_skills_impl_resolves_existing_and_renamed_per_agent(language, suffix):
     """Use-existing and renamed skills should link to their original owning agents."""
-    from contracts.skill import SkillResolution
+    from contracts.agent.skill import SkillResolution
     from management.services.agent.transfer import import_agent_with_skills_impl
 
     agent_info = types.SimpleNamespace(
@@ -9422,7 +9422,7 @@ def test_render_prompt_template_empty_string():
 async def test_update_agent_info_impl_related_agent_query_error(mock_query_sub):
     """Test update_agent_info_impl handles related agent query error."""
     from management.services.agent.configuration import update_agent_info_impl
-    from contracts.agent import AgentInfoRequest
+    from contracts.agent.requests import AgentInfoRequest
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
     mock_request.name = 'Test'
@@ -9459,7 +9459,7 @@ async def test_update_agent_info_impl_related_external_agents(mock_query_sub, mo
     """Test update_agent_info_impl handles external agent relations."""
     from management.services.agent.configuration import update_agent_info_impl
     from management.services.agent import configuration as ag_svc
-    from contracts.agent import AgentInfoRequest
+    from contracts.agent.requests import AgentInfoRequest
     mock_query_sub.return_value = []
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
@@ -9499,7 +9499,7 @@ async def test_update_agent_info_impl_external_agent_remove_relation(mock_query_
     """Test that external agent relation can be removed."""
     from management.services.agent.configuration import update_agent_info_impl
     from management.services.agent import configuration as ag_svc
-    from contracts.agent import AgentInfoRequest
+    from contracts.agent.requests import AgentInfoRequest
     mock_query_sub.return_value = []
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
@@ -9539,7 +9539,7 @@ async def test_update_agent_info_impl_external_agent_relation_exists(mock_query_
     """Test that existing external agent relation is skipped (no exception)."""
     from management.services.agent.configuration import update_agent_info_impl
     from management.services.agent import configuration as ag_svc
-    from contracts.agent import AgentInfoRequest
+    from contracts.agent.requests import AgentInfoRequest
     mock_query_sub.return_value = []
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
@@ -9580,7 +9580,7 @@ async def test_update_agent_info_impl_external_agent_relation_exists(mock_query_
 async def test_import_agent_impl_already_imported():
     """Test import_agent_impl handles already-imported agent (continue path)."""
     from management.services.agent.transfer import import_agent_impl
-    from contracts.agent import ExportAndImportDataFormat, ExportAndImportAgentInfo
+    from contracts.agent.requests import ExportAndImportDataFormat, ExportAndImportAgentInfo
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_core = "smolagents"
     mock_agent_info.enable_context_manager = True
@@ -9621,7 +9621,7 @@ async def test_import_agent_impl_already_imported():
 async def test_update_agent_info_impl_skill_unselected(mock_query_skills, mock_create_skill):
     """Test that unselected skills are disabled (lines 952-954)."""
     from management.services.agent.configuration import update_agent_info_impl
-    from contracts.agent import AgentInfoRequest
+    from contracts.agent.requests import AgentInfoRequest
     mock_query_skills.return_value = [{'skill_id': 1, 'skill_description': 'desc1'}, {'skill_id': 3, 'skill_description': 'desc3'}]
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
@@ -9658,7 +9658,7 @@ async def test_update_agent_info_impl_skill_unselected(mock_query_skills, mock_c
 @patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 async def test_update_agent_info_impl_persists_structured_skill_config(mock_query_skills, mock_create_skill, mock_get_valid_skill_ids):
     """The main agent save persists per-agent skill values in the same transaction flow."""
-    from contracts.agent import AgentInfoRequest, AgentSkillInstanceRequest
+    from contracts.agent.requests import AgentInfoRequest, AgentSkillInstanceRequest
     from management.services.agent.configuration import update_agent_info_impl
     mock_get_valid_skill_ids.return_value = {2}
     mock_query_skills.return_value = [{'skill_id': 1, 'config_values': {'preserved': True}}]
@@ -9705,7 +9705,7 @@ async def test_update_agent_info_impl_persists_structured_skill_config(mock_quer
 @patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 async def test_update_agent_info_impl_rejects_unavailable_skill_id(mock_query_skills, mock_get_valid_skill_ids):
     """Updating with a skill id that does not exist must raise a domain error, not 500."""
-    from contracts.agent import AgentInfoRequest, AgentSkillInstanceRequest
+    from contracts.agent.requests import AgentInfoRequest, AgentSkillInstanceRequest
     from contracts.errors.exceptions import AppException
     from management.services.agent.configuration import update_agent_info_impl
     mock_get_valid_skill_ids.return_value = set()
@@ -9740,7 +9740,7 @@ async def test_update_agent_info_impl_rejects_unavailable_skill_id(mock_query_sk
 async def test_import_agent_impl_continue_path():
     """Test import_agent_impl handles continue in DFS loop."""
     from management.services.agent.transfer import import_agent_impl
-    from contracts.agent import ExportAndImportDataFormat, ExportAndImportAgentInfo
+    from contracts.agent.requests import ExportAndImportDataFormat, ExportAndImportAgentInfo
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_id = 1
     mock_agent_info.name = 'agent_1'
@@ -9791,7 +9791,7 @@ async def test_import_agent_impl_continue_path():
 async def test_import_agent_by_agent_id_tool_param_error(mock_query_tools, mock_create):
     """Test import_agent_by_agent_id raises error for invalid tool param."""
     from management.services.agent.transfer import import_agent_by_agent_id
-    from contracts.agent import ExportAndImportAgentInfo
+    from contracts.agent.requests import ExportAndImportAgentInfo
 
     mock_tool = MagicMock()
     mock_tool.class_name = "TestTool"
@@ -9836,7 +9836,7 @@ async def test_import_agent_by_agent_id_tool_param_error(mock_query_tools, mock_
 async def test_import_agent_by_agent_id_invalid_max_steps():
     """Test import_agent_by_agent_id raises error for invalid max_steps."""
     from management.services.agent.transfer import import_agent_by_agent_id
-    from contracts.agent import ExportAndImportAgentInfo
+    from contracts.agent.requests import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_id = 1
@@ -9867,7 +9867,7 @@ async def test_import_agent_by_agent_id_invalid_max_steps():
 async def test_import_agent_by_agent_id_invalid_name():
     """Test import_agent_by_agent_id raises error for invalid agent name."""
     from management.services.agent.transfer import import_agent_by_agent_id
-    from contracts.agent import ExportAndImportAgentInfo
+    from contracts.agent.requests import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_id = 1
@@ -9903,7 +9903,7 @@ async def test_import_agent_by_agent_id_publish_version_error(
 ):
     """Test import_agent_by_agent_id handles publish_version_impl exception."""
     from management.services.agent.transfer import import_agent_by_agent_id
-    from contracts.agent import ExportAndImportAgentInfo
+    from contracts.agent.requests import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_core = "smolagents"
@@ -9966,7 +9966,7 @@ async def test_update_agent_info_impl_external_agent_list_error():
     """Test update_agent_info_impl handles external agent list error."""
     from management.services.agent.configuration import update_agent_info_impl
     from management.services.agent import configuration as ag_svc
-    from contracts.agent import AgentInfoRequest
+    from contracts.agent.requests import AgentInfoRequest
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
     mock_request.name = 'Test'
@@ -10025,7 +10025,7 @@ async def test_update_agent_info_impl_example_questions_exceed_limit():
 async def test_export_agent_dict_impl_uses_pinned_sub_agent_versions(mock_export_agent_by_id, mock_query_relations, mock_resolve_version):
     """BFS export should enqueue sub-agents with their pinned version numbers."""
     from management.services.agent.transfer import export_agent_dict_impl
-    from contracts.agent import ExportAndImportAgentInfo
+    from contracts.agent.requests import ExportAndImportAgentInfo
     root_agent = ExportAndImportAgentInfo(agent_id=1, name='root', display_name='Root', description='desc', business_description='biz', max_steps=5, provide_run_summary=False, enabled=True, tools=[], managed_agents=[2])
     child_agent = ExportAndImportAgentInfo(agent_id=2, name='child', display_name='Child', description='desc', business_description='biz', max_steps=5, provide_run_summary=False, enabled=True, tools=[], managed_agents=[])
 
@@ -10374,17 +10374,6 @@ def test_transform_skill_files_to_standard_format_missing_fields():
     assert frontend_files[0]["name"] == "test.txt"
     assert frontend_files[0]["size"] == 0
     assert frontend_files[0]["object_name"] == ""
-
-
-def test_safe_agent_stream_error_chunk():
-    """_safe_agent_stream_error_chunk should return sanitized error message."""
-    from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-    from agent_execution.output.stream import safe_agent_stream_error_chunk
-
-    result = safe_agent_stream_error_chunk()
-    assert SAFE_AGENT_STREAM_ERROR_MESSAGE in result
-    assert "data:" in result
-    assert "\n\n" in result
 
 
 def test_get_user_group_ids_success():
@@ -10928,21 +10917,6 @@ def test_extract_json_objects_from_text_empty_after_parse():
 # Tests for get_agent_id_by_name - uses search and query_version_list
 
 
-# Test for _safe_agent_stream_error_chunk
-def test_safe_agent_stream_error_chunk_format():
-    """_safe_agent_stream_error_chunk should return properly formatted SSE error."""
-    from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-    from agent_execution.output.stream import safe_agent_stream_error_chunk
-
-    result = safe_agent_stream_error_chunk()
-
-    # Should be formatted as SSE data
-    assert result.startswith("data: ")
-    assert '"type": "error"' in result
-    assert SAFE_AGENT_STREAM_ERROR_MESSAGE in result
-    assert result.endswith("\n\n")
-
-
 # Test for _normalize_language_key edge cases
 
 
@@ -10967,22 +10941,6 @@ def test_extract_skill_file_upload_payloads_multiple_objects():
     result = _extract_skill_file_upload_payloads(content)
 
     assert len(result) == 2
-
-
-# ============================================================================
-# Tests for _safe_agent_stream_error_chunk
-# ============================================================================
-
-
-def test_safe_agent_stream_error_chunk_contains_type():
-    """_safe_agent_stream_error_chunk should return error chunk with type."""
-    from agent_execution.output.stream import (
-        safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
-    )
-
-    result = _safe_agent_stream_error_chunk()
-
-    assert '"type": "error"' in result
 
 
 # ============================================================================
@@ -11084,19 +11042,6 @@ def test_check_agent_value_duplicate_mismatched_case():
 
 
 # Tests for stop_agent_tasks with logging
-# Tests for _safe_agent_stream_error_chunk with multiple calls
-def test_safe_agent_stream_error_chunk_consistent():
-    """_safe_agent_stream_error_chunk should return consistent output."""
-    from agent_execution.output.stream import (
-        safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
-    )
-
-    result1 = _safe_agent_stream_error_chunk()
-    result2 = _safe_agent_stream_error_chunk()
-
-    # Should be consistent
-    assert result1 == result2
-    assert "error" in result1.lower()
 
 
 # Tests for extract_json_objects with nested JSON
@@ -11516,14 +11461,6 @@ class TestNormalizeAgentOutputReserve:
             _normalize_agent_output_reserve(request)
         assert request.requested_output_tokens is None
         lookup.assert_not_called()
-
-
-# ============================================================================
-# ============================================================================
-
-
-# ============================================================================
-# ============================================================================
 
 
 # ============================================================================
@@ -12080,29 +12017,6 @@ class TestTransformSkillFilesToStandardFormat:
         assert result[1]["name"] == "b.txt"
 
 
-class TestSafeAgentStreamErrorChunk:
-    """Tests for _safe_agent_stream_error_chunk function."""
-
-    def test_safe_agent_stream_error_chunk_format(self):
-        """Test _safe_agent_stream_error_chunk returns properly formatted SSE chunk."""
-        from agent_execution.output.stream import (
-            safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
-        )
-
-        result = _safe_agent_stream_error_chunk()
-        assert result.startswith("data: ")
-        assert "\n\n" in result
-        assert "error" in result
-        assert "content" in result
-
-    def test_safe_agent_stream_error_chunk_contains_safe_message(self):
-        """Test _safe_agent_stream_error_chunk contains safe error message."""
-        from agent_execution.output.stream import (
-            safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
-        )
-
-        result = _safe_agent_stream_error_chunk()
-        assert "Agent execution failed" in result
 
 
 class TestGetUserGroupIds:

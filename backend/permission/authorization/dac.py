@@ -14,7 +14,7 @@ from contracts.constants.constants import (
     PERMISSION_PRIVATE,
     PERMISSION_READ,
 )
-from contracts.roles import has_any_role, normalize_roles, roles_from_record
+from contracts.access.roles import has_any_role, normalize_roles, roles_from_record
 from permission.authorization.models import Resource, ResourceAccess
 
 

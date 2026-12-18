@@ -26,7 +26,7 @@ from fastapi import APIRouter, Body, Header, Path, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from contracts.constants.constants import MEMORY_AGENT_SHARE_KEY, MEMORY_SWITCH_KEY, DREAMING_SWITCH_KEY, EXTERNAL_PROVIDER_TOP_K_KEY, BOOLEAN_TRUE_VALUES
-from contracts.memory import MemoryAgentShareMode, TenantMemorySettingsRequest
+from contracts.conversation.memory import MemoryAgentShareMode, TenantMemorySettingsRequest
 from contracts.errors.exceptions import UnauthorizedError
 from management.services.configuration.user.memory import (
     add_disabled_agent_id,

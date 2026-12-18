@@ -8,7 +8,7 @@ from contracts.constants.environment import (
 )
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, DuplicateError
-from contracts.roles import has_any_role, normalize_roles
+from contracts.access.roles import has_any_role, normalize_roles
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 
 from infrastructure.knowledge_catalog import ACTOR, CATALOG

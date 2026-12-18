@@ -7,7 +7,7 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Header, HTTPException, Query
 
 from contracts.constants.constants import USER_DREAMING_SCOPE
-from contracts.memory import DreamingRunRequest, DreamingScheduleRequest
+from contracts.conversation.memory import DreamingRunRequest, DreamingScheduleRequest
 from management.services.memory.dreaming import preferences
 from management.services.memory.dreaming.service import DreamingRunError, get_memory_dreaming_service
 from permission.authentication.session import get_current_user_id

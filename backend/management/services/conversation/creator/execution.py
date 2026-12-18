@@ -8,7 +8,7 @@ import re
 from contextlib import suppress
 
 from contracts.constants.environment import APP_VERSION, RUNTIME_RUN_TTL_SECONDS
-from contracts.conversation import ConversationTarget, MessageRequest
+from contracts.conversation.messages import ConversationTarget, MessageRequest
 from contracts.errors.exceptions import AgentRunAlreadyActiveError, ForbiddenError, RuntimeCoordinationUnavailableError
 from agent_execution.output.creator_history import (
     creator_history_context,

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agentos.protocol import AgentRunLookup, AgentRunReference, ChatOptions
-from contracts.automation import AutomationIntentContext, AutomationPromptContext
+from contracts.agent.automation import AutomationIntentContext, AutomationPromptContext
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.storage.models import OperationContext
 from runtime.agentos.automation import context as automation_context, models as automation_models

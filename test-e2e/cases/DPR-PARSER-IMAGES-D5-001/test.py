@@ -20,8 +20,8 @@ def test_role_parser_images(record_property):
     containers = []
     sources = {
         "contracts.constants.environment": "backend/contracts/constants/environment.py",
-        "contracts.knowledge_cleanse": "backend/contracts/knowledge_cleanse.py",
-        "contracts.knowledge_ingestion": "backend/contracts/knowledge_ingestion.py",
+        "contracts.knowledge.cleanse": "backend/contracts/knowledge/cleanse.py",
+        "contracts.knowledge.ingestion": "backend/contracts/knowledge/ingestion.py",
         "management.services.file.local_source_staging": "backend/management/services/file/local_source_staging.py",
         "infrastructure.local_source_staging": "infrastructure/local_source_staging.py",
         "infrastructure.rdb.local_source_staging": "infrastructure/rdb/local_source_staging.py",
@@ -40,7 +40,7 @@ def test_role_parser_images(record_property):
         "infrastructure.rdb.knowledge_ingestion": "infrastructure/rdb/knowledge_ingestion.py",
         "infrastructure.knowledge_ingestion": "infrastructure/knowledge_ingestion.py",
         "agentos.protocol": "backend/agentos/protocol.py",
-        "contracts.knowledge_tool": "backend/contracts/knowledge_tool.py",
+        "contracts.knowledge.tool": "backend/contracts/knowledge/tool.py",
         "infrastructure.knowledge_content": "infrastructure/knowledge_content.py",
         "management.services.knowledge_base.content_authorization": "backend/management/services/knowledge_base/content_authorization.py",
         "management.services.knowledge_base.content": "backend/management/services/knowledge_base/content.py",
@@ -52,7 +52,7 @@ def test_role_parser_images(record_property):
         "runtime.knowledge_base.tools.sdk": "backend/runtime/knowledge_base/tools/sdk.py",
         "runtime.agentos.prepared.knowledge": "backend/runtime/agentos/prepared/knowledge.py",
         "infrastructure.rdb.model_metadata": "infrastructure/rdb/model_metadata.py",
-        "agentos.knowledge": "backend/agentos/knowledge.py",
+        "agentos.knowledge.protocol": "backend/agentos/knowledge/protocol.py",
         "infrastructure.file_processing.parser": "infrastructure/file_processing/parser.py",
         "management.services.file.cleanse.projection": "backend/management/services/file/cleanse/projection.py",
         "management.services.knowledge_base.tool_files": "backend/management/services/knowledge_base/tool_files.py",

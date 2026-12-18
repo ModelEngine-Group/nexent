@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from contracts.constants.constants import CONFIG_SERVICE_NAME
 from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES
-from contracts.knowledge_ingestion import INGESTION_DATASET
+from contracts.knowledge.ingestion import INGESTION_DATASET
 from starlette.datastructures import UploadFile
 from management.services.file.local_source_staging import LocalSourceStaging
 from management.services.knowledge_base.file.authorization import (
@@ -69,7 +69,7 @@ def finish_staged_binding(stage, actor, context):
                 or row["local_source_path"] not in (None, stage["local_source_path"])
             ):
                 raise Conflict()
-            from agentos.knowledge import KnowledgeFileReference
+            from agentos.knowledge.protocol import KnowledgeFileReference
 
             KnowledgeFileAuthorization(resources, user_id=actor.user_id).resolve(
                 KnowledgeFileReference(

@@ -32,7 +32,7 @@ from contracts.errors.exceptions import (
     SkillDuplicateError,
     SkillException,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.user_tenant import get_user_email_map
 from infrastructure.rdb.membership import get_user_tenant_by_user_id

@@ -213,7 +213,7 @@ async def test_enabled_gateway_fails_startup_without_signing_configuration(monke
 
 
 def test_compatibility_identity_helpers_consume_context_without_credential_queries(monkeypatch):
-    from contracts.authentication import CredentialKind
+    from contracts.access.authentication import CredentialKind
     from contracts.errors.exceptions import TokenExpiredError
     from permission.authentication import session as auth
 

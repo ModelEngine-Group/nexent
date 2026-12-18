@@ -9,7 +9,7 @@ from uuid import uuid4
 from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentResume, AgentRunReference
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from management.services.agent.prepared import projection as prepared_projection
 from agent_execution.output.agentos_events import iter_sse_frames
 from management.services.agent.runtime.events import present_public_resume

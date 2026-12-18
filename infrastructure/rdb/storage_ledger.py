@@ -3,13 +3,13 @@
 
 from dataclasses import replace
 
-from contracts.knowledge import (
+from contracts.knowledge.scope import (
     STORAGE_LEDGER_DATASET as LEDGER,
 )
-from contracts.knowledge import (
+from contracts.knowledge.scope import (
     STORAGE_LEDGER_HISTORY_DATASET as HISTORY,
 )
-from contracts.knowledge import (
+from contracts.knowledge.scope import (
     STORAGE_LEDGER_OWNER_DATASET as LOOKUP,
 )
 from nexent.storage.errors import InvalidInput

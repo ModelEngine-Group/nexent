@@ -3,7 +3,7 @@
 
 from contracts.errors.exceptions import ModelProviderError
 from agentos.errors import RuntimeServiceUnavailableError
-from contracts.model_administration import (
+from contracts.model.administration import (
     ModelBatchUpdate, ModelHealthcheck, ModelProbe, ModelProviderDiscovery, ModelProviderImport,
     ModelProviderList, ModelRegistration, ModelSelection, ModelUpdate,
 )

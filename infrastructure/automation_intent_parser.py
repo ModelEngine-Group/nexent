@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from contracts.automation import ScheduleMode, ScheduleRuleType, ScheduleTrigger
+from contracts.agent.automation import ScheduleMode, ScheduleRuleType, ScheduleTrigger
 
 
 _NUMBER_TOKEN = r"(?:\d+|[零一二两三四五六七八九十百]+|半)"

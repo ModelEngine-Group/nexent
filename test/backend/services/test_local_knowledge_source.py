@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.file import UploadFilesResult
+from contracts.file.upload import UploadFilesResult
 from management.services.file.local_knowledge_source import upload_local_knowledge_files
 from nexent.storage.errors import OutcomeUnknown
 

@@ -3,7 +3,7 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge_maintenance import (
+from contracts.knowledge.maintenance import (
     LEGACY_DOCUMENTS,
     LEGACY_INDEX_OWNER,
     LEGACY_VECTOR_METADATA,

@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.responses import StreamingResponse
 
-from contracts.agent import NL2SkillRunRequest
+from contracts.agent.requests import NL2SkillRunRequest
 from management.api.skill import creation
 from management.services.skill import creation as skill_service
 from management.services.model import creator_snapshot
@@ -46,7 +46,7 @@ async def test_foreign_conversation_is_rejected_before_agentos_or_history_write(
     mocker.patch.object(creation, "get_current_user_info", return_value=_ACTOR)
     mocker.patch.object(creation, "ENABLE_AGENT_WORKBENCH", True)
     mocker.patch.object(creation, "run_blocking", side_effect=_inline)
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from management.services.conversation.creator import execution as creator_execution
     mocker.patch.object(creator_execution.system_agent_provider, "get_creator_ref",
                         return_value=SystemAgentRef("shared", "nl2skill_main", 78, 0))
@@ -155,7 +155,7 @@ async def test_creation_stream_factory_http_exception_is_preserved(mocker):
 @pytest.mark.asyncio
 async def test_default_route_persists_creator_and_model_preferences(mocker, monkeypatch, skill_app):
     from test.common.creator_runtime_boundary import isolate_creator_runtime
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from management.services.conversation.creator import execution as creator_execution
 
     mocker.patch.object(creation, "get_current_user_info", return_value=_ACTOR)

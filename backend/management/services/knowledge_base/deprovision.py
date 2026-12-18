@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import KnowledgeBaseDeletionIntent
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import (

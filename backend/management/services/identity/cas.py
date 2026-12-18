@@ -43,7 +43,7 @@ from contracts.constants.environment import (
     LOCAL_SESSION_MAX_AGE_SECONDS,
 )
 from contracts.errors.exceptions import AccountConflictError
-from contracts.roles import roles_from_record
+from contracts.access.roles import roles_from_record
 from permission.authentication.session import (
     calculate_expires_at,
     generate_session_jwt,

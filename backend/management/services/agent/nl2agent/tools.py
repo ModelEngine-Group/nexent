@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
-from contracts.nl2agent_resource_tools import (
+from contracts.nl2agent.resource_tools import (
     INSTALLED_RESOURCE_SOURCES,
     MAX_RESOURCE_REQUIREMENTS_PER_SEARCH,
     UNINSTALLED_RESOURCE_SOURCES,

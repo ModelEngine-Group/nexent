@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agent import KnowledgeBaseSeedDoc
+from contracts.agent.requests import KnowledgeBaseSeedDoc
 from management.services.knowledge_base import seed_documents
 
 from infrastructure.agentos_identity import ServicePrincipal

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.nl2agent_resources import ResourceCardAction, RequirementEdit
+from contracts.nl2agent.resources import ResourceCardAction, RequirementEdit
 from agent_execution.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
@@ -131,7 +131,7 @@ async def test_legacy_resource_action_requires_new_search(monkeypatch, scope):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("values,expected", [({}, "not_ready"), ({"token": "private-token"}, "ready")])
 async def test_bound_skill_readiness_is_safe_and_separate_from_binding(monkeypatch, values, expected):
-    from contracts.nl2agent_resource_tools import ResourceCandidate
+    from contracts.nl2agent.resource_tools import ResourceCandidate
 
     catalog = [{"candidate_ref": "skill:2", "resource_type": "skill", "source": "INSTALLED_SKILL",
                 "name": "Summary", "description": "Summarize documents",

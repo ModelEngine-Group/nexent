@@ -11,7 +11,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from contracts.constants import environment
-from contracts.knowledge_cleanse import KnowledgeCleanseRequest
+from contracts.knowledge.cleanse import KnowledgeCleanseRequest
 from execution_probe import check_execution
 from ledger_probe import check_ledger_access
 from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization

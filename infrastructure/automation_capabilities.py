@@ -4,7 +4,7 @@
 import re
 from typing import Any, Dict, Iterable, List
 
-from contracts.automation import CapabilityBinding, CapabilityResolution, CapabilityType
+from contracts.agent.automation import CapabilityBinding, CapabilityResolution, CapabilityType
 
 SEARCH_HINTS = ("联网", "网络", "搜索", "新闻", "网页", "竞品", "公开")
 KNOWLEDGE_HINTS = ("知识库", "文档", "资料", "项目", "销售线索")

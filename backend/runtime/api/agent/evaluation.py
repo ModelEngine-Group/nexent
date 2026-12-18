@@ -6,7 +6,7 @@ from uuid import uuid4
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
-from contracts.evaluation import AgentEvaluationTrialRunRequest
+from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
 from fastapi import APIRouter, HTTPException, Request
 from permission.identity.context import trusted_identity
 from runtime.agentos.evaluation.trial_preparation import prepare_trial_snapshot

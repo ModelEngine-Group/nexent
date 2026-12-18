@@ -8,10 +8,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import NL2AgentRunRequest
+from contracts.agent.requests import NL2AgentRunRequest
 from agentos.protocol import ManagementOperation, PreparedAgentCreatorRun, PreparedSkillCreatorRun
 from contracts.constants import environment
-from agentos.creator_ingress import CreatorIngressRequest
+from agentos.ingress.creator import CreatorIngressRequest
 from contracts.errors.exceptions import RuntimeCapacityExceededError, RuntimeQueueTimeoutError
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
@@ -108,7 +108,7 @@ async def test_persisted_creator_translates_control_io_rejection(mocker, failure
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 async def test_persisted_creator_uses_local_admission(mocker, kind):
-    from contracts.agent import NL2SkillRunRequest
+    from contracts.agent.requests import NL2SkillRunRequest
     from runtime.agentos.creator import turn as creator_turn
 
     schema, endpoint = (

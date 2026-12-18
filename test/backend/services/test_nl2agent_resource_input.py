@@ -2,7 +2,7 @@
 
 """Unit tests for the resource search input boundary."""
 
-from contracts.nl2agent_resource_tools import ResourceSearchOutput
+from contracts.nl2agent.resource_tools import ResourceSearchOutput
 from types import SimpleNamespace
 
 import pytest

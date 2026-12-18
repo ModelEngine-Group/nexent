@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from management.api.tag import management as tag_management_app
 from contracts.errors.exceptions import ValidationError as DomainValidationError
-from contracts.tag import ToolTagAssignmentBatchRequest
+from contracts.system.tag import ToolTagAssignmentBatchRequest
 from management.db.tag.repository import TagManagementDB
 from management.db.tool.repository import query_tenant_tools_by_ids
 from management.services.tag.library import TagManagementService

@@ -8,9 +8,9 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from starlette.responses import StreamingResponse
 
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest
 from agentos.protocol import MAX_REQUEST_BYTES, ManagementOperation
-from agentos.creator_ingress import CreatorIngressRequest
+from agentos.ingress.creator import CreatorIngressRequest
 from infrastructure.redis.creator_ingress import creator_stream_bus
 from management.api.agent.creator.routes import open_nl2agent_response
 from management.api.system.agentos_request import read_agentos_callback

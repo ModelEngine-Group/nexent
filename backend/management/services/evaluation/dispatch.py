@@ -6,7 +6,7 @@ import logging
 from nexent.core.concurrency import ManagedTaskSpec
 
 from contracts.errors.exceptions import AppException
-from contracts.evaluation import EvalRunStatus
+from contracts.evaluation.requests import EvalRunStatus
 from management.db.evaluation.runs import (
     claim_agent_evaluation_run,
     get_agent_evaluation,

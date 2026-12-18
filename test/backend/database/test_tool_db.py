@@ -42,7 +42,7 @@ consts_mock.const.POSTGRES_DB = "test_db"
 consts_mock.const.POSTGRES_PORT = 5432
 consts_mock.const.DEFAULT_TENANT_ID = "default_tenant"
 
-# Mock contracts.agent module and ToolSourceEnum
+# Mock contracts.agent.requests module and ToolSourceEnum
 # Create a mock ToolSourceEnum that supports .value attribute access
 
 class MockEnumMember:
@@ -55,7 +55,7 @@ class MockToolSourceEnum:
     MCP = MockEnumMember("mcp")
     LANGCHAIN = MockEnumMember("langchain")
 
-# Create contracts.agent as a proper module-like object
+# Create contracts.agent.requests as a proper module-like object
 
 
 class MockModelModule:

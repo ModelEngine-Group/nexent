@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts.conversation import NO_ASSISTANT_MESSAGE
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, sentinel
 

@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from agentos.protocol import ModelResult
-from agentos.knowledge import KnowledgeFileDelete
-from agentos.knowledge_chunk_mutation import ChunkMutationIntent
+from agentos.knowledge.protocol import KnowledgeFileDelete
+from agentos.knowledge.mutation import ChunkMutationIntent
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,

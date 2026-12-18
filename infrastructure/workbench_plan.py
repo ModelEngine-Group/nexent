@@ -7,14 +7,14 @@ from dataclasses import dataclass, replace
 from functools import cache
 from typing import Any
 
-from contracts.agent import WorkbenchSessionConfig
+from contracts.agent.requests import WorkbenchSessionConfig
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
     CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_PRIVATE,
 )
 from contracts.errors.exceptions import WorkbenchError
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.account_access import (

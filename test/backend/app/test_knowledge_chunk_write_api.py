@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 from agentos.protocol import ManagementOperation
-from agentos.knowledge import KnowledgeOperation
+from agentos.knowledge.protocol import KnowledgeOperation
 from contracts.constants import environment
-from agentos.knowledge_chunk_mutation import (
+from agentos.knowledge.mutation import (
     ChunkMutationAuthorization,
     ChunkMutationGrant,
     ChunkMutationIntent,
@@ -194,8 +194,8 @@ async def test_typed_transport_roundtrips_both_directions(api):
 
 
 async def test_alias_target_transport_keeps_original_json_values(api):
-    from agentos.knowledge import KnowledgeChunk
-    from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+    from agentos.knowledge.protocol import KnowledgeChunk
+    from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
 
     s = api
     lookup = s.lookup.model_copy(update={'chunk_id':'display','resolve_public_id':True})

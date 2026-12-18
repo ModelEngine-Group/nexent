@@ -5,7 +5,7 @@ import json
 import logging
 from uuid import uuid4
 
-from agentos.creator_ingress import CreatorDraftCommand
+from agentos.ingress.creator import CreatorDraftCommand
 from contracts.errors.exceptions import (
     AgentDraftEditError,
     TagManagementConflictError,
@@ -14,7 +14,7 @@ from contracts.errors.exceptions import (
 from contracts.errors.exceptions import (
     ValidationError as DomainValidationError,
 )
-from contracts.nl2agent_configuration import PATCH_MODELS
+from contracts.nl2agent.configuration import PATCH_MODELS
 from nexent.core.concurrency import run_blocking
 from pydantic import ValidationError
 from infrastructure.agentos_identity import ServicePrincipal

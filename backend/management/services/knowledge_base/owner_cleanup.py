@@ -2,13 +2,13 @@
 """A durable, exact resource authority for an already admitted identity deletion."""
 
 from contracts.errors.exceptions import ForbiddenError
-from contracts.knowledge_admission import OWNER_CLEANUP_IDENTITIES as DATASET
-from contracts.knowledge_admission import (
+from contracts.knowledge.admission import OWNER_CLEANUP_IDENTITIES as DATASET
+from contracts.knowledge.admission import (
     KnowledgeBaseDeletionIntent,
     KnowledgeOwnerCleanup,
     KnowledgeTenantCleanup,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery
 from permission.authorization.role_assignment import check_managed_target

@@ -7,7 +7,7 @@ from functools import partial
 from agentos.protocol import ChatOptions, EvaluationAgentResult
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.evaluation import AgentEvaluationTrialRunRequest
+from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.evaluation_scoring import EMPTY_ANSWER_REASON, _call_one_llm_evaluator, _score_with_evaluators
 from infrastructure.model_adapter import get_adapter_from_config

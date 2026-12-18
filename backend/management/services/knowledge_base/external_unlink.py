@@ -5,9 +5,9 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge import STORAGE_LEDGER_DATASET as LEDGER
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET as LEDGER
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
 from management.services.knowledge_base.admission import (
     change_knowledge_admission,
     require_admission_actor,

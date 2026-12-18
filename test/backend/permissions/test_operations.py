@@ -4,7 +4,7 @@
 import pytest
 from fastapi import HTTPException
 
-from contracts.configuration import validate_deployment_version
+from contracts.system.configuration import validate_deployment_version
 from permission.authorization.models import CurrentUser
 from permission.operations.scope import authorization_metadata, operations_scope
 

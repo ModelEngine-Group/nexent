@@ -77,7 +77,7 @@ patch('infrastructure.rdb.client.db_client').start()
 # Mock Elasticsearch to prevent connection errors
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
-# Create a mock for contracts.agent and patch it before any imports.
+# Create a mock for contracts.agent.requests and patch it before any imports.
 # For models used in FastAPI endpoints, provide real Pydantic classes so that
 # FastAPI dependency and schema generation does not fail during router import.
 consts_model_mock = MagicMock()
@@ -117,7 +117,7 @@ RedisService = MagicMock()
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, DuplicateError
 from agentos.errors import RuntimeServiceTimeoutError
-from contracts.knowledge import VectorDatabaseType
+from contracts.knowledge.scope import VectorDatabaseType
 from management.api.knowledge_base.vectordatabase import create_new_index, router
 from nexent.vector_database.elasticsearch_core import ElasticSearchCore
 

@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 
 from contracts.errors.exceptions import ResourceBindingError
-from contracts.resource_denylist import GlobalDenylist, TenantDenylist
+from contracts.access.denylist import GlobalDenylist, TenantDenylist
 
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.resource_denylist import blocked_mcp_tool_ids, policy_values

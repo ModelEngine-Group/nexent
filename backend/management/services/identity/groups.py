@@ -14,7 +14,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     ValidationError,
 )
-from contracts.roles import GROUP_MANAGE_ROLES, has_any_role, roles_from_record
+from contracts.access.roles import GROUP_MANAGE_ROLES, has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from management.db.configuration.tenant import (
     get_single_config_info,

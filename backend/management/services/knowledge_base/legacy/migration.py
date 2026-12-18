@@ -4,14 +4,14 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeBaseInspect,
     KnowledgeJobInspection,
     KnowledgeSearchAuthorization,
 )
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
-from contracts.knowledge_ingestion import (
+from contracts.knowledge.ingestion import (
     KnowledgeIngestionIntent,
     LegacyIngestionSnapshot,
     LegacySourceBinding,

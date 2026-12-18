@@ -21,8 +21,8 @@ from contracts.constants.constants import (
     TOOL_TYPE_MAPPING,
 )
 from contracts.errors.exceptions import AgentRelationConflict, ForbiddenError
-from contracts.roles import has_any_role, roles_from_record
-from contracts.tool import ToolSourceEnum
+from contracts.access.roles import has_any_role, roles_from_record
+from contracts.agent.tool import ToolSourceEnum
 from management.db.a2a.repository import get_server_agent_ids
 from management.db.agent.catalog import list_agent_repository_by_agent_ids
 from management.db.automation import repository as automation_db

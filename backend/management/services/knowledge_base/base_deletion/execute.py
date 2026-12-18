@@ -3,12 +3,12 @@
 
 from time import time
 
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import (
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import (
     KnowledgeBaseDeletionIntent,
     KnowledgeOwnerCleanup,
 )
-from agentos.knowledge_base_deletion import (
+from agentos.knowledge.deletion import (
     KnowledgeBaseDeleteAuthorization,
     KnowledgeBaseDeleteLookup,
     KnowledgeBaseDeleteState,

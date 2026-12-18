@@ -17,7 +17,7 @@ from fastmcp import FastMCP
 from redis import Redis
 from sqlalchemy import create_engine, inspect
 
-from contracts.nl2agent_resources import RequirementDiscoveryInput, ResourceCardAction, VerificationCheck
+from contracts.nl2agent.resources import RequirementDiscoveryInput, ResourceCardAction, VerificationCheck
 from infrastructure import nl2agent_semantic_retrieval as semantic
 from infrastructure.redis import nl2agent_retrieval_progress as progress, nl2agent_state as state_service
 from infrastructure.system_configuration import runtime as configuration

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve old and prepared conversation runs without leaving Runtime."""
 
-from contracts.conversation import NO_ASSISTANT_MESSAGE
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 

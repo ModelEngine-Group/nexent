@@ -8,15 +8,17 @@ from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.concurrency import run_blocking
 
 from infrastructure.rdb.nl2agent_drafts import agent_draft_operation_lock, write_creator_prompt
-from agent_execution.nl2agent.prompt_workflow import (
+from management.services.agent.nl2agent.prompt_actions import (
     apply_prompt_action,
-    binding_revision,
     propose_prompt,
-    read_pending_prompt,
     read_prompt_continuation,
-    refresh_prompt_basis,
     save_approved_prompt,
     serialize_prompt_action,
+)
+from agent_execution.nl2agent.prompt_workflow import (
+    binding_revision,
+    read_pending_prompt,
+    refresh_prompt_basis,
 )
 from infrastructure.redis.nl2agent_prompt_state import (
     prompt_key as _key,

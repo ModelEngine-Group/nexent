@@ -346,7 +346,7 @@ async def test_ephemeral_frames_preserve_observers_and_only_sign_run_owned_files
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["unsupported", "unavailable"])
 async def test_a2a_surfaces_preparation_and_transport_failures(mocker, mode):
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     from agentos.errors import RuntimeServiceUnavailableError
     from contracts.errors.exceptions import ValidationError
     from management.services.agent.preparation import evaluation_snapshot
@@ -437,7 +437,7 @@ async def test_debug_scope_does_not_mask_runtime_rejection():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("image,status", [(False, 200), (True, 200), (True, 422), (True, None)])
 async def test_workbench_debug_skill_grant_wraps_runtime_preparation(mocker, image, status):
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
     from agentos.errors import RuntimeServiceUnavailableError
 
     scope_calls = []
@@ -524,7 +524,7 @@ async def test_invalid_cursorless_resume_is_rejected_before_runtime(mocker, conv
 @pytest.mark.asyncio
 @pytest.mark.parametrize("result", ["completed", "running", "missing", "wrong_run", "wrong_conversation", "no_message"])
 async def test_background_recovers_only_matching_completed_run_after_lost_response(mocker, result):
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     from agentos.protocol import AgentRunLookup
     from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
     from management.db.automation import repository as runs

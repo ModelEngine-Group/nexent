@@ -2,7 +2,7 @@
 """Exact-index ownership counts include deleted history without exposing other tenants."""
 
 import sqlalchemy as sa
-from contracts.knowledge_maintenance import LEGACY_INDEX_OWNER
+from contracts.knowledge.maintenance import LEGACY_INDEX_OWNER
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.knowledge_deletion_metadata import knowledge

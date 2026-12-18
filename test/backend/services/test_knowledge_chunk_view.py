@@ -6,8 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from agentos.knowledge import KnowledgeChunksGrant
-from agentos.knowledge_chunk_mutation import CHANGES, ChunkMutationIntent
+from agentos.knowledge.protocol import KnowledgeChunksGrant
+from agentos.knowledge.mutation import CHANGES, ChunkMutationIntent
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import (
     FieldPatch,
@@ -293,7 +293,7 @@ def test_read_binding_projects_only_selected_kb_and_refuses_writes(view):
 
 
 def test_private_path_selector_keeps_standalone_content_without_fake_file_ids(view):
-    from agentos.knowledge import KnowledgeChunks
+    from agentos.knowledge.protocol import KnowledgeChunks
     from runtime.knowledge_base.chunk.browse import _window
 
     s = view
@@ -368,7 +368,7 @@ def test_read_binding_requires_explicit_distinct_positive_knowledge_ids(view, id
     ],
 )
 def test_chunk_contract_refuses_partial_file_identity(fields):
-    from agentos.knowledge import KnowledgeChunk
+    from agentos.knowledge.protocol import KnowledgeChunk
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):

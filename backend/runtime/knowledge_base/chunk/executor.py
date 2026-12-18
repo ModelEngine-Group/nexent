@@ -3,7 +3,7 @@
 
 import math
 
-from agentos.knowledge_chunk_mutation import ChunkMutationIntent
+from agentos.knowledge.mutation import ChunkMutationIntent
 from nexent.storage.errors import (
     CapabilityUnsupported,
     Conflict,

@@ -12,7 +12,7 @@ from management.services.model.profiles import list_atomic_profiles, list_profil
     ("GLM-4V", "vlm"), ("GLM-4.6V", "vlm"), ("Qwen3-VL-8B", "vlm"),
 ])
 def test_glm_version_prefix_is_distinct_from_visual_suffix(name, kind):
-    from contracts.model import _infer_model_type_from_name
+    from contracts.model.requests import _infer_model_type_from_name
 
     assert _infer_model_type_from_name(name) == kind
 
@@ -184,7 +184,7 @@ def outlet_database(monkeypatch):
 
 
 def test_save_recomposes_instead_of_trusting_preview_and_separates_credentials(outlet_database):
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from management.services.model.profiles import (
         create_model_outlet,
         get_model_profile_catalog,
@@ -204,7 +204,7 @@ def test_save_recomposes_instead_of_trusting_preview_and_separates_credentials(o
 
 
 def test_custom_header_credentials_are_stored_separately_and_only_names_are_returned(outlet_database):
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from management.services.model.profiles import create_model_outlet, get_model_profile_catalog
 
     database, _ = outlet_database
@@ -219,7 +219,7 @@ def test_custom_header_credentials_are_stored_separately_and_only_names_are_retu
 
 def test_duplicate_display_name_fails_before_insert(outlet_database):
     from contracts.errors.exceptions import DuplicateError
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from management.services.model.profiles import (
         create_model_outlet,
         get_model_profile_catalog,
@@ -453,7 +453,7 @@ def test_edit_old_outlet_adds_only_missing_sampling_rules_without_catalog_lookup
     ("controlled-key", "bearer_token_v1", "model_record")])
 def test_optional_key_controls_authentication_for_create_and_explicit_edit(key, scheme, kind):
     """UI-AUTH-11: the key controls auth; omitted patch keys preserve it."""
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model.profiles import build_outlet_draft, apply_outlet_patch
 
@@ -473,7 +473,7 @@ def test_optional_key_controls_authentication_for_create_and_explicit_edit(key, 
 @pytest.mark.parametrize("key", ["********", "***", "********suffix", "prefix********"])
 def test_masked_credential_is_rejected_before_composition_or_patch(key):
     """UI-AUTH-13: no placeholder may reach persistence or the model transport."""
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model.profiles import build_outlet_draft, apply_outlet_patch
 

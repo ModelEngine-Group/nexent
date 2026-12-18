@@ -9,7 +9,7 @@ from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
-from contracts.agent import SystemAgentRef, WorkbenchReleaseManifest
+from contracts.agent.requests import SystemAgentRef, WorkbenchReleaseManifest
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, LANGUAGE
 from contracts.constants.environment import APP_VERSION, ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import WorkbenchAgentError

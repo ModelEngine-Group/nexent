@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from nexent.core.concurrency import run_blocking
 
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     MAX_REQUIREMENTS,
     ResourceCardAction,
     ResourceInstallationRequest,
@@ -22,7 +22,7 @@ from infrastructure.redis.nl2agent_state import (
     ResourceStateError,
     require_current_card,
 )
-from contracts.nl2agent_resource_tools import ResourceCandidate
+from contracts.nl2agent.resource_tools import ResourceCandidate
 
 
 async def _installed(scope):
@@ -308,7 +308,7 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
         row = {**requirements[request.requirement_id]}
         if request.user_confirmed:
             selected = {item["candidate_ref"]: item for item in installed if item["candidate_ref"] in linked}
-            flow.confirm_installed_resources(row, selected)
+            confirm_installed_resources(row, selected)
         else:
             row["linked_refs"] = list(dict.fromkeys([*row.get("linked_refs", []), *linked]))
             row["needs_link_verification"] = True
@@ -316,3 +316,16 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
         return {**current, "requirements": requirements}
 
     await flow.update_resource_state(scope, store)
+
+
+def confirm_installed_resources(row: dict, selected: dict[str, dict]) -> None:
+    """Record a user's coverage choice using the authorized installed catalog."""
+    existing = {item["candidate_ref"]: item for item in row.get("installed", [])}
+    existing.update({ref: flow._candidate(resource, None) for ref, resource in selected.items()})
+    row["installed"] = list(existing.values())
+    row["accepted"] = list(dict.fromkeys([*row.get("accepted", []), *selected]))
+    row.pop("needs_link_verification", None)
+    row["resource_revisions"] = {
+        **row.get("resource_revisions", {}),
+        **{ref: flow.semantic.resource_revision(resource) for ref, resource in selected.items()},
+    }

@@ -5,7 +5,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from contracts.automation import AutomationProposalCreateRequest
+from contracts.agent.automation import AutomationProposalCreateRequest
 from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
 from infrastructure.automation_prompt_text import PROPOSAL_CONFIRMATION_QUESTIONS, detect_instruction_language
 from nexent.core.agents.prompt.user_context import CURRENT_TIME_MARKER

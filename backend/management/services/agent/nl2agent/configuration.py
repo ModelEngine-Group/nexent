@@ -4,10 +4,10 @@
 
 from nexent.core.concurrency import run_blocking
 
-from contracts.agent import AgentInfoRequest
+from contracts.agent.requests import AgentInfoRequest
 from contracts.errors.exceptions import AgentRelationConflict
-from contracts.nl2agent_configuration import ConfigurationSection, PATCH_MODELS
-from contracts.tag import AuthenticatedCaller
+from contracts.nl2agent.configuration import ConfigurationSection, PATCH_MODELS
+from contracts.system.tag import AuthenticatedCaller
 from infrastructure.nl2agent_configuration_fields import (
     ConfigurationError,
     prepare_direct_patch,

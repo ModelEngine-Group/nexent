@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agent import KnowledgeBaseSeedDoc
+from contracts.agent.requests import KnowledgeBaseSeedDoc
 from management.db.identity import group
 from management.db.knowledge_base import repository
 from management.services.knowledge_base import common, creation, seed_documents

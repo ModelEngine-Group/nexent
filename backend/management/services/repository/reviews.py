@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
-from contracts.review import ReviewListItem, ReviewListResponse, ReviewPagination
-from contracts.roles import has_any_role, roles_from_record
+from contracts.system.review import ReviewListItem, ReviewListResponse, ReviewPagination
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.account_record import UserTenant
@@ -352,9 +352,9 @@ async def submit_repository_review(user_id, tenant_id, role, request):
         raise ValueError("Only Agent submissions require version_no")
     source_id = int(request.source_resource_id)
     fields["content"] = request.submit_description
-    from contracts.agent import AgentRepositoryListingCreateRequest
-    from contracts.skill import SkillRepositoryListingCreateRequest
-    from contracts.tool import CommunityPublishRequest
+    from contracts.agent.requests import AgentRepositoryListingCreateRequest
+    from contracts.agent.skill import SkillRepositoryListingCreateRequest
+    from contracts.agent.tool import CommunityPublishRequest
 
     if request.resource_type == "agent":
         fields = AgentRepositoryListingCreateRequest.model_validate(fields).model_dump(

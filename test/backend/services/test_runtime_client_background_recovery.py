@@ -10,7 +10,7 @@ from agentos.errors import ConversationRunError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunLookup, CompatibilityConversationRun
 from agentos.errors import RuntimeUpstreamError
 from management.db.automation import repository as runs

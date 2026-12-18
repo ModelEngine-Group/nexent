@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.knowledge import ConversationKnowledgeScopeRequest
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
 from agentos.settings import ToolParamsRequest
 from contracts.errors.exceptions import ValidationError
 from management.services.knowledge_base.scope import (
@@ -560,7 +560,7 @@ def test_runtime_resources_only_describe_effective_source():
 
 @pytest.mark.parametrize("legacy", [None, {}, {"top_k": 0}, {"top_k": 99}, {"api_key": "unused"}])
 def test_retired_retrieval_config_is_not_part_of_knowledge_scope(legacy):
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     raw = {"local": {"mode": "override", "knowledge_ids": ["12"]},
            "aidp": {"mode": "disabled"}, "retrieval_config": legacy}

@@ -5,12 +5,12 @@ import json
 from contextlib import aclosing
 from typing import Annotated, Any
 
-from contracts.a2a import JSONRPCRequest
+from contracts.integration.a2a import JSONRPCRequest
 from agentos.errors import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
 )
-from agentos.northbound_a2a import NorthboundA2APrepare, NorthboundA2ATask
+from agentos.northbound.a2a import NorthboundA2APrepare, NorthboundA2ATask
 from fastapi import APIRouter, Header, HTTPException, Request
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.a2a.ingress import get_task, send_message, stream_message

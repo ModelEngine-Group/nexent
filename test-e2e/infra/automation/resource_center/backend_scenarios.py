@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, text, update
 from sqlalchemy.orm import sessionmaker
 
-from contracts.review import ReviewDecisionRequest
+from contracts.system.review import ReviewDecisionRequest
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.client import db_client

@@ -2,7 +2,7 @@
 
 import pytest
 from management.api.tag import management as tag_management_app
-from contracts.tag import TagAssignmentBulkReplaceRequest
+from contracts.system.tag import TagAssignmentBulkReplaceRequest
 
 
 @pytest.mark.asyncio

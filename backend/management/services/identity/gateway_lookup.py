@@ -3,7 +3,7 @@
 
 from permission.identity.downstream import IdentityError
 from permission.identity.token_codec import is_local_session_id
-from contracts.roles import roles_from_record, primary_role
+from contracts.access.roles import roles_from_record, primary_role
 
 
 def resolve_gateway_identity(query: dict) -> dict:

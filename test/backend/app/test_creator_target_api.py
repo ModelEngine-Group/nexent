@@ -5,7 +5,7 @@
 import pytest
 from fastapi import HTTPException
 
-from contracts.conversation import ConversationTarget
+from contracts.conversation.messages import ConversationTarget
 from contracts.errors.exceptions import AgentDraftEditError, WorkbenchError
 from management.api.conversation import management as routes
 from management.services.conversation.creator import targets as creator_targets

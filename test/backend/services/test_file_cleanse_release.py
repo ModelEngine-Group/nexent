@@ -7,7 +7,7 @@ from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     CleanseBlock,
     FileCleanseLookup,

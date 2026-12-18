@@ -37,7 +37,7 @@ def config_service(monkeypatch):
         "management.services.configuration.tenant.settings": {
             "tenant_config_manager": manager, "get_env_key": lambda key: key.upper(), "safe_value": str,
         },
-        "contracts.model_names": {"get_model_name_from_config": lambda record: record.get("model_name", "")},
+        "contracts.model.names": {"get_model_name_from_config": lambda record: record.get("model_name", "")},
     }
     for name, values in boundaries.items():
         boundary = types.ModuleType(name)

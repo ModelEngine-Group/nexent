@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import sqlalchemy as sa
 from agentos.errors import RuntimeServiceTimeoutError
-from contracts.knowledge_ingestion import KnowledgeIngestionIntent
+from contracts.knowledge.ingestion import KnowledgeIngestionIntent
 from management.services.file.knowledge.cleanse_service import KnowledgeCleanseService
 from management.services.knowledge_base.ingestion.coordinator import (
     IngestionCoordinator,
@@ -153,7 +153,7 @@ async def check_management_coordinator(
     assert transport.uploads == 1
     assert transport.inspect_ids == [reserved["forward_task_id"]] * 2
     from agentos.protocol import ModelOperation
-    from agentos.knowledge import KnowledgeOperation
+    from agentos.knowledge.protocol import KnowledgeOperation
     from contracts.constants import environment
 
     process_env = {

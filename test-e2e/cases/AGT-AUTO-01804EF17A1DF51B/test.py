@@ -9,13 +9,13 @@ Runtime's AgentOS creator context builder.
 
 from __future__ import annotations
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.conversation import HistoryItem
-from contracts.agent import NL2AgentRunRequest
+from contracts.conversation.messages import HistoryItem
+from contracts.agent.requests import NL2AgentRunRequest
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.models.capacity_budget import ContextBudgetSnapshot

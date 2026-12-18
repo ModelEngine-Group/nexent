@@ -161,7 +161,7 @@ def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
 
     from agentos.protocol import PreparedAgentCreatorRun
     from contracts.constants import environment
-    from contracts.conversation import MessageRequest
+    from contracts.conversation.messages import MessageRequest
     from infrastructure.agentos_identity import ServicePrincipal
     from infrastructure.rdb.client import get_db_session
     from management.db.models import ConversationMessageUnit

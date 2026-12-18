@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve file identities within already authorized knowledge bases."""
 
-from agentos.knowledge import KnowledgeFileReference, ObjectReference
+from agentos.knowledge.protocol import KnowledgeFileReference, ObjectReference
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery
 

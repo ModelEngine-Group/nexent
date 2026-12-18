@@ -5,8 +5,8 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from agentos.knowledge import KnowledgeFileReference
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from agentos.knowledge.protocol import KnowledgeFileReference
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from management.services.file.cleanse.cancellation import cancel_knowledge_executions
 from management.services.file.knowledge.cleanse_service import KnowledgeCleanseService
 from nexent.storage.errors import NotFound, ScopeDenied

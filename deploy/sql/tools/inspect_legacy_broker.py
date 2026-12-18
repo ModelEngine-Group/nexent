@@ -17,8 +17,8 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge_maintenance import BROKER_INVENTORY, LEGACY_INGESTION_INVENTORY
-from contracts.roles import has_any_role
+from contracts.knowledge.maintenance import BROKER_INVENTORY, LEGACY_INGESTION_INVENTORY
+from contracts.access.roles import has_any_role
 from management.services.knowledge_base.quota.authorization import quota_identity_roles
 from nexent.storage.errors import ScopeDenied, Unavailable
 from nexent.storage.models import OperationContext

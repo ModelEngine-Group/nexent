@@ -5,7 +5,7 @@ from functools import cache
 from types import SimpleNamespace
 
 from contracts.constants.environment import JWT_SECRET, NORTHBOUND_EXTERNAL_URL
-from contracts.object_tickets import (
+from contracts.file.tickets import (
     InvalidObjectTicket,
     issue_object_ticket,
     object_ticket_url,

@@ -7,9 +7,9 @@ from agentos.protocol import EvaluationAgentResult
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
-from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
+from contracts.evaluation.requests import EvalCaseStatus, EvalPassStatus, EvalRunStatus
 from contracts.errors.exceptions import AppException
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from nexent.core.agents.prompt.auxiliary import AuxiliaryPrompt
 
 import ast

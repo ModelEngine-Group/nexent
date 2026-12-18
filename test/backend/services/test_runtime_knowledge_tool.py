@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from agentos.knowledge import KnowledgeSearchHit
+from agentos.knowledge.protocol import KnowledgeSearchHit
 from runtime.knowledge_base.tools.sdk import RuntimeKnowledgeTool
 
 

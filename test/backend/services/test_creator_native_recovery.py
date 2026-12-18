@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agent import NL2AgentRunRequest
+from contracts.agent.requests import NL2AgentRunRequest
 from management.services.conversation.creator import execution as execution
 from test.backend.services.test_creator_session_recovery import settle, store  # noqa: F401
 

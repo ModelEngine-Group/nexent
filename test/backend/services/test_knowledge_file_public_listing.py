@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from agentos.errors import RuntimeUpstreamError
-from agentos.knowledge_sources import KnowledgeSourcesResult
+from agentos.knowledge.sources import KnowledgeSourcesResult
 from management.services.knowledge_base.file.listing import KnowledgeFileListing
 from management.services.knowledge_base.file.source_display import FileSourceDisplay
 from nexent.core.concurrency import (

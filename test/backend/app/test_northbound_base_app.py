@@ -154,14 +154,14 @@ consts_module = types.ModuleType("consts")
 consts_module.__path__ = [os.path.join(backend_dir, "consts")]
 sys.modules['consts'] = consts_module
 
-# contracts.agent - only exceptions and AgentRequest needed by apps
+# contracts.agent.requests - only exceptions and AgentRequest needed by apps
 class HybridSearchRequest(BaseModel):
     query: str = Field(..., min_length=1)
     index_names: list = Field(..., min_length=1)
     top_k: int = Field(10, ge=1, le=100)
     weight_accurate: float = Field(0.5, ge=0.0, le=1.0)
 
-consts_model_module = types.ModuleType("contracts.agent")
+consts_model_module = types.ModuleType("contracts.agent.requests")
 consts_model_module.LimitExceededError = type("LimitExceededError", (Exception,), {})
 consts_model_module.UnauthorizedError = type("UnauthorizedError", (Exception,), {})
 consts_model_module.SignatureValidationError = type("SignatureValidationError", (Exception,), {})
@@ -177,8 +177,6 @@ consts_exceptions_module.AppException = type("AppException", (Exception,), {})
 consts_exceptions_module.LimitExceededError = consts_model_module.LimitExceededError
 consts_exceptions_module.UnauthorizedError = consts_model_module.UnauthorizedError
 consts_exceptions_module.SignatureValidationError = consts_model_module.SignatureValidationError
-consts_exceptions_module.MemoryPreparationException = type("MemoryPreparationException", (Exception,), {})
-consts_exceptions_module.AgentRunException = type("AgentRunException", (Exception,), {})
 consts_exceptions_module.NotFoundException = type("NotFoundException", (Exception,), {})
 consts_exceptions_module.UnsupportedFileTypeException = type("UnsupportedFileTypeException", (Exception,), {})
 consts_exceptions_module.FileTooLargeException = type("FileTooLargeException", (Exception,), {})
@@ -386,7 +384,6 @@ sys.modules["web.server.security_audit"] = MagicMock()
 auth_utils_module.get_user_language = lambda request: "en"
 sys.modules["infrastructure.redis.legacy_task_state"] = MagicMock()
 
-from contracts.a2a import GatewayA2AServerSettings as A2AServerSettings
 from management.api.northbound import application as northbound_base_app_module
 from management.api.northbound.application import northbound_app as app
 
@@ -1012,45 +1009,6 @@ class TestNorthboundBaseApp(unittest.TestCase):
         # Assert
         self.assertEqual(response.status_code, 500)
         self.assertIn("Failed to get task", response.json()["detail"])
-
-
-class TestA2AServerSettings(unittest.TestCase):
-    """Unit tests for the A2AServerSettings Pydantic model."""
-
-    def test_defaults(self):
-        """Default values should be is_enabled=False and card_overrides=None."""
-        settings = A2AServerSettings()
-        self.assertEqual(settings.is_enabled, False)
-        self.assertIsNone(settings.card_overrides)
-
-    def test_is_enabled_true(self):
-        """is_enabled can be set to True."""
-        settings = A2AServerSettings(is_enabled=True)
-        self.assertTrue(settings.is_enabled)
-
-    def test_card_overrides_with_values(self):
-        """card_overrides accepts arbitrary dict values."""
-        overrides = {"name": "CustomAgent", "version": "2.0"}
-        settings = A2AServerSettings(card_overrides=overrides)
-        self.assertEqual(settings.card_overrides, overrides)
-
-    def test_both_fields_set(self):
-        """Both fields can be set simultaneously."""
-        settings = A2AServerSettings(is_enabled=True, card_overrides={"label": "my-agent"})
-        self.assertTrue(settings.is_enabled)
-        self.assertEqual(settings.card_overrides["label"], "my-agent")
-
-    def test_extra_fields_forbidden(self):
-        """Pydantic raises ValidationError for unexpected fields."""
-        from pydantic import ValidationError
-        with self.assertRaises(ValidationError):
-            A2AServerSettings(foo="bar")
-
-    def test_is_enabled_rejects_non_bool(self):
-        """is_enabled must be a bool or None; strings are rejected."""
-        from pydantic import ValidationError
-        with self.assertRaises(ValidationError):
-            A2AServerSettings(is_enabled="yes")
 
 
 if __name__ == "__main__":

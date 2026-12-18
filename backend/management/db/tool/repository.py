@@ -8,7 +8,7 @@ from sqlalchemy import cast, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from contracts.tool import ToolSourceEnum
+from contracts.agent.tool import ToolSourceEnum
 from contracts.constants.constants import BUILTIN_LABEL_MAP
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.agent_tool_records import merge_tool_definition

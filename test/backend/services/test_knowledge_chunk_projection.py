@@ -2,9 +2,9 @@
 """Public JSON values survive the neutral storage projection without changing ownership."""
 
 import pytest
-from agentos.knowledge import KnowledgeChunk
-from agentos.knowledge_chunk_mutation import ChunkCreateData
-from agentos.knowledge_chunk_projection import (
+from agentos.knowledge.protocol import KnowledgeChunk
+from agentos.knowledge.mutation import ChunkCreateData
+from agentos.knowledge.projection import (
     PUBLIC_CHUNK_SOURCE_KEY,
     public_id_matches,
     public_path_matches,

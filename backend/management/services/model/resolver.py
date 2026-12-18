@@ -4,8 +4,8 @@
 import logging
 from typing import Any, Optional
 
-from contracts.model import ModelConnectStatusEnum
-from contracts.model import ModelDescriptor
+from contracts.model.requests import ModelConnectStatusEnum
+from contracts.model.requests import ModelDescriptor
 from infrastructure.knowledge_search import embedding_adapter_spec
 from infrastructure.rdb.model_bindings import find_named_rerank_record as _find_named_rerank_record
 from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records

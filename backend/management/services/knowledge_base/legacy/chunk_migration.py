@@ -6,9 +6,9 @@ import re
 
 from agentos.protocol import MAX_REQUEST_BYTES
 from contracts.constants import environment
-from agentos.knowledge_chunk_mutation import ChunkMutationIntent, ChunkMutationLookup
-from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
-from contracts.knowledge_maintenance import LEGACY_DOCUMENTS, LEGACY_VECTOR_METADATA
+from agentos.knowledge.mutation import ChunkMutationIntent, ChunkMutationLookup
+from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
+from contracts.knowledge.maintenance import LEGACY_DOCUMENTS, LEGACY_VECTOR_METADATA
 from management.services.knowledge_base.file.authorization import KnowledgeFileAuthorization
 from management.services.knowledge_base.legacy.vectors import _scope, standalone_candidate
 from nexent.core.concurrency import run_blocking

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementEdit, ResourceCardAction, VerificationCheck
+from contracts.nl2agent.resources import RequirementDiscoveryInput, RequirementEdit, ResourceCardAction, VerificationCheck
 from agent_execution.nl2agent import resource_flow as shared_flow
 from agent_execution.nl2agent.resource_recommendation import _recommended_resource
 from management.services.agent.nl2agent import resource_flow as flow
@@ -113,7 +113,7 @@ def test_legacy_inflight_batches_remain_compatible():
 
 
 def test_coverage_and_binding_defaults_preserve_all_positive_candidates():
-    from contracts.nl2agent_resource_tools import ResourceCandidate
+    from contracts.nl2agent.resource_tools import ResourceCandidate
 
     catalog = [{**resource(index, name, "Search public web information"), "config": []}
                for index, name in enumerate(["exa_search", "linkup_search", "tavily_search", "deepseek_search"])]

@@ -9,7 +9,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from agentos.knowledge import KnowledgeJobLookup
+from agentos.knowledge.protocol import KnowledgeJobLookup
 from agentos.errors import RuntimeUpstreamError
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.storage.errors import InvalidInput, OperationCancelled, ScopeDenied

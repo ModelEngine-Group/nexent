@@ -10,4 +10,4 @@ AgentOS lets Management and Runtime deploy independently while sharing a version
 
 ## 执行数据边界
 
-Runtime 使用 `infrastructure.rdb` 中的只读查询函数，从现有表读取模型、槽位、Agent 版本、子 Agent 绑定和知识库引用。Management 持有草稿编辑权。新增草稿操作需在 `agentos.creator_ingress` 声明参数并通过签名回调校验运行授权。禁止在 Runtime 直接写草稿或在回调失败时回退到本地写入。固定副本模式下，停止和租约回收须区分普通运行、新版 Creator 与旧版 Creator。发布步骤见 `docs/agentos.md`。
+Runtime 使用 `infrastructure.rdb` 中的只读查询函数，从现有表读取模型、槽位、Agent 版本、子 Agent 绑定和知识库引用。Management 持有草稿编辑权。新增草稿操作需在 `agentos.ingress.creator` 声明参数并通过签名回调校验运行授权。禁止在 Runtime 直接写草稿或在回调失败时回退到本地写入。固定副本模式下，停止和租约回收须区分普通运行、新版 Creator 与旧版 Creator。发布步骤见 `docs/agentos.md`。

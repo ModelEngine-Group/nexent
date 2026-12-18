@@ -24,7 +24,7 @@ def load_module(name, path):
 
 
 observer_module = load_module("faf_observer", "sdk/nexent/core/utils/observer.py")
-projection = load_module("faf_projection", "backend/agent_execution/output/stream.py")
+projection = load_module("faf_projection", "agent_execution/output/stream.py")
 MessageObserver = observer_module.MessageObserver
 ProcessType = observer_module.ProcessType
 

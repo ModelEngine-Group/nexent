@@ -5,7 +5,7 @@ from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
-from contracts.knowledge_maintenance import LEGACY_DOCUMENTS, LEGACY_VECTOR_METADATA
+from contracts.knowledge.maintenance import LEGACY_DOCUMENTS, LEGACY_VECTOR_METADATA
 from nexent.core.concurrency import RunCancellationScope
 from nexent.storage.errors import (
     CapabilityUnsupported,

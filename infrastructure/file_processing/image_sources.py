@@ -6,7 +6,7 @@ import hashlib
 from urllib.parse import urlsplit
 
 import aiohttp
-from agentos.knowledge import ObjectReference
+from agentos.knowledge.protocol import ObjectReference
 from contracts.constants import environment
 from nexent.multi_modal.utils import parse_s3_url
 from nexent.storage.errors import InvalidInput

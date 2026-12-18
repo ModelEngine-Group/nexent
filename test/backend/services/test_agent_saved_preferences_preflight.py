@@ -4,7 +4,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, CompatibilityConversationRun
 from contracts.errors.exceptions import RunModelControlsError
 from management.services.agent.runtime import client as runtime_client

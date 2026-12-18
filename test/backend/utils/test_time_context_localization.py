@@ -42,7 +42,7 @@ def time_context(monkeypatch):
     user_spec.loader.exec_module(user_module)
 
     for name, values in {
-        "contracts.agent": {"AgentRunContext": object},
+        "contracts.agent.requests": {"AgentRunContext": object},
         "nexent.core.agents.context": {"ContextItemInput": object},
         "nexent.core.agents.contracts.context": {"ContextInput": object, "ContextItemInput": object},
         "nexent.monitor": {"AgentRunMetadata": object},
@@ -54,7 +54,7 @@ def time_context(monkeypatch):
         dependency.__dict__.update(values)
         monkeypatch.setitem(sys.modules, name, dependency)
 
-    spec = importlib.util.spec_from_file_location("_time_context_test_module", root / "backend/agent_execution/preparation/context_inputs.py")
+    spec = importlib.util.spec_from_file_location("_time_context_test_module", root / "agent_execution/preparation/context_inputs.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

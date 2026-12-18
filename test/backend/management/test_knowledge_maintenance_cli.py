@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.knowledge_maintenance import (
+from contracts.knowledge.maintenance import (
     LegacyVectorFileLink,
     LegacyVectorFinding,
     LegacyVectorPage,

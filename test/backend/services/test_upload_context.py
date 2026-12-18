@@ -50,7 +50,7 @@ def upload(resources, mocker):  # noqa: F811
 
 
 def test_resolve_requires_tenant_owned_kb_and_preserves_context(upload):
-    from contracts.knowledge import KnowledgeStorageContext
+    from contracts.knowledge.scope import KnowledgeStorageContext
 
     s = upload
     result = s.reader.read('kb-one', s.actor, context=context())

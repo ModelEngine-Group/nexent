@@ -21,7 +21,7 @@ from nexent.monitor import (
     set_monitoring_operation,
 )
 from management.thread_management import config_thread_manager
-from contracts.model_names import (
+from contracts.model.names import (
     get_model_name_from_config,
 )
 from management.services.configuration.tenant.settings import (

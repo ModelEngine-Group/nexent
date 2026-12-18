@@ -22,7 +22,7 @@ def install_public_ingestion(app, engine, monkeypatch, tmp_path):
     from contracts.constants import environment
 
     monkeypatch.setattr(environment, "UPLOAD_FOLDER", str(tmp_path))
-    from contracts.file import UploadFilesResult
+    from contracts.file.upload import UploadFilesResult
     from management.api.northbound import routes as northbound
     from management.api.file import management as file_management
 

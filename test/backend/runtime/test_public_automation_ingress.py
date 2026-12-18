@@ -7,15 +7,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.automation import ProjectedRun
+from contracts.agent.automation import ProjectedRun
 from agentos.protocol import (
     AgentRunReference,
     AgentStop,
     ManagementOperation,
     PreparedAgentRun,
 )
-from contracts.automation import CapabilityResolution
-from agentos.automation_ingress import (
+from contracts.agent.automation import CapabilityResolution
+from agentos.ingress.automation import (
     AutomationManualCompletion,
     AutomationManualPreparation,
     AutomationPreparedSource,

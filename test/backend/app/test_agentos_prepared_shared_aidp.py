@@ -87,7 +87,7 @@ async def test_shared_aidp_rechecks_actor_and_configured_scope(mocker, mode):
 async def test_workbench_mounts_tenant_catalog_aidp_with_signed_scope(mocker, mode):
     from fastapi import HTTPException
 
-    from contracts.agent import AgentRequest, WorkbenchSessionConfig
+    from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
     from ext_components.aidp.services import aidp_access_service
     from management.services.agent import workbench
     from agent_execution.snapshot import local_tool
@@ -182,7 +182,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     from fastapi import HTTPException
     from pydantic import ValidationError as PayloadValidationError
 
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     from agentos.protocol import PreparedConversationScope, PreparedEphemeralRun
     from contracts.errors.exceptions import ValidationError
     from ext_components.aidp.services import aidp_access_service

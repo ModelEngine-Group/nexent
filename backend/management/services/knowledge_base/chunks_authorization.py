@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Attest exact read-only namespaces with the actual reader's live knowledge DAC."""
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeChunksAuthorization,
     KnowledgeChunksGrant,
 )

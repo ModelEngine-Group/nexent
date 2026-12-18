@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from agentos.protocol import NL2AgentToolCall
 from contracts.errors.exceptions import AgentDraftEditError
-from contracts.nl2agent_resources import MAX_REQUIREMENTS
+from contracts.nl2agent.resources import MAX_REQUIREMENTS
 from runtime.agentos.nl2agent import draft_tools as tools
 from runtime.agentos.prepared import agent_creator as prepared_agent_creator
 

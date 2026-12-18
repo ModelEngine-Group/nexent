@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from contracts.constants.constants import DOCKER_INTERNAL_HOST, LOCALHOST_IP, LOCALHOST_NAME
 from infrastructure.model_adapter import build_adapter_fresh
-from contracts.model_names import get_model_name_from_config
+from contracts.model.names import get_model_name_from_config
 
 logger = logging.getLogger("model_health_service")
 DASHSCOPE_MODEL_FACTORY = "dashscope"

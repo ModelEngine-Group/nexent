@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.file import UploadFilesResult
+from contracts.file.upload import UploadFilesResult
 from management.services.northbound.service import process_uploaded_knowledge_for_northbound
 
 

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.exceptions import (
     TokenExpiredError,
     UnauthorizedError,

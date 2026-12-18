@@ -10,7 +10,7 @@ from web.client import (
     create_httpx_client,
     create_verified_httpx_client,
 )
-from contracts.tool import (
+from contracts.agent.tool import (
     AddMcpServiceRequest,
     TestMcpConnectionRequest,
     UpdateMcpServiceRequest,

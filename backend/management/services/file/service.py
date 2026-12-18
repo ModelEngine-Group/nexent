@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.file_types import get_content_type
+from contracts.file.types import get_content_type
 from infrastructure.system_configuration.runtime import get_config_snapshot
 import logging
 import os
@@ -17,7 +17,7 @@ from contracts.constants.constants import (
     MODEL_CONFIG_MAPPING,
 )
 from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES, UPLOAD_FOLDER
-from contracts.object_tickets import InvalidObjectTicket, issue_download_url
+from contracts.file.tickets import InvalidObjectTicket, issue_download_url
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,
@@ -39,7 +39,7 @@ from management.services.file.source.upload import upload_knowledge_source
 from management.services.file.upload.admission import admit_knowledge_uploads, update_upload_record
 from management.services.file.upload.context import resolve_upload_context
 from management.services.knowledge_base.usage.cache import invalidate_usage_cache
-from contracts.model_names import get_model_name_from_config
+from contracts.model.names import get_model_name_from_config
 from nexent import MessageObserver
 from nexent.core.concurrency import run_blocking
 from nexent.core.models import OpenAILongContextModel
@@ -129,7 +129,7 @@ def resolve_minio_upload_folder(
 
 
 
-from contracts.file import UploadFilesResult
+from contracts.file.upload import UploadFilesResult
 
 
 async def _get_complete_upload_batch_size(files: List[UploadFile]) -> int:

@@ -20,7 +20,7 @@ from contracts.constants.environment import (
 )
 from contracts.errors.exceptions import MCPConnectionError, NotFoundException, ToolExecutionException
 from agentos.errors import RuntimeServiceTimeoutError
-from contracts.tool import ToolSourceEnum, ToolValidateRequest
+from contracts.agent.tool import ToolSourceEnum, ToolValidateRequest
 from fastmcp import Client
 from management.db.mcp.remote import (
     get_mcp_authorization_token_by_name_and_url,

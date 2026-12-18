@@ -2,7 +2,7 @@
 """AgentOS KB admission and inspection over Runtime-owned durable jobs."""
 
 from agentos.protocol import BODY_KEY, PRINCIPAL_KEY
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KNOWLEDGE_JOB_NOT_FOUND,
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeBaseInspect,
@@ -14,20 +14,20 @@ from agentos.knowledge import (
     KnowledgeSample,
     KnowledgeSearch,
 )
-from agentos.knowledge_base_deletion import (
+from agentos.knowledge.deletion import (
     KnowledgeBaseDelete,
     KnowledgeBaseDeleteLookup,
 )
-from agentos.knowledge_chunk_mutation import ChunkMutationIntent, ChunkMutationLookup
-from agentos.knowledge_collections import (
+from agentos.knowledge.mutation import ChunkMutationIntent, ChunkMutationLookup
+from agentos.knowledge.collections import (
     KnowledgeCollectionEnsure,
     KnowledgeCollectionLookup,
     KnowledgeCollectionsDescribe,
     KnowledgeCollectionsUsage,
     KnowledgeUntrackedSourceDelete,
 )
-from agentos.knowledge_documents import KnowledgeDocumentsAppend
-from agentos.knowledge_sources import KnowledgeSources
+from agentos.knowledge.documents import KnowledgeDocumentsAppend
+from agentos.knowledge.sources import KnowledgeSources
 from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError

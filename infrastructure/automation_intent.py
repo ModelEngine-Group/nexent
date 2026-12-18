@@ -14,7 +14,7 @@ from contracts.constants.environment import AGENT_AUTOMATION_MIN_INTERVAL_SECOND
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 
 from infrastructure.automation_intent_parser import has_automation_schedule_signal, parse_automation_intent
-from contracts.automation import ScheduleMode, ScheduleRuleType, ScheduleTrigger
+from contracts.agent.automation import ScheduleMode, ScheduleRuleType, ScheduleTrigger
 from infrastructure.automation_prompt_text import (
     AutomationTaskContent,
     _fallback_title,
@@ -51,7 +51,7 @@ class _LLMIntentPayload(BaseModel):
     clarification_question: Optional[str] = None
 
 
-from contracts.automation import AutomationIntentContext
+from contracts.agent.automation import AutomationIntentContext
 
 
 def _analysis_time(context: AutomationIntentContext) -> datetime:

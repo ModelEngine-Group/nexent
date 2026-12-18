@@ -12,7 +12,7 @@ from threading import Event
 from nexent.core.concurrency import ThreadQueueTimedOut, run_blocking
 
 from contracts.constants.environment import NL2AGENT_EMBEDDING_MIN_SIMILARITY
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     MAX_CANDIDATES_PER_RECALL_ROUTE, RESOURCE_PREPARATION_TIMEOUT, RESOURCE_SEARCH_TIMEOUT,
 )
 from infrastructure.nl2agent_resource_index import (

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.knowledge import ChunkCreateRequest, ChunkUpdateRequest
+from contracts.knowledge.scope import ChunkCreateRequest, ChunkUpdateRequest
 from management.services.knowledge_base.chunk.creation import create_manual_chunk
 from management.services.knowledge_base.chunk.update import update_manual_chunk
 from nexent.core.concurrency import (

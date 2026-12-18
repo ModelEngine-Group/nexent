@@ -3,7 +3,7 @@
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
+from contracts.knowledge.admission import KnowledgeBaseDeletionIntent
 from nexent.storage.errors import Conflict, NotFound
 
 

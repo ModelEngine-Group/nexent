@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from contracts.object_tickets import issue_object_ticket
+from contracts.file.tickets import issue_object_ticket
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from nexent.storage.models import ObjectMetadata, ObjectRef, Revision

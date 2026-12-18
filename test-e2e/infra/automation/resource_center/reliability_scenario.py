@@ -181,7 +181,7 @@ from sqlalchemy.orm import sessionmaker
 from infrastructure.rdb.client import db_client
 from management.services.repository import reviews, review_notifications
 from management.db.repository import transactions as repository_transactions
-from contracts.review import ReviewDecisionRequest
+from contracts.system.review import ReviewDecisionRequest
 engine = db_client.engine.execution_options(schema_translate_map={'nexent':sys.argv[1]})
 db_client.session_maker = sessionmaker(bind=engine)
 review_notifications.create_notification = lambda **kwargs: os._exit(37)

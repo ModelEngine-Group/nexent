@@ -4,13 +4,13 @@ import logging
 from typing import List
 
 from contracts.constants.constants import DEFAULT_EXPECTED_CHUNK_SIZE, DEFAULT_MAXIMUM_CHUNK_SIZE
-from contracts.model import ModelConnectStatusEnum
-from contracts.model import ModelRequest
+from contracts.model.requests import ModelConnectStatusEnum
+from contracts.model.requests import ModelRequest
 from contracts.constants.constants import DASHSCOPE_REALTIME_BASE_URL
-from contracts.model import ProviderEnum
+from contracts.model.requests import ProviderEnum
 from infrastructure.rdb.model_records import get_models_by_tenant_factory_type
 from nexent.core.model_service.compatibility.model_names import add_repo_to_name
-from contracts.model_names import split_repo_name
+from contracts.model.names import split_repo_name
 from management.services.model.probe import (
     _infer_model_factory,
     embedding_dimension_check,

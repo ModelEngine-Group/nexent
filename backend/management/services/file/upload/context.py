@@ -8,7 +8,7 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.constants.environment import MINIO_DEFAULT_BUCKET
-from contracts.knowledge import KnowledgeStorageContext
+from contracts.knowledge.scope import KnowledgeStorageContext
 from management.services.knowledge_base.quota.authorization import (
     quota_identity_roles,
     require_quota_scope,

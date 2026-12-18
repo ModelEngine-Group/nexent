@@ -9,7 +9,7 @@ from nexent.core.concurrency import run_blocking
 from pydantic import TypeAdapter, ValidationError
 
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     MAX_REQUIREMENTS,
     MAX_REQUIREMENTS_PER_VERIFICATION_BATCH,
     BilingualSearchQueries,

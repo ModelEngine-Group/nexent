@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from management.api.file.http import ObjectStreamingResponse
 from management.services.file.download import open_download, open_preview
-from contracts.conversation import CreateConversationShareRequest
+from contracts.conversation.messages import CreateConversationShareRequest
 from contracts.errors.exceptions import FileTooLargeException, NotFoundException, UnsupportedFileTypeException, TokenExpiredError
 import logging
 from datetime import datetime

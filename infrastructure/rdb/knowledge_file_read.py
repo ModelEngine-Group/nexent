@@ -4,8 +4,8 @@
 from dataclasses import replace
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge_ingestion import FILE_KNOWLEDGE_READ_DATASET as KNOWLEDGE
-from contracts.knowledge_ingestion import FILE_READ_DATASET as FILES
+from contracts.knowledge.ingestion import FILE_KNOWLEDGE_READ_DATASET as KNOWLEDGE
+from contracts.knowledge.ingestion import FILE_READ_DATASET as FILES
 from nexent.storage.models import StorageScope
 from sqlalchemy import String, and_, literal, select
 

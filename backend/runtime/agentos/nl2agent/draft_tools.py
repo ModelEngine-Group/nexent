@@ -7,12 +7,12 @@ import logging
 
 from agentos.protocol import NL2AgentToolCall
 from infrastructure.agentos_client import management_client
-from agentos.creator_ingress import CreatorDraftCommand, DRAFT_ARGUMENTS
+from agentos.ingress.creator import CreatorDraftCommand, DRAFT_ARGUMENTS
 from contracts.errors.exceptions import (
     AgentDraftEditError,
     UnauthorizedError,
 )
-from contracts.nl2agent_resource_tools import (
+from contracts.nl2agent.resource_tools import (
     INSTALLED_RESOURCE_SOURCES,
     UNINSTALLED_RESOURCE_SOURCES,
     RecommendResourcesInput,

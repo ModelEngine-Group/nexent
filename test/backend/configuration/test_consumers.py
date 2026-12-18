@@ -74,7 +74,7 @@ def test_conversation_creation_uses_refreshed_limit(mocker):
 
 def test_conversation_turn_limit_boundaries_and_bypasses(mocker):
     from contracts.constants.constants import MESSAGE_ROLE
-    from contracts.conversation import MessageSource
+    from contracts.conversation.messages import MessageSource
     from infrastructure.rdb import conversation_message_write
 
     session = Mock()

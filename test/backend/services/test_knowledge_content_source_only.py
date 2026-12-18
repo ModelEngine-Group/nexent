@@ -2,8 +2,8 @@
 """SOURCE-ONLY-IMAGE-01/02: retained images require an exact, authorized terminal."""
 
 import pytest
-from agentos.knowledge import CleanseBlock, ObjectReference
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from agentos.knowledge.protocol import CleanseBlock, ObjectReference
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import FieldPatch, PageRequest, RecordQuery
 

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.conversation import ConversationModelPreferencePatch, ConversationModelSelectionPatch, ConversationTarget, BranchConversationRequest, BatchDeleteConversationRequest, ConversationRequest, ConversationResponse, GenerateTitleRequest, MessageIdRequest, OpinionRequest, RenameRequest
-from contracts.knowledge import ConversationKnowledgeScopeUpdateRequest
-from contracts.agent import WorkbenchConfigUpdateRequest
+from contracts.conversation.messages import ConversationModelPreferencePatch, ConversationModelSelectionPatch, ConversationTarget, BranchConversationRequest, BatchDeleteConversationRequest, ConversationRequest, ConversationResponse, GenerateTitleRequest, MessageIdRequest, OpinionRequest, RenameRequest
+from contracts.knowledge.scope import ConversationKnowledgeScopeUpdateRequest
+from contracts.agent.requests import WorkbenchConfigUpdateRequest
 from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletValidationError, AppException, ConversationNotFoundError, ValidationError, TokenExpiredError, AgentDraftEditError, WorkbenchConfigVersionConflict, WorkbenchError
 import logging
 from http import HTTPStatus
@@ -31,7 +31,7 @@ from management.services.conversation.agent_history import (
     list_agent_groups,
 )
 from permission.authentication.session import get_current_user_id, get_current_user_info
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from contracts.errors.exceptions import UnauthorizedError
 from management.services.conversation.creation_mode import confirm_creation_mode
 

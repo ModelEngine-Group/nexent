@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from starlette.responses import JSONResponse
 
-from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupMembersBatchRemoveRequest, GroupBatchDeleteRequest, GroupBatchMoveRequest
+from contracts.access.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupMembersBatchRemoveRequest, GroupBatchDeleteRequest, GroupBatchMoveRequest
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from permission.authentication.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read

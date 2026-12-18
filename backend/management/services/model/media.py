@@ -7,7 +7,7 @@ from typing import Optional
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.configuration.tenant.settings import tenant_config_manager
-from contracts.model_names import get_model_name_from_config
+from contracts.model.names import get_model_name_from_config
 from nexent import MessageObserver
 from nexent.core.models import OpenAILongContextModel, OpenAIVLModel
 

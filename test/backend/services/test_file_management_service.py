@@ -29,7 +29,7 @@ sys.path.append(backend_dir)
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, QuotaExceededError
-from contracts.file import UploadFilesResult
+from contracts.file.upload import UploadFilesResult
 
 # Patch environment variables before any imports that might use them
 # Environment variables are now configured in conftest.py
@@ -477,7 +477,7 @@ class TestUploadFilesImpl:
 
     async def test_upload_files_impl_syncs_effective_name_to_successful_lifecycle_record(self):
         """Conflict renaming updates only successful lifecycle rows in a partial batch."""
-        from contracts.knowledge_admission import KnowledgeUploadFile
+        from contracts.knowledge.admission import KnowledgeUploadFile
 
         records = [
             {"file_id": "fid-a", "object_name": "folder/a.txt", "original_filename": "a.txt", "status": "UPLOADING"},
@@ -1106,7 +1106,7 @@ class TestGetFileUrlImpl:
         from urllib.parse import parse_qs, urlsplit
 
         from contracts.constants import environment
-        from contracts.object_tickets import open_object_ticket
+        from contracts.file.tickets import open_object_ticket
 
         mocker.patch.object(environment, "JWT_SECRET", "synthetic")
         mocker.patch.object(environment, "NORTHBOUND_EXTERNAL_URL", "https://gateway.invalid/api")

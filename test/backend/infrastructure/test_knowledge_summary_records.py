@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_summary import (
+from contracts.knowledge.summary import (
     SUMMARY_DATASET,
     SUMMARY_DISPATCH_DATASET,
     SUMMARY_MODEL_DATASET,

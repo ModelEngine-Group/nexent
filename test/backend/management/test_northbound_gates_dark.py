@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.exceptions import AutomationNotFoundError, ForbiddenError
 from web.server.app_factory import create_app
 
@@ -141,7 +141,7 @@ def test_dark_runs_query_returns_envelope(dark_client):
 def test_dark_declarations_emit_no_gateway_rows():
     """Every action capability above stays enabled=False on its declaration."""
     import management.api.northbound.gates.automations as auto_gates
-    from contracts.northbound_exposure import iter_declared_capabilities
+    from contracts.integration.exposure import iter_declared_capabilities
 
     declared = {meta.capability_id: meta for meta, _ in iter_declared_capabilities(auto_gates.nb_automation_router)}
     for capability, _, _, _, _ in DARK_ACTIONS:

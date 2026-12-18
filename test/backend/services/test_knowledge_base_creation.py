@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from agentos.protocol import ModelMetadata
-from agentos.knowledge_collections import KnowledgeCollectionEnsured
+from agentos.knowledge.collections import KnowledgeCollectionEnsured
 from management.services.knowledge_base import creation as module
 from nexent.storage.errors import (
     Conflict,

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """The existing KB revision orders upload admission and deletion intent."""
 
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import FieldPatch, WriteOutcome
 

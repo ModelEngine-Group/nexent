@@ -2,8 +2,8 @@
 """An explicit new attempt needs closed children and leaves the source unchanged."""
 
 import pytest
-from agentos.knowledge import KnowledgeJobState
-from contracts.knowledge_cleanse import KnowledgeCleanseState, cleanse_job_id
+from agentos.knowledge.protocol import KnowledgeJobState
+from contracts.knowledge.cleanse import KnowledgeCleanseState, cleanse_job_id
 from nexent.storage.errors import Conflict, ScopeDenied
 
 from test.backend.services.test_cleanse_jobs import context

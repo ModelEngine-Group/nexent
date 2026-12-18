@@ -14,12 +14,12 @@ from threading import Event
 root = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
 import sqlalchemy as sa
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     FileCleanseLookup,
     FileCleanseRequest,
     ObjectReference,
 )
-from contracts.knowledge_cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
+from contracts.knowledge.cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
 from management.services.file.cleanse.consumer import serve
 from management.services.file.cleanse.jobs import CleanseJobs
 from management.services.file.cleanse.lease import CleanseLeaseGuard
@@ -414,7 +414,7 @@ try:
                 "backend/management/services/file/run_cleanse/service.py",
                 "infrastructure/file_processing/artifacts.py",
                 "sdk/nexent/storage/objects.py",
-                "backend/agentos/knowledge.py",
+                "backend/agentos/knowledge/protocol.py",
                 "infrastructure/file_processing/objects.py",
                 "backend/management/services/file/knowledge/cleanse_service.py",
                 "infrastructure/knowledge_cleanse.py",

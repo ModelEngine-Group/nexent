@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Scoped run/KB dispatch without importing the retired task service."""
 
-from agentos.knowledge import FileCleanseLookup, FileCleanseRequest
-from contracts.knowledge_cleanse import (
+from agentos.knowledge.protocol import FileCleanseLookup, FileCleanseRequest
+from contracts.knowledge.cleanse import (
     KnowledgeCleanseLookup,
     KnowledgeCleanseRequest,
     cleanse_lookup,

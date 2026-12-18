@@ -12,20 +12,19 @@ ROOT = Path(__file__).parents[3]
 
 def test_ut_be_fps_005_backend_has_no_generic_template_type_adapter():
     """UT-BE-FPS-005: Backend call sites name actual SDK resources."""
-    source = (ROOT / "backend/agent_execution/preparation/prompt_catalog.py").read_text(encoding="utf-8")
+    source = (ROOT / "agent_execution/preparation/prompt_catalog.py").read_text(encoding="utf-8")
     assert "def get_prompt_template(" not in source
     assert "load_prompt_template" not in source
 
-    for file in iter_project_python_files(ROOT / "backend"):
-        if file == ROOT / "backend/agent_execution/preparation/prompt_catalog.py":
-            continue
-        text = file.read_text(encoding="utf-8")
-        assert "get_prompt_template(" not in text, file
+    for root in (ROOT / "backend", ROOT / "agent_execution"):
+        for file in iter_project_python_files(root):
+            text = file.read_text(encoding="utf-8")
+            assert "get_prompt_template(" not in text, file
 
 
 def test_ut_be_fps_006_production_prompt_loads_use_relative_paths():
     """UT-BE-FPS-006: each production call uses the two-argument API."""
-    for root in (ROOT / "backend", ROOT / "sdk/nexent/core"):
+    for root in (ROOT / "backend", ROOT / "agent_execution", ROOT / "sdk/nexent/core"):
         for file in iter_project_python_files(root):
             tree = ast.parse(file.read_text(encoding="utf-8-sig"))
             for node in ast.walk(tree):
@@ -41,7 +40,7 @@ def test_ut_be_fps_007_production_calls_use_new_prompt_layout():
         '"generation/', '"skill/', '"agent/managed"', '"agent/manager"',
         '"agent/nl2agent"', '"meta/nl2skills_',
     )
-    for root in (ROOT / "backend", ROOT / "sdk/nexent/core"):
+    for root in (ROOT / "backend", ROOT / "agent_execution", ROOT / "sdk/nexent/core"):
         for file in iter_project_python_files(root):
             source = file.read_text(encoding="utf-8-sig")
             if "load_prompt" not in source:

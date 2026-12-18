@@ -6,7 +6,7 @@ import hashlib
 import json
 
 import pytest
-from contracts.knowledge_maintenance import LEGACY_TASKS
+from contracts.knowledge.maintenance import LEGACY_TASKS
 from nexent.storage.errors import CapabilityUnsupported, InvalidInput, ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery
 

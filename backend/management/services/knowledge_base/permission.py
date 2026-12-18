@@ -8,7 +8,7 @@ import logging
 from typing import List, Optional
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_EDIT
-from contracts.roles import roles_from_record
+from contracts.access.roles import roles_from_record
 from management.db.identity.group import query_group_ids_by_user
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from permission.authorization.dac import resolve_knowledge_permissions

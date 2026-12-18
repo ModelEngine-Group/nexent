@@ -171,8 +171,8 @@ async def test_background_disconnect_cancels_the_same_run_and_keeps_projection_m
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["timeout", "unavailable", "upstream"])
 async def test_lost_background_ack_uses_owned_management_receipt_before_runtime_inspection(mocker, failure):
-    from contracts.agent import AgentRequest
-    from contracts.conversation import MessageSource
+    from contracts.agent.requests import AgentRequest
+    from contracts.conversation.messages import MessageSource
     from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
     from infrastructure.rdb import conversation_projection as messages
 

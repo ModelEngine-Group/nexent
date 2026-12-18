@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
-from contracts.knowledge import StorageObjectReference
+from contracts.knowledge.scope import StorageObjectReference
 from management.services.file.access import check_file_access
 from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from management.services.knowledge_base.source.reference import (

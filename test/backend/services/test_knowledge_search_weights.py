@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 from agentos.protocol import ModelMetadata
-from agentos.knowledge import KnowledgeSearch, KnowledgeSearchResult
-from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge.protocol import KnowledgeSearch, KnowledgeSearchResult
+from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
 from nexent.storage.errors import Conflict
 from nexent.storage.models import (
     Comparison,

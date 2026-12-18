@@ -42,7 +42,7 @@ def dependency(monkeypatch, name, **attributes):
      "hello\n\n[Current time: 2026-08-31 00:00:00]\n\nRun workspace: /run/1"),
 ])
 def test_ac002_append_runtime_time(monkeypatch, query, zone, expected):
-    module = load_source(monkeypatch, "backend/agent_execution/preparation/context_inputs.py", "slimming_time")
+    module = load_source(monkeypatch, "agent_execution/preparation/context_inputs.py", "slimming_time")
     assert module.prepend_current_time(
         query, zone, now=datetime(2026, 8, 31, tzinfo=timezone.utc)
     ) == expected
@@ -87,10 +87,6 @@ def naming(monkeypatch):
     dependency(monkeypatch, "contracts.constants.environment", LANGUAGE={"ZH": "zh", "EN": "en"})
     dependency(monkeypatch, "management.db.agent.repository", query_all_agent_info_by_tenant_id=lambda tenant: [])
     dependency(monkeypatch, "management.services.model.runtime_api", invoke_chat_prompt=lambda **kw: "fresh")
-    dependency(
-        monkeypatch, "agent_execution.preparation.prompt_catalog",
-        load_default_generation_prompt=lambda language: {},
-    )
     return load_source(monkeypatch, "backend/management/services/agent/naming.py", "slimming_naming")
 
 
@@ -203,7 +199,7 @@ def test_ac005_upload_normalization(monkeypatch, value):
 @pytest.mark.parametrize("debug", [False, True])
 def test_ac008_shared_run_preparation(monkeypatch, debug):
     calls = []
-    from contracts.agent import AgentRunContext
+    from contracts.agent.requests import AgentRunContext
     dependency(monkeypatch, "nexent.monitor", AgentRunMetadata=types.SimpleNamespace)
     dependency(monkeypatch, "nexent.monitor.local_content", local_capture_enabled=lambda manager: False)
 

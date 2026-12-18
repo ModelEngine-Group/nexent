@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from contracts.knowledge_maintenance import LEGACY_TASKS, LegacyTaskArchivePage
+from contracts.knowledge.maintenance import LEGACY_TASKS, LegacyTaskArchivePage
 from management.services.knowledge_base.legacy.tasks import _finding, _scope
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 

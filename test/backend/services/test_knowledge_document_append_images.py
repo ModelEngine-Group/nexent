@@ -6,8 +6,8 @@ import hashlib
 
 import pytest
 from agentos.protocol import ModelMetadata, ModelResult
-from agentos.knowledge import ObjectReference
-from agentos.knowledge_documents import KnowledgeDocument
+from agentos.knowledge.protocol import ObjectReference
+from agentos.knowledge.documents import KnowledgeDocument
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 from runtime.knowledge_base.chunk import append as module
 

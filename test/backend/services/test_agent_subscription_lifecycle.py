@@ -12,7 +12,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentResume, AgentStop
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
 from management.services.agent.prepared import turn as prepared_turn

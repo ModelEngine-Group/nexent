@@ -6,7 +6,7 @@ import uuid
 from copy import deepcopy
 from dataclasses import dataclass
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, LANGUAGE
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.codes import ErrorCode
@@ -20,7 +20,7 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from agentos.errors import RuntimeMetadataValidationError
-from contracts.knowledge import (
+from contracts.knowledge.scope import (
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,
 )

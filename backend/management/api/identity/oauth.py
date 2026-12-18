@@ -11,7 +11,7 @@ from typing import Optional
 from pydantic import ValidationError as PydanticValidationError
 
 from contracts.constants.environment import JWT_EXPIRY_SECONDS
-from contracts.identity import OAuthCompleteRequest
+from contracts.access.identity import OAuthCompleteRequest
 from management.services.identity.oauth import (
     complete_pending_oauth_account,
     create_or_update_oauth_account,

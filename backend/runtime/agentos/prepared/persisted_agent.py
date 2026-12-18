@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cache, partial
 from uuid import uuid4
 
-from contracts.agent import ToolParamsRequest, WorkbenchSessionConfig
+from contracts.agent.requests import ToolParamsRequest, WorkbenchSessionConfig
 from agentos.protocol import (
     PreparedAgentRun,
     PreparedConversationScope,
@@ -14,18 +14,18 @@ from agentos.protocol import (
 )
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import NEXENT_AGENT_CORE
-from contracts.conversation import HistoryItem
+from contracts.conversation.messages import HistoryItem
 from contracts.errors.exceptions import (
     ForbiddenError,
     RunModelControlsError,
     ValidationError,
     WorkbenchError,
 )
-from contracts.knowledge import (
+from contracts.knowledge.scope import (
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,
 )
-from contracts.model import ModelConnectStatusEnum
+from contracts.model.requests import ModelConnectStatusEnum
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.cores.smolagents.agent import (
     get_local_python_authorized_imports,
@@ -52,27 +52,19 @@ from agent_execution.preparation.context_policy import (
     read_tenant_context_policy,
 )
 from agent_execution.preparation.core_policy import apply_agent_core_policy
-from agent_execution.preparation.knowledge_scope import (
-    build_runtime_knowledge_resources,
-    resolve_runtime_workbench_knowledge,
-    resolve_tree_knowledge_scope,
-    snapshot_runtime_knowledge_tree,
-)
+from agent_execution.preparation.knowledge_scope import build_runtime_knowledge_resources, resolve_tree_knowledge_scope
+from runtime.agentos.prepared.knowledge_tree import resolve_runtime_workbench_knowledge, snapshot_runtime_knowledge_tree
 from agent_execution.preparation.model_catalog import load_agent_model_catalog
 from agent_execution.preparation.model_config import validate_selected_record
 from agent_execution.preparation.model_overrides import (
     apply_legacy_root_model_overrides,
     bind_agent_model_profiles,
 )
-from agent_execution.preparation.portable_tools import (
-    compile_portable_tool_records,
-    prepare_bound_portable_tools,
-)
+from agent_execution.preparation.portable_tools import compile_portable_tool_records
+from runtime.agentos.prepared.tool_bindings import prepare_bound_portable_tools
 from agent_execution.preparation.skill_tools import build_fixed_skill_tools
-from agent_execution.preparation.tools import (
-    merge_runtime_tool_records,
-    read_runtime_tool_records,
-)
+from agent_execution.preparation.tools import merge_runtime_tool_records
+from runtime.agentos.prepared.tool_bindings import read_runtime_tool_records
 from agent_execution.preparation.prompt_catalog import (
     filter_agent_prompt_tools,
     load_agent_prompt_bundle,

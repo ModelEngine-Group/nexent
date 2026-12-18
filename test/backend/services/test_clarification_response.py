@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from contracts.errors.exceptions import AppException
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from infrastructure.rdb import conversation_message_write
 from management.db.conversation import repository as db
 
@@ -234,7 +234,7 @@ def test_ambiguous_form_without_unit_index_is_rejected(storage):
 
 
 def test_agent_request_retains_structured_response():
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
 
     request = AgentRequest(query='Readable answers', conversation_id=1, clarification_response=RESPONSE)
     assert request.clarification_response.answers[1].value == 'b'
@@ -242,7 +242,7 @@ def test_agent_request_retains_structured_response():
 
 
 def test_service_passes_structured_answers_to_atomic_message_save(monkeypatch):
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     from management.services.conversation import service
 
     captured = []

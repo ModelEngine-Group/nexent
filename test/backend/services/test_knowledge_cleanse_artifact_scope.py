@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from agentos.knowledge import CleanseArtifact, cleanse_output_prefix
-from contracts.knowledge_cleanse import cleanse_lookup
+from agentos.knowledge.protocol import CleanseArtifact, cleanse_output_prefix
+from contracts.knowledge.cleanse import cleanse_lookup
 from management.services.file.cleanse.executor import CleanseExecutor
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef

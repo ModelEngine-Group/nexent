@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 import sqlalchemy as sa
-from agentos.knowledge import KnowledgeFileDelete
+from agentos.knowledge.protocol import KnowledgeFileDelete
 from agentos.errors import RuntimeServiceTimeoutError
 from runtime.knowledge_base.jobs import KnowledgeJobs
 

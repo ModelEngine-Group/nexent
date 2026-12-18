@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     MAX_REQUIREMENTS,
     RequirementEdit,
     ResourceCardAction,

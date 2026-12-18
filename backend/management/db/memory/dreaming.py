@@ -19,7 +19,7 @@ from management.db.models import (
     MemoryUserConfig,
 )
 from nexent.scheduler import ScheduleMode, ScheduleRuleType
-from contracts.automation import ScheduleTrigger
+from contracts.agent.automation import ScheduleTrigger
 from infrastructure.automation_schedule import compute_next_fire_at
 
 

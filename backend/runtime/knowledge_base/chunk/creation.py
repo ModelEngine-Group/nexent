@@ -10,10 +10,10 @@ from time import monotonic
 from uuid import uuid4
 
 from agentos.protocol import EmbeddingInvocation, ModelMetadata, ModelReference
-from agentos.knowledge import ModelVersion
+from agentos.knowledge.protocol import ModelVersion
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from agentos.knowledge_chunk_mutation import ChunkCreateData, ChunkMutationIntent
-from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge.mutation import ChunkCreateData, ChunkMutationIntent
+from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (
     CapabilityUnsupported,

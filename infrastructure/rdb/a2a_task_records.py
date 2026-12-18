@@ -150,7 +150,7 @@ def record_inbound_message(
 
 def load_task_view(task_id: str, endpoint_id: str, tenant_id: str, user_id: str) -> dict | None:
     """Read one exact task under the caller's endpoint, tenant and identity."""
-    from contracts.a2a import answer_artifact
+    from contracts.integration.a2a import answer_artifact
     from infrastructure.rdb.client import get_db_session
 
     with get_db_session() as session:

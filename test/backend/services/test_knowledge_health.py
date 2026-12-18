@@ -53,7 +53,7 @@ def test_deadline_is_not_swallowed_by_existing_empty_list_policy(health):
 
 
 def test_datamate_configuration_failure_is_not_es_healthy_zero(health, mocker):
-    from contracts.knowledge import VectorDatabaseType
+    from contracts.knowledge.scope import VectorDatabaseType
 
     with pytest.raises(ValueError, match='tenant_id must be provided'):
         health.health_result(VectorDatabaseType.DATAMATE)
@@ -65,7 +65,7 @@ def test_datamate_configuration_failure_is_not_es_healthy_zero(health, mocker):
 def test_datamate_uses_same_root_context_for_si_config_and_count(health, mocker):
     from time import monotonic
 
-    from contracts.knowledge import VectorDatabaseType
+    from contracts.knowledge.scope import VectorDatabaseType
     from nexent.storage.models import OperationContext
 
     config = mocker.patch('management.services.knowledge_base.providers.configuration.datamate_configuration_url', return_value='https://owned.invalid')
@@ -114,7 +114,7 @@ async def test_root_timeout_is_one_warning_and_cancels(health, mocker, caplog):
 @pytest.mark.asyncio
 async def test_configuration_read_timeout_keeps_its_existing_warning_only(health, mocker, caplog):
     from agentos.errors import RuntimeServiceTimeoutError
-    from contracts.knowledge import VectorDatabaseType
+    from contracts.knowledge.scope import VectorDatabaseType
 
     @contextmanager
     def refused(*args, **kwargs):
@@ -134,7 +134,7 @@ async def test_configuration_read_timeout_keeps_its_existing_warning_only(health
 @pytest.mark.asyncio
 async def test_external_read_timeout_is_one_redacted_warning(health, mocker, caplog):
     import httpx
-    from contracts.knowledge import VectorDatabaseType
+    from contracts.knowledge.scope import VectorDatabaseType
 
     mocker.patch.object(health, 'run_blocking', side_effect=httpx.ReadTimeout('private-owned-url'))
     with pytest.raises(DeadlineExceeded):

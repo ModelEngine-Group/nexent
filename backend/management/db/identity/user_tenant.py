@@ -14,7 +14,7 @@ from contracts.constants.environment import MAX_SUPER_ADMIN_COUNT
 from infrastructure.rdb import account_access
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.exceptions import RoleAssignmentConflict, TenantResourceLimitError
-from contracts.roles import (
+from contracts.access.roles import (
     SPECIAL_ROLES,
     has_any_role,
     normalize_roles,

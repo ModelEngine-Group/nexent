@@ -3,7 +3,7 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge_maintenance import INSPECTION_FILES, INSPECTION_LEDGER
+from contracts.knowledge.maintenance import INSPECTION_FILES, INSPECTION_LEDGER
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.cleanse_resources import TABLES, bind_cleanse_resources

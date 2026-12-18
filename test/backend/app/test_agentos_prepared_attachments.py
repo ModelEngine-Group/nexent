@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from agentos.protocol import RunInput
-from contracts.object_tickets import InvalidObjectTicket, open_object_ticket
+from contracts.file.tickets import InvalidObjectTicket, open_object_ticket
 from infrastructure.agentos_identity import ServicePrincipal
 from agent_execution.snapshot.input import build_evaluation_input
 from runtime.agentos.prepared import attachments as prepared_attachments

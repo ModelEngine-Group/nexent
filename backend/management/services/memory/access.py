@@ -10,7 +10,7 @@ from contracts.constants.constants import (
 from contracts.errors.exceptions import AgentNotFoundError
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.configuration.tenant import get_single_config_info, upsert_single_tenant_setting
 from management.services.configuration.user.memory import get_user_configs

@@ -8,8 +8,8 @@ from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
 from starlette.responses import JSONResponse
 
 from contracts.errors.exceptions import ForbiddenError, SkillDuplicateError, SkillException, UnauthorizedError
-from contracts.skill import SkillRepositoryInstallRequest, SkillRepositoryListingCreateRequest
-from contracts.tag import TagAssignmentFilter
+from contracts.agent.skill import SkillRepositoryInstallRequest, SkillRepositoryListingCreateRequest
+from contracts.system.tag import TagAssignmentFilter
 from management.services.skill.repository import (
     count_my_editable_skills_impl,
     create_skill_repository_listing_impl,

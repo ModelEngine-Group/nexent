@@ -10,7 +10,7 @@ from contracts.constants.constants import (
     PERMISSION_EDIT,
 )
 from contracts.errors.exceptions import AgentDraftEditError
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from sqlalchemy import func, select, text
 
 from infrastructure.nl2agent_draft_fields import AgentDraftFields

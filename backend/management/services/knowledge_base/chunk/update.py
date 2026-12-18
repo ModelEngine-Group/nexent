@@ -8,16 +8,16 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from agentos.knowledge import KnowledgeFileReference
+from agentos.knowledge.protocol import KnowledgeFileReference
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError
-from agentos.knowledge_chunk_mutation import (
+from agentos.knowledge.mutation import (
     ChunkMutationIntent,
     ChunkMutationLookup,
     ChunkMutationState,
     ChunkMutationTarget,
 )
-from agentos.knowledge_chunk_projection import (
+from agentos.knowledge.projection import (
     PUBLIC_CHUNK_SOURCE_KEY,
     public_chunk_source,
 )

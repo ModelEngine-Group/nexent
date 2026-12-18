@@ -10,14 +10,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
-from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
-from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
-from agentos.knowledge_base_deletion import (
+from contracts.knowledge.admission import KNOWLEDGE_ADMISSION_DATASET as KB
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.admission import KnowledgeBaseDeletionIntent
+from agentos.knowledge.deletion import (
     KnowledgeBaseDeleteState,
     knowledge_base_deletion_id,
 )
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from management.services.knowledge_base.base_deletion.execute import (
     KnowledgeBaseDeletionJournal,
     request_knowledge_base_deletion,

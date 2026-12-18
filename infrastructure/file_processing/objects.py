@@ -3,7 +3,7 @@
 
 import re
 
-from agentos.knowledge import ObjectReference, cleanse_output_prefix
+from agentos.knowledge.protocol import ObjectReference, cleanse_output_prefix
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 

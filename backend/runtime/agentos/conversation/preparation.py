@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from uuid import uuid4
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import (
     MAX_REQUEST_BYTES,
     AgentRunReference,
@@ -15,7 +15,7 @@ from agentos.protocol import (
 )
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.conversation import MessageSource, format_annotations_for_llm
+from contracts.conversation.messages import MessageSource, format_annotations_for_llm
 from contracts.errors.codes import ErrorCode
 from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
@@ -30,7 +30,7 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from agentos.errors import RuntimeMetadataValidationError
-from contracts.knowledge import (
+from contracts.knowledge.scope import (
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,
 )
@@ -58,10 +58,7 @@ from starlette.responses import Response
 from web.server.conversation_submission import submit_conversation
 from agent_execution.preparation.context_inputs import prepend_current_time
 from nexent.core.agents.prompt.user_context import strip_current_time_prefix
-from agent_execution.preparation.knowledge_scope import (
-    resolve_root_version,
-    resolve_runtime_workbench_knowledge,
-)
+from runtime.agentos.prepared.knowledge_tree import resolve_root_version, resolve_runtime_workbench_knowledge
 from agent_execution.preparation.model_config import validate_selected_record
 from agent_execution.output.agentos_events import knowledge_scope_event_content
 from agent_execution.snapshot.input import (

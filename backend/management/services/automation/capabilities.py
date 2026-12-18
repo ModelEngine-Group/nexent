@@ -2,7 +2,7 @@
 from typing import Any, Dict, List
 
 from infrastructure.rdb.automation_agent_identity import resolve_agent_identities
-from contracts.automation import CapabilityResolution
+from contracts.agent.automation import CapabilityResolution
 from infrastructure.automation_capabilities import assess_capabilities, check_capability_bindings
 
 

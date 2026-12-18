@@ -19,7 +19,7 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.exceptions import LimitExceededError
 from ops.api import application
 from ops.api.monitoring import routes as monitoring

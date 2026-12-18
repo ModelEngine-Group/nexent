@@ -7,7 +7,7 @@ from typing import Any
 
 from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import AgentDraftEditError
-from contracts.tool import ToolSourceEnum
+from contracts.agent.tool import ToolSourceEnum
 from infrastructure.nl2agent_binding_facts import (
     _bound_config_ready,
     _collapse_whitespace,
@@ -43,7 +43,7 @@ from management.services.agent.nl2agent.tools import (
     InstalledMcpToolRecommendation,
     UNINSTALLED_RESOURCE_SOURCES,
 )
-from contracts.nl2agent_resource_tools import (
+from contracts.nl2agent.resource_tools import (
     RecommendResourcesOutput,
     ResourceCandidate,
     ResourceRequirement,

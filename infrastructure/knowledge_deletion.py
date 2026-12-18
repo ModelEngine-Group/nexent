@@ -3,9 +3,9 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge import STORAGE_LEDGER_DATASET, STORAGE_LEDGER_HISTORY_DATASET
-from contracts.knowledge_deletion import DELETION_DATASET, DELETION_KNOWLEDGE_DATASET
-from contracts.knowledge_ingestion import ACTIVE_LEGACY_FILE_IDS
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET, STORAGE_LEDGER_HISTORY_DATASET
+from contracts.knowledge.deletion import DELETION_DATASET, DELETION_KNOWLEDGE_DATASET
+from contracts.knowledge.ingestion import ACTIVE_LEGACY_FILE_IDS
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.cleanse_resources import TABLES, bind_cleanse_resources

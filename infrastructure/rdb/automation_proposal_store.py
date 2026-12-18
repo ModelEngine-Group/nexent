@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import insert, select, update
 
-from contracts.automation import AutomationProposalStatus
+from contracts.agent.automation import AutomationProposalStatus
 from contracts.errors.exceptions import AutomationNotFoundError
 from infrastructure.rdb.audit_fields import add_creation_tracking
 from infrastructure.rdb.automation_execution import _owned_tasks, create_task, get_task

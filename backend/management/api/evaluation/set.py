@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.evaluation import BatchDeleteRequest, GenerateCasesRequest, UpdateCaseRequest
+from contracts.evaluation.requests import BatchDeleteRequest, GenerateCasesRequest, UpdateCaseRequest
 from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, MAX_EVALUATION_SETS, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
 from contracts.errors.exceptions import AppException, UnauthorizedError
 import io

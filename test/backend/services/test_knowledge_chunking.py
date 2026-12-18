@@ -4,7 +4,7 @@
 import hashlib
 
 import pytest
-from agentos.knowledge import CleanseArtifact, CleanseBlock, ObjectReference
+from agentos.knowledge.protocol import CleanseArtifact, CleanseBlock, ObjectReference
 from runtime.knowledge_base.ingestion.chunking import chunk_text
 
 

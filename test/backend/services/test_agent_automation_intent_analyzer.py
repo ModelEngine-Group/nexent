@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.automation import AutomationIntentContext
+from contracts.agent.automation import AutomationIntentContext
 from management.services.automation.intent.service import (
     AutomationIntentStrategyFactory,
     LLMAutomationIntentStrategy,

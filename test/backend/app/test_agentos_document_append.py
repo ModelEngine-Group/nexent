@@ -6,13 +6,13 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from agentos.knowledge import KnowledgeOperation
+from agentos.knowledge.protocol import KnowledgeOperation
 from contracts.constants import environment
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeUntrackedSourceDelete,
     KnowledgeUntrackedSourceDeleted,
 )
-from agentos.knowledge_documents import (
+from agentos.knowledge.documents import (
     KnowledgeDocument,
     KnowledgeDocumentsAppend,
     KnowledgeDocumentsAppended,

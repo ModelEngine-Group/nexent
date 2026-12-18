@@ -12,12 +12,12 @@ import pytest_asyncio
 from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import CompatibilityConversationRun, AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedEphemeralRun, PreparedEvaluationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, WorkbenchError
 from agentos.settings import WorkbenchGenerationConfig
-from contracts.knowledge import ResolvedKnowledgeScope
+from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
 from agent_execution.preparation.model_config import create_model_config_from_record, create_tenant_default_model_config
 from infrastructure.agentos_identity import ServicePrincipal

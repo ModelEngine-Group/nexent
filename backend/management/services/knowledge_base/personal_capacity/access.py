@@ -5,7 +5,7 @@ from contracts.constants.constants import (
     PERSONAL_KB_CAPACITY_MANAGE_PERMISSION,
     PERSONAL_KB_CAPACITY_READ_PERMISSION,
 )
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.services.knowledge_base.quota.authorization import (
     quota_identity_roles,
     require_quota_scope,

@@ -11,12 +11,12 @@ from uuid import uuid4
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
-from contracts.automation import AutomationRunStatus, ProjectedRun
-from agentos.automation_ingress import AutomationPreparedSource
+from contracts.agent.automation import AutomationRunStatus, ProjectedRun
+from agentos.ingress.automation import AutomationPreparedSource
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError,
     AutomationNotFoundError,

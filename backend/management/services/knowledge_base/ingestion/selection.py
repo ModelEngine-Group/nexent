@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve public upload aliases to an exact current authorized file without reading caller paths."""
 
-from agentos.knowledge import KnowledgeFileReference, ObjectReference
+from agentos.knowledge.protocol import KnowledgeFileReference, ObjectReference
 from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )

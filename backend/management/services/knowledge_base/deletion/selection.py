@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve public aliases under live DAC before installing a deletion intent."""
 
-from contracts.knowledge_deletion import DELETION_DATASET, KnowledgeDeletionIntent
-from contracts.knowledge_ingestion import (
+from contracts.knowledge.deletion import DELETION_DATASET, KnowledgeDeletionIntent
+from contracts.knowledge.ingestion import (
     ACTIVE_LEGACY_FILE_IDS,
     KnowledgeIngestionIntent,
     is_canonical_file_id,

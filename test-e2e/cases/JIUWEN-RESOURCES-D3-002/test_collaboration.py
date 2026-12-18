@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 import pytest
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT/'sdk'), str(ROOT/'backend'), str(ROOT/'test-e2e/infra/automation')]
+sys.path[:0] = [str(ROOT), str(ROOT/'sdk'), str(ROOT/'backend'), str(ROOT/'test-e2e/infra/automation')]
 from jiuwen_collaboration_runtime import run_collaboration
 from jiuwen_bridge_runtime import stop_infrastructure
 from jiuwen_bridge_fixture import jiuwen_a2a_runtime
@@ -126,8 +126,8 @@ def test_configured_collaboration(monkeypatch, parent, child, protocol, remote_p
 @pytest.mark.parametrize("remote_protocol", ["JSONRPC", "HTTP+JSON"])
 def test_native_a2a_stream_has_same_child_result_live_and_in_history(monkeypatch, remote_protocol):
     from agent_execution.output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from agent_execution.output.nexent_output import NexentOutputAdapter, normalize_nexent_history
-    from agent_execution.output.runtime_output import project_runtime_history
+    from agent_execution.output.nexent_output import NexentOutputAdapter
+    from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     info, state, events, _ = asyncio.run(run_collaboration(
         monkeypatch, child_core="a2a", remote_protocol=remote_protocol, remote_stream=True,
@@ -282,8 +282,8 @@ def test_parallel_roots_and_first_child_attempts_share_a_managed_runner_loop(mon
 
 def _assert_native_parallel_output(info, events, *, tool_count=9, child_count=3):
     from agent_execution.output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from agent_execution.output.nexent_output import NexentOutputAdapter, normalize_nexent_history
-    from agent_execution.output.runtime_output import project_runtime_history
+    from agent_execution.output.nexent_output import NexentOutputAdapter
+    from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     output = NexentOutputAdapter()
     storage = AssistantMessageProjection(persist_units=True)
@@ -441,8 +441,8 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
     import docker
 
     from agent_execution.output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from agent_execution.output.nexent_output import NexentOutputAdapter, normalize_nexent_history
-    from agent_execution.output.runtime_output import project_runtime_history
+    from agent_execution.output.nexent_output import NexentOutputAdapter
+    from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
     from nexent.core.agents.sandbox import execution as sandbox
 
     name = f"jiuwen-parallel-test-{uuid4().hex[:12]}"
@@ -622,8 +622,8 @@ def test_native_resource_batches_overlap_and_serialize_conflicts(monkeypatch, tm
 @pytest.mark.parametrize(("shared_budget", "expected_peak"), [(False, 4), (True, 3)])
 def test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch(monkeypatch, tmp_path, shared_budget, expected_peak):
     from agent_execution.output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from agent_execution.output.nexent_output import NexentOutputAdapter, normalize_nexent_history
-    from agent_execution.output.runtime_output import project_runtime_history
+    from agent_execution.output.nexent_output import NexentOutputAdapter
+    from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     with resource_provider(tmp_path) as url:
         info, state, output = asyncio.run(run_native_a2a_image_inspection(monkeypatch, url,

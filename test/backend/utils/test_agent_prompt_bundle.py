@@ -347,7 +347,7 @@ def test_ut_be_dpr_009_shared_loader_is_a_thin_template_provider():
     """UT-BE-DPR-009: Both services delegate the prompt contract to the SDK."""
     loader_source = (
         Path(__file__).parents[3]
-        / "backend" / "agent_execution" / "preparation" / "prompt_catalog.py"
+        / "agent_execution" / "preparation" / "prompt_catalog.py"
     ).read_text(encoding="utf-8")
 
     assert "_REQUIRED_SECTIONS" not in loader_source
@@ -362,7 +362,7 @@ def test_ut_be_dpr_009_shared_loader_is_a_thin_template_provider():
 def test_ut_be_dpr_009_context_adapter_requires_an_explicit_bundle():
     """UT-BE-DPR-009: Backend cannot reload Management templates implicitly."""
     context_source = (
-        Path(__file__).parents[3] / "backend" / "agent_execution" / "preparation" / "context_inputs.py"
+        Path(__file__).parents[3] / "agent_execution" / "preparation" / "context_inputs.py"
     ).read_text(encoding="utf-8")
 
     assert "agent_execution.preparation.prompt_catalog" not in context_source

@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 from redis.exceptions import RedisError
 
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AgentRunConcurrencyExceededError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError,

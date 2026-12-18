@@ -12,7 +12,7 @@ from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import AgentResume, CompatibilityConversationRun
 from contracts.constants.constants import DEFAULT_EN_TITLE
 from infrastructure.agentos_identity import ServicePrincipal

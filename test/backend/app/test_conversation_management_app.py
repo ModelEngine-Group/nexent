@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from contracts.conversation import BranchConversationRequest
+from contracts.conversation.messages import BranchConversationRequest
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ValidationError
 
@@ -376,7 +376,7 @@ async def test_rename_conversation_success(conversation_mocks):
 
 @pytest.mark.asyncio
 async def test_automatic_fallback_rename_returns_false_without_claiming_a_write(conversation_mocks):
-    from contracts.conversation import RenameRequest
+    from contracts.conversation.messages import RenameRequest
 
     conversation_mocks['get_current_user_id'].return_value = ("user", "tenant")
     conversation_mocks['rename_conversation'].return_value = False

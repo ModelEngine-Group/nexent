@@ -95,9 +95,9 @@ sys.modules['management.services.knowledge_base.summary.service'] = summary_serv
 sys.modules['infrastructure.redis.legacy_task_state'] = types.ModuleType('infrastructure.redis.legacy_task_state')
 sys.modules['management.services.identity.groups'] = types.ModuleType('management.services.identity.groups')
 
-# knowledge_summary_app only needs this request model from contracts.agent. Keeping
+# knowledge_summary_app only needs this request model from contracts.agent.requests. Keeping
 # it local avoids importing unrelated EmailStr models and optional validators.
-consts_model_mock = types.ModuleType('contracts.agent')
+consts_model_mock = types.ModuleType('contracts.agent.requests')
 
 
 class ChangeSummaryRequest(BaseModel):

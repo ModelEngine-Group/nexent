@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
-from agentos.knowledge import FileCleanseLookup
-from contracts.knowledge_cleanse import KnowledgeCleanseLookup
+from agentos.knowledge.protocol import FileCleanseLookup
+from contracts.knowledge.cleanse import KnowledgeCleanseLookup
 from management.services.file.cleanse import execution as worker
 from management.services.file.cleanse.lease import CleanseLeaseGuard
 from management.services.file.cleanse.worker import HANDLER
@@ -152,7 +152,7 @@ def test_default_parser_factory_defers_all_handles_until_child(mocker, kind):
     else:
         snapshot.update(request.model_dump(include={'knowledge_id', 'file_id', 'file_version'}))
         snapshot['job_id'] = '1' * 32
-        from contracts.knowledge_cleanse import KnowledgeCleanseLookup
+        from contracts.knowledge.cleanse import KnowledgeCleanseLookup
         run = KnowledgeCleanseLookup(**request.model_dump(include={'knowledge_id', 'file_id', 'file_version'}), job_id='1' * 32)
     snapshot.update(scope_kind=kind, request_payload=request.model_dump(mode='json'))
     ctx = context()

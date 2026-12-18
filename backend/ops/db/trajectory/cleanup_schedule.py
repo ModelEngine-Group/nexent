@@ -6,7 +6,7 @@ import json
 from sqlalchemy import func, select, text
 
 # isort: split
-from contracts.trajectory import CleanupPolicy
+from contracts.system.trajectory import CleanupPolicy
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.tenant_config_record import TenantConfig
 

@@ -12,8 +12,8 @@ from sqlalchemy.orm import Query, Session
 from management.db.conversation import repository as db
 from management.services.conversation import service as conversations
 from contracts.errors.exceptions import WorkbenchConfigVersionConflict
-from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.agent import WorkbenchSessionConfig
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
+from contracts.agent.requests import WorkbenchSessionConfig
 
 
 def scope(provider, ids):

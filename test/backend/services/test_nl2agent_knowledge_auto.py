@@ -163,7 +163,7 @@ def test_native_catalog_only_requests_counts_for_authorized_names(monkeypatch):
 
 def test_recommendation_request_rejects_client_queries_and_model_overrides():
     from pydantic import ValidationError
-    from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
+    from contracts.nl2agent.resources import KnowledgeRecommendationsRequest
     with pytest.raises(ValidationError):
         KnowledgeRecommendationsRequest(agent_id=1, conversation_id=2, card_id="card", state_version=1,
                                         queries=["untrusted"], embedding_model_id=99)

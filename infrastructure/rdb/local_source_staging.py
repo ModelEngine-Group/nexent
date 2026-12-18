@@ -2,7 +2,7 @@
 """Management-only staging records for local uploads without a knowledge base."""
 
 import sqlalchemy as sa
-from contracts.knowledge_ingestion import LOCAL_SOURCE_DATASET as DATASET
+from contracts.knowledge.ingestion import LOCAL_SOURCE_DATASET as DATASET
 
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.record_audit import RecordAudit

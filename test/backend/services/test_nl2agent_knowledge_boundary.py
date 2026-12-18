@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from contracts.nl2agent_resources import VerificationCheck
+from contracts.nl2agent.resources import VerificationCheck
 from agent_execution.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
 from management.services.agent.nl2agent import drafts as legacy
@@ -65,7 +65,7 @@ async def test_recall_verification_and_binding_card_do_not_query_knowledge(monke
 @pytest.mark.parametrize("name,field", [("knowledge_base_search", "index_names"), ("aidp_search", "kds_list")])
 @pytest.mark.parametrize("configured,selected,ready", [(True, True, True), (False, True, False), (True, False, False)])
 async def test_binding_summary_uses_saved_configuration_without_provider(monkeypatch, name, field, configured, selected, ready):
-    from contracts.nl2agent_resource_tools import ResourceCandidate
+    from contracts.nl2agent.resource_tools import ResourceCandidate
 
     resource = {
         "candidate_ref": "tool:2", "resource_type": "tool", "source": "LOCAL_TOOL", "name": name,

@@ -5,7 +5,7 @@ import hashlib
 import json
 from contextlib import closing, contextmanager
 
-from agentos.knowledge_chunk_projection import (
+from agentos.knowledge.projection import (
     PUBLIC_CHUNK_SOURCE_KEY,
     public_chunk_source,
 )

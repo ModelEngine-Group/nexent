@@ -13,9 +13,9 @@ from agentos.errors import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
-from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
-from agentos.knowledge_base_deletion import runtime_base_delete_request
+from contracts.knowledge.admission import UPLOAD_ADMISSION_DATASET as FILES
+from contracts.knowledge.admission import KnowledgeBaseDeletionIntent
+from agentos.knowledge.deletion import runtime_base_delete_request
 from management.services.knowledge_base.base_deletion.execute import (
     KnowledgeBaseDeletionJournal,
     request_knowledge_base_deletion,

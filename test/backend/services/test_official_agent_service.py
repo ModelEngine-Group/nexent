@@ -16,16 +16,16 @@ import pytest
 
 from pydantic import BaseModel, model_validator
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _BACKEND_DIR = _REPO_ROOT / "backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
-# Mock contracts.agent before importing the service under test so the module stays
-# isolated from other test files that install their own fake contracts.agent.
-consts_model = types.ModuleType("contracts.agent")
+# Mock contracts.agent.requests before importing the service under test so the module stays
+# isolated from other test files that install their own fake contracts.agent.requests.
+consts_model = types.ModuleType("contracts.agent.requests")
 
 
 class _ModelConnectStatusEnum(Enum):
@@ -200,7 +200,7 @@ consts_model.AgentRepositorySnapshot = _AgentRepositorySnapshot
 consts_model.ProcessParams = _ProcessParams
 consts_model.ToolInstanceInfoRequest = _ToolInstanceInfoRequest
 # The naming service imports model_management_db, which imports this helper
-# while the test intentionally replaces contracts.agent with an isolated stub.
+# while the test intentionally replaces contracts.agent.requests with an isolated stub.
 consts_model.filter_extra_params = lambda params: params
 install_business_contract_stubs(consts_model)
 
@@ -1436,7 +1436,7 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     with patch.dict(
         sys.modules,
         {
-            "contracts.agent": consts_model,
+            "contracts.agent.requests": consts_model,
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,

@@ -8,8 +8,8 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge import KEY_PLATFORM_CAPACITY_BYTES, KEY_TENANT_HARD_LIMIT_BYTES
-from contracts.roles import has_any_role
+from contracts.knowledge.scope import KEY_PLATFORM_CAPACITY_BYTES, KEY_TENANT_HARD_LIMIT_BYTES
+from contracts.access.roles import has_any_role
 from management.services.knowledge_base.platform_quota.read import PlatformQuotaReader
 from management.services.knowledge_base.quota.allocation_read import (
     QuotaAllocationReader,

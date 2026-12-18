@@ -9,9 +9,9 @@ import pytest
 from agentos.errors import ConversationRunError
 from starlette.responses import Response
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, CompatibilityConversationRun
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from management.services.agent.prepared import turn as service
 

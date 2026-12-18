@@ -8,7 +8,7 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     CleanseArtifact,
     FileCleanseLookup,
     FileCleanseRequest,

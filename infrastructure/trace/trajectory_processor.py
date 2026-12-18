@@ -12,7 +12,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
-from contracts.trajectory import CleanupPolicy
+from contracts.system.trajectory import CleanupPolicy
 from nexent.monitor.duration import duration_attributes
 from opentelemetry import trace
 from opentelemetry.sdk.trace import SpanProcessor

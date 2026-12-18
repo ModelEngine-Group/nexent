@@ -2,7 +2,7 @@
 """UT-BE-DPR-DELETE-RESULT-02: confirmed deletion counts never overwrite upload progress."""
 
 import pytest
-from agentos.knowledge import KnowledgeJobState
+from agentos.knowledge.protocol import KnowledgeJobState
 from nexent.storage.errors import InvalidInput
 
 from test.backend.services.test_cleanse_jobs import context

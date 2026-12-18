@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from agentos.protocol import AgentOperation
-from contracts.authentication import NorthboundContext
+from contracts.access.authentication import NorthboundContext
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeQueueTimeoutError
 from agentos.errors import RuntimeUpstreamError

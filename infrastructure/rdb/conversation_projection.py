@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import RUN_ID_PATTERN
 from contracts.constants.constants import HISTORY_SUMMARY_UNIT_TYPE
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import HistorySummaryPersistenceError
 from infrastructure.rdb import conversation_projection_receipt
 from infrastructure.rdb.audit_fields import add_creation_tracking
@@ -20,7 +20,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_message_write import touch_conversation_activity
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
-from agentos.knowledge import validate_knowledge_source_reference
+from agentos.knowledge.protocol import validate_knowledge_source_reference
 from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 

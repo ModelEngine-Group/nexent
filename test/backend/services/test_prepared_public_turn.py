@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import (
     AgentLegacyResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityConversationRun,
     ModelBindings, RunModelBinding,
@@ -684,7 +684,7 @@ async def test_recovery_discards_run_stopped_before_runtime_admission(flow):
 async def test_workbench_stale_revision_rejects_before_runtime(mocker, stale):
     from agentos.errors import ConversationRunError
 
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     config = WorkbenchSessionConfig(mode="generic_chat")
     request = AgentRequest(

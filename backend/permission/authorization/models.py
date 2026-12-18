@@ -4,7 +4,7 @@
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from contracts.roles import normalize_roles
+from contracts.access.roles import normalize_roles
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,7 @@
 """Summary admission snapshots reject credentials and ambiguous terminal outcomes."""
 
 import pytest
-from contracts.knowledge_summary import SummarySchedule
+from contracts.knowledge.summary import SummarySchedule
 from pydantic import ValidationError
 
 

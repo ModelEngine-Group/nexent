@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
-from agentos.northbound_a2a import NorthboundA2ATask
-from contracts.a2a import answer_artifact
+from agentos.northbound.a2a import NorthboundA2ATask
+from contracts.integration.a2a import answer_artifact
 from agent_execution.output.a2a import (
     A2AOutput,
     a2a_agent_adapter as adapter,

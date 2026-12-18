@@ -24,8 +24,8 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from management.api.conversation import management as routes
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.conversation import MessageRequest, MessageUnit
-from contracts.conversation import MessageSource, encode_activity_cursor
+from contracts.conversation.messages import MessageRequest, MessageUnit
+from contracts.conversation.messages import MessageSource, encode_activity_cursor
 from management.db.conversation import repository as db
 from management.db.conversation import pins as pins
 from infrastructure.rdb import conversation_message_write, conversation_projection

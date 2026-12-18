@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 
 from pydantic import ValidationError
 
-from contracts.agent import WorkbenchSessionConfig
-from contracts.automation import (
+from contracts.agent.requests import WorkbenchSessionConfig
+from contracts.agent.automation import (
     AutomationProposalConfirmRequest, AutomationProposalStatus, AutomationSource, AutomationTaskCreateRequest,
     AutomationTaskStatus, CapabilityResolution, ScheduleTrigger,
 )

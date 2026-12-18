@@ -17,9 +17,9 @@ from agentos.protocol import (
     PreparedConversationIngress,
     RunSpecModel,
 )
-from contracts.authentication import NorthboundContext
+from contracts.access.authentication import NorthboundContext
 from contracts.errors.exceptions import LimitExceededError
-from agentos.northbound_chat import (
+from agentos.northbound.chat import (
     NorthboundChatAudit,
     NorthboundChatPreparation,
     NorthboundPreparedChat,

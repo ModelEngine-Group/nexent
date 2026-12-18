@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from contracts.resource_denylist import TenantDenylistUpdate
+from contracts.access.denylist import TenantDenylistUpdate
 from permission.resources.denylist import DenylistConflict, read_denylist, update_denylist
 from permission.authentication.session import authenticate
 from permission.authorization.models import CurrentUser

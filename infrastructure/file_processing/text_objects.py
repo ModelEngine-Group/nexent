@@ -3,7 +3,7 @@
 
 import re
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     FileCleanseLookup,
     ObjectReference,
     cleanse_output_prefix,

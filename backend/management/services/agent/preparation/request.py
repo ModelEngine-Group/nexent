@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve request configuration without loading the legacy execution facade."""
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 
 
 def apply_workbench_runtime_plan(

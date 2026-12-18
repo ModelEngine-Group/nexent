@@ -10,12 +10,12 @@ from functools import partial
 from time import monotonic
 from types import SimpleNamespace
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeContentRequest,
     KnowledgeLegacyImageLocator,
 )
-from agentos.knowledge_chunk_projection import public_chunk_source
-from contracts.knowledge_maintenance import LEGACY_INDEX_OWNER
+from agentos.knowledge.projection import public_chunk_source
+from contracts.knowledge.maintenance import LEGACY_INDEX_OWNER
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,

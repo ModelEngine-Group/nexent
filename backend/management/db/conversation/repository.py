@@ -10,7 +10,7 @@ from sqlalchemy import and_, asc, desc, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from agentos.knowledge import validate_knowledge_source_reference
+from agentos.knowledge.protocol import validate_knowledge_source_reference
 from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
@@ -18,7 +18,7 @@ from contracts.constants.constants import (
     DEFAULT_TENANT_ID,
     MESSAGE_ROLE,
 )
-from contracts.conversation import (
+from contracts.conversation.messages import (
     ConversationHistory,
     MessageSource,
     decode_activity_cursor,
@@ -34,7 +34,7 @@ from contracts.errors.exceptions import (
     RuntimeMetadataVersionConflict,
     WorkbenchConfigVersionConflict,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_admission_state import resolve_conversation_retry_user as _resolve_conversation_retry_user
 from infrastructure.rdb.conversation_history import read_historical_context_in_session

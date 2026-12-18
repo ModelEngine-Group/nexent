@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge import INTERRUPTED_UPLOADS
+from contracts.knowledge.scope import INTERRUPTED_UPLOADS
 from nexent.storage.models import (
     Comparison,
     FieldPatch,
@@ -105,7 +105,7 @@ def recover_northbound_tasks() -> dict[str, int]:
 
 def _delete_interrupted_object(record):
     from contracts.constants import environment
-    from contracts.knowledge import StorageObjectReference
+    from contracts.knowledge.scope import StorageObjectReference
     from nexent.storage.errors import NotFound, OutcomeUnknown, Unavailable
     from nexent.storage.models import ObjectRef
 

@@ -7,8 +7,8 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.knowledge import KEY_TENANT_HARD_LIMIT_BYTES
-from contracts.roles import has_any_role
+from contracts.knowledge.scope import KEY_TENANT_HARD_LIMIT_BYTES
+from contracts.access.roles import has_any_role
 from management.services.knowledge_base.quota.authorization import (
     quota_identity_roles,
     require_quota_scope,

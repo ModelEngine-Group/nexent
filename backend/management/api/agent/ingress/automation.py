@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 
 from agentos.protocol import AgentStop, ManagementOperation
-from agentos.automation_ingress import (
+from agentos.ingress.automation import (
     AutomationCancellationResult,
     AutomationManualAdmission,
     AutomationManualCompletion,

@@ -65,7 +65,7 @@ async def http(app, path, body=None, disconnect_after=None):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from agentos.protocol import PreparedAgentCreatorRun, PreparedSkillCreatorRun
     from management.api.agent import conversation_run
     from management.api.agent.creator import routes as agent_api

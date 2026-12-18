@@ -4,7 +4,7 @@
 from dataclasses import replace
 
 import sqlalchemy as sa
-from contracts.knowledge_ingestion import (
+from contracts.knowledge.ingestion import (
     ACTIVE_LEGACY_FILE_IDS,
     INGESTION_DATASET,
     LEGACY_FILE_ID_OCCUPANCY,

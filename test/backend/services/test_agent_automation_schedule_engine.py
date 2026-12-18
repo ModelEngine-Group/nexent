@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-from contracts.automation import ScheduleMode, ScheduleRuleType, ScheduleTrigger
+from contracts.agent.automation import ScheduleMode, ScheduleRuleType, ScheduleTrigger
 from infrastructure.automation_schedule import compute_next_fire_at
 from management.services.automation.scheduler import is_valid_cron_expression
 from nexent.scheduler import triggers as trigger_engine

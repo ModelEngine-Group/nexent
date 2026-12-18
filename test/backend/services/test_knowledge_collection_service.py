@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from agentos.protocol import ModelMetadata
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeCollectionEnsure,
     KnowledgeCollectionGrant,
     KnowledgeCollectionLookup,

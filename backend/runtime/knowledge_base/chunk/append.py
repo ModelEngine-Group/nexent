@@ -8,10 +8,10 @@ import time
 from uuid import uuid4
 
 from agentos.protocol import EmbeddingInvocation, ModelMetadata
-from agentos.knowledge import ModelVersion
-from agentos.knowledge_chunk_mutation import ChunkMutationIntent
-from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
-from agentos.knowledge_documents import (
+from agentos.knowledge.protocol import ModelVersion
+from agentos.knowledge.mutation import ChunkMutationIntent
+from agentos.knowledge.projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge.documents import (
     KnowledgeDocumentsAppend,
     KnowledgeDocumentsAppended,
 )

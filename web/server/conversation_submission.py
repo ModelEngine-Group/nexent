@@ -4,7 +4,7 @@
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import CompatibilityConversationRun
 from fastapi import HTTPException
 

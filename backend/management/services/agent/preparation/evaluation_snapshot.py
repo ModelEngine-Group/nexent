@@ -5,8 +5,8 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from contracts.conversation import format_annotations_for_llm
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.conversation.messages import format_annotations_for_llm
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import (
     AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun,
 )
@@ -20,7 +20,7 @@ from contracts.errors.exceptions import (
     ValidationError,
 )
 from agentos.errors import RuntimeMetadataValidationError
-from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
 from infrastructure.agent_attachments import validate_attachment_references
 from agent_execution.snapshot.compiler import compile_snapshot

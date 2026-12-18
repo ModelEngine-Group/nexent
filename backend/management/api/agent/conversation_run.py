@@ -10,7 +10,7 @@ from starlette.responses import Response
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from web.server.request_context import ConversationRunRoute
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import (
     EVENT_ID_PATTERN, IDEMPOTENCY_KEY_PATTERN, RUN_ID_PATTERN, AgentResume, AgentStop, CompatibilityConversationRun,
 )

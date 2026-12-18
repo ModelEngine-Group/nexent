@@ -4,8 +4,8 @@
 
 import pytest
 
-from contracts.agent import AgentInfoRequest
-from contracts.authentication import AuthenticatedIdentity
+from contracts.agent.requests import AgentInfoRequest
+from contracts.access.authentication import AuthenticatedIdentity
 from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError, ForbiddenError
 from management.services.agent import configuration as service
 

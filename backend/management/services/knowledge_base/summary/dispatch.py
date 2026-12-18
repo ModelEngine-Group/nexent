@@ -10,7 +10,7 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.constants.constants import SCHEDULER_CHECK_INTERVAL_SECONDS
-from contracts.knowledge_summary import SUMMARY_DISPATCH_DATASET
+from contracts.knowledge.summary import SUMMARY_DISPATCH_DATASET
 from management.services.knowledge_base.summary.coordinator import SummaryCoordinator
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (

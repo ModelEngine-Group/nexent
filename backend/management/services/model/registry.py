@@ -18,9 +18,9 @@ from contracts.constants.constants import (
     TOKENPONY_BASE_URL,
 )
 from contracts.errors.exceptions import ModelProviderError
-from contracts.model import ModelConnectStatusEnum, ProviderEnum, _infer_model_type_from_name
+from contracts.model.requests import ModelConnectStatusEnum, ProviderEnum, _infer_model_type_from_name
 from nexent.core.model_service.compatibility.model_names import add_repo_to_name
-from contracts.model_names import sort_models_by_id, split_repo_name
+from contracts.model.names import sort_models_by_id, split_repo_name
 from infrastructure.model_reasoning import (
     _apply_model_reasoning_default,
     _enrich_discovered_model_reasoning_capability,

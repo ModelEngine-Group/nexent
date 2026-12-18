@@ -3,7 +3,7 @@
 
 from contextlib import contextmanager
 
-from contracts.knowledge_cleanse import CLEANSE_HANDLER, CLEANSE_QUEUE_NAMESPACE
+from contracts.knowledge.cleanse import CLEANSE_HANDLER, CLEANSE_QUEUE_NAMESPACE
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.cleanse_dispatch import bind_cleanse_dispatch

@@ -2,7 +2,7 @@
 """Pure authorization policy shared by locked membership write paths."""
 
 from contracts.errors.exceptions import ForbiddenError
-from contracts.roles import SPECIAL_ROLES, has_any_role, roles_from_record
+from contracts.access.roles import SPECIAL_ROLES, has_any_role, roles_from_record
 
 
 def check_managed_target(actor, target):

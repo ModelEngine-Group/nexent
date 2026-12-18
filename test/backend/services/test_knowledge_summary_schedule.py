@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
-from contracts.knowledge_summary import SUMMARY_DATASET, SummarySchedule
+from contracts.knowledge.summary import SUMMARY_DATASET, SummarySchedule
 from management.services.knowledge_base.summary.schedule import SummaryScheduleJournal
 from management.services.knowledge_base.summary.settings import (
     authorized_summary_journal,

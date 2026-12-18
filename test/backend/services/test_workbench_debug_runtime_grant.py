@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from redis.exceptions import ConnectionError
 
-from contracts.agent import WorkbenchSessionConfig
+from contracts.agent.requests import WorkbenchSessionConfig
 from agentos.protocol import ToolBinding, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import workbench_debug_grant

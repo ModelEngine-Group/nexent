@@ -15,20 +15,20 @@ from uuid import uuid4
 
 from management.db.a2a import repository as a2a_agent_db
 from contracts.constants.constants import PROTOCOL_HTTP_JSON, PROTOCOL_JSONRPC
-from contracts.a2a import answer_artifact
-from agent_execution.output.a2a import (
-    A2AOutput,
+from contracts.integration.a2a import answer_artifact
+from agent_execution.output.a2a import A2AOutput
+from management.services.a2a.event_parts import (
     build_agent_run_event_parts,
     coalesce_consecutive_events,
     extract_final_answer,
 )
 from infrastructure.rdb.client import get_db_session
-from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
+from contracts.integration.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
 from contracts.constants.environment import CONFIGURED_NORTHBOUND_EXTERNAL_URL
 from agentos.errors import RuntimeUpstreamError
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agent_execution.output.a2a import A2AAgentAdapter
-from contracts.a2a import A2AExecutionContext
+from contracts.integration.a2a import A2AExecutionContext
 from management.services.a2a.validation import validate_a2a_agent_name
 from management.services.agent.runtime.client import forward_a2a_run
 

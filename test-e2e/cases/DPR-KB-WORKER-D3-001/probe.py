@@ -18,7 +18,7 @@ sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
 import httpx
 import uvicorn
 from content_probe import prepare_content, prove_content
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeFileReference,
     KnowledgeFileUpload,
@@ -28,8 +28,8 @@ from agentos.knowledge import (
 )
 from contracts.constants import environment
 from agentos.errors import RuntimeUpstreamError
-from contracts.knowledge_cleanse import KnowledgeCleanseRequest
-from contracts.knowledge_deletion import KnowledgeDeletionIntent
+from contracts.knowledge.cleanse import KnowledgeCleanseRequest
+from contracts.knowledge.deletion import KnowledgeDeletionIntent
 from deletion_probe import prove_deletion
 from fastapi import FastAPI
 from management.api.knowledge_base.agentos_authorization import (
@@ -487,7 +487,7 @@ def main(run_id, *, dispatch_only=False):
 
                 evidence.update(await prove_search(public, actor, request, content.decode(), searches))
                 search_service = KnowledgeSearchService(rpc, models)
-                from agentos.knowledge import KnowledgeSearchAuthorization
+                from agentos.knowledge.protocol import KnowledgeSearchAuthorization
                 grant = await rpc.authorize_knowledge_search(
                     KnowledgeSearchAuthorization(knowledge_ids=[1]), actor.user_id, actor.tenant_id)
                 bindings = [(grant.knowledge_bases[0], request.embedding_model)]
@@ -654,7 +654,7 @@ def main(run_id, *, dispatch_only=False):
                     "infrastructure/knowledge_content.py",
                     "backend/management/services/knowledge_base/search_authorization.py",
                     "backend/management/services/knowledge_base/file/authorization.py",
-                    "backend/agentos/knowledge.py",
+                    "backend/agentos/knowledge/protocol.py",
                     "backend/runtime/agentos/routers/knowledge.py",
                     "backend/management/api/knowledge_base/agentos_authorization.py",
                     "infrastructure/agentos_client.py",

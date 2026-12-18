@@ -6,7 +6,7 @@ import logging
 from dataclasses import replace
 from threading import Event
 
-from agentos.knowledge import KnowledgeLegacyImageRequest
+from agentos.knowledge.protocol import KnowledgeLegacyImageRequest
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from contracts.agent import ExportAndImportAgentInfo
+from contracts.agent.requests import ExportAndImportAgentInfo
 from management.services.agent import transfer
 
 

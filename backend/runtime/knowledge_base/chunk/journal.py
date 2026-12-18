@@ -3,9 +3,9 @@
 
 import re
 
-from agentos.knowledge import KnowledgeFileReference
-from agentos.knowledge_base_deletion import BASE_DELETION_DATASET as BASE
-from agentos.knowledge_chunk_mutation import (
+from agentos.knowledge.protocol import KnowledgeFileReference
+from agentos.knowledge.deletion import BASE_DELETION_DATASET as BASE
+from agentos.knowledge.mutation import (
     ACTIVE_STATUSES,
     CHANGES,
     STATES,

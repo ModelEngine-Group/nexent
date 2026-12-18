@@ -8,8 +8,8 @@ from agent_execution.output.nexent_output import (
     NexentOutputAdapter,
     NexentSSEAdapter,
     adapt_nexent_stream,
-    normalize_nexent_history,
 )
+from management.services.conversation.history_projection import normalize_nexent_history
 
 
 def event(kind, sequence, **fields):

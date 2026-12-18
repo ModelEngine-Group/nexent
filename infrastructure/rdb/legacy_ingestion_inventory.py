@@ -2,7 +2,7 @@
 """Aggregate ledger evidence for outstanding legacy ingestion work."""
 
 import sqlalchemy as sa
-from contracts.knowledge_maintenance import LEGACY_INGESTION_INVENTORY, LEGACY_TASK_REFERENCES
+from contracts.knowledge.maintenance import LEGACY_INGESTION_INVENTORY, LEGACY_TASK_REFERENCES
 from nexent.storage.errors import ScopeDenied, Unavailable
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 

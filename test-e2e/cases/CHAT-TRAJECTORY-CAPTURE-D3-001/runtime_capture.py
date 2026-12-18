@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 
-from contracts.conversation import MessageRequest
+from contracts.conversation.messages import MessageRequest
 from infrastructure.rdb.client import db_client
 from management.services.conversation.service import save_message
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig

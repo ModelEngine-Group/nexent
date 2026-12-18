@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeFileDelete,
     KnowledgeFileUpload,
     KnowledgeJobInspection,
@@ -15,8 +15,8 @@ from agentos.knowledge import (
     KnowledgeJobState,
     knowledge_job_id,
 )
-from agentos.knowledge_chunk_mutation import ACTIVE_STATUSES, CHANGES
-from contracts.knowledge_deletion import runtime_file_delete_request
+from agentos.knowledge.mutation import ACTIVE_STATUSES, CHANGES
+from contracts.knowledge.deletion import runtime_file_delete_request
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,

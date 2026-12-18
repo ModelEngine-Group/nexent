@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Shared storage operations for a staged conversation turn."""
 
-from contracts.conversation import NO_ASSISTANT_MESSAGE
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 import json
 from copy import deepcopy
 from dataclasses import dataclass
@@ -10,9 +10,9 @@ from datetime import datetime, timezone
 from sqlalchemy import func, or_, select, update
 
 from agentos.protocol import AgentRunReference
-from contracts.automation import AutomationProposalStatus
+from contracts.agent.automation import AutomationProposalStatus
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException, AutomationNotFoundError, ConversationNotFoundError, RuntimeMetadataVersionConflict,

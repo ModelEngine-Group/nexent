@@ -2,7 +2,7 @@
 """Shared NL2Agent tool names and schemas for Management and Runtime."""
 import json
 from nexent.core.agents.contracts.config import ToolConfig
-from contracts.nl2agent_resources import MAX_REQUIREMENTS
+from contracts.nl2agent.resources import MAX_REQUIREMENTS
 
 NL2A_MCP_SERVICE_NAME = "nl2a"
 SEARCH_INSTALLED_MCP_TOOLS_LOCAL_NAME = "search_installed_mcp_tools"

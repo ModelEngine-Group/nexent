@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import httpx
 from agentos.errors import RuntimeServiceTimeoutError
-from contracts.knowledge import VectorDatabaseType
+from contracts.knowledge.scope import VectorDatabaseType
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled, StorageError
 from nexent.storage.models import OperationContext

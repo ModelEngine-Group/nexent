@@ -5,8 +5,8 @@ import asyncio
 import json
 import logging
 
-from contracts.conversation import MessageSource
-from agentos.knowledge import validate_knowledge_source_reference
+from contracts.conversation.messages import MessageSource
+from agentos.knowledge.protocol import validate_knowledge_source_reference
 
 from nexent.core.agents.prompt.user_context import (
     strip_current_time_prefix,
@@ -19,8 +19,8 @@ from nexent.monitor import get_monitoring_manager, set_monitoring_context, set_m
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.constants.constants import MESSAGE_ROLE, DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
-from contracts.agent import AgentRequest
-from contracts.conversation import (
+from contracts.agent.requests import AgentRequest
+from contracts.conversation.messages import (
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     MessageRequest,
     MessageUnit,
@@ -77,8 +77,8 @@ from management.db.conversation.repository import append_conversation_user_messa
 from management.services.configuration.tenant.settings import tenant_config_manager
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from infrastructure.model_text import remove_think_blocks
-from agent_execution.output.runtime_output import is_runtime_event, project_runtime_history
-from agent_execution.output.nexent_output import normalize_nexent_history
+from agent_execution.output.runtime_output import is_runtime_event
+from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
 logger = logging.getLogger("conversation_management_service")
 monitoring_manager = get_monitoring_manager()
@@ -524,7 +524,7 @@ def update_conversation_workbench_config_service(
 ) -> Dict[str, Any]:
     """Validate and atomically replace a conversation Workbench declaration."""
 
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     normalized = WorkbenchSessionConfig.model_validate(config).model_dump(mode="json")
     return replace_conversation_workbench_config(
@@ -546,7 +546,7 @@ def update_conversation_workbench_and_metadata_service(
 ) -> Dict[str, Any]:
     """Validate Workbench config and commit it with runtime metadata atomically."""
 
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     normalized = WorkbenchSessionConfig.model_validate(config).model_dump(mode="json")
     return replace_conversation_workbench_and_metadata(
@@ -625,7 +625,7 @@ def _resolve_knowledge_scope_for_update(
     **kwargs,
 ):
     """Load the scope resolver lazily to avoid service import cycles."""
-    from contracts.knowledge import ConversationKnowledgeScopeRequest
+    from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
     from management.services.knowledge_base.scope import resolve_knowledge_scope
 
     return resolve_knowledge_scope(
@@ -998,7 +998,7 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                 config = history_data.get("workbench_config")
                 if (history_data.get("agent_system_key") == "nl2skill_main"
                         or isinstance(config, dict) and config.get("mode") == "skill_create"):
-                    from agent_execution.output.skill_stream_parser import project_skill_history_units
+                    from management.services.conversation.skill_history import project_skill_history_units
 
                     message_units = project_skill_history_units(message_units)
                 message_content, message_units, invalid_runtime_answer = project_runtime_history(

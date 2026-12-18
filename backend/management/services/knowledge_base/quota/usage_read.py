@@ -3,7 +3,7 @@
 
 from functools import partial
 
-from contracts.knowledge import STORAGE_LEDGER_DATASET as LEDGER
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET as LEDGER
 from management.services.knowledge_base.quota.read import TenantQuotaReader
 from nexent.storage.errors import Conflict
 from nexent.storage.models import Comparison, PageRequest, RecordQuery

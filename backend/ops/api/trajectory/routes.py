@@ -6,8 +6,8 @@ import logging
 from typing import Annotated, Literal
 
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role
-from contracts.trajectory import CleanupRequest, CleanupScheduleRequest, RecordsQuery
+from contracts.access.roles import has_any_role
+from contracts.system.trajectory import CleanupRequest, CleanupScheduleRequest, RecordsQuery
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response

@@ -23,7 +23,7 @@ import uvicorn
 from botocore.config import Config
 from agentos.protocol import AgentToolInvocation, ToolBinding
 from contracts.constants import environment
-from contracts.knowledge_cleanse import parse_cleanse_request
+from contracts.knowledge.cleanse import parse_cleanse_request
 from fastapi import FastAPI, Response
 from management.api.file.agentos_cleanse import create_file_cleanse_router
 from management.services.file.cleanse.executor import CleanseExecutor

@@ -3,9 +3,9 @@
 
 from dataclasses import replace
 
-from contracts.knowledge import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
-from contracts.knowledge_deletion import DELETION_DATASET
-from contracts.knowledge_ingestion import ACTIVE_LEGACY_FILE_IDS
+from contracts.knowledge.scope import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
+from contracts.knowledge.deletion import DELETION_DATASET
+from contracts.knowledge.ingestion import ACTIVE_LEGACY_FILE_IDS
 from nexent.storage.errors import ScopeDenied
 
 from infrastructure.rdb.knowledge_deletion_metadata import metadata_catalog

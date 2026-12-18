@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from agentos.protocol import ModelMetadata
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeLegacyImageRequest,
     KnowledgeSearchHit,
     KnowledgeSearchResult,
@@ -175,7 +175,7 @@ async def test_timed_out_search_is_not_replayed(runtime_search):
 
 
 async def test_northbound_passes_original_actor_and_handles_unresolved_name(monkeypatch):
-    from contracts.knowledge import HybridSearchRequest
+    from contracts.knowledge.scope import HybridSearchRequest
     from management.services.knowledge_base import names
     from management.services.northbound.service import search_hybrid_for_northbound
 

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Live quota identity checks do not depend on KB visibility or user groups."""
 
-from contracts.roles import roles_from_record
+from contracts.access.roles import roles_from_record
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 

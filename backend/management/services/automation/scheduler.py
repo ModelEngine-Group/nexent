@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Hashable
 
-from contracts.automation import ScheduleTrigger
+from contracts.agent.automation import ScheduleTrigger
 from contracts.constants import environment
 from contracts.constants.environment import (
     AGENT_AUTOMATION_ENABLED,

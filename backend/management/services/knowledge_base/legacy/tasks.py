@@ -4,9 +4,9 @@
 import hashlib
 import re
 
-from contracts.knowledge_cleanse import cleanse_job_id
-from contracts.knowledge_ingestion import KnowledgeIngestionIntent
-from contracts.knowledge_maintenance import (
+from contracts.knowledge.cleanse import cleanse_job_id
+from contracts.knowledge.ingestion import KnowledgeIngestionIntent
+from contracts.knowledge.maintenance import (
     INSPECTION_FILES,
     LEGACY_TASKS,
     LegacyTaskArchiveFinding,

@@ -3,7 +3,7 @@
 
 import pytest
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client
 from .test_prepared_public_turn import ACTOR, PAYLOAD, REFERENCE, flow

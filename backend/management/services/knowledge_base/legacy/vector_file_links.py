@@ -4,8 +4,8 @@
 from collections import defaultdict
 from urllib.parse import urlsplit
 
-from contracts.knowledge_ingestion import ACTIVE_LEGACY_FILE_IDS, is_historical_file_id
-from contracts.knowledge_maintenance import LegacyVectorFileLink
+from contracts.knowledge.ingestion import ACTIVE_LEGACY_FILE_IDS, is_historical_file_id
+from contracts.knowledge.maintenance import LegacyVectorFileLink
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery
 

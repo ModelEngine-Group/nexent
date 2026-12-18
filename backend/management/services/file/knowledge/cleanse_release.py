@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resource-authorized release retains uploader identity and never replays a delete."""
 
-from agentos.knowledge import ObjectReference, cleanse_output_prefix
-from contracts.knowledge_cleanse import cleanse_lookup, parse_cleanse_request
+from agentos.knowledge.protocol import ObjectReference, cleanse_output_prefix
+from contracts.knowledge.cleanse import cleanse_lookup, parse_cleanse_request
 from management.services.file.cleanse.cancellation import require_knowledge_cleanup
 from management.services.file.cleanse.jobs import DATASET
 from management.services.file.knowledge.artifact_cleanup import (

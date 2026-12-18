@@ -9,7 +9,7 @@ from agent_execution.nl2agent import resource_ranking as ranking
 from runtime.agentos.creator.config import build_nl2agent_system_prompt
 from agent_execution.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import drafts as service
-from contracts.nl2agent_resource_tools import ResourceRequirement
+from contracts.nl2agent.resource_tools import ResourceRequirement
 
 
 def resource(name, description, **extra):
@@ -92,7 +92,7 @@ def test_prompt_separates_resource_capability_from_runtime_search_content(langua
 
 
 def test_knowledge_capability_queries_recall_native_tool_for_material_requests():
-    from contracts.knowledge_tool import knowledge_tool_info
+    from contracts.knowledge.tool import knowledge_tool_info
     from nexent.core.tools.haotian_search_tool import HaotianSearchTool
 
     catalog = [resource(tool.name, tool.description,

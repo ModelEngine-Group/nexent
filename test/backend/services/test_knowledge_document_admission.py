@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.knowledge import STORAGE_LEDGER_DATASET
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET
 from management.services.knowledge_base import document_admission as module
 from management.services.knowledge_base.source import reference as source_reference
 from nexent.storage.errors import (

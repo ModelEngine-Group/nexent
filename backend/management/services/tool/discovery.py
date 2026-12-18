@@ -11,8 +11,8 @@ from contracts.constants.environment import (
     AIDP_SERVER_URL,
     AIDP_TENANT_ID,
 )
-from contracts.knowledge_tool import knowledge_tool_info
-from contracts.tool import ToolInfo, ToolSourceEnum
+from contracts.knowledge.tool import knowledge_tool_info
+from contracts.agent.tool import ToolInfo, ToolSourceEnum
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from management.db.mcp.remote import get_mcp_records_by_tenant, get_mcp_ssl_verify_by_name_and_url
 from management.db.tool.repository import query_tool_instances_by_id, query_tools_by_ids
@@ -434,7 +434,7 @@ from contracts.constants.environment import (
     RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
 )
 from contracts.errors.exceptions import MCPConnectionError
-from contracts.tool import ToolInfo
+from contracts.agent.tool import ToolInfo
 from fastmcp import Client
 from management.db.mcp.remote import (
     get_mcp_authorization_token_by_name_and_url,

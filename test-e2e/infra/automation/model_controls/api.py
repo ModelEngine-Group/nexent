@@ -19,7 +19,7 @@ from management.services.conversation.model_preferences import merge_model_prefe
 from management.services.model import creator_snapshot
 from permission.identity.context import identity_context
 from agent_execution.preparation import model_config as agent_model_config
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from contracts.errors.exceptions import ForbiddenError
 from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
@@ -145,7 +145,7 @@ def api_fixture(monkeypatch):
 
     async def creation_turn(request, *, kind, user_id, tenant_id, stream_factory, resume=False):
         # The real history service validates this resource declaration before saving it.
-        from contracts.agent import WorkbenchSessionConfig
+        from contracts.agent.requests import WorkbenchSessionConfig
         if request.workbench_config is not None:
             WorkbenchSessionConfig.model_validate(request.workbench_config)
         return await stream_factory(request, None), 1

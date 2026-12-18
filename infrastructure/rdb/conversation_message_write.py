@@ -6,9 +6,9 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import desc, func, insert, select, text, update
 
-from contracts.clarification import ClarificationResponse, normalize_form
+from contracts.agent.clarification import ClarificationResponse, normalize_form
 from contracts.constants.constants import MESSAGE_ROLE
-from contracts.conversation import MESSAGE_ANNOTATIONS_UNIT_TYPE, MessageSource, normalize_message_annotations
+from contracts.conversation.messages import MESSAGE_ANNOTATIONS_UNIT_TYPE, MessageSource, normalize_message_annotations
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, WorkbenchError
 from infrastructure.rdb.audit_fields import add_creation_tracking

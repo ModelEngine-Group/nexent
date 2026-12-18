@@ -26,7 +26,8 @@ def test_protocol_has_no_host_or_storage_dependency():
 
 
 def test_agentos_operations_are_registered_from_the_owning_modules():
-    from agentos import knowledge, protocol
+    from agentos.knowledge import protocol as knowledge
+    from agentos import protocol
 
     for enum in (protocol.AgentOperation, protocol.ModelOperation, protocol.MemoryOperation, knowledge.KnowledgeOperation):
         for operation in enum:

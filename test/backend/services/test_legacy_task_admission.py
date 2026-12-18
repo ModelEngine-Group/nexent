@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.knowledge_maintenance import LEGACY_TASKS
+from contracts.knowledge.maintenance import LEGACY_TASKS
 from management.services.knowledge_base.legacy.migration import LegacyMigrationService
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied

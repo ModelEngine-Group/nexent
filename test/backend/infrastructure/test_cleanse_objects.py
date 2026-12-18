@@ -5,7 +5,7 @@ from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
-from agentos.knowledge import FileCleanseLookup
+from agentos.knowledge.protocol import FileCleanseLookup
 from nexent.storage.errors import OutcomeUnknown, ScopeDenied
 from nexent.storage.models import ObjectRef, Revision
 

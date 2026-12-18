@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunLookup, TrackedBackgroundResult
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal

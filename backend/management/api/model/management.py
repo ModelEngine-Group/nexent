@@ -4,7 +4,7 @@
 
 This module exposes HTTP endpoints under the prefix "/model". It follows the App
 layer contract:
-- Parse and validate inputs using Pydantic models from `contracts.agent` and FastAPI parameters.
+- Parse and validate inputs using Pydantic models from `contracts.agent.requests` and FastAPI parameters.
 - Delegate business logic to services and database layer; do not implement core logic here.
 - Map domain/service exceptions to HTTP where necessary; avoid leaking internals.
 - Return structured responses consistent with existing patterns for backward compatibility.
@@ -43,7 +43,7 @@ from contracts.errors.exceptions import (
     ModelProviderError,
     TokenExpiredError,
 )
-from contracts.model import (
+from contracts.model.requests import (
     FIXED_INFERENCE_FIELDS_BY_TYPE,
     BackfillDefaultsRequest,
     BatchCreateModelsRequest,
@@ -67,8 +67,8 @@ from contracts.model import (
     ProviderModelRequest,
 )
 from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
-from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestionFields
-from contracts.roles import has_any_role
+from contracts.model.requests import CapacitySuggestionRequestFields as CapacitySuggestionFields
+from contracts.access.roles import has_any_role
 from permission.authentication.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
 from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
@@ -1330,7 +1330,7 @@ async def get_inference_field_specs(
 
     v2.6.0: The frontend uses this to dynamically render the advanced-settings
     form for each model type (LLM/Embedding/STT/TTS/...). Defining the field
-    set in one place (backend contracts.agent) avoids hardcoding two copies.
+    set in one place (backend contracts.agent.requests) avoids hardcoding two copies.
     """
     try:
         try:

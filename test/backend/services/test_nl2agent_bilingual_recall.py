@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementEdit, VerificationCheck
+from contracts.nl2agent.resources import RequirementDiscoveryInput, RequirementEdit, VerificationCheck
 from runtime.agentos.creator.config import build_nl2agent_system_prompt
 from agent_execution.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow

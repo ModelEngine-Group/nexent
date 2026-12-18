@@ -27,7 +27,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     ValidationError,
 )
-from contracts.roles import (
+from contracts.access.roles import (
     has_any_role,
     invitation_roles,
     normalize_roles,

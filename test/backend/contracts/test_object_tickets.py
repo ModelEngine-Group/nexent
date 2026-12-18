@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
-from contracts.object_tickets import (
+from contracts.file.tickets import (
     InvalidObjectTicket,
     issue_object_ticket,
     open_object_ticket,

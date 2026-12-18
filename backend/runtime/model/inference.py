@@ -21,7 +21,7 @@ from contracts.constants.constants import (
     DEFAULT_EXPECTED_CHUNK_SIZE,
     DEFAULT_MAXIMUM_CHUNK_SIZE,
 )
-from contracts.model_names import get_model_name_from_config
+from contracts.model.names import get_model_name_from_config
 from fastapi.encoders import jsonable_encoder
 from nexent.core.concurrency import run_blocking
 from nexent.core.gateway.modality.embedding.embedding_adapter import EmbeddingRequest

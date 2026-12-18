@@ -5,7 +5,7 @@ import asyncio
 import logging
 
 from agentos.protocol import KNOWLEDGE_TOOL_BINDING_PREFIX, KnowledgeSearchBinding
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeSearchAuthorization,
     ModelVersion,
 )

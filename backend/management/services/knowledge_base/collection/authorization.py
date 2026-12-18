@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Authorize exact collection setup/status using the actual editor's current DAC."""
 
-from agentos.knowledge_collections import (
+from agentos.knowledge.collections import (
     KnowledgeCollectionAuthorization,
     KnowledgeCollectionGrant,
 )

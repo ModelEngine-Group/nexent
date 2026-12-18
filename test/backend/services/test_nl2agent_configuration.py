@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import AgentRelationConflict
-from contracts.tag import AuthenticatedCaller
+from contracts.system.tag import AuthenticatedCaller
 from management.services.agent.nl2agent import configuration as service
 
 

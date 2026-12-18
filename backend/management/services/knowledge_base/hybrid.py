@@ -7,7 +7,7 @@ from threading import Event
 from time import monotonic, perf_counter
 from uuid import uuid4
 
-from agentos.knowledge import (
+from agentos.knowledge.protocol import (
     KnowledgeContentRequest,
     KnowledgeSearch,
     ModelVersion,

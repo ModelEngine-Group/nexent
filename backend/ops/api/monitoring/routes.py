@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from web.server.northbound import is_northbound_path
 from web.server.request_context import get_request_id
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.constants.environment import JWT_SECRET
 from contracts.errors.exceptions import UnauthorizedError
 from permission.identity.context import trusted_identity

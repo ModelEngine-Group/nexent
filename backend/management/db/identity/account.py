@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import select, text, update
 
 from contracts.errors.exceptions import AccountConflictError, ForbiddenError
-from contracts.roles import SPECIAL_ROLES, has_any_role, normalize_roles, roles_from_record
+from contracts.access.roles import SPECIAL_ROLES, has_any_role, normalize_roles, roles_from_record
 from management.utils.account_passwords import password_scheme
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.membership import (

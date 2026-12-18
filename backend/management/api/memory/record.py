@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
-from contracts.memory import (
+from contracts.conversation.memory import (
     CreateMemoryRequest,
     SearchMemoryRequest,
     UpdateMemoryRequest,
