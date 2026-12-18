@@ -124,5 +124,10 @@ def _execute_adapter(info, *, run_scope=None):
                 logger.error("event=adapter_failure_reporting_failed phase=%s", phase)
         raise
     finally:
-        if adapter is not None:
-            adapter.close()
+        try:
+            if adapter is not None:
+                adapter.close()
+        finally:
+            context = getattr(info, "local_tool_context", None)
+            if context is not None:
+                context.close()

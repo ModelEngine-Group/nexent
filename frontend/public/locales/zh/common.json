@@ -1,4 +1,6 @@
 {
+  "planningReview.status.completed": "已完成",
+  "planningReview.status.skipped": "已跳过",
   "resourceDenylist": {
     "title": "资源黑名单",
     "tool": "工具",
@@ -8809,6 +8811,13 @@
   "tenantResources.groups.subtreeMemberReadonly": "该成员来自下级用户组，请到其所在用户组移除",
   "tenantResources.groups.memberTableTotal": "共 {{count}} 人",
   "tenantResources.groups.subtreePartialFailed": "部分下级用户组的成员没能加载，列表可能不完整。",
+  "chat.planReview.title": "确认执行计划",
+  "chat.planReview.description": "查看计划后可执行、不使用计划执行或取消；选择提出修改意见，让模型重新生成计划后再次确认。",
+  "chat.planReview.invalid": "请检查计划选择、修改意见和消息长度；填写意见时请选择提出修改意见，计划本身不可直接编辑。",
+  "chat.planReview.executeInstruction": "我确认按下面的计划执行，请直接继续完成原任务，无需再次确认。",
+  "chat.planReview.directInstruction": "请直接继续完成原任务，不使用这份计划，也无需再让我确认计划。请保留原任务要求和已经完成的工作。",
+  "chat.planReview.cancelled": "已取消本次计划操作。",
+  "chat.planReview.reviseInstruction": "请先根据我的意见重新整理完整计划，等我再次确认后再执行。请保留已经完成和已跳过的工作。",
   "tenantResources.groups.subtreeUserCountTooltip": "含下级用户组的成员数（已去重）",
   "tenantResources.groups.noMemberSearchResults": "未找到匹配的成员",
   "tenantResources.groups.deleteRejectedHasChildrenAndMembers": "该组还有 {{children}} 个下级用户组、{{members}} 个用户（{{names}}{{etc}}），请先删除或移动下级用户组，并移除这些成员",
@@ -8841,5 +8850,14 @@
   "tenantResources.groups.batchDeleteConfirmCheckbox": "我已了解将删除 {{selected}}（含 {{descendants}}）并解除 {{members}}",
   "tenantResources.groups.batchDeleteConfirmCheckboxChildrenOnly": "我已了解将删除 {{selected}}（含 {{descendants}}）",
   "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "我已了解将删除 {{selected}}并解除 {{members}}",
-  "tenantResources.groups.subtreeMembersLabelPrefix": "含下级用户组共: "
+  "tenantResources.groups.subtreeMembersLabelPrefix": "含下级用户组共: ",
+  "chat.planReview.followup.plan": "计划：",
+  "chat.planReview.followup.revise": "我想先调整这个计划，暂不执行。",
+  "chat.planReview.followup.feedback": "我的修改意见：",
+  "chat.planReview.followup.stepId": "步骤 ID：",
+  "chat.planReview.followup.status": "状态：",
+  "chat.planReview.followup.pending": "待执行",
+  "chat.planReview.followup.completed": "已完成",
+  "chat.planReview.followup.skipped": "已跳过",
+  "chat.planReview.followup.remaining": "请保留已完成和已跳过的工作，只执行剩余步骤。"
 }

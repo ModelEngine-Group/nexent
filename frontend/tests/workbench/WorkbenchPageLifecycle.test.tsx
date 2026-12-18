@@ -258,6 +258,7 @@ vi.mock("@/features/workbench", async () => {
   };
 });
 vi.mock("@/services/conversationService", () => ({
+  CONVERSATION_HISTORY_TURN_LIMIT: 20,
   conversationService: {
     getById: vi.fn(),
     getKnowledgeCapabilities: vi.fn(),
@@ -539,7 +540,9 @@ it.each(["pending", "unavailable"])(
     await waitFor(() =>
       expect(view.props?.runtimeMetadata).toEqual({ owner: "303" })
     );
-    expect(conversationService.getById).toHaveBeenCalledWith("303");
+    expect(conversationService.getById).toHaveBeenCalledWith("303", {
+      turnLimit: 20,
+    });
     expect(view.props?.knowledgeScope).toEqual(scope(303));
   }
 );
@@ -1011,4 +1014,35 @@ it("AC-D1 forwards the tenant default as an uncontrolled Chat fallback, includin
   page.rerender(<WorkbenchPage />);
   expect(view.props?.selectedModelId).toBe("2");
   expect(view.props?.onModelChange).toBeUndefined();
+});
+
+it("binds workbench stream and history to the scoped panel store", async () => {
+  const { getRuntimePlanStore } = await import("@/lib/planStore");
+  const { restoreHistoricalPlan } =
+    await import("@/app/newchat/adapter/conversation-thread-list-adapter");
+  const page = render(<WorkbenchPage />);
+  const first = getRuntimePlanStore(runtime, "a");
+  await waitFor(() => expect(runConfig().planStore).toBe(first));
+  expect(restoreHistoricalPlan).toHaveBeenCalledWith("101", first, "a");
+  expect(runConfig().enablePlan).toBe(false);
+  const { setHistoricalChatModeListener } =
+    await import("@/app/newchat/adapter/conversation-thread-list-adapter");
+  await act(async () =>
+    vi
+      .mocked(setHistoricalChatModeListener)
+      .mock.calls.at(-1)?.[0]?.("planning")
+  );
+  expect(runConfig().enablePlan).toBe(false);
+  first.set({
+    title: "First",
+    steps: [{ id: "same", title: "A", status: "pending" }],
+  });
+  view.threadId = "b";
+  page.rerender(<WorkbenchPage />);
+  const second = getRuntimePlanStore(runtime, "b");
+  await waitFor(() => expect(runConfig().planStore).toBe(second));
+  expect(restoreHistoricalPlan).toHaveBeenCalledWith("202", second, "b");
+  expect(second).not.toBe(first);
+  first.updateStep("same", "completed");
+  expect(second.data).toBeNull();
 });

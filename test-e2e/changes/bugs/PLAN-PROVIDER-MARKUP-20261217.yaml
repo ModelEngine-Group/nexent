@@ -1,0 +1,48 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-PROVIDER-MARKUP-20261217
+  change_type: bugfix
+  bug_id: PLAN-PROVIDER-MARKUP-20261217
+  title: Reject serialized provider tool calls before code execution
+  description: Reserved provider syntax uses the existing one-repair fail-closed protocol
+    without executing any invalid attempt.
+  observed_behavior: Qwen JSON tool_call text was accepted as a final reply, or adjacent
+    code replayed an already completed action.
+  expected_behavior: Reserved provider syntax uses the existing one-repair fail-closed
+    protocol without executing any invalid attempt.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: Qwen JSON tool_call text was accepted as a final reply, or adjacent
+      code replayed an already completed action.
+  feature_contract_changed: false
+  affected_features:
+    existing:
+    - F-059
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing:
+    - AGT-025
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Reject raw, wrapped and code-adjacent provider markup before business execution.
+    - Recover once without replaying completed actions; fail closed after repeated
+      invalid output.
+    - Preserve ordinary prose, escaped examples and unknown-tag behavior.
+    reason: Focused regressions failed against the unchanged product baseline; existing
+      real-runtime Cases provide independent higher-boundary evidence.
+    test_selectors:
+    - test/sdk/core/agents/test_dsml_codeagent.py
+    - test/sdk/core/agents/test_output_protocol.py
+    - test/sdk/core/agents/test_guardrail_checkpoints.py
+  notes: No new D1 quota. Reuse configured tenant administrator/model and Case-owned
+    resources; official runner owns service preparation, cleanup, dual-core switching
+    and restoration. Preserve prompt-led approval detection and all existing acceptance
+    requirements. No approval state machine, Dockerfile, global timeout, DNS, proxy
+    or TLS changes.

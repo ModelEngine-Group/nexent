@@ -1,0 +1,56 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-TRANSPORT-FAILURE-20261216
+  change_type: bugfix
+  bug_id: MODEL-TRANSPORT-FAILURE-20261216
+  title: Distinguish closed TLS connections, typed timeouts and fatal certificate failures
+  description: Both Agent runtimes share the same sender and existing bounded pre-output retry policy.
+  observed_behavior: The sender maps every SSL cause to fatal HTTP_TLS_ERROR, including EOF/clean connection
+    close and stale SSL context attached to a typed HTTPX timeout. Existing logs suppress the transport
+    cause and phase needed to distinguish these failures.
+  expected_behavior: Classify typed timeouts as HTTP_TIMEOUT, TLS EOF/clean close as HTTP_NETWORK_ERROR
+    and certificate/protocol errors as HTTP_TLS_ERROR. Keep certificate verification, cancellation and
+    existing no-replay-after-output policy. Emit bounded phase/type/errno diagnostics without exception
+    messages, URLs, credentials or payloads.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_boundary
+    description: Existing sender UT proves certificate failure only; real transport D3 covers plaintext
+      HTTP errors and cancellation but not TLS close/certificate/handshake-timeout boundaries.
+  feature_contract_changed: false
+  affected_features:
+    existing:
+    - SDK-MODEL-TRANSPORT
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified:
+    - MODEL-SERVICE-TRANSPORT-D3-001
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Typed timeout precedence, retryable TLS EOF/clean close, fatal certificate/protocol failures and
+      private-message exclusion.
+    - Sync/async failure diagnostics preserve phase and safe type facts, release clients and never weaken
+      TLS verification.
+    - ModelService keeps its bounded pre-output retry and refuses replay after visible output or cancellation.
+    test_selectors:
+    - test/sdk/core/model_service/test_http_failure_classification.py
+    - test/sdk/core/model_service/test_http_sender.py
+    - test/sdk/core/model_service/test_model_service.py
+    - test/sdk/core/model_service/test_sync_deadline.py
+    - test/sdk/core/model_service/test_legacy_context_budget.py
+    reason: Unit classification and lifecycle assertions remain in traditional UT; strengthen the existing
+      real TLS/HTTP proving boundary rather than add a duplicate D1.
+  notes: 'Design: nexent-doc/docs/Developing/chat-auto-planning/model-transport-failure-design.md. Earlier
+    live TLS failures lack retained causes, so their specific root cause is not asserted. Current Fake-IP
+    resolution and successful certificate handshakes are observations, not proof of causality. Existing
+    formal Case owns self-contained subprocess peers and cleanup; no production credentials or hosted
+    model is used by that Case. The legacy real-peer assertion is updated to forbid retired built-in output-cap
+    aliases, as explicitly required by target OpenAIChatAdapter and test_legacy_context_budget; all other
+    request/usage/commit/stale-snapshot assertions remain. Peer readiness uses atomic publication after
+    an observed empty-file race.'

@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { t as translate } from "i18next";
+import { isPlanningEnabled } from "@/lib/planning";
 import type { ClarificationResponse } from "@/types/clarification";
 import { API_ENDPOINTS, ApiError, fetchWithErrorHandling } from "./api";
 
@@ -58,14 +59,22 @@ export const conversationService = {
     if (
       payload.code !== 0 ||
       !Array.isArray(payload.data?.items) ||
-      (payload.data.next_cursor !== null && typeof payload.data.next_cursor !== "string")
+      (payload.data.next_cursor !== null &&
+        typeof payload.data.next_cursor !== "string")
     ) {
-      throw new ApiError(payload.code, payload.message || "Invalid question directory response");
+      throw new ApiError(
+        payload.code,
+        payload.message || "Invalid question directory response"
+      );
     }
     return payload.data;
   },
 
-  async getQuestionPreview(id: number, messageId: number, signal?: AbortSignal) {
+  async getQuestionPreview(
+    id: number,
+    messageId: number,
+    signal?: AbortSignal
+  ) {
     const response = await fetchWithErrorHandling(
       API_ENDPOINTS.conversation.questionPreview(id, messageId),
       { headers: getAuthHeaders(), signal }
@@ -76,7 +85,10 @@ export const conversationService = {
       data?: { reply_excerpt: string };
     };
     if (payload.code !== 0 || typeof payload.data?.reply_excerpt !== "string") {
-      throw new ApiError(payload.code, payload.message || "Invalid question preview response");
+      throw new ApiError(
+        payload.code,
+        payload.message || "Invalid question preview response"
+      );
     }
     return payload.data.reply_excerpt;
   },
@@ -253,7 +265,12 @@ export const conversationService = {
   // Get conversation detail
   async getById(
     conversationId: string,
-    page?: { turnLimit: number; cursor?: string; newerCursor?: string; signal?: AbortSignal }
+    page?: {
+      turnLimit: number;
+      cursor?: string;
+      newerCursor?: string;
+      signal?: AbortSignal;
+    }
   ): Promise<ApiConversationDetail> {
     const response = await fetch(
       page
@@ -1440,7 +1457,11 @@ export const conversationService = {
         history: params.history,
         minio_files: params.minio_files || null,
         is_debug: params.is_debug || false,
-        enable_plan: params.enable_plan || false,
+        enable_plan: isPlanningEnabled(
+          params.enable_plan,
+          params.entrypoint,
+          params.runtime_mode
+        ),
       };
       if (
         !params.is_resume &&
@@ -1667,10 +1688,18 @@ export const conversationService = {
           );
         }
         if (error.code === "THREAD_POOL_CAPACITY_FULL") {
-          throw new ApiError(error.code, translate("chat.threadPoolCapacityFull"), error.details);
+          throw new ApiError(
+            error.code,
+            translate("chat.threadPoolCapacityFull"),
+            error.details
+          );
         }
         if (error.code === "THREAD_POOL_QUEUE_TIMEOUT") {
-          throw new ApiError(error.code, translate("chat.threadPoolQueueTimeout"), error.details);
+          throw new ApiError(
+            error.code,
+            translate("chat.threadPoolQueueTimeout"),
+            error.details
+          );
         }
         const limitMessage = getConversationResourceLimitMessage(
           error,

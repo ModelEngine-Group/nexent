@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-HOST-POLICY-20261217
+  change_type: refactor
+  title: Centralize plan policy in Backend and render readable user follow-ups
+  description: Preserve model-led confirmation and existing HITL while removing product plan rules from SDK adapters.
+  affected_features:
+    existing: [F-059, V5-PW-CHAT-03]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGT-025, PW-CHAT-03]
+    modified: []
+    added: []
+    retired: []
+  feature_contract_changed: false
+  no_case_change_reason: Existing contracts already require model-led confirmation, readable plan interaction and shared host behavior. Unit assertions are strengthened without duplicating formal Cases; original runtime/browser preparation blockers remain.
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Render readable localized execute, feedback and direct follow-ups while preserving exact structured answers and validation.
+    - Preserve completed and skipped facts, explicit-only progress, checkpoint and receipt behavior.
+    - Both runtimes delegate current-action policy to the same Backend implementation without importing Backend in SDK.
+    - Reject mixed, dynamic, nested or oversized plan actions before business execution and preserve ordinary tool dispatch.
+    test_selectors:
+    - frontend/tests/component/planningReview.test.tsx
+    - frontend/tests/component/planningSubmission.test.tsx
+    - test/backend/runtime/test_host_action_policy.py
+    - test/sdk/core/agents/test_host_action_policy.py
+    - test/sdk/core/agents/test_adapter_failure_lifecycle.py
+    - test/backend/runtime/test_plan_tools.py
+    - test/backend/runtime/test_shared_plan_state.py
+    - test/backend/runtime/test_planning_receipts.py
+    - test/sdk/core/agents/test_plan_revision_protocol.py
+    - test/sdk/core/agents/test_jiuwen_planning_runtime.py
+    reason: Reuse existing boundary and runtime assertions; strengthen missing readable-message and injected-host-policy proof without a new D1 quota.
+  notes: Explicit user instruction preserves prompt-led confirmation; no server-side approval state machine, history scanning, new public API or cancel request is introduced.
