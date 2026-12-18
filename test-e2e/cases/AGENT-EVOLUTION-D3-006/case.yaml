@@ -26,19 +26,19 @@ case:
     - name: mock
       required_services:
       - model-provider
-  objective: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+  objective: 验证延迟预览和诊断读取产生一致的执行事实，并只读补查原节点
   preconditions:
-  - 临时 OTLP 归档包含重复导出、业务失败和重试，受控创作模型
+  - 用独立文件描述符读取临时归档，分析请求使用受控创作模型
   test_data:
     profile: mock
     fixtures:
-    - 临时 OTLP 归档包含重复导出、业务失败和重试，受控创作模型
+    - 临时 OTLP JSONL 包含重复导出、分片输入、超长同前缀、工具失败或参数拒绝、同目标重试及目标、分页、批次变更，受控创作模型
   steps:
   - order: 1
-    action: 用 Ops 和 Management 读取相同字节，经标准分析请求补查，比较原始引用、计数和恢复
-    expected: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    action: 两端用 JSONReader 读取同一归档，Ops 启用 defer_previews 和预算检查，逐节点比较折叠前全部执行事实，再通过分析请求补查
+    expected: 两端执行事实一致，同目标重试及参数修正可恢复，换目标、翻页或换批次不可恢复。重复导出去重后计两次调用，补查只读同源节点且总计两次模型请求
   expected_results:
-  - 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+  - 两端执行事实一致，同目标重试及参数修正可恢复，换目标、翻页或换批次不可恢复。重复导出去重后计两次调用，补查只读同源节点且总计两次模型请求
   forbidden_side_effects:
   - 不得执行工具、泄漏敏感正文或改写归档
   cleanup:
@@ -46,10 +46,10 @@ case:
   integration_boundary:
   - OTLP JSONL → 公共解析 → Ops 与 Management → Trace Agent
   observations:
-  - 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+  - 比较折叠前的节点编号、顺序、调用状态、same_target、recovered_by 和参数及结果变化，检查原始归档字节和模型请求次数
   acceptance:
   - id: AC-026
-    description: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    description: 失败和拒绝仅在目标符合时恢复，翻页、换批次和截断同前缀均不建立恢复关系
     steps:
     - 1
     expected_results:
@@ -57,7 +57,7 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-027
-    description: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    description: 补查仅访问选定证据，脱敏后总计两次模型请求
     steps:
     - 1
     expected_results:
@@ -65,7 +65,7 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-028
-    description: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    description: 只读补查失败节点并引用原始调用及重试作为正反证据
     steps:
     - 1
     expected_results:
@@ -73,7 +73,7 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-039
-    description: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    description: 同一归档含重复导出和分片输入时，Ops 延迟预览与 Management 逐节点执行事实相同
     steps:
     - 1
     expected_results:

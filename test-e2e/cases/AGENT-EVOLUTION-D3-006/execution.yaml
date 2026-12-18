@@ -9,14 +9,16 @@ preparation:
   anchors: false
   special_assets: false
   d4_groups: []
-notes: Self-contained temporary OTLP export, shared parser and controlled model. Close files and remove the test directory
-  on exit.
+notes: Read identical OTLP bytes through JSONReader with deferred Ops previews and compare pre-fold facts with Management.
+  Verify recovery boundaries, read-only inspection and temporary archive cleanup.
 acceptance_bindings:
   AC-026:
   - test_diagnosis_archive
+  - test_diagnosis_archive_boundaries
   AC-027:
   - test_diagnosis_archive
   AC-028:
   - test_diagnosis_archive
   AC-039:
   - test_diagnosis_archive
+  - test_diagnosis_archive_boundaries

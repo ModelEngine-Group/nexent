@@ -130,3 +130,29 @@ def test_different_target_or_page_does_not_recover_failure(next_input):
     nodes, *_ = parse_nodes(data, conversation_id="1")
     assert "recovered_by" not in nodes["a"]["_facts"]
     assert nodes["b"]["_facts"]["result_changed"] is None
+
+
+@pytest.mark.parametrize("incomplete", [None, "preview", "truncated", "unavailable"])
+def test_deferred_recovery_needs_complete_input(incomplete):
+    from infrastructure.trace.trajectory_nodes import parse_nodes
+    from infrastructure.trace.trajectory_reader import Text
+    from test.backend.services.trajectory.test_nodes import request, span
+
+    raw = '{"query":"q"}'
+    value = Text(raw, start=10, end=30, byte_count=len(raw), char_count=len(raw) + int(incomplete == "preview"),
+                 digest="a" * 64)
+    attrs = {"input.value": value, "tool.name": "lookup"}
+    if incomplete == "truncated":
+        attrs["input.truncated"] = True
+    if incomplete == "unavailable":
+        attrs["nexent.availability.input"] = "unavailable"
+    nodes, *_ = parse_nodes(request(
+        span("root", **{"nexent.trajectory.root": True}),
+        span("a", "root", "TOOL", **attrs, **{"nexent.tool.result.is_error": True}),
+        span("b", "root", "TOOL", **{"tool.name": "lookup", "input.value": raw}),
+    ), conversation_id="1", defer_previews=True)
+    body = nodes["a"]["_bodies"]["input"]
+    assert isinstance(body, Text) and not body
+    assert (body.start, body.end, body.digest, body.char_count) == (10, 30, value.digest, value.char_count)
+    assert nodes["a"]["_facts"].get("recovered_by") == (None if incomplete else "b")
+    assert nodes["b"]["_facts"]["same_target"] is (None if incomplete else True)

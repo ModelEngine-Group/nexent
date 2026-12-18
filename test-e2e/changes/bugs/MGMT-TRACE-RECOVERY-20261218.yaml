@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: MGMT-TRACE-RECOVERY-20261218
+  change_type: bugfix
+  bug_id: MGMT-TRACE-RECOVERY-20261218
+  title: Preserve tool recovery facts across deferred trajectory reads
+  description: Compare bounded target signatures before Ops releases OTLP input previews.
+  observed_behavior: Ops loses same_target and recovered_by for retries that Management associates with a failure.
+  expected_behavior: Both readers agree on execution facts, including corrected arguments and distinct targets, pages and batches.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: Plain JSON fixtures bypassed JSONReader and Ops preview deferral.
+  feature_contract_changed: false
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION, CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-EVOLUTION-D3-006]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Deferred inputs keep source coordinates and omit previews while retries use only complete target information.
+    - Truncated inputs cannot establish recovery from a matching prefix.
+    reason: Exercise retention and incomplete inputs below the display layer alongside the two-consumer D3 replay.
+    test_selectors:
+    - test/backend/services/test_reply_trace.py
+  notes: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md AC-026 and AC-039 require consistent execution facts.

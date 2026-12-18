@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -217,12 +218,17 @@ def _failure_reason(kind, attrs, span):
     return _legacy_agent_reason(span, attrs) if kind == "agent" else None
 
 
-def _defer_attribute_previews(items):
+def _defer_attribute_previews(items, input_targets):
     retained = 0
     for item in items:
         if item["key"] in DEFERRED_TEXT_ATTRIBUTES:
             value = item["value"].get("stringValue")
             if isinstance(value, Text) and value:
+                if item["key"] == BODY_FIELDS["input"] and len(value) == value.char_count:
+                    # A fragment can supply the final input. Key the signature by its source,
+                    # so it follows that input and never enters the Ops summary cache.
+                    input_targets[(value.start, value.digest)] = _target_key(value)
+                    retained += 256  # Mapping entry, source tuple and at most one SHA-256 digest.
                 item["value"]["stringValue"] = value.without_preview()
                 retained += TEXT_REFERENCE_BYTES
     return retained
@@ -241,6 +247,7 @@ def parse_nodes(
     run_core_type=None,
 ):
     spans, fragments, aliases = {}, {}, {}
+    input_targets = {}
     capture_gap = False
     for request in requests:
         for resource in request.get("resourceSpans", []):
@@ -256,9 +263,9 @@ def parse_nodes(
                     if defer_previews:
                         # These requests are owned by the archive parser. Preserve the full
                         # digest and coordinates so duplicate checks and body reads stay exact.
-                        retained = _defer_attribute_previews(span.get("attributes", []))
+                        retained += _defer_attribute_previews(span.get("attributes", []), input_targets)
                         for event in span.get("events", []):
-                            retained += _defer_attribute_previews(event.get("attributes", []))
+                            retained += _defer_attribute_previews(event.get("attributes", []), input_targets)
                     check(
                         nodes=1,
                         retained=retained
@@ -624,7 +631,7 @@ def parse_nodes(
         # Earlier SDK snapshots wrote smolagents even for Jiuwen roots.
         if nodes[root_id]["kind"] == "agent" and (core := recorded_core(run_core_type)):
             nodes[root_id]["attributes"]["nexent.core_type"] = core
-    _execution_facts(nodes, spans, aliases)
+    _execution_facts(nodes, spans, aliases, input_targets)
     return (
         nodes, spans, aliases,
         root_id,
@@ -655,22 +662,29 @@ def _body_key(node, attrs, slot):
     return body
 
 
-def _target_fields(node):
-    value = node["_bodies"].get("input")
+def _target_key(value) -> bytes | None:
+    """Hash only the target fields of a complete input. An empty key permits argument correction."""
     if not isinstance(value, str) or not value.lstrip().startswith("{"):
-        return {}
+        return b""
     try:
         params = json.loads(value)
     except (ValueError, RecursionError):
-        return {}
+        return b""
     if isinstance(params.get("kwargs"), dict):
         params = {**params, **params["kwargs"]}
     fields = ("query", "queries", "keyword", "keywords", "target", "path", "url", "ids", "batch", "batch_id",
               "page", "offset", "cursor", "page_no", "page_token")
-    return {k: params[k] for k in fields if k in params}
+    target = {k: params[k] for k in fields if k in params}
+    if not target:
+        return b""
+    try:
+        canonical = json.dumps(target, sort_keys=True, separators=(",", ":"))
+    except (ValueError, RecursionError):
+        return None
+    return hashlib.sha256(canonical.encode()).digest()
 
 
-def _execution_facts(nodes, spans, aliases):
+def _execution_facts(nodes, spans, aliases, input_targets):
     ordered = sorted(spans.items(), key=lambda pair: finite_number(pair[1][0].get("startTimeUnixNano"), integer=True) or 0)
     previous, pending = {}, {}
     for order, (key, (span, attrs)) in enumerate(ordered):
@@ -701,28 +715,30 @@ def _execution_facts(nodes, spans, aliases):
         if not name:
             continue
         target = (span["traceId"], agent["id"], name, attrs.get("nexent.attempt_id"))
-        fields = _target_fields(node)
-        body = node["_bodies"].get("input")
-        if (attrs.get("input.truncated") or "input" in node["_availability"]
-                or isinstance(body, Text) and len(body) < body.char_count):
-            fields = None
+        target_key = None
+        if not attrs.get("input.truncated") and "input" not in node["_availability"]:
+            body = node["_bodies"].get("input")
+            if isinstance(body, Text) and len(body) < body.char_count:
+                target_key = input_targets.get((body.start, body.digest))
+            else:
+                target_key = _target_key(body)
         if rejection:
             facts["request_id"] = rejection.get("request_id")
-            pending.setdefault(target, []).append((facts, fields))
+            pending.setdefault(target, []).append((facts, target_key))
             continue
         before = previous.get(target)
         current = {slot: _body_key(node, attrs, slot) for slot in ("input", "output")}
         if before:
-            facts["same_target"] = fields == before["target"] if fields and before["target"] else None
+            facts["same_target"] = target_key == before["target"] if target_key and before["target"] else None
             for slot, field in (("input", "parameters_changed"), ("output", "result_changed")):
                 old, new = before[slot], current[slot]
                 facts[field] = old != new if old is not None and new is not None else None
-        previous[target] = dict(current, target=fields)
+        previous[target] = dict(current, target=target_key)
         if status in ("failed", "error"):
-            pending.setdefault(target, []).append((facts, fields))
+            pending.setdefault(target, []).append((facts, target_key))
         elif status in ("completed", "success"):
             for failure, prior in pending.pop(target, []):
-                if prior is None or fields is None or (prior and prior != fields):
+                if prior is None or target_key is None or (prior and prior != target_key):
                     pending.setdefault(target, []).append((failure, prior))
                 else:
                     failure["recovered_by"] = node["id"]
