@@ -56,12 +56,13 @@ export function AddTerminologyDrawer({
           })
         }
       >
-        <Alert
-          className="mb-6"
-          type="info"
-          showIcon
-          title={t("aidpKnowledge.graphTerminologyScopeNote")}
-        />
+        <div className="mb-5">
+          <Alert
+            type="info"
+            showIcon
+            title={t("aidpKnowledge.graphTerminologyScopeNote")}
+          />
+        </div>
         <Form.Item
           name="source"
           label={t("aidpKnowledge.graphTripleSourceTerm")}
@@ -165,12 +166,13 @@ export function AddMappingDrawer({
           })
         }
       >
-        <Alert
-          className="mb-6"
-          type="info"
-          showIcon
-          title={t("aidpKnowledge.graphMappingScopeNote")}
-        />
+        <div className="mb-5">
+          <Alert
+            type="info"
+            showIcon
+            title={t("aidpKnowledge.graphMappingScopeNote")}
+          />
+        </div>
         <Form.Item
           name="alias"
           label={t("aidpKnowledge.graphMappingEntity")}
@@ -244,23 +246,26 @@ export function EditMappingDrawer({
       disabled={drawer.disabled || !!error}
       onSubmit={form.submit}
     >
-      <Descriptions
-        size="small"
-        column={1}
-        className="mb-6 break-words"
-        items={[
-          {
-            key: "alias",
-            label: t("aidpKnowledge.graphMappingEntity"),
-            children: mapping?.entity,
-          },
-          {
-            key: "standard",
-            label: t("aidpKnowledge.graphCurrentStandard"),
-            children: mapping?.standard,
-          },
-        ]}
-      />
+      <div className="mb-5 break-words">
+        <Descriptions
+          size="small"
+          column={1}
+          colon={false}
+          styles={{ label: { width: 116 } }}
+          items={[
+            {
+              key: "alias",
+              label: t("aidpKnowledge.graphMappingEntity"),
+              children: mapping?.entity,
+            },
+            {
+              key: "standard",
+              label: t("aidpKnowledge.graphCurrentStandard"),
+              children: mapping?.standard,
+            },
+          ]}
+        />
+      </div>
       <Form
         className={drawerStyles.form}
         form={form}
