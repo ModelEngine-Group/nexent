@@ -14,6 +14,7 @@ from sqlalchemy import and_, or_, select
 
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.memory_record import MemoryRecord
+from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
 from infrastructure.rdb.memory_retrieval_models import (
     MemoryLongTermVersion,
     MemoryRetrievalHit,
@@ -109,9 +110,11 @@ def record_prompt_memory_hits(request: MemorySearchRequest, results: list[Memory
             tenant_id=request.tenant_id, user_id=request.user_id, agent_id=request.agent_id,
             conversation_id=request.conversation_id, memory_id=result.memory_id, query_text=request.query,
             query_hash=query_hash, retrieval_score=result.score, occurred_at=now, day=now.date().isoformat(),
+            create_time=memory_database_time(),
         )
         for result in results if result.memory_id is not None and not result.is_external
     ]
     if hits:
         with get_db_session() as session:
+            lock_memory_timeline(session, request.tenant_id, request.user_id, shared=True)
             session.add_all(hits)

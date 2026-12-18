@@ -11,6 +11,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from sqlalchemy import func, text
 
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
 from management.db.models import (
     MemoryDreamingAudit,
     MemoryDreamingDecision,
@@ -275,6 +276,15 @@ def materialize_due_schedules(limit: int = 10) -> int:
             row.fire_count += 1
             row.next_fire_at = _next_schedule_fire(row, now)
     return created
+
+
+def read_evidence_cutoff(tenant_id: str, user_id: str) -> datetime:
+    """Wait for earlier inserts to commit, then sample PostgreSQL time under the lock."""
+    from sqlalchemy import select
+
+    with get_db_session() as session:
+        lock_memory_timeline(session, tenant_id, user_id)
+        return session.scalar(select(memory_database_time()))
 
 
 def read_evidence_checkpoint(

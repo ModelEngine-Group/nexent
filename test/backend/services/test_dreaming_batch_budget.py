@@ -15,6 +15,7 @@ from nexent.memory.dreaming import DreamingSummarizationOutput
 
 @pytest.fixture(autouse=True)
 def memory_policy(monkeypatch):
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_cutoff", lambda *_: dreaming._utcnow())
     monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: True)
     monkeypatch.setattr(dreaming, "source_agent_allows_memory", lambda *_: True)
     monkeypatch.setattr(dreaming, "get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})

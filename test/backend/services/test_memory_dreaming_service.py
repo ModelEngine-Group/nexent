@@ -17,6 +17,8 @@ from test.common.memory_trace import memory_trace
 @pytest.fixture(autouse=True)
 def mock_automatic_memory_policy(monkeypatch):
     package = "management.services.memory.dreaming.service"
+    from management.services.memory.dreaming import service as dreaming
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_cutoff", lambda *_: dreaming._utcnow())
     monkeypatch.setattr(f"{package}.dreaming_allowed", lambda *_: True)
     monkeypatch.setattr(f"{package}.source_agent_allows_memory", lambda *_: True)
     monkeypatch.setattr(f"{package}.get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})

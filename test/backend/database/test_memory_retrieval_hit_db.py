@@ -37,6 +37,7 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
 # Stub SQLAlchemy
 sqlalchemy_mod = types.ModuleType("sqlalchemy")
+sqlalchemy_mod.text = lambda statement: statement
 
 
 class _Integer:
@@ -105,6 +106,7 @@ class MemoryRetrievalHit:
     retrieval_score = _Column("retrieval_score")
     source = _Column("source")
     occurred_at = _Column("occurred_at")
+    create_time = _Column("create_time")
     day = _Column("day")
     grounded = _Column("grounded")
 
@@ -440,6 +442,7 @@ def test_ac078_aggregate_dreaming_stats_filters_and_accumulates(
     raw_hits = MagicMock(side_effect=AssertionError("Raw recall events must not be truncated"))
     monkeypatch.setattr(memory_retrieval_hit_db, "list_hits_for_user", raw_hits)
     since = datetime(2026, 1, 1)
+    monkeypatch.setattr(sqlalchemy_mod.func, "coalesce", MagicMock(return_value=_Column("recorded_at")))
 
     result = memory_retrieval_hit_db.aggregate_dreaming_stats(
         "t1", "u1", agent_id, since=since, through=through,
@@ -459,6 +462,7 @@ def test_ac078_aggregate_dreaming_stats_filters_and_accumulates(
     assert ("eq", "user_id", "u1") in filters
     assert ("ge", "occurred_at", since) in filters
     assert (("lt", "occurred_at", through) in filters) is (through is not None)
+    assert (("lt", "recorded_at", through) in filters) is (through is not None)
     assert ("isnot", "memory_id", None) in filters
     assert (("eq", "agent_id", "a1") in filters) is (agent_id is not None)
     raw_hits.assert_not_called()

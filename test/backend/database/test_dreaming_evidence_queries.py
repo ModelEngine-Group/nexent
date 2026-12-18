@@ -36,8 +36,8 @@ def test_evidence_query_filters_by_creation_recall_and_pending_ids(monkeypatch, 
     sql = str(statement)
     assert "memory_records_t.create_time >=" in sql
     assert "memory_records_t.create_time <" in sql
-    assert "memory_retrieval_hits_t.occurred_at >=" in sql
-    assert "memory_retrieval_hits_t.occurred_at <" in sql
+    assert "coalesce(nexent.memory_retrieval_hits_t.create_time, nexent.memory_retrieval_hits_t.occurred_at) >=" in sql
+    assert "coalesce(nexent.memory_retrieval_hits_t.create_time, nexent.memory_retrieval_hits_t.occurred_at) <" in sql
     assert "memory_retrieval_hits_t.memory_id = nexent.memory_records_t.memory_id" in sql
     assert "memory_retrieval_hits_t.user_id = nexent.memory_records_t.user_id" in sql
     assert "memory_retrieval_hits_t.tenant_id =" in sql
@@ -86,3 +86,19 @@ def test_checkpoint_reads_only_successful_runs_and_live_deferred_ids(monkeypatch
     else:
         session.query.assert_called_once()
         pending.filter.assert_not_called()
+
+
+def test_cutoff_samples_database_clock_under_exclusive_lock(monkeypatch):
+    session = MagicMock()
+    time = datetime(2026, 1, 8)
+    monkeypatch.setattr(dreaming, "get_db_session", lambda: nullcontext(session))
+    lock = MagicMock()
+    monkeypatch.setattr(dreaming, "lock_memory_timeline", lock)
+
+    def read(statement):
+        lock.assert_called_once_with(session, "tenant", "user")
+        assert "clock_timestamp()" in str(statement)
+        return time
+
+    session.scalar.side_effect = read
+    assert dreaming.read_evidence_cutoff("tenant", "user") == time

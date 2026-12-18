@@ -25,6 +25,7 @@ from sqlalchemy import String, and_, cast
 
 from infrastructure.rdb.orm import filter_property
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
 from management.db.models import AgentInfo, ConversationRecord, MemoryRecord
 
 
@@ -69,6 +70,9 @@ def insert_memory_record(record: Dict[str, Any]) -> Optional[int]:
     with get_db_session() as session:
         try:
             payload = filter_property(payload, MemoryRecord)
+            if payload.get("layer") == "agent" and payload.get("memory_type") == "short_term":
+                lock_memory_timeline(session, payload["tenant_id"], payload["user_id"], shared=True)
+                payload["create_time"] = memory_database_time()
             row = MemoryRecord(**payload)
             session.add(row)
             session.commit()
@@ -131,6 +135,9 @@ def upsert_memory_record_by_idempotency(record: Dict[str, Any]) -> Optional[int]
             payload.pop("memory_id", None)
             payload.setdefault("status", "active")
             payload.setdefault("delete_flag", "N")
+            if payload.get("layer") == "agent" and payload.get("memory_type") == "short_term":
+                lock_memory_timeline(session, payload["tenant_id"], payload["user_id"], shared=True)
+                payload["create_time"] = memory_database_time()
             row = MemoryRecord(**payload)
             session.add(row)
             session.commit()
@@ -331,16 +338,17 @@ def list_memory_records(
             query = query.filter(MemoryRecord.delete_flag == "N")
 
         if evidence_window is not None:
-            from sqlalchemy import or_, select
+            from sqlalchemy import func, or_, select
 
             from infrastructure.rdb.memory_retrieval_models import MemoryRetrievalHit
 
             since, through = evidence_window
             hit = MemoryRetrievalHit
+            recorded_at = func.coalesce(hit.create_time, hit.occurred_at)
             recalled = select(hit.hit_id).where(
                 hit.tenant_id == tenant_id, hit.user_id == MemoryRecord.user_id,
                 hit.memory_id == MemoryRecord.memory_id,
-                hit.occurred_at >= since, hit.occurred_at < through,
+                recorded_at >= since, recorded_at < through,
             )
             if agent_id is not None:
                 recalled = recalled.where(hit.agent_id == agent_id)

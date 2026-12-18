@@ -428,7 +428,7 @@ class MemoryDreamingService:
                 deadline = monotonic() + DREAMING_RUN_BUDGET_SECONDS
                 with memory_span("memory.dreaming.evidence_window") as evidence_span:
                     prior_boundary, pending_ids = memory_dreaming_db.read_evidence_checkpoint(tenant_id, user_id, agent_id)
-                    through = _utcnow()
+                    through = memory_dreaming_db.read_evidence_cutoff(tenant_id, user_id)
                     since = through - timedelta(days=7)
                     if prior_boundary is not None:
                         since = max(since, prior_boundary)
