@@ -279,6 +279,18 @@ def mocker():
 
 
 @pytest.fixture
+def prepared_evaluation_config_snapshot(monkeypatch):
+    """Install the managed configuration snapshot read by prepared evaluation."""
+    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from runtime.agentos import prepared_evaluation
+    from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
+
+    snapshot = DEFAULT_CATALOG.build_snapshot(EXPECTED_DEFAULTS)
+    monkeypatch.setattr(prepared_evaluation, "get_config_snapshot", lambda: snapshot)
+    return snapshot
+
+
+@pytest.fixture
 def tmp_path():
     """Use a repo-local temp dir instead of pytest's default temp root."""
     path = Path(tempfile.mkdtemp(prefix="tmp-", dir=_tmp_root))

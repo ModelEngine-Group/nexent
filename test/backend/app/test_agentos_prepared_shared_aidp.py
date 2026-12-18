@@ -14,6 +14,11 @@ from infrastructure.agentos_identity import ServicePrincipal
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 def test_shared_aidp_permissions_import_without_management(monkeypatch):
     monkeypatch.setitem(sys.modules, "management.db.identity", None)
     backend = Path(__file__).resolve().parents[3] / "backend"

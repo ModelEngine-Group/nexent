@@ -15,6 +15,11 @@ from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 @pytest.fixture
 def knowledge_tool():
     return ToolConfig(

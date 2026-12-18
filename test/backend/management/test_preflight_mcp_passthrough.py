@@ -28,6 +28,11 @@ BOUND = "https://bound.example/mcp"
 OTHER = "https://other.example/mcp"
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 @pytest.fixture
 def preparation(mocker):
     mocker.patch("contracts.constants.environment.JWT_SECRET", "fixture-mcp-key")
