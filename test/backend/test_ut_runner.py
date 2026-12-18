@@ -125,7 +125,10 @@ def test_new_ut_follows_the_registered_module_and_unowned_file_fails(tmp_path, m
     [
         (["test/backend/gateway/test_new.py"], {"gateway"}),
         (["test/backend/runtime/test_removed.py", "test/backend/ops/test_added.py"], {"runtime", "ops"}),
-        (["backend/data_process/parse_tasks.py"], {"data-process", "shared-backend", "legacy-api", "legacy-services", "sdk"}),
+        (
+            ["backend/data_process/api/tasks/routes.py"],
+            {"data-process", "management", "shared-backend", "legacy-api", "legacy-services", "sdk"},
+        ),
         ([".github/workflows/codeql.yml"], set()),
         (["backend/gateway/security.py", "test/backend/data_process/test_worker.py"], "gateway-and-data-process"),
         (["backend/contracts/identity.py"], "full"),

@@ -95,6 +95,7 @@
     ],
     "backend/data_process": [
       "data-process",
+      "management",
       "shared-backend",
       "legacy-api",
       "legacy-services",
