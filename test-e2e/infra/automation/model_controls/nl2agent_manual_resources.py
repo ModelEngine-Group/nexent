@@ -26,7 +26,7 @@ from management.api.mcp import remote_mcp
 from management.api.skill import skill as skill_api
 from management.api.tool import configuration as tool_config
 from management.services.agent.nl2agent import drafts as nl2agent
-from permission import resource_denylist
+from permission.resources import denylist as resource_denylist
 from management.services.skill import service as skills
 from management.services.tool import configuration as tools, discovery as tool_discovery
 from model_controls.database import database_fixture

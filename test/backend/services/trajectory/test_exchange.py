@@ -21,7 +21,7 @@ from ops.services.trajectory.exchange import (
     import_archive,
 )
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 BODY = '中文😀\\\n"' * 12000
 ACTOR = Actor("admin", "t", "OPS")

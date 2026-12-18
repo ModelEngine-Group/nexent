@@ -50,9 +50,9 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, ALWAYS_ON
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 
 @contextmanager

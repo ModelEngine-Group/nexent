@@ -8,9 +8,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from management.api.configuration import resource_denylist as tenant_api
-from permission.resource_denylist import DenylistConflict
-from ops.api import system_configurations as global_api
-from permission.models import CurrentUser
+from permission.resources.denylist import DenylistConflict
+from ops.api.system import configuration as global_api
+from permission.authorization.models import CurrentUser
 
 
 @pytest.fixture(params=["tenant", "global"])

@@ -16,7 +16,7 @@ def _session_context(session):
 
 
 def test_list_returns_shared_catalog_and_saved_database_values(mocker):
-    from ops.services import system_configuration
+    from ops.services.system import configuration as system_configuration
 
     session = Mock()
     mocker.patch.object(
@@ -39,7 +39,7 @@ def test_list_returns_shared_catalog_and_saved_database_values(mocker):
 
 
 def test_save_returns_degraded_after_commit_when_notification_fails(mocker):
-    from ops.services import system_configuration
+    from ops.services.system import configuration as system_configuration
 
     session = Mock()
     mocker.patch.object(

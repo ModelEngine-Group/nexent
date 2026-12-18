@@ -5,7 +5,7 @@ User service layer - handles user-related business logic
 """
 
 from contracts.errors.exceptions import RoleAssignmentConflict, UnauthorizedError
-from permission.role_assignment import check_managed_target
+from permission.authorization.role_assignment import check_managed_target
 import logging
 from typing import Any, Dict, List, Optional
 

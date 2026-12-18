@@ -11,7 +11,7 @@ from infrastructure.knowledge_search import knowledge_search_revision
 from infrastructure.rdb.knowledge_search_records import read_knowledge_search_actor, read_knowledge_search_records
 from infrastructure.rdb.model_bindings import find_named_rerank_record, get_bound_model
 from infrastructure.rdb.execution_models import get_model_by_model_id
-from permission.dac import resolve_knowledge_permissions
+from permission.authorization.dac import resolve_knowledge_permissions
 
 logger = logging.getLogger(__name__)
 _SEARCH_PARAMS = {"index_names", "top_k", "search_mode", "rerank", "rerank_model_name", "document_paths"}

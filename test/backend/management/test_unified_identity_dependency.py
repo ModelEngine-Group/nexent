@@ -3,8 +3,7 @@
 """Branch coverage for the unified identity dependency and API-key auth.
 
 Covers the path-based credential policy, the incomplete-principal guard,
-usage accounting (exclusions and fail-open), the API-key record failure
-paths, and the AK/SK validation branches. Collaborators are mocked at their
+usage accounting and API-key record failures. Collaborators are mocked at their
 lookup sites inside the owning modules.
 """
 
@@ -15,7 +14,6 @@ import pytest
 
 from contracts.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.exceptions import (
-    SignatureValidationError,
     TokenExpiredError,
     UnauthorizedError,
 )
@@ -131,12 +129,6 @@ def test_api_key_record_failure_paths(monkeypatch, record, reason):
 def test_empty_access_key_rejected():
     with pytest.raises(TokenExpiredError):
         nb._require_api_key_record("")
-
-
-def test_validate_bearer_token_returns_false_on_failure(monkeypatch):
-    monkeypatch.setattr(nb, "get_token_by_access_key", lambda key: None)
-    ok, record = nb.validate_bearer_token("Bearer fixture-key")
-    assert ok is False and record is None
 
 
 def test_get_user_and_tenant_requires_membership(monkeypatch):
@@ -283,52 +275,6 @@ def test_submit_api_key_usage_end_to_end_records_through_lane(monkeypatch):
     dep.submit_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-7"}))
     assert logged[0]["metadata"]["request_id"] == "req-7"
     assert logged[0]["token_id"] == 7
-
-
-# ---------------------------------------------------------------------------
-# AK/SK branches
-# ---------------------------------------------------------------------------
-
-
-def test_extract_aksk_headers_requires_all_three():
-    with pytest.raises(TokenExpiredError):
-        nb.extract_aksk_headers({"X-Access-Key": "ak"})
-    ak, ts, sig = nb.extract_aksk_headers(
-        {"X-Access-Key": "ak", "X-Timestamp": "123", "X-Signature": "sig"}
-    )
-    assert (ak, ts, sig) == ("ak", "123", "sig")
-
-
-def test_verify_aksk_signature_rejects_wrong_key(monkeypatch):
-    monkeypatch.setattr(nb, "get_aksk_config", lambda tenant: ("expected-ak", "secret"))
-    assert nb.verify_aksk_signature("other-ak", "123", "sig", "body") is False
-
-
-def test_verify_aksk_signature_unconfigured_returns_false():
-    # get_aksk_config raises by default: verification must degrade to False.
-    assert nb.verify_aksk_signature("ak", "123", "sig", "body") is False
-
-
-def test_validate_aksk_rejects_bad_timestamp(monkeypatch):
-    monkeypatch.setattr(nb, "validate_timestamp", lambda ts: False)
-    headers = {"X-Access-Key": "ak", "X-Timestamp": "0", "X-Signature": "sig"}
-    with pytest.raises(TokenExpiredError):
-        nb.validate_aksk_authentication(headers, "body")
-
-
-def test_validate_aksk_rejects_bad_signature(monkeypatch):
-    monkeypatch.setattr(nb, "validate_timestamp", lambda ts: True)
-    monkeypatch.setattr(nb, "verify_aksk_signature", lambda *a: False)
-    headers = {"X-Access-Key": "ak", "X-Timestamp": "123", "X-Signature": "sig"}
-    with pytest.raises(SignatureValidationError):
-        nb.validate_aksk_authentication(headers, "body")
-
-
-def test_validate_aksk_accepts_valid_signature(monkeypatch):
-    monkeypatch.setattr(nb, "validate_timestamp", lambda ts: True)
-    monkeypatch.setattr(nb, "verify_aksk_signature", lambda *a: True)
-    headers = {"X-Access-Key": "ak", "X-Timestamp": "123", "X-Signature": "sig"}
-    assert nb.validate_aksk_authentication(headers, "body") is True
 
 
 def test_authenticate_api_key_wraps_failures(monkeypatch):

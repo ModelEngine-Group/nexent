@@ -4,7 +4,7 @@
 from management.services.knowledge_base.owner_cleanup import has_cleanup_authority
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
-from permission.dac import resolve_knowledge_permissions
+from permission.authorization.dac import resolve_knowledge_permissions
 
 
 class KnowledgeFileAuthorization:

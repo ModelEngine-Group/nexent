@@ -389,8 +389,8 @@ def test_ac012_permission_requirements_share_resolver(monkeypatch):
     dependency(monkeypatch, "management.db.knowledge_base.repository", get_knowledge_record=lambda query: {})
     dependency(monkeypatch, "management.db.identity.group", query_group_ids_by_user=lambda user_id: [])
     dependency(monkeypatch, "management.db.identity.user_tenant", get_user_tenant_by_user_id=lambda user_id: {})
-    dependency(monkeypatch, "permission.models", Resource=object)
-    dependency(monkeypatch, "permission.dac", ResourceAccessControl=object,
+    dependency(monkeypatch, "permission.authorization.models", Resource=object)
+    dependency(monkeypatch, "permission.authorization.dac", ResourceAccessControl=object,
                resolve_knowledge_permissions=lambda *args, **kwargs: {})
     module = load_source(
         monkeypatch,

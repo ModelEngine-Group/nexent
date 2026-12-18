@@ -116,7 +116,7 @@ def mock_personal_auth():
                 )
             )
             stack.enter_context(
-                patch("permission.depends.has_permission", return_value=permission)
+                patch("permission.authorization.dependencies.has_permission", return_value=permission)
             )
 
         yield _set

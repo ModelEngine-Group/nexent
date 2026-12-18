@@ -138,7 +138,7 @@ def test_read_configuration_is_independent_and_shared_per_process(
 ):
     from contracts.constants import environment
     from infrastructure.trace.trajectory_store import TrajectoryFileStore
-    from ops.services.trajectory import runtime
+    from ops.services.trajectory import dependencies as runtime
     from ops.services.trajectory.primitives import QueryError
 
     monkeypatch.setattr(runtime, "_service", None)
@@ -173,7 +173,7 @@ def test_read_configuration_is_independent_and_shared_per_process(
 )
 def test_missing_body_preserves_capture_availability(availability):
     from ops.services.trajectory.primitives import ReferenceStore
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
 
     service = TrajectoryService(Mock(), Mock(), ReferenceStore())
     body = service._body(

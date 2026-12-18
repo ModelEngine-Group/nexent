@@ -13,7 +13,7 @@ from infrastructure.system_configuration.catalog import (
     ConfigurationValidationError,
 )
 from ops.api.application import create_app
-from permission.models import CurrentUser
+from permission.authorization.models import CurrentUser
 
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
@@ -53,7 +53,7 @@ def _request(method, path, user=OPS_USER, **kwargs):
 
 def test_anonymous_request_is_rejected_before_configuration_lookup(mocker):
     lookup = mocker.patch(
-        "ops.api.system_configurations.list_system_configurations",
+        "ops.api.system.configuration.list_system_configurations",
         create=True,
     )
 
@@ -65,12 +65,12 @@ def test_anonymous_request_is_rejected_before_configuration_lookup(mocker):
 
 def test_explicit_operations_permission_returns_exact_catalog(mocker):
     mocker.patch(
-        "ops.api.system_configurations.authorize_operations",
+        "ops.api.system.configuration.authorize_operations",
         return_value="ops-user",
         create=True,
     )
     mocker.patch(
-        "ops.api.system_configurations.list_system_configurations",
+        "ops.api.system.configuration.list_system_configurations",
         return_value=_items(),
         create=True,
     )
@@ -89,12 +89,12 @@ def test_explicit_operations_permission_returns_exact_catalog(mocker):
 
 def test_database_failure_is_a_safe_503(mocker):
     mocker.patch(
-        "ops.api.system_configurations.authorize_operations",
+        "ops.api.system.configuration.authorize_operations",
         return_value="ops-user",
         create=True,
     )
     mocker.patch(
-        "ops.api.system_configurations.list_system_configurations",
+        "ops.api.system.configuration.list_system_configurations",
         side_effect=RuntimeError("postgres://user:secret@example.invalid"),
         create=True,
     )
@@ -110,12 +110,12 @@ def test_database_failure_is_a_safe_503(mocker):
 
 def test_patch_only_returns_saved_values_and_notification_degradation(mocker):
     authorize = mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
+        "ops.api.system.configuration.authorize_configuration_write",
         return_value="ops-user",
         create=True,
     )
     save = mocker.patch(
-        "ops.api.system_configurations.save_system_configurations",
+        "ops.api.system.configuration.save_system_configurations",
         return_value={
             "items": [_items()[0]],
             "notification": "degraded",
@@ -142,7 +142,7 @@ def test_patch_permission_denied_uses_safe_error(mocker):
     from fastapi import HTTPException
 
     mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
+        "ops.api.system.configuration.authorize_configuration_write",
         side_effect=HTTPException(status_code=403, detail="private authorization state"),
     )
 
@@ -159,11 +159,11 @@ def test_patch_permission_denied_uses_safe_error(mocker):
 
 def test_patch_database_failure_is_a_safe_503(mocker):
     mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
+        "ops.api.system.configuration.authorize_configuration_write",
         return_value="ops-user",
     )
     mocker.patch(
-        "ops.api.system_configurations.save_system_configurations",
+        "ops.api.system.configuration.save_system_configurations",
         side_effect=RuntimeError("postgres://user:secret@example.invalid"),
     )
 
@@ -184,11 +184,11 @@ def test_patch_database_failure_is_a_safe_503(mocker):
 def test_standard_operations_scope_controls_catalog_access(mocker, role, expected_status):
     user = CurrentUser("actor", "tenant", role, roles=(role,))
     mocker.patch(
-        "permission.operations.has_permission",
+        "permission.operations.scope.has_permission",
         side_effect=lambda roles, _permission: bool(set(roles) & {"OPS", "SU"}),
     )
     query = mocker.patch(
-        "ops.api.system_configurations.list_system_configurations",
+        "ops.api.system.configuration.list_system_configurations",
         return_value=_items(),
     )
 
@@ -209,9 +209,9 @@ def test_platform_configuration_write_requires_operations_role(
     mocker, role, expected_status
 ):
     user = CurrentUser("actor", "tenant", role, roles=(role,))
-    mocker.patch("permission.operations.has_permission", return_value=True)
+    mocker.patch("permission.operations.scope.has_permission", return_value=True)
     save = mocker.patch(
-        "ops.api.system_configurations.save_system_configurations",
+        "ops.api.system.configuration.save_system_configurations",
         return_value={"items": [_items()[0]], "notification": "published"},
     )
 
@@ -231,9 +231,9 @@ def test_platform_configuration_write_requires_operations_role(
 @pytest.mark.parametrize("role", ["SU"])
 def test_platform_configuration_write_requires_update_grant(mocker, role):
     user = CurrentUser("actor", "tenant", role, roles=(role,))
-    mocker.patch("permission.operations.has_permission", return_value=False)
+    mocker.patch("permission.operations.scope.has_permission", return_value=False)
     save = mocker.patch(
-        "ops.api.system_configurations.save_system_configurations"
+        "ops.api.system.configuration.save_system_configurations"
     )
 
     response = _request(
@@ -249,12 +249,12 @@ def test_platform_configuration_write_requires_update_grant(mocker, role):
 
 def test_invalid_business_batch_maps_to_400(mocker):
     mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
+        "ops.api.system.configuration.authorize_configuration_write",
         return_value="ops-user",
         create=True,
     )
     mocker.patch(
-        "ops.api.system_configurations.save_system_configurations",
+        "ops.api.system.configuration.save_system_configurations",
         side_effect=ConfigurationValidationError("MAX_TENANT_COUNT must be positive"),
         create=True,
     )
@@ -271,7 +271,7 @@ def test_invalid_business_batch_maps_to_400(mocker):
 
 def test_malformed_request_maps_to_422(mocker):
     mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
+        "ops.api.system.configuration.authorize_configuration_write",
         return_value="ops-user",
         create=True,
     )
@@ -290,7 +290,7 @@ def test_malformed_request_maps_to_422(mocker):
 )
 def test_current_numeric_parameters_have_no_recommendation(mocker, key):
     mocker.patch(
-        "ops.api.system_configurations.authorize_operations",
+        "ops.api.system.configuration.authorize_operations",
         return_value="ops-user",
         create=True,
     )
@@ -310,7 +310,7 @@ def test_recommendation_permission_denied_uses_safe_error(mocker):
     from fastapi import HTTPException
 
     mocker.patch(
-        "ops.api.system_configurations.authorize_operations",
+        "ops.api.system.configuration.authorize_operations",
         side_effect=HTTPException(status_code=403, detail="Operations permission required"),
     )
 
@@ -325,7 +325,7 @@ def test_recommendation_permission_denied_uses_safe_error(mocker):
 
 def test_unknown_recommendation_key_maps_to_400(mocker):
     mocker.patch(
-        "ops.api.system_configurations.authorize_operations",
+        "ops.api.system.configuration.authorize_operations",
         return_value="ops-user",
     )
 
@@ -340,13 +340,13 @@ def test_unknown_recommendation_key_maps_to_400(mocker):
 
 def test_authorizer_requires_explicit_route_permission(mocker):
     from fastapi import HTTPException
-    from ops.services.authorization import (
+    from ops.services.system.authorization import (
         authorize_operations,
     )
 
     user = CurrentUser("user", "tenant", "SU", roles=("SU",))
     scope = mocker.patch(
-        "ops.services.authorization.operations_scope",
+        "ops.services.system.authorization.operations_scope",
         side_effect=HTTPException(status_code=403, detail="Operations permission required"),
     )
 
@@ -356,10 +356,10 @@ def test_authorizer_requires_explicit_route_permission(mocker):
 
 
 def test_authorizer_returns_user_for_operations_role(mocker):
-    from ops.services.authorization import authorize_operations
+    from ops.services.system.authorization import authorize_operations
 
     scope = mocker.patch(
-        "ops.services.authorization.operations_scope",
+        "ops.services.system.authorization.operations_scope",
         return_value=None,
     )
     user = CurrentUser("su-user", "ops-tenant", "SU", roles=("SU",))
@@ -370,9 +370,9 @@ def test_authorizer_returns_user_for_operations_role(mocker):
 
 def test_authorizer_rejects_ops_before_scope_check(mocker):
     from fastapi import HTTPException
-    from ops.services.authorization import authorize_operations
+    from ops.services.system.authorization import authorize_operations
 
-    scope = mocker.patch("ops.services.authorization.operations_scope")
+    scope = mocker.patch("ops.services.system.authorization.operations_scope")
 
     with pytest.raises(HTTPException, match="Super administrator role required"):
         authorize_operations(OPS_USER)
@@ -381,7 +381,7 @@ def test_authorizer_rejects_ops_before_scope_check(mocker):
 
 @pytest.mark.asyncio
 async def test_configuration_io_uses_the_ops_control_lane(mocker):
-    from ops.services.system_configuration import run_system_configuration_io
+    from ops.services.system.configuration import run_system_configuration_io
 
     manager = SimpleNamespace(run=AsyncMock(return_value={"saved": True}))
     operation = Mock()
@@ -412,10 +412,10 @@ def test_authorization_shares_the_control_io_thread_with_persistence(mocker):
         return _items()
 
     mocker.patch(
-        "ops.api.system_configurations.authorize_operations", side_effect=authorize
+        "ops.api.system.configuration.authorize_operations", side_effect=authorize
     )
     mocker.patch(
-        "ops.api.system_configurations.list_system_configurations", side_effect=query
+        "ops.api.system.configuration.list_system_configurations", side_effect=query
     )
 
     response = _request("GET", "/system_configurations")
@@ -436,11 +436,11 @@ def test_write_authorization_shares_the_control_io_thread_with_save(mocker):
         return {"items": [_items()[0]], "notification": "published"}
 
     mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
+        "ops.api.system.configuration.authorize_configuration_write",
         side_effect=authorize,
     )
     mocker.patch(
-        "ops.api.system_configurations.save_system_configurations", side_effect=save
+        "ops.api.system.configuration.save_system_configurations", side_effect=save
     )
 
     response = _request(

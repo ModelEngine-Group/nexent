@@ -24,9 +24,9 @@ STAGE = pytest.mark.stage("D1")
 @STAGE
 @pytest.mark.case_id("UT-BE-002")
 def test_permission_rejects_missing_auth_and_cross_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
-    import permission.depends as depends
-    from permission.models import CurrentUser
-    from permission.tenant_scope import resolve_personal_target_tenant
+    import permission.authorization.dependencies as depends
+    from permission.authorization.models import CurrentUser
+    from permission.authorization.tenant_scope import resolve_tenant_scope
 
     monkeypatch.setattr(depends_dependencies, "_gateway_identity", lambda kind="session": None)
     with pytest.raises(HTTPException) as unauthenticated:
@@ -39,7 +39,7 @@ def test_permission_rejects_missing_auth_and_cross_tenant(monkeypatch: pytest.Mo
     assert forbidden.value.status_code == 403
 
     with pytest.raises(HTTPException) as cross_tenant:
-        resolve_personal_target_tenant(CurrentUser("u", "t1", "ADMIN"), "t2")
+        resolve_tenant_scope(CurrentUser("u", "t1", "ADMIN"), "t2")
     assert cross_tenant.value.status_code == 403
 
 

@@ -5,7 +5,7 @@ import dataclasses
 
 import pytest
 
-from permission.models import CurrentUser, Resource, ResourceAccess
+from permission.authorization.models import CurrentUser, Resource, ResourceAccess
 
 
 class TestCurrentUserEffectiveRoles:

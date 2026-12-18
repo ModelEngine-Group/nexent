@@ -19,7 +19,7 @@ from infrastructure.trace.trajectory_store import (
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.nodes import build_nodes
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 ACTOR = Actor("admin", "t", "OPS")
 BODY = '中文😀\n"\\' * 2048
@@ -93,7 +93,7 @@ def capture(tmp_path, records, *, core_type="smolagents"):
 def test_pages_return_ancestors_once_and_reuse_parsed_archive(captured, mocker):
     service, run_id = captured
     build = mocker.patch(
-        "ops.services.trajectory.service.build_nodes",
+        "ops.services.trajectory.inspection.build_nodes",
         wraps=build_nodes,
     )
     first = service.snapshot(ACTOR, "1", run_id, limit=1)
@@ -154,8 +154,8 @@ def test_large_cold_snapshot_reads_previews_only_for_selected_nodes(tmp_path, mo
         ],
         core_type="jiuwen",
     )
-    build = mocker.patch("ops.services.trajectory.service.build_nodes", wraps=build_nodes)
-    read = mocker.patch("ops.services.trajectory.service.read_text", wraps=read_text)
+    build = mocker.patch("ops.services.trajectory.inspection.build_nodes", wraps=build_nodes)
+    read = mocker.patch("ops.services.trajectory.inspection.read_text", wraps=read_text)
 
     first = service.snapshot(ACTOR, "1", run_id, limit=1)
 
@@ -224,7 +224,7 @@ def test_cleanup_invalidates_issued_snapshot(captured):
 )
 def test_load_converts_parser_failures_without_caching(captured, mocker, failure):
     service, run_id = captured
-    mocker.patch("ops.services.trajectory.service.build_nodes", side_effect=failure)
+    mocker.patch("ops.services.trajectory.inspection.build_nodes", side_effect=failure)
     code = (
         "query_budget_exceeded"
         if isinstance(failure, TrajectoryReadBudgetExceeded)

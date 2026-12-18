@@ -132,15 +132,15 @@ consts_const_mock.STREAMABLE_CONTENT_TYPES = frozenset(["text/event-stream"])
 
 # Keep permission dependencies inert in endpoint tests that exercise legacy
 # authentication and stream behavior rather than RBAC itself.
-permissions_depends_mock = types.ModuleType("permission.depends")
-permissions_models_mock = types.ModuleType("permission.models")
-permissions_resource_access_mock = types.ModuleType("permission.resource_access")
+permissions_depends_mock = types.ModuleType("permission.authorization.dependencies")
+permissions_models_mock = types.ModuleType("permission.authorization.models")
+permissions_resource_access_mock = types.ModuleType("permission.resources.access")
 permissions_resource_access_mock.resource_read_tenant = lambda request, *, shared=False: None
 permissions_depends_mock.require = lambda _permission: (lambda: None)
 permissions_models_mock.CurrentUser = object
-sys.modules["permission.depends"] = permissions_depends_mock
-sys.modules["permission.models"] = permissions_models_mock
-sys.modules["permission.resource_access"] = permissions_resource_access_mock
+sys.modules["permission.authorization.dependencies"] = permissions_depends_mock
+sys.modules["permission.authorization.models"] = permissions_models_mock
+sys.modules["permission.resources.access"] = permissions_resource_access_mock
 
 class SkillException(Exception):
     pass

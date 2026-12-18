@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 with pytest.MonkeyPatch.context() as imports:
     for name in ("permission.authentication.session", "management.services.identity.users",
                  "management.services.identity.roles", "management.db.identity.user_tenant",
-                 "web.server.security_audit", "permission.role_assignment"):
+                 "web.server.security_audit", "permission.authorization.role_assignment"):
         imports.setitem(sys.modules, name, MagicMock())
     path = Path(__file__).resolve().parents[3] / "backend/management/api/identity/user.py"
     spec = importlib.util.spec_from_file_location("_user_logging_regression", path)

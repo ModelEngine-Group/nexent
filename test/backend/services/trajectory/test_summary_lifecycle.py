@@ -439,7 +439,7 @@ def test_lifecycle_still_registers_latest_request_when_archive_is_unreadable(moc
 
 def test_pg_reader_construction_never_opens_or_provisions_the_file_root(mocker):
     from contracts.constants import environment
-    from ops.services.trajectory import runtime
+    from ops.services.trajectory import dependencies as runtime
 
     mocker.patch.object(runtime, "_service", None)
     mocker.patch.object(environment, "TRAJECTORY_READ_ENABLED", True)

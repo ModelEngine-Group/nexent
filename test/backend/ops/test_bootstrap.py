@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi.testclient import TestClient
 
-from ops import lifespan
+from ops.lifecycle import lifespan
 from ops.api.application import create_app
-from ops.lifespan import ops_lifespan
+from ops.lifecycle.lifespan import ops_lifespan
 from ops import launcher as ops_service
 
 BACKEND = Path(__file__).resolve().parents[3] / 'backend'
@@ -83,7 +83,7 @@ async def test_trajectory_and_monitoring_share_ops_readiness(monkeypatch):
     monkeypatch.setattr(lifespan.config, "OPS_MONITORING_ENABLED", True)
     monkeypatch.setattr(lifespan, "create_thread_manager", lambda: manager)
     monkeypatch.setattr(lifespan, "create_trajectory_workers", lambda: workers)
-    monkeypatch.setattr("ops.monitoring.runtime.ops_monitoring_lifespan", monitoring)
+    monkeypatch.setattr("ops.services.monitoring.lifespan.ops_monitoring_lifespan", monitoring)
     dispose = Mock()
     monkeypatch.setattr(lifespan.configuration_database, "dispose", dispose)
 

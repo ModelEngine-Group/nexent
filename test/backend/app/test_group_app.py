@@ -45,7 +45,7 @@ from fastapi import FastAPI
 from management.api.identity.group import router
 
 from permission.authentication.session import authenticate
-from permission.models import CurrentUser
+from permission.authorization.models import CurrentUser
 
 app = FastAPI()
 app.include_router(router)

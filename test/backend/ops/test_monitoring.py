@@ -15,18 +15,18 @@ from pydantic import ValidationError
 from nexent.monitor.facts import emit_fact, set_fact_sink
 from nexent.monitor.model_fact import AttemptObservation
 from nexent.monitor.monitoring import _MonitoredChatCompletions
-from ops.monitoring.contracts import Fact, MonitoringKind, day_id
-from ops.monitoring.mcp_tool import (
+from ops.contracts.monitoring import Fact, MonitoringKind, day_id
+from ops.services.monitoring.mcp_tool import (
     MCP_TOOL_MONITORING,
     McpToolFact,
     accumulate_mcp_tool,
     summarize as summarize_mcp_tool,
 )
-from ops.monitoring.model import MODEL_MONITORING, ModelFact, accumulate_model, summarize
-from ops.monitoring.model import MODEL_MONITORING, ModelFact, accumulate_model, accumulate_skill, summarize
+from ops.services.monitoring.model import MODEL_MONITORING, ModelFact, accumulate_model, summarize
+from ops.services.monitoring.model import MODEL_MONITORING, ModelFact, accumulate_model, accumulate_skill, summarize
 from infrastructure.monitoring.runtime import Producer
-from ops.monitoring.search import delete_documents, install_templates
-from ops.monitoring.service import CLEANUP_INTERVAL_SECONDS, Monitoring, _apply_revision, _merge_skill_usage
+from ops.db.monitoring.index import delete_documents, install_templates
+from ops.services.monitoring.aggregation import CLEANUP_INTERVAL_SECONDS, Monitoring, _apply_revision, _merge_skill_usage
 
 
 def fact(**overrides):
@@ -109,7 +109,7 @@ def test_daily_cleanup_reports_rejected_deletion():
 
 def test_hourly_cleanup_retries_next_sweep_and_does_not_block_other_scopes(monkeypatch):
     now = 100
-    monkeypatch.setattr("ops.monitoring.service.monotonic", lambda: now)
+    monkeypatch.setattr("ops.services.monitoring.aggregation.monotonic", lambda: now)
     store = Mock()
     store.batch_scopes.return_value = store.dirty_scopes.return_value = []
     store.published_scopes.return_value = [("first", "model"), ("second", "model")]

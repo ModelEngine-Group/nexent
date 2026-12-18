@@ -18,7 +18,7 @@ from infrastructure.rdb.membership import (
     lock_tenants,
     locked_members,
 )
-from permission.role_assignment import check_managed_target
+from permission.authorization.role_assignment import check_managed_target
 
 
 def write_roles(session, member, roles, actor):

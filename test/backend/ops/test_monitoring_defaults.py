@@ -58,7 +58,7 @@ def test_invalid_ops_database_configuration_fails_before_startup(overrides):
 
 def test_control_store_reuses_the_nexent_connection(monkeypatch):
     from infrastructure.monitoring import store
-    from ops.monitoring import runtime
+    from ops.services.monitoring import lifespan as runtime
 
     values = {"POSTGRES_HOST": "shared-pg", "POSTGRES_PORT": "6543", "POSTGRES_USER": "shared-owner",
               "NEXENT_POSTGRES_PASSWORD": "shared-password", "POSTGRES_DB": "nexent", "OPS_POSTGRES_DB": "nexent_ops"}

@@ -11,8 +11,8 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, Operatio
 from contracts.knowledge import ChangeSummaryRequest, VectorDatabaseType
 from agentos.errors import RuntimeServiceTimeoutError
 from contracts.errors.exceptions import TokenExpiredError
-from permission.models import CurrentUser
-from permission.resource_access import resource_read_tenant
+from permission.authorization.models import CurrentUser
+from permission.resources.access import resource_read_tenant
 from management.services.knowledge_base.summary.metadata import read_default_summary_model, read_summary, update_summary
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.knowledge_base.summary.service import KnowledgeSummaryService

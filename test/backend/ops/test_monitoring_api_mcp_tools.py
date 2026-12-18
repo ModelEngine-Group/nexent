@@ -14,8 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from permission.authentication.session import authenticate
-from ops.api import application, monitoring
-from permission.models import CurrentUser
+from ops.api import application
+from ops.api.monitoring import routes as monitoring
+from permission.authorization.models import CurrentUser
 from test.backend.ops.test_monitoring_api import monitoring_client
 
 
@@ -416,7 +417,7 @@ def test_builtin_tools_use_published_calls_when_the_directory_is_missing(monitor
 
 
 def test_mcp_tools_require_an_available_monitoring_service(monitoring_client, monkeypatch):
-    from ops.monitoring import query
+    from ops.services.monitoring import query
 
     client, store = monitoring_client
     service = client.app.state.monitoring

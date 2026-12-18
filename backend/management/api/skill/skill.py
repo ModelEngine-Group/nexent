@@ -11,8 +11,8 @@ from contracts.constants.constants import ASSET_OWNER_SKILL_VIEW_DENIED, _NOT_FO
 from contracts.errors.exceptions import AppException, ForbiddenError, SkillException, UnauthorizedError
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.skill import SkillCreateRequest, SkillInstanceInfoRequest, SkillUpdateRequest
-from permission.depends import require
-from permission.models import CurrentUser
+from permission.authorization.dependencies import require
+from permission.authorization.models import CurrentUser
 from contracts.errors.exceptions import RunModelControlsError
 from management.services.permission.asset_owner import can_view_skill
 from web.server.security_audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
@@ -28,7 +28,7 @@ from management.services.skill.service import SkillService, UnsupportedSkillFile
 from management.services.skill.transfer import get_official_skills_with_status, install_skills_from_zip_for_tenant, update_skill_list
 from permission.authentication.session import get_current_user_id, get_current_user_info
 from management.utils.managed_read import managed_read
-from permission.resource_access import resource_read_tenant
+from permission.resources.access import resource_read_tenant
 
 
 logger = logging.getLogger(__name__)
@@ -102,7 +102,7 @@ def list_skills(
             **list_options,
         )
         if view == "mount" and skills:
-            from permission.resource_denylist import load_tool_denylist
+            from permission.resources.denylist import load_tool_denylist
 
             policy = load_tool_denylist(effective_tenant_id)
             for skill in skills:

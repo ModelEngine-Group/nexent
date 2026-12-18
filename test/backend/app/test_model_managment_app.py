@@ -54,12 +54,12 @@ def client(mocker):
     # Import after mocking (only backend path is required by app imports)
     from management.api.model.management import router
     from permission.authentication.session import authenticate
-    from permission.models import CurrentUser
+    from permission.authorization.models import CurrentUser
 
     # Grant all model permissions so existing business-logic tests pass
     # without touching the RBAC database; RBAC behavior is covered by
     # test_model_rbac.py.
-    mocker.patch('permission.depends.has_permission', return_value=True)
+    mocker.patch('permission.authorization.dependencies.has_permission', return_value=True)
 
     # Create test client
     app = FastAPI()
@@ -2046,7 +2046,7 @@ def test_model_endpoints_return_401_on_token_expired(client, auth_header, mocker
         response = getattr(client, method)(url, headers=auth_header, **kwargs)
     finally:
         # Restore the default override for other tests using this client.
-        from permission.models import CurrentUser
+        from permission.authorization.models import CurrentUser
         client.app.dependency_overrides[authenticate] = lambda: CurrentUser(
             user_id="test_user", tenant_id="test_tenant", role="SU")
 

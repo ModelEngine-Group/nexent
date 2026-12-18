@@ -11,7 +11,7 @@ from infrastructure.system_configuration.catalog import (
     ConfigurationValidationError,
 )
 from ops.api.application import create_app
-from permission.models import CurrentUser
+from permission.authorization.models import CurrentUser
 
 
 def _items():
@@ -49,9 +49,9 @@ def test_catalog_and_authorization_contract():
 
     for role, expected_status in (("SU", 200), ("OPS", 403)):
         with (
-            patch("permission.operations.has_permission", return_value=True),
+            patch("permission.operations.scope.has_permission", return_value=True),
             patch(
-                "ops.api.system_configurations.list_system_configurations",
+                "ops.api.system.configuration.list_system_configurations",
                 return_value=_items(),
             ) as list_configurations,
         ):
@@ -68,8 +68,8 @@ def test_catalog_and_authorization_contract():
 
     for role in ("ADMIN", "USER"):
         with (
-            patch("permission.operations.has_permission", return_value=False),
-            patch("ops.api.system_configurations.list_system_configurations") as query,
+            patch("permission.operations.scope.has_permission", return_value=False),
+            patch("ops.api.system.configuration.list_system_configurations") as query,
         ):
             denied = _request("GET", "/system_configurations", role)
         assert denied.status_code == 403
@@ -77,11 +77,11 @@ def test_catalog_and_authorization_contract():
 
     with (
         patch(
-            "ops.api.system_configurations.authorize_operations",
+            "ops.api.system.configuration.authorize_operations",
             return_value="ops-user",
         ),
         patch(
-            "ops.api.system_configurations.list_system_configurations",
+            "ops.api.system.configuration.list_system_configurations",
             side_effect=RuntimeError("postgres://user:secret@example.invalid"),
         ),
     ):
@@ -100,11 +100,11 @@ def test_catalog_and_authorization_contract():
 def test_atomic_save_and_notification_degradation_contract():
     with (
         patch(
-            "ops.api.system_configurations.authorize_configuration_write",
+            "ops.api.system.configuration.authorize_configuration_write",
             return_value="su-user",
         ),
         patch(
-            "ops.api.system_configurations.save_system_configurations",
+            "ops.api.system.configuration.save_system_configurations",
             return_value={"items": [_items()[0]], "notification": "degraded"},
         ) as save,
     ):
@@ -130,11 +130,11 @@ def test_atomic_save_and_notification_degradation_contract():
     ):
         with (
             patch(
-                "ops.api.system_configurations.authorize_configuration_write",
+                "ops.api.system.configuration.authorize_configuration_write",
                 return_value="su-user",
             ),
             patch(
-                "ops.api.system_configurations.save_system_configurations",
+                "ops.api.system.configuration.save_system_configurations",
                 side_effect=ConfigurationValidationError("invalid batch"),
             ) as save,
         ):
@@ -149,7 +149,7 @@ def test_atomic_save_and_notification_degradation_contract():
         save.assert_called_once_with(changes, actor="su-user")
 
     with patch(
-        "ops.api.system_configurations.authorize_configuration_write",
+        "ops.api.system.configuration.authorize_configuration_write",
         return_value="su-user",
     ):
         malformed = _request(
@@ -168,9 +168,9 @@ def test_atomic_save_and_notification_degradation_contract():
 def test_only_su_can_save_platform_configuration():
     for role, expected_status in (("SU", 200), ("OPS", 403)):
         with (
-            patch("permission.operations.has_permission", return_value=True),
+            patch("permission.operations.scope.has_permission", return_value=True),
             patch(
-                "ops.api.system_configurations.save_system_configurations",
+                "ops.api.system.configuration.save_system_configurations",
                 return_value={
                     "items": [_items()[0]],
                     "notification": "published",
@@ -195,7 +195,7 @@ def test_only_su_can_save_platform_configuration():
 @pytest.mark.api_it
 def test_current_recommendations_are_explicitly_unavailable():
     with patch(
-        "ops.api.system_configurations.authorize_operations", return_value="ops-user"
+        "ops.api.system.configuration.authorize_operations", return_value="ops-user"
     ):
         for key, default in DEFAULT_CATALOG.defaults.items():
             if isinstance(default, bool):

@@ -409,7 +409,7 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
     else:
         tools_info = query_all_tools(tenant_id)
 
-    from permission.resource_denylist import load_tool_denylist
+    from permission.resources.denylist import load_tool_denylist
 
     denylist = load_tool_denylist(tenant_id) if tools_info else None
     updated_by_email_map = get_user_email_map(

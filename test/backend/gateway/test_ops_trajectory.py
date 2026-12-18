@@ -9,7 +9,7 @@ from gateway.utils.configuration import GatewaySettings
 from permission.identity.context import trusted_identity
 from permission.identity.protocol import IDENTITY_HEADER, sign_identity
 from ops.api import application as ops_application
-from ops.api import system_configurations
+from ops.api.system import configuration as system_configurations
 
 SECRET = "gateway-ops-boundary-test-key"
 ACTOR = {"kind": "session", "user_id": "user-1", "tenant_id": "tenant-1", "roles": ["USER"]}
@@ -81,7 +81,7 @@ async def test_gateway_reaches_real_system_configuration_routes(monkeypatch, moc
 
     monkeypatch.setattr("gateway.application.resolve_identity", resolve)
     monkeypatch.setattr(
-        "permission.operations.has_permission",
+        "permission.operations.scope.has_permission",
         lambda roles, permission: "SU" in roles and permission.startswith("ops.configuration:"),
     )
 

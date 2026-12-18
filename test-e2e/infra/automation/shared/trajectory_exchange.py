@@ -16,9 +16,9 @@ from infrastructure.trace.trajectory_store import (
     TrajectoryFileStore,
 )
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 BODY = (
     '归档正文😀\\\n"<img src="https://invalid.example/never" onerror="window.archiveExecuted=true">'

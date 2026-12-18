@@ -24,7 +24,7 @@ from nexent.storage.models import (
     RecordQuery,
     Sort,
 )
-from permission.dac import resolve_knowledge_permissions
+from permission.authorization.dac import resolve_knowledge_permissions
 
 from infrastructure.knowledge_file_read import knowledge_file_read_ports
 

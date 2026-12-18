@@ -34,7 +34,7 @@ from infrastructure.trace.trajectory_store import (
 from .archive import storage_error
 from .nodes import attributes, build_nodes
 from .primitives import Budget, QueryError
-from .service import TrajectoryService
+from .inspection import TrajectoryService
 
 CHUNK = 64 * 1024
 

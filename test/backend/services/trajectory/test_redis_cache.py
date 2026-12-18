@@ -128,7 +128,7 @@ def test_shared_clients_bound_transport_wait_and_do_not_retry_implicitly():
 
 def test_runtime_constructor_failure_closes_owned_redis_client(mocker):
     from contracts.constants import environment
-    from ops.services.trajectory import runtime
+    from ops.services.trajectory import dependencies as runtime
 
     client = Mock()
     mocker.patch.object(runtime, "_service", None)

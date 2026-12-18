@@ -8,8 +8,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from ops.monitoring import agent_tokens
-from ops.monitoring.model import ModelFact, accumulate_model
+from ops.services.monitoring import agent_tokens
+from ops.services.monitoring.model import ModelFact, accumulate_model
 
 
 DAY = date(2026, 11, 19)

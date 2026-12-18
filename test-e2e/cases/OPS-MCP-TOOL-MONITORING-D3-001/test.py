@@ -26,17 +26,17 @@ from sqlalchemy import URL, create_engine, text
 from infrastructure.monitoring.facts import FACT_MODELS
 from infrastructure.monitoring.runtime import Producer
 from ops.api import application as ops_application
-from ops.api import monitoring as monitoring_api
-from ops.monitoring import query
-from ops.monitoring.mcp_tool import MCP_TOOL_MONITORING
-from ops.monitoring.model import MODEL_MONITORING
-from ops.monitoring.runtime import MONITORING_KINDS
-from ops.monitoring.search import DAILY, FACTS, filters, install_templates, partition
-from ops.monitoring.service import Monitoring
-from ops.monitoring.store import ControlStore
+from ops.api.monitoring import routes as monitoring_api
+from ops.services.monitoring import query
+from ops.services.monitoring.mcp_tool import MCP_TOOL_MONITORING
+from ops.services.monitoring.model import MODEL_MONITORING
+from ops.services.monitoring.lifespan import MONITORING_KINDS
+from ops.db.monitoring.index import DAILY, FACTS, filters, install_templates, partition
+from ops.services.monitoring.aggregation import Monitoring
+from ops.db.monitoring.control import ControlStore
 from permission.authentication.session import authenticate
-from permission import rbac
-from permission.models import CurrentUser
+from permission.authorization import rbac
+from permission.authorization.models import CurrentUser
 
 
 pytestmark = [pytest.mark.case_id("OPS-MCP-TOOL-MONITORING-D3-001"), pytest.mark.stage("D3")]
@@ -243,7 +243,7 @@ def test_mcp_tool_call_publication(ops_store, stub_mcp, manager, monkeypatch):
 
         # -- Case step 2: tenant-scoped endpoints agree with the stored facts.
         monkeypatch.setattr(ops_application, "OPS_MONITORING_ENABLED", True)
-        monkeypatch.setattr("ops.lifespan.config.OPS_MONITORING_ENABLED", False)
+        monkeypatch.setattr("ops.lifecycle.lifespan.config.OPS_MONITORING_ENABLED", False)
         app = ops_application.create_app()
         app.state.monitoring = ops_store
         app.dependency_overrides[authenticate] = lambda: CurrentUser("operator", tenant, "OPS")

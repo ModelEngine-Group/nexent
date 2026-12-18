@@ -2582,7 +2582,7 @@ def test_resolve_knowledge_base_permission_missing_membership_is_denied(
         speed_mode=True,
     )
     monkeypatch.setattr(
-        "permission.dac.ResourceAccessControl.check",
+        "permission.authorization.dac.ResourceAccessControl.check",
         lambda resource, **kwargs: SimpleNamespace(permission_label="EDIT"),
     )
 

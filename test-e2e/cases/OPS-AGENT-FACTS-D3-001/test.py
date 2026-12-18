@@ -31,11 +31,11 @@ from nexent.monitor.facts import emit_fact, get_fact_sink, set_fact_sink
 from nexent.monitor.local_content import local_capture_enabled
 from infrastructure.monitoring import runtime as collector
 from infrastructure.monitoring import store as batch_store
-from ops.monitoring import runtime
-from ops.monitoring.contracts import stable_key
-from ops.monitoring.search import DAILY, DAILY_FIELDS, FACTS, filters, install_templates, mapping
-from ops.monitoring.service import Monitoring
-from ops.monitoring.store import BATCH, DAY
+from ops.services.monitoring import lifespan as runtime
+from ops.contracts.monitoring import stable_key
+from ops.db.monitoring.index import DAILY, DAILY_FIELDS, FACTS, filters, install_templates, mapping
+from ops.services.monitoring.aggregation import Monitoring
+from ops.db.monitoring.control import BATCH, DAY
 
 
 pytestmark = [pytest.mark.case_id("OPS-AGENT-FACTS-D3-001"), pytest.mark.stage("D3")]
@@ -169,7 +169,7 @@ def isolated_monitoring(monkeypatch):
     from infrastructure.rdb import agent_monitoring
     from infrastructure.rdb.agent_record import AgentInfo
     from infrastructure.rdb.model_record import ModelRecord
-    from ops.monitoring import query
+    from ops.services.monitoring import query
 
     try:
         store.verify_schema()
@@ -432,7 +432,7 @@ async def _verify_ops_query(service, tenant, day, duration_ms, monkeypatch, ttft
     monkeypatch.setattr(environment, "MONITORING_PROVIDER", "otlp")
     from ops.api import application
     from infrastructure.rdb.agent_record import AgentInfo
-    from permission import rbac
+    from permission.authorization import rbac
 
     other = f"{tenant}-other"
     previous = day - timedelta(days=1)
@@ -746,7 +746,7 @@ async def test_mixed_agent_results_merge_across_days_and_replay(isolated_monitor
     from contracts.constants import environment
     from permission.authentication import session as auth
     from infrastructure.rdb.agent_record import AgentInfo
-    from permission import rbac
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     legacy = {"tenant_id": tenant, "fact_kind": "agent", "agent_id": 99, "statistic_date": "2026-11-01",
@@ -850,7 +850,7 @@ async def test_real_parent_and_child_facts_publish_and_replay(
     from contracts.constants import environment
     from permission.authentication import session as auth
     from infrastructure.rdb.agent_record import AgentInfo
-    from permission import rbac
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     token_run = request.node.callspec.params["model_peer"] == "tokens"
@@ -1212,7 +1212,7 @@ async def test_complete_main_timing_matches_raw_trajectory_and_published_queries
     from nexent.monitor.run_timing import RunTiming
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.sampling import ALWAYS_ON
-    from permission import rbac
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     base, requests, release = model_peer
@@ -1393,7 +1393,7 @@ async def test_agent_list_sorts_filtered_published_resource_totals(isolated_moni
     from contracts.constants import environment
     from infrastructure.rdb.agent_record import AgentInfo
     from permission.authentication import session as auth
-    from permission import rbac
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     peer = tenant + "-other"
@@ -1596,7 +1596,7 @@ async def test_actual_jiuwen_agent_monitoring_pipeline(
     from permission.authentication import session as auth
     from nexent.core.agents.factory import AgentCoreFactory
     from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
-    from permission import rbac
+    from permission.authorization import rbac
 
     assert importlib.metadata.version("openjiuwen") == "0.1.19"
     service, tenant = isolated_monitoring
@@ -1883,7 +1883,7 @@ async def test_child_complete_timing_outcomes_publish_and_replay(
     from nexent.core.agents.resources.subagents import SubAgentDefinition, SubAgentToolWrapper
     from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope
     from nexent.monitor.run_timing import RunTiming
-    from permission import rbac
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     base, requests, release = model_peer

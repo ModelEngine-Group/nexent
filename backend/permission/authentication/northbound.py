@@ -1,12 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""API-key and AK/SK authentication for northbound requests."""
+"""API-key authentication for northbound requests."""
 
-import hmac
 import logging
 import uuid
 from http import HTTPStatus
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 
 from fastapi import HTTPException, Request
 
@@ -15,10 +14,8 @@ from contracts.authentication import (
     CredentialKind,
     NorthboundContext,
 )
-from contracts.constants.constants import DEFAULT_TENANT_ID
 from contracts.errors.exceptions import (
     LimitExceededError,
-    SignatureValidationError,
     TokenExpiredError,
     UnauthorizedError,
 )
@@ -27,97 +24,10 @@ from permission.authentication.credentials import (
     extract_bearer_token,
     require_active_account,
 )
-from permission.authentication.signatures import (
-    calculate_hmac_signature,
-    validate_timestamp,
-)
 from infrastructure.rdb.session_access import get_token_by_access_key
 from infrastructure.rdb.token_usage import log_token_usage
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from web.server.language import get_user_language
-
-logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# AK/SK (Access Key / Secret Key) authentication helpers
-# ---------------------------------------------------------------------------
-
-# Validity window in seconds for X-Timestamp header.
-
-
-def extract_aksk_headers(headers: Dict[str, str]) -> Tuple[str, str, str]:
-    """Extract AK/SK headers or raise TokenExpiredError when missing."""
-    access_key = headers.get("X-Access-Key") if headers else None
-    timestamp = headers.get("X-Timestamp") if headers else None
-    signature = headers.get("X-Signature") if headers else None
-
-    if not access_key or not timestamp or not signature:
-        raise TokenExpiredError("Missing AK/SK authentication headers")
-
-    return access_key, timestamp, signature
-
-
-def get_aksk_config(tenant_id: str) -> Tuple[str, str]:
-    """
-    Get (access_key, secret_key) configuration for a tenant.
-
-    This is intentionally a thin indirection so tests can monkeypatch it.
-    """
-    raise TokenExpiredError("AK/SK authentication is not configured")
-
-
-def verify_aksk_signature(
-    access_key: str, timestamp: str, signature: str, body: str, tenant_id: str = None
-) -> bool:
-    """Verify AK/SK signature; returns False instead of raising on mismatch."""
-    tenant = tenant_id or DEFAULT_TENANT_ID
-    try:
-        expected_access_key, secret_key = get_aksk_config(tenant)
-    except Exception:
-        return False
-
-    if access_key != expected_access_key:
-        return False
-
-    expected_sig = calculate_hmac_signature(secret_key, access_key, timestamp, body)
-    return hmac.compare_digest(expected_sig, signature)
-
-
-def validate_aksk_authentication(
-    headers: Dict[str, str], body: str, tenant_id: str = None
-) -> bool:
-    """
-    Validate AK/SK authentication.
-
-    Returns True when valid, otherwise raises domain exceptions.
-    """
-
-    try:
-        access_key, ts, sig = extract_aksk_headers(headers)
-
-        if not validate_timestamp(ts):
-            raise TokenExpiredError("Invalid or expired timestamp")
-
-        # Call with positional args so tests can monkeypatch with simple lambdas.
-        if tenant_id is None:
-            ok = verify_aksk_signature(access_key, ts, sig, body)
-        else:
-            ok = verify_aksk_signature(access_key, ts, sig, body, tenant_id)
-
-        if not ok:
-            raise SignatureValidationError("Invalid signature")
-
-        return True
-    except (UnauthorizedError, SignatureValidationError):
-        raise
-    except Exception as exc:
-        logger.exception("Unexpected error during AK/SK authentication")
-        raise TokenExpiredError("Authentication failed") from exc
-
-
-# ---------------------------------------------------------------------------
-# Bearer Token (API Key) authentication
-# ---------------------------------------------------------------------------
 
 
 def _require_api_key_record(access_key: str) -> dict:
@@ -131,15 +41,6 @@ def _require_api_key_record(access_key: str) -> dict:
         raise TokenExpiredError("No user associated with this access key")
     require_active_account(record["user_id"])
     return record
-
-
-def validate_bearer_token(authorization: Optional[str]) -> Tuple[bool, Optional[dict]]:
-    """Keep the boolean compatibility API over the common credential resolver."""
-    try:
-        return True, _require_api_key_record(extract_bearer_token(authorization))
-    except Exception as exc:
-        logger.warning("API key validation failed (%s)", type(exc).__name__)
-        return False, None
 
 
 def get_user_and_tenant_by_access_key(access_key: str) -> Dict[str, str]:

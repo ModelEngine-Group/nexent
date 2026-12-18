@@ -107,7 +107,6 @@ sys.modules["management.db.evaluation.runs"] = MagicMock(name="agent_eval_db")
 # The module is stubbed wholesale, so name the helper ``_safe_extract_language``
 # imports lazily; an unset attribute would make monkeypatch.setattr fail.
 _auth_utils_mock = MagicMock(name="auth_utils")
-_auth_utils_mock.parse_language_from_request = MagicMock(return_value="zh")
 sys.modules["permission.authentication.session"] = _auth_utils_mock
 
 # Load the target module via spec so its ``from X import Y`` lookups hit the
@@ -715,20 +714,15 @@ class TestSafeExtractors:
     def test_language_default_when_no_request(self):
         assert agent_evaluation_app._safe_extract_language(None) == "zh"
 
-    def test_language_from_request(self, monkeypatch):
-        request = MagicMock()
-        monkeypatch.setattr(
-            sys.modules["permission.authentication.session"],
-            "parse_language_from_request",
-            MagicMock(return_value="en"),
-        )
+    def test_language_from_request(self):
+        request = MagicMock(cookies={"NEXT_LOCALE": "en"})
         assert agent_evaluation_app._safe_extract_language(request) == "en"
 
     def test_language_fallback_on_error(self, monkeypatch):
         request = MagicMock()
         monkeypatch.setattr(
-            sys.modules["permission.authentication.session"],
-            "parse_language_from_request",
+            agent_evaluation_app,
+            "get_user_language",
             MagicMock(side_effect=RuntimeError("boom")),
         )
         assert agent_evaluation_app._safe_extract_language(request) == "zh"

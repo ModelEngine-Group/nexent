@@ -30,10 +30,10 @@ from infrastructure.rdb.conversation_record import ConversationMessageUnit
 from management.db.conversation.models import ConversationShare
 from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 from shared.factories.scratch_database import isolated_product_database
 
 pytestmark = [pytest.mark.case_id("CHAT-TRAJECTORY-TRACE-LOOKUP-D2-001"), pytest.mark.stage("D2")]

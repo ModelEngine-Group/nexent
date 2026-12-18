@@ -8,7 +8,7 @@ from contracts.authentication import AuthenticatedIdentity
 from contracts.errors.exceptions import ResourceBindingError
 from management.services.agent import configuration as service
 from infrastructure.resource_denylist import ToolDenylist
-from permission import resource_denylist as denylist
+from permission.resources import denylist
 
 
 @pytest.fixture

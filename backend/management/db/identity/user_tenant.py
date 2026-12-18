@@ -34,7 +34,7 @@ from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, 
 from management.db.identity.models import UserOAuthAccount
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.trajectory.repository import detach_owner
-from permission.role_assignment import check_managed_target
+from permission.authorization.role_assignment import check_managed_target
 
 logger = logging.getLogger(__name__)
 

@@ -36,8 +36,8 @@ assert "nexent.core.agents.contracts.config" not in sys.modules, "Ops must not l
 
 import web.server.northbound
 import permission.authentication.northbound
-import ops.api.monitoring
-import ops.api.northbound_envelope
+import ops.api.monitoring.routes
+import ops.api.northbound.envelope
 import ops.api.northbound_gates
 import ops.launcher
 

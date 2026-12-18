@@ -2,7 +2,7 @@
 
 
 from management.db.identity.user_tenant import get_user_tenant_in_tenant
-from permission.rbac import has_permission
+from permission.authorization.rbac import has_permission
 from contracts.roles import roles_from_record
 from typing import Any
 

@@ -73,7 +73,7 @@ def _unwrap_nl2a(result: str) -> dict:
 async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
     from infrastructure.resource_denylist import ToolDenylist
 
-    mocker.patch("permission.resource_denylist.load_tool_denylist",
+    mocker.patch("permission.resources.denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))
     mocker.patch.object(
         nl2agent_mcp_tools_module,

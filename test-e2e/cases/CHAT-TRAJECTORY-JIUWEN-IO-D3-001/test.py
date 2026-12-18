@@ -31,7 +31,7 @@ from nexent.monitor import (
     AgentRunMetadata, MonitoringConfig, agent_monitoring_context, get_agent_monitoring_context, get_monitoring_manager,
 )
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 pytestmark = [pytest.mark.case_id("CHAT-TRAJECTORY-JIUWEN-IO-D3-001"), pytest.mark.stage("D3")]
 CONVERSATION = "/trajectory/conversations/123"

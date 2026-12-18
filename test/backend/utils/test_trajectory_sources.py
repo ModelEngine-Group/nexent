@@ -12,7 +12,7 @@ from infrastructure.trace.trajectory_store import (
     TrajectoryFileStore,
 )
 from ops.services.trajectory.archive import Archive
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 
 @pytest.fixture

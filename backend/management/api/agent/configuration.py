@@ -78,8 +78,8 @@ from management.services.agent.versions import (
 from permission.authentication.session import (
     get_current_user_context, get_current_user_info, get_current_user_id, verify_internal_runtime_jwt,
 )
-from permission.models import CurrentUser
-from permission.resource_access import require_inventory_scope, resource_read_tenant
+from permission.authorization.models import CurrentUser
+from permission.resources.access import require_inventory_scope, resource_read_tenant
 
 agent_config_router = APIRouter(prefix="/agent")
 

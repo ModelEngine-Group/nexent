@@ -14,8 +14,8 @@ from management.services.knowledge_base.file.authorization import (
 from management.services.knowledge_base.quota.authorization import quota_identity_roles
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery
-from permission.dac import ResourceAccessControl
-from permission.models import Resource
+from permission.authorization.dac import ResourceAccessControl
+from permission.authorization.models import Resource
 
 from infrastructure.knowledge_collection_metadata import (
     METADATA,

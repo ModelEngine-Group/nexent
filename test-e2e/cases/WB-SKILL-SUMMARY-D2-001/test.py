@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "backend"), str(REPO / "sdk")]
 
 from management.api.skill import skill as skill_api
-from permission import resource_denylist
+from permission.resources import denylist as resource_denylist
 from management.services.skill import local_config
 from management.services.skill import service as skill_service
 

@@ -22,10 +22,10 @@ STAGE = pytest.mark.stage("D1")
 @STAGE
 @pytest.mark.case_id("UT-BE-001")
 def test_permission_core_flow(monkeypatch: pytest.MonkeyPatch) -> None:
-    import permission.depends as depends
-    from permission import rbac
-    from permission.models import CurrentUser
-    from permission.tenant_scope import resolve_personal_target_tenant
+    import permission.authorization.dependencies as depends
+    from permission.authorization import rbac
+    from permission.authorization.models import CurrentUser
+    from permission.authorization.tenant_scope import resolve_tenant_scope
 
     monkeypatch.setattr(depends_dependencies, "_gateway_identity", lambda kind="session": None)
     monkeypatch.setattr(depends_dependencies, "get_current_user_context", lambda token: ("u1", "t1", "ADMIN"))
@@ -36,7 +36,7 @@ def test_permission_core_flow(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"ADMIN": {"agent:read"}})
     monkeypatch.setattr(depends, "has_permission", rbac.has_permission)
     assert depends.require("agent:read")(user) is user
-    assert resolve_personal_target_tenant(user, None) == "t1"
+    assert resolve_tenant_scope(user, None) == "t1"
 
 
 

@@ -181,7 +181,7 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                         monkeypatch.setattr(module, "get_current_user_info", lambda *a, **k: (owner, tenant, "en"))
                     if hasattr(module, "get_current_user_context"):
                         monkeypatch.setattr(module, "get_current_user_context", lambda *a, **k: (owner, tenant, "DEV"))
-            from permission import rbac
+            from permission.authorization import rbac
             old_permissions, old_initialized = rbac._ROLE_PERMISSIONS.copy(), rbac._INITIALIZED
             rbac.init_rbac()
             # Ordinary Agent preparation resolves MCP through this imported

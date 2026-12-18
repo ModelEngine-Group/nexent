@@ -14,7 +14,7 @@ from test.backend.app.test_quota_app import client, mock_personal_auth  # noqa: 
 def test_me_cannot_select_another_subject_or_tenant(client, mock_personal_auth, mocker):  # noqa: F811
     mock_personal_auth(role='DEV', tenant_id='home', user_id='actor')
     service = mocker.patch.object(module, 'personal_self_capacity', new_callable=AsyncMock, return_value={'used_bytes': 5})
-    guard = mocker.patch('permission.depends.has_permission', side_effect=AssertionError('No capacity permission required'))
+    guard = mocker.patch('permission.authorization.dependencies.has_permission', side_effect=AssertionError('No capacity permission required'))
     result = client.get('/api/capacity/personal/me?tenant_id=foreign&user_id=other')
     assert result.status_code == 200 and result.json() == {'used_bytes': 5}
     service.assert_awaited_once_with(ServicePrincipal('actor', 'home'))

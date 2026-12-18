@@ -10,7 +10,7 @@ layer contract:
 - Return structured responses consistent with existing patterns for backward compatibility.
 
 Authorization: Mutating endpoints require RBAC permissions (model:create /
-model:update / model:delete) via ``permission.depends.require``; read endpoints
+model:update / model:delete) via ``permission.authorization.dependencies.require``; read endpoints
 require ``model:read``. Cross-tenant ``/manage/*`` endpoints additionally
 require the SU role, or the ADMIN role when the targeted tenant is the
 caller's own. Identity is resolved from the bearer token into a
@@ -99,13 +99,13 @@ from management.services.model.profiles import (
 from infrastructure.model_reasoning import (
     get_model_reasoning_capability,
 )
-from permission.depends import require
-from permission.models import CurrentUser
+from permission.authorization.dependencies import require
+from permission.authorization.models import CurrentUser
 from nexent.core.concurrency import run_blocking
 from web.server.security_audit import record_security_event
 from web.server.app_factory import ModelCredentialRoute
-from permission.resource_access import INVENTORY_READ, require_inventory_scope
-from permission.tenant_scope import resolve_tenant_scope
+from permission.resources.access import INVENTORY_READ, require_inventory_scope
+from permission.authorization.tenant_scope import resolve_tenant_scope
 
 # Permission strings normalized by backend RBAC cache (lower-case type:subtype).
 # Roles allowed on the cross-tenant /manage/* endpoints. ADMIN shares the same

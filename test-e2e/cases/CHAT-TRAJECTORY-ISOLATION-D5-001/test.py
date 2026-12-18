@@ -22,10 +22,10 @@ from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.agent_record import AgentInfo
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory, trajectory_directory
+from ops.api.trajectory import routes as trajectory, directory as trajectory_directory
 from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 from shared.factories.scratch_database import isolated_product_database
 from shared.http import assert_status
 

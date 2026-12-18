@@ -43,7 +43,7 @@ def test_api_only_batch_http_and_atomic_rollback(runtime, monkeypatch):
     users = response.json()["data"]
     assert len(users) == 2 and len({u["user_id"] for u in users}) == 2
     for user in users:
-        assert northbound_auth.validate_bearer_token(user["api_key"])[0]
+        assert northbound_auth.authenticate_api_key(user["api_key"]).user_id == user["user_id"]
         with get_db_session() as session:
             account = session.execute(select(models.UserAccount).where(models.UserAccount.user_id == user["user_id"])).scalar_one()
             assert account.delete_flag == "N" and account.user_roles == ["DEV"]
@@ -72,13 +72,15 @@ def test_api_only_batch_http_and_atomic_rollback(runtime, monkeypatch):
     refreshed = client.post("/nb/v1/api-keys/refresh", headers=bearer(admin_key), json={"user_id": users[0]["user_id"]})
     assert refreshed.status_code == 200, refreshed.text
     current_key = refreshed.json()["data"]["api_key"]
-    assert northbound_auth.validate_bearer_token(current_key)[0]
-    assert not northbound_auth.validate_bearer_token(users[0]["api_key"])[0]
+    assert northbound_auth.authenticate_api_key(current_key).user_id
+    with pytest.raises(northbound_auth.TokenExpiredError):
+        northbound_auth.authenticate_api_key(users[0]["api_key"])
     for state in ["disabled", "deleted"]:
         with get_db_session() as session:
             account = session.execute(select(models.UserAccount).where(models.UserAccount.user_id == users[0]["user_id"])).scalar_one()
             account.delete_flag = "Y"
-        assert not northbound_auth.validate_bearer_token(current_key)[0]
+        with pytest.raises(northbound_auth.TokenExpiredError):
+            northbound_auth.authenticate_api_key(current_key)
 
 
 def test_native_http_identity_password_and_api_keys(runtime):
@@ -117,7 +119,8 @@ def test_native_http_identity_password_and_api_keys(runtime):
         ).status_code
         == 200
     )
-    assert not northbound.validate_bearer_token(key["access_key"])[0]
+    with pytest.raises(northbound.TokenExpiredError):
+        northbound.authenticate_api_key(key["access_key"])
     changed = client.put(
         "/api/user/password",
         headers=bearer(token),
@@ -442,14 +445,15 @@ def test_native_http_revoke_disables_credentials_and_api_keys(runtime):
     issued_key = client.post("/api/user/tokens", headers=bearer(token))
     assert issued_key.status_code == 200
     key = issued_key.json()["data"]["access_key"]
-    assert northbound.validate_bearer_token(key)[0]
+    assert northbound.authenticate_api_key(key).user_id
     response = client.post("/api/user/revoke", headers=bearer(token))
     assert response.status_code == 200, response.text
     assert (
         client.get("/api/user/current_user_id", headers=bearer(token)).status_code
         == 401
     )
-    assert not northbound.validate_bearer_token(key)[0]
+    with pytest.raises(northbound.TokenExpiredError):
+        northbound.authenticate_api_key(key)
     assert (
         client.post(
             "/api/user/signin",

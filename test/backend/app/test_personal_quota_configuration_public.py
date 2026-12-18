@@ -69,7 +69,7 @@ def test_missing_value_still_rejected_by_authorized_service(client, mock_persona
 
 def test_default_routes_do_not_use_legacy_permission_cache(client, mock_personal_auth, configuration, mocker):  # noqa: F811
     mock_personal_auth()
-    guard = mocker.patch('permission.depends.has_permission', side_effect=AssertionError('Legacy permission cache'))
+    guard = mocker.patch('permission.authorization.dependencies.has_permission', side_effect=AssertionError('Legacy permission cache'))
     assert client.get('/api/capacity/personal/default-quota').status_code == 200
     assert client.put('/api/capacity/personal/default-quota', json={'quota_limit_bytes': 5}).status_code == 200
     assert configuration.await_count == 2
@@ -78,7 +78,7 @@ def test_default_routes_do_not_use_legacy_permission_cache(client, mock_personal
 
 def test_user_quota_preserves_subject_and_actual_foreign_actor(client, mock_personal_auth, configuration, mocker):  # noqa: F811
     mock_personal_auth(role='SU', tenant_id='home', user_id='actor')
-    guard = mocker.patch('permission.depends.has_permission', side_effect=AssertionError('Legacy permission cache'))
+    guard = mocker.patch('permission.authorization.dependencies.has_permission', side_effect=AssertionError('Legacy permission cache'))
     configuration.return_value = {'user_id': 'subject', 'quota_limit_bytes': 5, 'quota_limit_readable': '5 B'}
     response = client.put('/api/capacity/personal/users/subject/quota?tenant_id=target', json={'quota_limit_bytes': 5})
     assert response.status_code == 200 and response.json() == configuration.return_value

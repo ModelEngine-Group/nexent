@@ -20,8 +20,8 @@ from management.services.conversation.creator.execution import start_creation_tu
 from permission.authentication.session import get_current_user_info
 from management.services.skill.creation import create_nl2skill_stream, prepare_nl2skill_snapshot
 from nexent.core.concurrency import run_blocking
-from permission.depends import require
-from permission.models import CurrentUser
+from permission.authorization.dependencies import require
+from permission.authorization.models import CurrentUser
 
 logger = logging.getLogger(__name__)
 

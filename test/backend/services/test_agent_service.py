@@ -1115,7 +1115,7 @@ async def test_update_agent_info_impl_reraises_agent_quota_error(mock_update_age
 @pytest.fixture(autouse=True)
 def _empty_tool_denylist(mocker):
     from infrastructure.resource_denylist import ToolDenylist
-    from permission import resource_denylist
+    from permission.resources import denylist as resource_denylist
 
     mocker.patch.object(
         resource_denylist, "load_tool_denylist",

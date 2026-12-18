@@ -10,8 +10,8 @@ from gateway.application import create_gateway_app
 from gateway.utils.configuration import GatewaySettings
 from gateway.exposure.registry import default_registry
 from ops.api import application as ops_application
-from ops.api import monitoring
-from permission import rbac
+from ops.api.monitoring import routes as monitoring
+from permission.authorization import rbac
 
 
 @pytest.mark.asyncio

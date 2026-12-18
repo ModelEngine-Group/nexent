@@ -114,7 +114,7 @@ from management.services.evaluation.maintenance import (
 from management.services.memory.dreaming.scheduler import dreaming_scheduler
 from management.services.model.outlet.migration import migrate_legacy_outlets
 from nexent.core.concurrency import ManagedTaskSpec
-from permission.ops_routes import router as ops_access_router
+from permission.operations.routes import router as ops_access_router
 
 
 logger = logging.getLogger("base_app")

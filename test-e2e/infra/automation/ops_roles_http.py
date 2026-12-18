@@ -137,7 +137,7 @@ def isolated_runtime():
         from management.api.configuration import tenant_config
         from management.api.model import management as model_managment
         from permission.authentication import session as helpers
-        from permission import ops_routes as access
+        from permission.operations import routes as access
         from web.server.app_factory import create_app
 
         patch.setattr(auth, "init_tool_list_for_tenant", AsyncMock())
@@ -147,7 +147,7 @@ def isolated_runtime():
         app = create_app(enable_monitoring=False)
         for module in (user_management, user, invitation, group, tenant, api_key, tenant_config, model_managment, access):
             app.include_router(module.router if hasattr(module, "router") else module.model_manager_router)
-        from permission import rbac
+        from permission.authorization import rbac
 
         rbac.init_rbac()
         runtime = Runtime(app, engine, models, helpers)

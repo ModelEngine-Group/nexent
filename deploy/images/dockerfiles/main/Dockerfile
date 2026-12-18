@@ -227,7 +227,8 @@ ENV MODEL_CATALOG_JSON_PATH=/opt/nexent/model_catalog.json \
 COPY backend/plugins/memory /opt/backend/plugins/memory
 COPY backend/tools/langchain /opt/backend/tools/langchain
 COPY backend/contracts /opt/backend/contracts
-COPY backend/permission/__init__.py backend/permission/dac.py backend/permission/models.py /opt/backend/permission/
+COPY backend/permission/__init__.py /opt/backend/permission/
+COPY backend/permission/authorization/dac.py backend/permission/authorization/models.py /opt/backend/permission/authorization/
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts /opt/backend/ext_components/aidp/consts

@@ -52,10 +52,10 @@ def _make_client(mocker, role: str, granted_permissions: set) -> TestClient:
 
     from management.api.model.management import router
     from permission.authentication.session import authenticate
-    from permission.models import CurrentUser
+    from permission.authorization.models import CurrentUser
 
     mocker.patch(
-        'permission.depends.has_permission',
+        'permission.authorization.dependencies.has_permission',
         side_effect=lambda _role, permission: permission in granted_permissions,
     )
 

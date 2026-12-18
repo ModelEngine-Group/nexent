@@ -37,7 +37,7 @@ from management.services.tool.configuration import (
     validate_tool_impl,
 )
 from nexent.core.concurrency import run_blocking
-from permission.resource_access import resource_read_tenant
+from permission.resources.access import resource_read_tenant
 
 router = APIRouter(prefix="/tool")
 logger = logging.getLogger("tool_config_app")

@@ -5,8 +5,8 @@ import pytest
 from fastapi import HTTPException, Request
 
 from contracts.errors.exceptions import TokenExpiredError, UnauthorizedError
-from permission.models import CurrentUser
-from permission.resource_access import INVENTORY_READ, require_inventory_scope, resource_read_tenant
+from permission.authorization.models import CurrentUser
+from permission.resources.access import INVENTORY_READ, require_inventory_scope, resource_read_tenant
 
 
 def _user(role="OPS", tenant_id="tenant-a", roles=None):
@@ -29,8 +29,8 @@ def inventory(mocker):
         state["lookups"].append(token)
         return ("actor", "tenant-a", ("OPS",))
 
-    mocker.patch("permission.resource_access.has_permission", side_effect=_has_permission)
-    mocker.patch("permission.resource_access.get_current_user_context", side_effect=_lookup)
+    mocker.patch("permission.resources.access.has_permission", side_effect=_has_permission)
+    mocker.patch("permission.resources.access.get_current_user_context", side_effect=_lookup)
     return state
 
 
@@ -71,7 +71,7 @@ class TestResourceReadTenant:
 
     def test_invalid_token_is_treated_as_anonymous(self, inventory, mocker):
         mocker.patch(
-            "permission.resource_access.get_current_user_context",
+            "permission.resources.access.get_current_user_context",
             side_effect=UnauthorizedError("invalid"),
         )
 
@@ -79,7 +79,7 @@ class TestResourceReadTenant:
 
     def test_expired_token_is_treated_as_anonymous(self, inventory, mocker):
         mocker.patch(
-            "permission.resource_access.get_current_user_context",
+            "permission.resources.access.get_current_user_context",
             side_effect=TokenExpiredError("expired"),
         )
 
@@ -131,7 +131,7 @@ class TestResourceReadTenant:
 
     def test_token_roles_are_used_as_the_authoritative_role_array(self, inventory, mocker):
         lookup = mocker.patch(
-            "permission.resource_access.get_current_user_context",
+            "permission.resources.access.get_current_user_context",
             return_value=("actor", "tenant-a", ("DEV", "OPS")),
         )
 
@@ -141,7 +141,7 @@ class TestResourceReadTenant:
 
     def test_super_user_token_keeps_default_reads(self, inventory, mocker):
         mocker.patch(
-            "permission.resource_access.get_current_user_context",
+            "permission.resources.access.get_current_user_context",
             return_value=("actor", "tenant-a", ("SU",)),
         )
 

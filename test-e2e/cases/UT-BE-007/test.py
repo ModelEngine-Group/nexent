@@ -44,18 +44,16 @@ def _profile(version: str = "2026-01") -> SimpleNamespace:
 @STAGE
 @pytest.mark.case_id("UT-BE-007")
 def test_rbac_matrix_and_tenant_scope_are_case_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
-    from permission import rbac
-    from permission.models import CurrentUser
-    from permission.tenant_scope import resolve_personal_target_tenant
+    from permission.authorization import rbac
+    from permission.authorization.models import CurrentUser
+    from permission.authorization.tenant_scope import resolve_tenant_scope
 
     monkeypatch.setattr(rbac, "_INITIALIZED", True)
     monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"ADMIN": {"knowledge:read", "knowledge:edit"}})
     assert rbac.has_permission("admin", "KNOWLEDGE:READ")
-    assert rbac.get_role_permissions("admin") == {"knowledge:read", "knowledge:edit"}
-    copied = rbac.get_role_permissions("ADMIN")
-    copied.clear()
-    assert rbac.has_permission("ADMIN", "knowledge:read")
-    assert resolve_personal_target_tenant(CurrentUser("su", "root", "SU"), "tenant-b") == "tenant-b"
+    assert rbac.has_permission("ADMIN", "knowledge:edit")
+    assert not rbac.has_permission("ADMIN", "knowledge:delete")
+    assert resolve_tenant_scope(CurrentUser("su", "root", "SU"), "tenant-b") == "tenant-b"
 
 
 

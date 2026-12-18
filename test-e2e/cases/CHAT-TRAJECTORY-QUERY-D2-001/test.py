@@ -262,10 +262,10 @@ def test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed(harness
 
 def test_trj_query_shared_references_survive_service_switch(harness, monkeypatch):
     import fakeredis
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
     from ops.services.trajectory.primitives import ReferenceStore
     from ops.services.trajectory.redis_cache import RedisByteCache
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
 
     server = fakeredis.FakeServer()
     clients = [fakeredis.FakeRedis(server=server) for _ in range(2)]
@@ -782,7 +782,7 @@ def test_trj_query_content_chunk_rechecks_state_after_physical_read(
     monkeypatch,
     transition,
 ):
-    from ops.services.trajectory import service as service_module
+    from ops.services.trajectory import inspection as service_module
 
     secret = "私有正文😀" * 4096
     harness.run = harness.add_run(body=secret, age_days=10)
@@ -1091,7 +1091,7 @@ def test_trj_query_managed_lane_capacity_rejection(harness):
 
 def test_trj_query_unauthorized_identity_is_401_and_private(harness, monkeypatch):
     from contracts.errors.exceptions import UnauthorizedError
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
 
     def denied(_):
         raise UnauthorizedError("Internal credential reason must remain private")
@@ -1108,7 +1108,7 @@ def test_trj_query_unauthorized_identity_is_401_and_private(harness, monkeypatch
     ((), False), (("SU", "OPS"), False),
 ])
 def test_trj_query_effective_operations_roles(harness, monkeypatch, roles, allowed):
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
 
     actor = "su" if roles == ("SU",) else "admin"
     monkeypatch.setattr(api, "get_current_user_context", lambda _: (actor, "t1", roles))
@@ -1503,7 +1503,7 @@ def test_trj_query_tenant_cleanup_schedule_persists_and_rejects_other_scopes(har
     monkeypatch.setattr(settings.config, "TRAJECTORY_CLEANUP_ENABLED", True)
     monkeypatch.setattr(settings.config, "TRAJECTORY_RETENTION_DAYS", 30)
     # Settings must remain available even when the trajectory file mount is unavailable.
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
     monkeypatch.setattr(api, "get_service", lambda: (_ for _ in ()).throw(OSError("unmounted")))
     path = "/trajectory/cleanup/schedule"
     assert data(get(harness, path)) == {

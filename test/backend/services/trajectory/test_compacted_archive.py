@@ -100,7 +100,7 @@ def test_missing_compacted_body_rechecks_capture_state(compacted, mocker, change
                 (store.root / PREFIX).rename(store.root.parent / "removed-conversation")
         return body_strings(*args, **kwargs)
 
-    mocker.patch("ops.services.trajectory.service.body_strings", side_effect=read_after_storage_change)
+    mocker.patch("ops.services.trajectory.inspection.body_strings", side_effect=read_after_storage_change)
     with pytest.raises(QueryError) as error:
         service.content(ACTOR, OWNER.conversation_id, body["content_id"])
     assert (error.value.code, error.value.status) == (code, status)

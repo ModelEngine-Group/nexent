@@ -358,7 +358,6 @@ sys.modules['management.db.a2a.repository'] = database_a2a_module
 
 # Mock permission.authentication.session (referenced by northbound_app._get_northbound_context)
 auth_utils_module = types.ModuleType("permission.authentication.session")
-auth_utils_module.validate_bearer_token = MagicMock(return_value=(True, {"user_id": "test", "tenant_id": "test"}))
 auth_utils_module.generate_session_jwt = MagicMock(return_value="jwt-token")
 auth_utils_module.get_current_user_id = MagicMock(return_value=("test", "test"))
 sys.modules['permission.authentication.session'] = auth_utils_module

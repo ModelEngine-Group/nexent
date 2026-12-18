@@ -27,6 +27,7 @@ from management.services.evaluation.runs import (
 from management.services.evaluation.reporting.report import generate_agent_evaluation_report_impl
 from management.services.evaluation.runs import run_evaluation_trial_in_worker
 from permission.authentication.session import get_current_user_id, get_current_user_info
+from web.server.language import get_user_language
 from nexent.core.concurrency import run_blocking
 
 
@@ -605,8 +606,6 @@ def _safe_extract_language(request: Request | None) -> str:
     if request is None:
         return "zh"
     try:
-        from permission.authentication.session import parse_language_from_request
-
-        return str(parse_language_from_request(request) or "zh")
+        return get_user_language(request)
     except Exception:
         return "zh"

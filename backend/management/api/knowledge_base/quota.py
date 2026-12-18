@@ -49,7 +49,7 @@ from permission.authentication.session import (
     get_current_user_id,
 )
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
-from permission.models import CurrentUser
+from permission.authorization.models import CurrentUser
 
 from infrastructure.agentos_identity import ServicePrincipal
 

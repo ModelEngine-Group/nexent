@@ -23,9 +23,9 @@ from contracts.agent import AgentRequest
 from contracts.errors.exceptions import ForbiddenError
 from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
-import permission.depends as depends
-from permission import rbac
-from permission.models import CurrentUser
+import permission.authorization.dependencies as depends
+from permission.authorization import rbac
+from permission.authorization.models import CurrentUser
 
 EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 CAPABILITY = {"status": "supported", "control": "effort", "levels": EFFORTS,

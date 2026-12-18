@@ -109,7 +109,7 @@ import or package Ops business modules. Register producer schemas in
 
 Define a `MonitoringKind` with the typed fact and Elasticsearch fields. Supply
 a reducer when daily publication is available. Add the kind to `MONITORING_KINDS` in
-`ops.monitoring.runtime`. Ops installs the compatible mappings on its shared
+`ops.services.monitoring.lifespan`. Ops installs the compatible mappings on its shared
 indices at startup. The two monitoring tables are shared, with date state and
 publication tracked per tenant and kind. SDK callers submit sanitized events
 through `nexent.monitor.facts.emit_fact`; the backend producer owns transport
@@ -376,7 +376,7 @@ Count, total-Token and success-rate Top 5 are implemented. Northbound
 interfaces are live: the same monitoring router is mounted a second time under
 `/nb/v1/monitoring` (API-key identity, tenant locked to the key's owner,
 responses wrapped in the partner envelope by
-`ops/api/northbound_envelope.py`, refresh actions audited and rate limited);
+`ops/api/northbound/envelope.py`, refresh actions audited and rate limited);
 the gateway exposure snapshot registers the 24 mirror rows with
 `credential_kinds=["api_key"]` and `monitoring.*` capability ids. See
 [docs/handoffs/2026-11-27-northbound-monitoring-reuse-design.md](../../docs/handoffs/2026-11-27-northbound-monitoring-reuse-design.md).
@@ -438,7 +438,7 @@ uses a per-pod log directory to avoid concurrent rotation.
 - `ops/api/`: HTTP routes and application composition.
 - `ops/services/trajectory/`: query parsing, file retrieval and maintenance orchestration.
 - `ops/db/trajectory/`: authorized catalogs, list/statistics SQL and cleanup configuration.
-- `ops/concurrency.py`, `ops/lifespan.py`: process-owned resources.
+- `ops/lifecycle/concurrency.py`, `ops/lifecycle/lifespan.py`: process-owned resources.
 - `management/db/trajectory/`: shared ORM and transactional capture/projection writes.
 - `infrastructure/trace/`: shared file primitives and Runtime capture wiring.
 

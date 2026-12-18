@@ -113,13 +113,16 @@ def test_legacy_api_only_keys_survive_upgrade_and_replay(monkeypatch):
                 cursor.execute(availability_sql())
             with monkeypatch.context() as patch:
                 patch.setattr(db_client, "session_maker", sessionmaker(bind=engine))
-                assert northbound_auth.validate_bearer_token("nexent-original-api")[0]
-                assert not northbound_auth.validate_bearer_token("nexent-original-revoked")[0]
-                assert not northbound_auth.validate_bearer_token("nexent-original-deleted")[0]
+                assert northbound_auth._require_api_key_record("nexent-original-api")["user_id"] == "api"
+                with pytest.raises(northbound_auth.TokenExpiredError):
+                    northbound_auth._require_api_key_record("nexent-original-revoked")
+                with pytest.raises(northbound_auth.TokenExpiredError):
+                    northbound_auth._require_api_key_record("nexent-original-deleted")
                 with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
                     cursor.execute("UPDATE nexent.user_account_t SET delete_flag='Y',updated_by='operator' WHERE user_id='api'")
                     cursor.execute(availability_sql())
-                assert not northbound_auth.validate_bearer_token("nexent-original-api")[0]
+                with pytest.raises(northbound_auth.TokenExpiredError):
+                    northbound_auth._require_api_key_record("nexent-original-api")
             with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
                 cursor.execute("SELECT access_key,user_id FROM nexent.user_token_info_t ORDER BY user_id")
                 assert cursor.fetchall() == [("nexent-original-" + uid, uid) for uid in sorted(["api", "revoked", "normal", "deleted", "admin"])]

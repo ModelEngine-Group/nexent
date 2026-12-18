@@ -23,8 +23,8 @@ from management.services.identity.groups import (
     batch_delete_groups, batch_move_groups, remove_group_members
 )
 from management.services.identity.tenants import get_tenant_info
-from permission.models import CurrentUser
-from permission.tenant_scope import resolve_tenant_scope
+from permission.authorization.models import CurrentUser
+from permission.authorization.tenant_scope import resolve_tenant_scope
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/groups", tags=["groups"])

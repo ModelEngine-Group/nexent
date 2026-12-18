@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Unit tests for the role-based permission cache."""
 
-import permission.rbac as rbac
+import permission.authorization.rbac as rbac
 import pytest
 
 
@@ -38,7 +38,7 @@ def _records():
 
 
 def test_init_loads_lowercase_permissions(mocker):
-    mocker.patch("permission.rbac.get_all_role_permissions", return_value=_records())
+    mocker.patch("permission.authorization.rbac.get_all_role_permissions", return_value=_records())
     rbac.init_rbac()
     assert rbac.has_permission("USER", "kb:create")
     assert rbac.has_permission("admin", "kb.capacity:read")
@@ -46,14 +46,14 @@ def test_init_loads_lowercase_permissions(mocker):
 
 
 def test_has_permission_is_case_insensitive(mocker):
-    mocker.patch("permission.rbac.get_all_role_permissions", return_value=_records())
+    mocker.patch("permission.authorization.rbac.get_all_role_permissions", return_value=_records())
     rbac.init_rbac()
     assert rbac.has_permission("user", "KB:CREATE")
     assert rbac.has_permission("User", "kb:Create")
 
 
 def test_missing_permission_returns_false(mocker):
-    mocker.patch("permission.rbac.get_all_role_permissions", return_value=_records())
+    mocker.patch("permission.authorization.rbac.get_all_role_permissions", return_value=_records())
     rbac.init_rbac()
     assert not rbac.has_permission("USER", "kb:delete")
     assert not rbac.has_permission("DEV", "kb:create")
@@ -70,20 +70,20 @@ def test_non_resource_permissions_are_not_cached(mocker):
             "permission_subtype": "/knowledges",
         }
     ]
-    mocker.patch("permission.rbac.get_all_role_permissions", return_value=records)
+    mocker.patch("permission.authorization.rbac.get_all_role_permissions", return_value=records)
     rbac.init_rbac()
-    assert "left_nav_menu:/knowledges" not in rbac.get_role_permissions("USER")
+    assert not rbac.has_permission("USER", "left_nav_menu:/knowledges")
 
 
 def test_lazy_load_on_first_check(mocker):
-    mock_load = mocker.patch("permission.rbac.init_rbac")
+    mock_load = mocker.patch("permission.authorization.rbac.init_rbac")
     assert not rbac.has_permission("USER", "kb:create")
     mock_load.assert_called_once()
 
 
 def test_init_failure_resets_initialized(mocker):
     mocker.patch(
-        "permission.rbac.get_all_role_permissions",
+        "permission.authorization.rbac.get_all_role_permissions",
         side_effect=RuntimeError("db down"),
     )
     rbac.init_rbac()
@@ -92,7 +92,7 @@ def test_init_failure_resets_initialized(mocker):
 
 def test_user_model_read_repair_requires_cache_reload_and_never_grants_writes(mocker):
     records = _records()
-    mocker.patch("permission.rbac.get_all_role_permissions", side_effect=lambda: list(records))
+    mocker.patch("permission.authorization.rbac.get_all_role_permissions", side_effect=lambda: list(records))
     rbac.init_rbac()
     assert not rbac.has_permission("USER", "model:read")
 

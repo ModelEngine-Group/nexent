@@ -668,7 +668,7 @@ async def update_agent_info_impl(
     existing_instances = []
     enabled_set = set()
     if request.enabled_tool_ids is not None:
-        from permission.resource_denylist import load_tool_denylist
+        from permission.resources.denylist import load_tool_denylist
 
         tools = query_tools_by_ids(list(set(request.enabled_tool_ids)))
         enabled_set = {tool["tool_id"] for tool in tools if tool.get("is_available") is not False}
@@ -684,7 +684,7 @@ async def update_agent_info_impl(
     existing_skill_instances = None
     requested_skills = getattr(request, "skill_instances", None)
     if isinstance(requested_skills, list) or request.enabled_skill_ids is not None:
-        from permission.resource_denylist import load_tool_denylist
+        from permission.resources.denylist import load_tool_denylist
 
         selected_skills = ({item.skill_id for item in requested_skills if item.enabled}
                            if isinstance(requested_skills, list) else set(request.enabled_skill_ids or []))

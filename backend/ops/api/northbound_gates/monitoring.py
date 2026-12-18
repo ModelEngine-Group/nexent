@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request
 
 from contracts.northbound_exposure import nb_exposed
-from ops.api.monitoring import (
+from ops.api.monitoring.routes import (
     AgentMetric,
     AgentSelection,
     Metric,

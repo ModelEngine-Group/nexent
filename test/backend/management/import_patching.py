@@ -18,7 +18,7 @@ SPLIT_MODULES = (
     (
         "permission.authentication.session", "permission.authentication.northbound",
         "management.services.identity.provider",
-        "permission.identity.internal_tokens", "permission.authentication.signatures",
+        "permission.identity.internal_tokens",
         "permission.identity.token_codec", "permission.identity.service_tokens",
     ),
     ("web.server.security_audit", "web.server.request_context"),

@@ -10,7 +10,7 @@ from contracts.errors.exceptions import ResourceBindingError
 from contracts.resource_denylist import GlobalDenylistUpdate, TenantDenylistUpdate
 from infrastructure import resource_denylist as policy_checks
 from infrastructure.resource_denylist import ToolDenylist
-from permission import resource_denylist as denylist
+from permission.resources import denylist
 
 
 def test_release_bundle_embeds_denylist_once_after_system_configuration_baseline():

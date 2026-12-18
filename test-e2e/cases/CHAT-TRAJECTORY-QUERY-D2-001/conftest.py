@@ -16,9 +16,9 @@ from infrastructure.trace.trajectory_store import (
     TrajectoryFileStore,
 )
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 
 class Catalog:
@@ -180,7 +180,7 @@ def harness(tmp_path, monkeypatch):
     app.include_router(api.router)
     from management.api.conversation import management as conversations
     from management.api.identity import user as users_api
-    from ops.api import trajectory_directory
+    from ops.api.trajectory import directory as trajectory_directory
 
     app.include_router(trajectory_directory.router)
     legacy_directories = FastAPI()

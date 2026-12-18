@@ -58,17 +58,12 @@ from permission.identity.internal_tokens import (
     generate_internal_runtime_jwt,
 )
 from permission.authentication.credentials import require_active_account
-from permission.authentication.signatures import (
-    TIMESTAMP_VALIDITY_WINDOW,
-    calculate_hmac_signature,
-    validate_timestamp,
-)
 from infrastructure.rdb.session_access import is_cas_session_active
 from infrastructure.rdb.session_access import is_local_session_active
 from permission.identity.token_codec import is_local_session_id
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from web.server.language import get_user_language
-from permission.models import CurrentUser
+from permission.authorization.models import CurrentUser
 
 # Module logger
 logger = logging.getLogger(__name__)
@@ -294,14 +289,6 @@ def _decode_jwt_token(authorization: str) -> dict:
     except Exception as e:
         logging.error(f"Failed to decode token: {str(e)}")
         raise TokenExpiredError("Invalid or expired authentication token")
-
-
-def _extract_user_id_from_jwt_token(authorization: str) -> Optional[str]:
-    """
-    Extract user ID from JWT token after verifying signature and expiration.
-    """
-    decoded = _decode_jwt_token(authorization)
-    return decoded.get("sub")
 
 
 def extract_session_id_from_authorization(

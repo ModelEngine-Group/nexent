@@ -7,8 +7,8 @@ from uuid import uuid4
 
 import pytest
 
-from ops.monitoring.contracts import day_id
-from ops.monitoring.store import ControlStore
+from ops.contracts.monitoring import day_id
+from ops.db.monitoring.control import ControlStore
 
 
 DAY = date(2026, 11, 23)

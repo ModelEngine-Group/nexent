@@ -104,7 +104,7 @@ def test_environment_rejects_unsupported_modes(monkeypatch, raw):
 
 def test_capture_maintenance_and_query_receive_the_same_mode(tmp_path, monkeypatch):
     from contracts.constants import environment
-    from ops.services.trajectory import runtime
+    from ops.services.trajectory import dependencies as runtime
 
     TrajectoryFileStore.provision(tmp_path, storage_mode="shared_directory")
     values = {

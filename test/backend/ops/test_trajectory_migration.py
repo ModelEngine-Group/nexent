@@ -21,7 +21,7 @@ def test_runtime_has_no_query_routes_or_projection_workers():
 
 
 def test_query_implementations_belong_to_operations():
-    assert (ROOT / "backend/ops/api/trajectory.py").is_file()
+    assert (ROOT / "backend/ops/api/trajectory/routes.py").is_file()
     assert (ROOT / "backend/ops/db/trajectory/queries.py").is_file()
     assert not (ROOT / "backend/management/services/trajectory").exists()
     assert not (ROOT / "backend/management/api/observability/trajectory.py").exists()
@@ -35,7 +35,7 @@ def test_query_implementations_belong_to_operations():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [None, "start", "body", "stop"])
 async def test_ops_trajectory_lifecycle_releases_manager(monkeypatch, failure):
-    from ops import lifespan
+    from ops.lifecycle import lifespan
 
     manager = Mock(shutdown=AsyncMock())
     workers = Mock(stop=AsyncMock())
@@ -67,7 +67,7 @@ async def test_ops_trajectory_lifecycle_releases_manager(monkeypatch, failure):
 
 
 def test_query_lanes_are_owned_by_ops():
-    from ops.concurrency import create_thread_manager
+    from ops.lifecycle.concurrency import create_thread_manager
 
     manager = create_thread_manager()
     assert manager.service_name == "ops"
@@ -95,10 +95,10 @@ def test_enabled_ops_serves_private_queries_on_existing_api_prefix(
 ):
     from contracts.constants import environment as config
     from fastapi.testclient import TestClient
-    from ops import lifespan
-    from ops.api import trajectory
+    from ops.lifecycle import lifespan
+    from ops.api.trajectory import routes as trajectory
     from ops.api.application import create_app
-    from ops.concurrency import create_thread_manager
+    from ops.lifecycle.concurrency import create_thread_manager
 
     monkeypatch.setattr(config, "TRAJECTORY_READ_ENABLED", True)
     manager = create_thread_manager()

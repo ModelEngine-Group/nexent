@@ -12,10 +12,10 @@ import pytest
 from fastapi import FastAPI
 
 from permission.authentication.session import authenticate
-from ops.api import monitoring
-from ops.monitoring.query import read_agents, read_models
-from permission import rbac
-from permission.models import CurrentUser
+from ops.api.monitoring import routes as monitoring
+from ops.services.monitoring.query import read_agents, read_models
+from permission.authorization import rbac
+from permission.authorization.models import CurrentUser
 
 
 DAY = date(2026, 11, 18)
@@ -71,7 +71,7 @@ def test_model_reader_preserves_its_existing_filters_and_catalog(monkeypatch):
     store.coverage_starts.return_value = {"tenant": MIDNIGHT}
     models = [{"tenant_id": "tenant", "model_id": 7, "model_type": "llm"},
               {"tenant_id": "tenant", "model_id": 8, "model_type": "vlm"}]
-    monkeypatch.setattr("ops.monitoring.query.model_catalog", lambda _: models)
+    monkeypatch.setattr("ops.services.monitoring.query.model_catalog", lambda _: models)
 
     @contextmanager
     def snapshot(tenant, kind, start, end):

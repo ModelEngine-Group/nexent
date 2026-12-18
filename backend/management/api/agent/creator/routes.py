@@ -28,8 +28,8 @@ from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
 from permission.authentication.session import get_current_user_info
 from nexent.core.concurrency import run_blocking
-from permission.depends import require
-from permission.models import CurrentUser
+from permission.authorization.dependencies import require
+from permission.authorization.models import CurrentUser
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 require_agent_create_permission = require("agent:create")

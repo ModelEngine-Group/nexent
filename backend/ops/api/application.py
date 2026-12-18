@@ -6,10 +6,10 @@ from fastapi import FastAPI
 from contracts.constants.environment import APP_VERSION, OPS_MONITORING_ENABLED
 from web.server.exception_handlers import register_exception_handlers
 from permission.identity.middleware import GatewayIdentityMiddleware
-from permission.ops_routes import router as access_router
-from ops.api.health import router as health_router
-from ops.api.system_configurations import router as system_configuration_router
-from ops.lifespan import ops_lifespan, trajectory_enabled
+from permission.operations.routes import router as access_router
+from ops.api.system.health import router as health_router
+from ops.api.system.configuration import router as system_configuration_router
+from ops.lifecycle.lifespan import ops_lifespan, trajectory_enabled
 
 
 def create_app() -> FastAPI:
@@ -26,22 +26,22 @@ def create_app() -> FastAPI:
     application.include_router(health_router)
     application.add_middleware(GatewayIdentityMiddleware, audience="ops")
     # Outermost: /nb responses leave this process in the published partner envelope.
-    from ops.api.northbound_envelope import NorthboundEnvelopeMiddleware
+    from ops.api.northbound.envelope import NorthboundEnvelopeMiddleware
 
     application.add_middleware(NorthboundEnvelopeMiddleware)
     application.include_router(system_configuration_router)
     if trajectory_enabled():
-        from ops.api.trajectory import router as trajectory_router
-        from ops.api.trajectory_directory import router as directory_router
+        from ops.api.trajectory.routes import router as trajectory_router
+        from ops.api.trajectory.directory import router as directory_router
 
         application.include_router(trajectory_router)
         application.include_router(directory_router)
     else:
-        from ops.api.trajectory import imports_router
+        from ops.api.trajectory.routes import imports_router
 
         application.include_router(imports_router, prefix="/trajectory")
     if OPS_MONITORING_ENABLED:
-        from ops.api.monitoring import ops_router
+        from ops.api.monitoring.routes import ops_router
 
         application.include_router(ops_router)
         # Northbound gates: hand-written /nb/v1/monitoring routes over the

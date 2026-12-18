@@ -11,7 +11,7 @@ from infrastructure.rdb.membership import (
     get_user_tenant_by_user_id,
 )
 from management.db.identity.roles import replace_member_roles
-from permission.role_assignment import check_managed_target
+from permission.authorization.role_assignment import check_managed_target
 
 logger = logging.getLogger(__name__)
 

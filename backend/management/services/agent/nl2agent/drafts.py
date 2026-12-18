@@ -143,7 +143,7 @@ def search_installed_mcp_tools_by_query(
     query = _normalize_search_text(query_text)
     scored_tools: list[tuple[float, int, dict[str, Any]]] = []
 
-    from permission.resource_denylist import load_tool_denylist
+    from permission.resources.denylist import load_tool_denylist
 
     tools = query_all_tools(tenant_id=tenant_id)
     denylist = load_tool_denylist(tenant_id) if tools else None
@@ -221,7 +221,7 @@ async def _load_installed_resource_catalog(
         tenant_id=tenant_id,
         user_id=user_id,
     )
-    from permission.resource_denylist import load_tool_denylist
+    from permission.resources.denylist import load_tool_denylist
 
     skill_policy = load_tool_denylist(tenant_id) if skills else None
     return build_creator_catalog(
@@ -309,7 +309,7 @@ async def _load_internal_uninstalled_resource_catalog(
         seen_cursors.add(next_cursor)
         cursor = next_cursor
 
-    from permission.resource_denylist import (
+    from permission.resources.denylist import (
         filter_uninstalled_resources,
     )
 

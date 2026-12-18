@@ -33,17 +33,17 @@ from nexent.core.model_service.service import ModelService
 from nexent.monitor.facts import set_fact_sink
 from nexent.monitor.monitoring import LLMTokenTracker
 from ops.api import application as ops_application
-from ops.api import monitoring as monitoring_api
-from ops.monitoring import query
-from ops.monitoring.contracts import Fact, MonitoringKind, stable_key
-from ops.monitoring.model import MODEL_MONITORING, summarize
+from ops.api.monitoring import routes as monitoring_api
+from ops.services.monitoring import query
+from ops.contracts.monitoring import Fact, MonitoringKind, stable_key
+from ops.services.monitoring.model import MODEL_MONITORING, summarize
 from infrastructure.monitoring.runtime import Producer
-from ops.monitoring.search import DAILY, FACTS, PointInTime, filters, install_templates, partition, snapshot
-from ops.monitoring.service import Monitoring, bulk_write
-from ops.monitoring.store import DAY, ControlStore
+from ops.db.monitoring.index import DAILY, FACTS, PointInTime, filters, install_templates, partition, snapshot
+from ops.services.monitoring.aggregation import Monitoring, bulk_write
+from ops.db.monitoring.control import DAY, ControlStore
 from permission.authentication.session import authenticate
-from permission import rbac
-from permission.models import CurrentUser
+from permission.authorization import rbac
+from permission.authorization.models import CurrentUser
 
 
 pytestmark = [pytest.mark.case_id("OPS-MODEL-MONITORING-D3-001"), pytest.mark.stage("D3")]
@@ -190,7 +190,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
         raise RuntimeError("Inject a lost bulk confirmation")
 
     with monkeypatch.context() as patch:
-        patch.setattr("ops.monitoring.service.bulk_write", lose_confirmation)
+        patch.setattr("ops.services.monitoring.aggregation.bulk_write", lose_confirmation)
         with pytest.raises(RuntimeError, match="lost bulk confirmation"):
             ops_store.apply_batch(tenant, "model")
         assert not ops_store.store.states(tenant, "model", day, day)
@@ -260,7 +260,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
     assert ops_store.store.states(tenant, "model", day, day)[0]["publish_id"] == before
 
     monkeypatch.setattr(ops_application, "OPS_MONITORING_ENABLED", True)
-    monkeypatch.setattr("ops.lifespan.config.OPS_MONITORING_ENABLED", False)
+    monkeypatch.setattr("ops.lifecycle.lifespan.config.OPS_MONITORING_ENABLED", False)
     app = ops_application.create_app()
     app.state.monitoring = ops_store
     app.dependency_overrides[authenticate] = lambda: CurrentUser("operator", tenant, "OPS")
@@ -304,7 +304,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
             raise RuntimeError("Elasticsearch unavailable before staging")
 
         with monkeypatch.context() as patch:
-            patch.setattr("ops.monitoring.service.existing_fact", fail_before_staging)
+            patch.setattr("ops.services.monitoring.aggregation.existing_fact", fail_before_staging)
             with pytest.raises(RuntimeError, match="before staging"):
                 ops_store.apply_batch(tenant, "model")
             assert client.get(route, params=interval).json()["is_stale"] is True
@@ -334,7 +334,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
         with monkeypatch.context() as patch:
             @contextmanager
             def locked_snapshot(es, indexes):
-                patch.setattr("ops.monitoring.service.snapshot", snapshot)
+                patch.setattr("ops.services.monitoring.aggregation.snapshot", snapshot)
                 with pytest.raises(OperationalError) as blocked, ops_store.store.engine.begin() as conn:
                     conn.execute(text(f"""
                         SELECT publish_id FROM {DAY}
@@ -347,7 +347,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
 
             def publish_and_clean_during_read(point, selection):
                 patch.setattr(PointInTime, "documents", documents)
-                patch.setattr("ops.monitoring.service.monotonic", lambda: sweep_due)
+                patch.setattr("ops.services.monitoring.aggregation.monotonic", lambda: sweep_due)
                 ops_store.tick()
                 ops_store.tick()
                 ops_store.es.indices.refresh(index=f"{DAILY}-*")
@@ -355,7 +355,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
                 return documents(point, selection)
 
             patch.setattr(PointInTime, "documents", publish_and_clean_during_read)
-            patch.setattr("ops.monitoring.service.snapshot", locked_snapshot)
+            patch.setattr("ops.services.monitoring.aggregation.snapshot", locked_snapshot)
             in_flight = client.get(route, params=interval)
             assert in_flight.status_code == 200
             assert in_flight.json()["data"]["request_count"] == 2
@@ -381,7 +381,7 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
         # Replay a batch enqueued before statistic dates were recorded at ingestion.
         ops_store.store.enqueue(uuid4(), tenant, "model", json.dumps([new_fact]), [])
         with monkeypatch.context() as patch:
-            patch.setattr("ops.monitoring.service.existing_fact", fail_before_staging)
+            patch.setattr("ops.services.monitoring.aggregation.existing_fact", fail_before_staging)
             with pytest.raises(RuntimeError, match="before staging"):
                 ops_store.apply_batch(tenant, "model")
             assert client.get(route, params=other_date).json()["is_stale"] is True

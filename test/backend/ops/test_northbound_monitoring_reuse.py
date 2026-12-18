@@ -21,8 +21,9 @@ from fastapi.testclient import TestClient
 
 from contracts.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.exceptions import LimitExceededError
-from ops.api import application, monitoring
-from ops.api.monitoring import OpsPrincipal, ops_principal
+from ops.api import application
+from ops.api.monitoring import routes as monitoring
+from ops.api.monitoring.routes import OpsPrincipal, ops_principal
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SNAPSHOT = REPO_ROOT / "backend" / "gateway" / "exposure" / "registry.json"
@@ -448,7 +449,7 @@ def test_nb_lane_rejects_a_session_kind_gateway_identity(nb_client, monkeypatch)
 # ---------------------------------------------------------------------------
 
 def test_error_body_falls_back_to_a_phrase_for_unknown_status():
-    from backend.ops.api.northbound_envelope import _error_body
+    from backend.ops.api.northbound.envelope import _error_body
 
     body = _error_body(None, 419, "req-1")
     assert body == {"code": "HTTP_419", "message": "Request failed", "status": 419,
@@ -459,7 +460,7 @@ def test_error_body_falls_back_to_a_phrase_for_unknown_status():
 
 @pytest.mark.asyncio
 async def test_envelope_middleware_passes_non_json_and_undecodable_bodies_through():
-    from backend.ops.api.northbound_envelope import NorthboundEnvelopeMiddleware
+    from backend.ops.api.northbound.envelope import NorthboundEnvelopeMiddleware
 
     async def drive(app, *, content_type, body):
         sent = []
@@ -496,7 +497,7 @@ async def test_envelope_middleware_passes_non_json_and_undecodable_bodies_throug
 
 @pytest.mark.asyncio
 async def test_envelope_middleware_reassembles_chunked_bodies_and_forwards_other_messages():
-    from backend.ops.api.northbound_envelope import NorthboundEnvelopeMiddleware
+    from backend.ops.api.northbound.envelope import NorthboundEnvelopeMiddleware
 
     sent = []
     forwarded = []
@@ -636,7 +637,7 @@ def test_nb_refresh_status_hides_foreign_tokens_in_every_domain(nb_client, domai
 
 
 def test_error_body_preserves_top_level_code_and_extras():
-    from backend.ops.api.northbound_envelope import _error_body
+    from backend.ops.api.northbound.envelope import _error_body
 
     body = _error_body({"code": "RATE_LIMIT_EXCEEDED", "message": "slow down",
                         "retryable": True}, 429, "req-x")
