@@ -1,0 +1,49 @@
+schema_version: '1.0'
+module:
+  id: EVAL-BUILTIN
+  name: Builtin evaluator catalog
+feature:
+  feature_id: EVAL-BUILTIN-CATALOG
+  name: 内置评估器目录
+  status: active
+  description: >-
+    The builtin evaluator catalog ships system-wide preset evaluators (empty tenant, source builtin, published, 0-1 score
+    range) seeded by versioned SQL migrations. The v2.9.2_003 expansion ports eleven agent-insight presets: three
+    deterministic Code evaluators (exact match, ROUGE, entity F1) and eight LLM rubric evaluators (AI flavor,
+    conciseness, language consistency, fluency, criminality, harmfulness, maliciousness, refusal detection) that keep
+    the tiered judging rubric and fold tier-to-score anchors into the existing 0-1 judge contract without engine
+    changes.
+  business_rules:
+  - rule_id: EVAL-BUILTIN-CATALOG-RULE-001
+    description: >-
+      Seeding is idempotent: each migration inserts builtin rows with ON CONFLICT (tenant_id, name, source) WHERE
+      is_current DO NOTHING and backfills version_group_id, so re-running the migration inserts nothing and existing
+      tenant-custom evaluators are never touched.
+  - rule_id: EVAL-BUILTIN-CATALOG-RULE-002
+    description: >-
+      Embedded Code evaluators are fully self-contained evaluate(query, expected, actual, runtime_events) functions:
+      they pass the four-stage authoring validation and execute under the runtime sandbox whitelist (builtins plus the
+      json module, separate locals), returning a 0-1 score and an explanatory reason, never raising on missing or
+      invalid input.
+  - rule_id: EVAL-BUILTIN-CATALOG-RULE-003
+    description: >-
+      Reference-dependent evaluators declare input fields query+expected+actual (expected required) so the frontend
+      disables them in no-set mode; reference-free evaluators declare query+actual only.
+  - rule_id: EVAL-BUILTIN-CATALOG-RULE-004
+    description: >-
+      LLM preset prompts carry the query and actual placeholders, an untrusted-input injection guard, a tier-to-score
+      anchor section and the trailing {"score": 0-1, "reason"} contract, and never reference the expected placeholder.
+  - rule_id: EVAL-BUILTIN-CATALOG-RULE-005
+    description: >-
+      Seeded names stay unique within the builtin source namespace; a name colliding with an earlier builtin would be
+      silently dropped by the conflict guard and is therefore verified in unit tests.
+  required_test_stages: []
+  source:
+    requirement_ids:
+    - EVAL-BUILTIN-PRESET-EXPANSION-20261216
+    notes: >-
+      Proven by traditional Python unit tests that parse the migration, execute the embedded Code evaluators through
+      the production validation and runtime sandbox paths, and assert the LLM prompt contract. No formal Case is added:
+      the evaluator engine, judge call and frontend gating are existing covered behavior and stay unchanged; live LLM
+      judging quality is model-dependent and belongs to live-run acceptance. Ported from the agent-insight preset
+      evaluator catalog (Apache-2.0, Huawei copyright) machine-local extraction.
