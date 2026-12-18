@@ -154,6 +154,13 @@ export default function RoleDrawer({
             }
             maxLength={ROLE_DESCRIPTION_MAX_LENGTH}
             showCount
+            // antd hangs the counter below the box, where it collides with the
+            // first permission card. Keep it inside, and drop the resize grip
+            // it would otherwise sit on top of.
+            styles={{
+              count: { bottom: 8, insetInlineEnd: 12 },
+              textarea: { resize: "none", paddingBottom: 24 },
+            }}
           />
         </div>
         {detail ? (
