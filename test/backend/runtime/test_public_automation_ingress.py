@@ -50,6 +50,93 @@ ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
 
 
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}[key]
+    )
+    for module in (automation_admission, automation_completion):
+        monkeypatch.setattr(module, "get_config_snapshot", lambda: snapshot)
+
+
+def test_runtime_default_timeout_reads_changed_snapshot(monkeypatch):
+    values = {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        automation_completion,
+        "get_config_snapshot",
+        lambda: snapshot,
+    )
+
+    assert automation_completion._timeout_seconds({}) == 1800.0
+    values["AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS"] = 3600
+    assert automation_completion._timeout_seconds({}) == 3600.0
+    assert automation_completion._timeout_seconds({"timeout_seconds": 60}) == 60.0
+
+
+@pytest.mark.asyncio
+async def test_runtime_admission_default_timeout_reads_changed_snapshot(monkeypatch):
+    values = {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        automation_admission,
+        "get_config_snapshot",
+        lambda: snapshot,
+    )
+    captured = []
+
+    class DeadlineReached(Exception):
+        pass
+
+    def timeout_at(expires_at):
+        captured.append(expires_at)
+        raise DeadlineReached
+
+    monkeypatch.setattr(
+        automation_admission,
+        "asyncio",
+        SimpleNamespace(
+            get_running_loop=lambda: SimpleNamespace(time=lambda: 100.0),
+            timeout_at=timeout_at,
+            CancelledError=asyncio.CancelledError,
+        ),
+    )
+
+    async def inline(_name, function, *args, lane, owner, **kwargs):
+        return function(*args, **kwargs)
+
+    task = {"task_id": 8, "conversation_id": 7, "agent_id": 5}
+    run = {
+        "run_id": 42,
+        "runtime_run_id": RUN_ID,
+        "conversation_id": 7,
+        "status": "RUNNING",
+    }
+    monkeypatch.setattr(automation_admission, "run_blocking", inline)
+    monkeypatch.setattr(automation_admission.store, "get_task", lambda *args: task)
+    monkeypatch.setattr(
+        automation_admission,
+        "find_active",
+        AsyncMock(return_value=SimpleNamespace(run_id=None)),
+    )
+    monkeypatch.setattr(
+        automation_admission.store,
+        "create_manual_run",
+        lambda *args, **kwargs: (task, run),
+    )
+
+    for timeout in (1800, 3600):
+        values["AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS"] = timeout
+        with pytest.raises(DeadlineReached):
+            await automation_admission.prepare_manual_admission(8, ACTOR)
+
+    task["timeout_seconds"] = 60
+    with pytest.raises(DeadlineReached):
+        await automation_admission.prepare_manual_admission(8, ACTOR)
+
+    assert captured == [1900.0, 3700.0, 160.0]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("failure", "remaining", "outcome"), [
     (agent_automation.AgentRunConcurrencyExceededError(), 10, "rejected"),

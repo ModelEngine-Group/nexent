@@ -5,7 +5,13 @@ import asyncio
 import logging
 from typing import Any, Dict, Hashable
 
-from contracts.constants.environment import DREAMING_SCHEDULER_ENABLED, DREAMING_SCHEDULER_LEASE_SECONDS, DREAMING_SCHEDULER_MAX_CONCURRENCY, DREAMING_SCHEDULER_POLL_SECONDS
+from contracts.constants.environment import DREAMING_SCHEDULER_ENABLED
+from infrastructure.system_configuration.catalog import DEFAULT_CATALOG, SystemConfigurationSnapshot
+from infrastructure.system_configuration.runtime import (
+    ConfigurationNotReadyError,
+    add_configuration_listener,
+    get_config_snapshot,
+)
 from management.db.memory import dreaming as memory_dreaming_db
 from nexent.scheduler import ClaimedJob, ExecutionLease, LeaseScheduler, SchedulerConfig
 from nexent.core.concurrency import run_blocking
@@ -122,15 +128,47 @@ class DreamingScheduler:
     """Application lifecycle wrapper around the reusable SDK scheduler."""
 
     def __init__(self) -> None:
+        self._unsubscribe_configuration = None
+        defaults = DEFAULT_CATALOG.defaults
         self._scheduler = LeaseScheduler(
             store=DreamingLeaseStore(),
             executor=execute_dreaming,
             config=SchedulerConfig(
-                poll_interval_seconds=DREAMING_SCHEDULER_POLL_SECONDS,
-                lease_seconds=DREAMING_SCHEDULER_LEASE_SECONDS,
-                max_concurrency=DREAMING_SCHEDULER_MAX_CONCURRENCY,
+                poll_interval_seconds=float(defaults["DREAMING_SCHEDULER_POLL_SECONDS"]),
+                lease_seconds=float(defaults["DREAMING_SCHEDULER_LEASE_SECONDS"]),
+                max_concurrency=int(defaults["DREAMING_SCHEDULER_MAX_CONCURRENCY"]),
             ),
         )
+
+    def _apply_configuration(
+        self,
+        _previous: SystemConfigurationSnapshot | None,
+        current: SystemConfigurationSnapshot,
+    ) -> None:
+        config = SchedulerConfig(
+            poll_interval_seconds=float(
+                current.get("DREAMING_SCHEDULER_POLL_SECONDS")
+            ),
+            lease_seconds=float(current.get("DREAMING_SCHEDULER_LEASE_SECONDS")),
+            max_concurrency=int(
+                current.get("DREAMING_SCHEDULER_MAX_CONCURRENCY")
+            ),
+        )
+        if config != self._scheduler.config:
+            self._scheduler.config = config
+
+    def _subscribe_configuration(self) -> None:
+        if self._unsubscribe_configuration is not None:
+            return
+        try:
+            unsubscribe = add_configuration_listener(self._apply_configuration)
+            self._apply_configuration(None, get_config_snapshot())
+        except ConfigurationNotReadyError:
+            logger.warning(
+                "Dreaming scheduler started before the configuration snapshot was ready"
+            )
+            return
+        self._unsubscribe_configuration = unsubscribe
 
     @property
     def instance_id(self) -> str:
@@ -141,12 +179,19 @@ class DreamingScheduler:
         return self._scheduler.is_running
 
     async def start(self) -> None:
+        self._subscribe_configuration()
         if not DREAMING_SCHEDULER_ENABLED:
             logger.info("Dreaming scheduler disabled")
             return
         await self._scheduler.start()
 
     async def stop(self) -> None:
+        unsubscribe, self._unsubscribe_configuration = (
+            self._unsubscribe_configuration,
+            None,
+        )
+        if unsubscribe is not None:
+            unsubscribe()
         await self._scheduler.stop()
 
 

@@ -18,6 +18,13 @@ def mock_automatic_memory_policy(monkeypatch):
     monkeypatch.setattr(f"{package}.dreaming_allowed", lambda *_: True)
     monkeypatch.setattr(f"{package}.source_agent_allows_memory", lambda *_: True)
     monkeypatch.setattr(f"{package}.get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: {
+        "DREAMING_MAX_AGE_DAYS": 30,
+        "RECENCY_HALF_LIFE_DAYS": 14,
+        "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS": 1.0,
+    }[key]
+    monkeypatch.setattr(f"{package}.get_config_snapshot", lambda: snapshot)
 
 
 @contextmanager
@@ -293,6 +300,92 @@ def test_queued_dreaming_checks_current_policy(monkeypatch):
     finish.assert_called_once_with(9, status="skipped", reason="memory_disabled")
 
 
+def test_run_reads_dreaming_policy_from_changed_snapshot(monkeypatch):
+    from management.services.memory.dreaming import service as dreaming
+
+    values = {
+        "DREAMING_MAX_AGE_DAYS": 30,
+        "RECENCY_HALF_LIFE_DAYS": 14,
+        "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS": 1.0,
+    }
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: values[key]
+    monkeypatch.setattr(dreaming, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "create_audit", lambda *_: 42)
+    monkeypatch.setattr(
+        dreaming.memory_dreaming_db,
+        "try_scope_lock",
+        lambda *_: lock(True),
+    )
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "finish_audit", MagicMock())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "get_thresholds", lambda *_: {})
+    monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: True)
+    service = MemoryDreamingService(record_service=MagicMock())
+    monkeypatch.setattr(service, "_eligible_source_records", lambda *_: [])
+    monkeypatch.setattr(service, "_run_light", lambda *_: {})
+    run_rem = MagicMock(return_value=[SimpleNamespace(memory_id=1, noise=False)])
+    monkeypatch.setattr(service, "_run_rem", run_rem)
+    decision = SimpleNamespace(
+        promote=True,
+        candidate=SimpleNamespace(memory_id=1, noise=False),
+        metrics=SimpleNamespace(signal_count=1, context_diversity=1),
+        score=0.9,
+        reason="eligible",
+        archive_suggested=True,
+    )
+    select = MagicMock(return_value=[decision])
+    monkeypatch.setattr(dreaming, "select_candidates", select)
+    build = MagicMock(return_value={"version_id": 1})
+    monkeypatch.setattr(service, "_build_version", build)
+
+    service.run(tenant_id="t", user_id="u", agent_id="a")
+    values.update(
+        {
+            "DREAMING_MAX_AGE_DAYS": 10,
+            "RECENCY_HALF_LIFE_DAYS": 21,
+            "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS": 2.5,
+        }
+    )
+    service.run(tenant_id="t", user_id="u", agent_id="a")
+
+    assert [call.kwargs["max_age_days"] for call in run_rem.call_args_list] == [30, 10]
+    assert [
+        call.kwargs["recency_half_life_days"] for call in select.call_args_list
+    ] == [14, 21]
+    assert [
+        call.kwargs["summarization_backoff_base_seconds"]
+        for call in build.call_args_list
+    ] == [1.0, 2.5]
+
+
+def test_run_rem_uses_changed_max_age_days(monkeypatch):
+    from management.services.memory.dreaming import service as dreaming
+
+    values = {"DREAMING_MAX_AGE_DAYS": 30}
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: values[key]
+    monkeypatch.setattr(dreaming, "get_config_snapshot", lambda: snapshot)
+    now = datetime(2026, 12, 17, 12, 0)
+    monkeypatch.setattr(dreaming, "_utcnow", lambda: now)
+    monkeypatch.setattr(dreaming.memory_record_db, "update_memory_record", MagicMock())
+    monkeypatch.setattr(dreaming.memory_record_db, "apply_dreaming_phase", MagicMock())
+    service = MemoryDreamingService(record_service=MagicMock())
+    record = {
+        "memory_id": 7,
+        "tenant_id": "t",
+        "user_id": "u",
+        "agent_id": "a",
+        "content": "Always keep stable release evidence",
+        "create_time": now - timedelta(days=20),
+        "concept_tags": [],
+    }
+
+    assert len(service._run_rem("t", [record], {})) == 1
+    values["DREAMING_MAX_AGE_DAYS"] = 10
+    assert service._run_rem("t", [record], {}) == []
+
+
 @pytest.mark.parametrize("revoked_scope", ["tenant", "source"])
 def test_dreaming_rechecks_policy_after_summary_before_publish(monkeypatch, revoked_scope):
     from management.services.memory.dreaming import service as dreaming
@@ -367,7 +460,11 @@ def test_dreaming_no_publication_reports_specific_audit_reason(monkeypatch, deci
     release = MagicMock(return_value=None)
     monkeypatch.setattr(service, "_eligible_source_records", lambda *_: [])
     monkeypatch.setattr(service, "_run_light", lambda *_: {})
-    monkeypatch.setattr(service, "_run_rem", lambda *_: [] if decision_kind is None else [candidate])
+    monkeypatch.setattr(
+        service,
+        "_run_rem",
+        lambda *_args, **_kwargs: [] if decision_kind is None else [candidate],
+    )
     monkeypatch.setattr(service, "_build_version", release)
     monkeypatch.setattr(dreaming, "select_candidates", lambda *_args, **_kwargs: [] if decision_kind is None else [decision])
 

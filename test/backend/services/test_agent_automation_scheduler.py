@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from nexent.scheduler import ClaimedJob, ExecutionLease
+from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
 
 def _load_scheduler_with_runner_stub(monkeypatch):
@@ -298,6 +300,61 @@ async def test_scheduler_wrapper_honors_feature_flag_and_delegates_lifecycle(mon
     assert recovery.done()
     inner.start.assert_awaited_once()
     inner.stop.assert_awaited_once()
+
+
+def test_scheduler_replaces_config_without_stopping_or_restarting(monkeypatch):
+    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
+    initial = scheduler_module.SchedulerConfig(poll_interval_seconds=5)
+    inner = types.SimpleNamespace(
+        config=initial,
+        start=AsyncMock(),
+        stop=AsyncMock(),
+    )
+    service = scheduler_module.AgentAutomationScheduler()
+    service._scheduler = inner
+    snapshot = DEFAULT_CATALOG.build_snapshot(
+        {
+            **EXPECTED_DEFAULTS,
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": 11,
+            "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS": 1,
+            "AGENT_AUTOMATION_LEASE_SECONDS": 45,
+            "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS": 10,
+        }
+    )
+    listeners = {}
+    unsubscribe = Mock()
+    subscribe = Mock(side_effect=lambda listener: listeners.update(callback=listener) or unsubscribe)
+    monkeypatch.setattr(scheduler_module, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(scheduler_module, "add_configuration_listener", subscribe)
+
+    service._subscribe_configuration()
+    service._subscribe_configuration()
+
+    assert inner.config.poll_interval_seconds == 11
+    assert inner.config.max_concurrency == 1
+    assert inner.config.lease_seconds == 45
+    assert inner.config.shutdown_grace_seconds == 10
+    subscribe.assert_called_once()
+    inner.start.assert_not_called()
+    inner.stop.assert_not_called()
+
+    changed = DEFAULT_CATALOG.build_snapshot(
+        {
+            **EXPECTED_DEFAULTS,
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": 7,
+            "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS": 3,
+            "AGENT_AUTOMATION_LEASE_SECONDS": 90,
+            "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS": 20,
+        }
+    )
+    listeners["callback"](snapshot, changed)
+    assert inner.config.poll_interval_seconds == 7
+    assert inner.config.max_concurrency == 3
+    assert inner.config.lease_seconds == 90
+    assert inner.config.shutdown_grace_seconds == 20
+
+    service._unsubscribe_configuration()
+    unsubscribe.assert_called_once()
 
 
 @pytest.mark.asyncio

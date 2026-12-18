@@ -27,7 +27,7 @@ class MemoryRedis:
 
 
 @pytest.fixture
-def prepared(mocker, tmp_path):
+def prepared(mocker, tmp_path, prepared_evaluation_config_snapshot):
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     mocker.patch.object(prepared_evaluation, "AGENT_WORKSPACE_ROOT", str(tmp_path))
     mocker.patch.object(prepared_evaluation, "get_coordinator", return_value=None)

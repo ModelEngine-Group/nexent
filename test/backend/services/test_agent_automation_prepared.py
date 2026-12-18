@@ -36,6 +36,13 @@ def automation(mocker):
         acknowledge_projection=AsyncMock(),
     )
     mocker.patch.object(runner, "_agentos_client", return_value=client)
+    mocker.patch.object(
+        runner,
+        "get_config_snapshot",
+        return_value=SimpleNamespace(
+            get=lambda key: {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}[key],
+        ),
+    )
 
     async def inline(_task, function, *args, lane, owner, **kwargs):
         return function(*args, **kwargs)

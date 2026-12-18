@@ -15,7 +15,7 @@ from test.backend.services.model_profile_helpers import stub_resolved_model_cata
 
 
 @pytest.fixture(autouse=True)
-def runtime_defaults(monkeypatch):
+def runtime_defaults(monkeypatch, prepared_evaluation_config_snapshot):
     monkeypatch.setattr("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     monkeypatch.setattr("runtime.model.parameters.read_agent_model_overrides", lambda *args: {})
 
@@ -101,6 +101,32 @@ def test_runtime_materializes_authorized_model_and_local_objects(mocker):
     assert info.model_config_list[0].api_key == "runtime-only"
     assert not info.stop_event.is_set()
     assert info.history[0].content == "earlier"
+
+
+def test_runtime_uses_current_snapshot_for_mcp_timeouts(mocker):
+    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
+
+    mocker.patch(
+        "runtime.agentos.prepared_evaluation.get_model_by_model_id",
+        return_value=model_record(),
+    )
+    mocker.patch(
+        "runtime.agentos.prepared_evaluation.get_config_snapshot",
+        return_value=DEFAULT_CATALOG.build_snapshot({
+            **EXPECTED_DEFAULTS,
+            "MCP_REQUEST_TIMEOUT_SECONDS": 17.0,
+            "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS": 240.0,
+        }),
+    )
+
+    info = prepare_evaluation_run(
+        PreparedEvaluationRun.model_validate(evaluation_payload()),
+        ServicePrincipal("user-a", "tenant-a"),
+    )
+
+    assert info.mcp_request_timeout_seconds == 17.0
+    assert info.mcp_tool_timeout_seconds == 240.0
 
 
 @pytest.mark.parametrize(("change", "status"), [

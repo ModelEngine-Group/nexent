@@ -246,3 +246,86 @@ async def test_start_replaces_an_already_finished_refresh_task():
     assert runtime._task is not previous
     assert not runtime._task.done()
     await runtime.stop()
+
+
+async def test_changed_snapshot_notifies_listeners_with_previous_and_current():
+    loader = AsyncMock(
+        side_effect=[
+            dict(EXPECTED_DEFAULTS),
+            {**EXPECTED_DEFAULTS, "MAX_TENANT_COUNT": 7},
+        ]
+    )
+    runtime = _runtime(loader=loader)
+    calls = []
+    runtime.add_listener(
+        lambda previous, current: calls.append(
+            (previous.get("MAX_TENANT_COUNT") if previous else None,
+             current.get("MAX_TENANT_COUNT"))
+        )
+    )
+
+    assert await runtime.refresh() is True
+    assert await runtime.refresh() is True
+
+    assert calls == [(None, 100), (100, 7)]
+
+
+async def test_unchanged_snapshot_does_not_notify_listeners():
+    loader = AsyncMock(return_value=dict(EXPECTED_DEFAULTS))
+    runtime = _runtime(loader=loader)
+    listener = Mock()
+    runtime.add_listener(listener)
+
+    await runtime.refresh()
+    await runtime.refresh()
+
+    listener.assert_called_once()
+
+
+async def test_listeners_run_serially_and_one_failure_does_not_skip_the_next(caplog):
+    loader = AsyncMock(return_value=dict(EXPECTED_DEFAULTS))
+    runtime = _runtime(loader=loader)
+    calls = []
+
+    async def slow_listener(_previous, _current):
+        calls.append("slow-start")
+        await asyncio.sleep(0)
+        calls.append("slow-end")
+
+    def failing_listener(_previous, _current):
+        calls.append("failure")
+        raise RuntimeError("listener failed")
+
+    def final_listener(_previous, _current):
+        calls.append("final")
+
+    runtime.add_listener(slow_listener)
+    runtime.add_listener(failing_listener)
+    runtime.add_listener(final_listener)
+
+    with caplog.at_level("ERROR"):
+        assert await runtime.refresh() is True
+
+    assert calls == ["slow-start", "slow-end", "failure", "final"]
+    assert runtime.get_snapshot().to_dict() == EXPECTED_DEFAULTS
+    assert "System configuration listener failed" in caplog.text
+
+
+async def test_unsubscribe_removes_only_the_registered_listener():
+    loader = AsyncMock(
+        side_effect=[
+            dict(EXPECTED_DEFAULTS),
+            {**EXPECTED_DEFAULTS, "MAX_TENANT_COUNT": 7},
+        ]
+    )
+    runtime = _runtime(loader=loader)
+    removed = Mock()
+    retained = Mock()
+    unsubscribe = runtime.add_listener(removed)
+    runtime.add_listener(retained)
+
+    unsubscribe()
+    await runtime.refresh()
+
+    removed.assert_not_called()
+    retained.assert_called_once()

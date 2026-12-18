@@ -2,11 +2,18 @@
 
 """The signed run ID selects a stable Runtime workspace and tool scope."""
 
+import pytest
+
 from contracts.constants import environment
 from contracts.agentos import PreparedAgentRun
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos import prepared_evaluation
 from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload, model_record
+
+
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
 
 
 def test_run_identity_is_not_regenerated_inside_builder(mocker, tmp_path):

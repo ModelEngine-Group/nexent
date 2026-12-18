@@ -14,8 +14,94 @@ from runtime.agentos import memory_preparation as preparation
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.memory_prompt import PromptMemorySettings
+from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
 ACTOR = ServicePrincipal("actor", "tenant")
+
+
+def test_retrieval_pipeline_rebuilds_from_the_current_snapshot(mocker):
+    initial = DEFAULT_CATALOG.build_snapshot(EXPECTED_DEFAULTS)
+    changed = DEFAULT_CATALOG.build_snapshot(
+        {
+            **EXPECTED_DEFAULTS,
+            "MMR_LAMBDA": 0.2,
+            "MMR_CANDIDATE_TOP_K": 12,
+            "MMR_FINAL_TOP_K": 6,
+            "MMR_DUPLICATE_THRESHOLD": 0.8,
+            "MEMORY_TOKEN_BUDGET": 4096,
+        }
+    )
+    unrelated = DEFAULT_CATALOG.build_snapshot(
+        {
+            **EXPECTED_DEFAULTS,
+            "MMR_LAMBDA": 0.2,
+            "MMR_CANDIDATE_TOP_K": 12,
+            "MMR_FINAL_TOP_K": 6,
+            "MMR_DUPLICATE_THRESHOLD": 0.8,
+            "MEMORY_TOKEN_BUDGET": 4096,
+            "MAX_TENANT_COUNT": 7,
+        }
+    )
+    mocker.patch.object(
+        preparation,
+        "get_config_snapshot",
+        side_effect=[initial, initial, changed, unrelated, unrelated],
+    )
+    preparation._cached_retrieval_pipeline.cache_clear()
+
+    first = preparation._retrieval_pipeline()
+    assert preparation._retrieval_pipeline() is first
+
+    rebuilt = preparation._retrieval_pipeline()
+    assert rebuilt is not first
+    assert rebuilt._mmr.mmr_lambda == 0.2
+    assert rebuilt._mmr.mmr_candidate_top_k == 12
+    assert rebuilt._mmr.mmr_final_k == 6
+    assert rebuilt._mmr.mmr_duplicate_threshold == 0.8
+    assert rebuilt._budget.token_budget == 4096
+    assert preparation._retrieval_pipeline() is rebuilt
+
+
+def _managed_pipeline_values(pipeline):
+    return {
+        "MMR_LAMBDA": pipeline._mmr.mmr_lambda,
+        "MMR_CANDIDATE_TOP_K": pipeline._mmr.mmr_candidate_top_k,
+        "MMR_FINAL_TOP_K": pipeline._mmr.mmr_final_k,
+        "MMR_DUPLICATE_THRESHOLD": pipeline._mmr.mmr_duplicate_threshold,
+        "MEMORY_TOKEN_BUDGET": pipeline._budget.token_budget,
+    }
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("MMR_LAMBDA", 0.2),
+        ("MMR_CANDIDATE_TOP_K", 12),
+        ("MMR_FINAL_TOP_K", 6),
+        ("MMR_DUPLICATE_THRESHOLD", 0.8),
+        ("MEMORY_TOKEN_BUDGET", 4096),
+    ],
+)
+def test_retrieval_pipeline_rebuilds_when_each_managed_key_changes(mocker, key, value):
+    initial = DEFAULT_CATALOG.build_snapshot(EXPECTED_DEFAULTS)
+    changed = DEFAULT_CATALOG.build_snapshot({**EXPECTED_DEFAULTS, key: value})
+    mocker.patch.object(
+        preparation,
+        "get_config_snapshot",
+        side_effect=[initial, changed],
+    )
+    preparation._cached_retrieval_pipeline.cache_clear()
+
+    first = preparation._retrieval_pipeline()
+    rebuilt = preparation._retrieval_pipeline()
+
+    assert rebuilt is not first
+    values = _managed_pipeline_values(rebuilt)
+    assert values[key] == value
+    for other_key, default in EXPECTED_DEFAULTS.items():
+        if other_key in values and other_key != key:
+            assert values[other_key] == default
 
 
 def test_vector_hits_are_rechecked_and_content_comes_from_postgres(mocker):

@@ -4,7 +4,7 @@
 import asyncio
 import logging
 from dataclasses import dataclass
-from functools import cache
+from functools import lru_cache
 
 from contracts.agentos import (
     AgentResource,
@@ -14,6 +14,7 @@ from contracts.agentos import (
     ToolBinding,
 )
 from contracts.constants import environment
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.concurrency import (
     ManagedTaskSpec,
@@ -56,18 +57,40 @@ class PromptMemory:
     search: PreparedMemorySearch | None
 
 
-@cache
-def _retrieval_pipeline() -> RetrievalPipeline:
+_MANAGED_PIPELINE_KEYS = (
+    "MMR_LAMBDA",
+    "MMR_CANDIDATE_TOP_K",
+    "MMR_FINAL_TOP_K",
+    "MMR_DUPLICATE_THRESHOLD",
+    "MEMORY_TOKEN_BUDGET",
+)
+
+
+@lru_cache(maxsize=8)
+def _cached_retrieval_pipeline(values: tuple) -> RetrievalPipeline:
+    (
+        mmr_lambda,
+        mmr_candidate_top_k,
+        mmr_final_top_k,
+        mmr_duplicate_threshold,
+        memory_token_budget,
+    ) = values
     return RetrievalPipeline(PipelineConfig(
-        mmr_lambda=environment.MMR_LAMBDA,
-        mmr_candidate_top_k=environment.MMR_CANDIDATE_TOP_K,
-        mmr_final_top_k=environment.MMR_FINAL_TOP_K,
-        mmr_duplicate_threshold=environment.MMR_DUPLICATE_THRESHOLD,
+        mmr_lambda=mmr_lambda,
+        mmr_candidate_top_k=mmr_candidate_top_k,
+        mmr_final_top_k=mmr_final_top_k,
+        mmr_duplicate_threshold=mmr_duplicate_threshold,
         half_life_days=environment.AGENT_SHORT_TERM_HALF_LIFE_DAYS,
         w_agent_short_term=environment.W_AGENT_SHORT_TERM,
         w_external=environment.W_EXTERNAL,
-        token_budget=environment.MEMORY_TOKEN_BUDGET,
+        token_budget=memory_token_budget,
     ))
+
+
+def _retrieval_pipeline() -> RetrievalPipeline:
+    snapshot = get_config_snapshot()
+    values = tuple(snapshot.get(key) for key in _MANAGED_PIPELINE_KEYS)
+    return _cached_retrieval_pipeline(values)
 
 
 def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict]) -> list[MemorySearchResult]:

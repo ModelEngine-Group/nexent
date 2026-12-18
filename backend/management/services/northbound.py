@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 from nexent.core.concurrency import ManagedTaskSpec
 
 
-from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, NORTHBOUND_IDEMPOTENCY_TTL_SECONDS, NORTHBOUND_RATE_LIMIT_ENABLED, NORTHBOUND_RATE_LIMIT_PER_MINUTE
+from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, NORTHBOUND_RATE_LIMIT_ENABLED, NORTHBOUND_RATE_LIMIT_PER_MINUTE
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import AppException, RuntimeMetadataValidationError, LimitExceededError, NorthboundStopInProgressError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, UnauthorizedError, ConversationNotFoundError
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
@@ -31,6 +31,7 @@ from management.thread_management import config_thread_manager
 from infrastructure.agent_output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
 from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from infrastructure.redis.run_state import runtime_state_service
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.services.agent.versions import list_published_agents_impl
 from management.services.knowledge_base.scope import (
     AIDP_TOOL_CLASS,
@@ -175,7 +176,9 @@ def _now_seconds() -> float:
 
 
 async def idempotency_start(key: str, ttl_seconds: Optional[int] = None) -> None:
-    ttl = ttl_seconds or NORTHBOUND_IDEMPOTENCY_TTL_SECONDS
+    ttl = ttl_seconds or int(
+        get_config_snapshot().get("NORTHBOUND_IDEMPOTENCY_TTL_SECONDS")
+    )
     if runtime_state_service.enabled:
         try:
             acquired = await runtime_state_service.acquire_idempotency_async(key, ttl)

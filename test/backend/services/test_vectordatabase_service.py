@@ -51,6 +51,19 @@ def isolate_list_tag_projection(monkeypatch, _isolated_imports):
     monkeypatch.setitem(sys.modules, "management.services.tag.projection", module)
     return module.project_authorized_resource_tags
 
+
+@pytest.fixture(autouse=True)
+def isolate_document_delete_config(monkeypatch, _isolated_imports):
+    """Provide the managed document-deletion values to tests without a runtime."""
+    module = importlib.import_module("management.services.knowledge_base.deletion")
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: {
+        "DOCUMENT_DELETE_DRAIN_TIMEOUT_S": 30.0,
+        "DOCUMENT_DELETE_RETRY_INTERVAL_S": 2.0,
+    }[key]
+    monkeypatch.setattr(module, "get_config_snapshot", lambda: snapshot)
+
+
 # Environment variables are now configured in conftest.py
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -8776,6 +8789,39 @@ async def test_finalize_document_delete_waits_for_inflight_tasks(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_finalize_document_delete_drain_timeout_reads_changed_snapshot(monkeypatch):
+    from management.services.knowledge_base import deletion as service_module
+
+    values = {"DOCUMENT_DELETE_DRAIN_TIMEOUT_S": 30.0}
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: values[key]
+    monkeypatch.setattr(
+        service_module,
+        "get_config_snapshot",
+        lambda: snapshot,
+    )
+    run_blocking = AsyncMock(return_value=False)
+    monkeypatch.setattr(service_module, "run_blocking", run_blocking)
+
+    for timeout in (30.0, 75.0):
+        values["DOCUMENT_DELETE_DRAIN_TIMEOUT_S"] = timeout
+        result = await ElasticSearchService._finalize_document_delete(
+            index_name="kb",
+            path_or_url="knowledge_base/a.txt",
+            scope="full",
+            vdb_core=MagicMock(),
+            lifecycle_record={
+                "file_id": "fid-drain",
+                "object_name": "knowledge_base/a.txt",
+                "status": "DELETE_REQUESTED",
+            },
+        )
+
+        assert result["status"] == "pending"
+        assert run_blocking.await_args.kwargs["timeout_seconds"] == timeout
+
+
+@pytest.mark.asyncio
 async def test_finalize_document_delete_hard_deletes_row_and_clears_fence(monkeypatch):
     """Successful full cleanup removes the lifecycle row and durable fence."""
     redis_mock = MagicMock()
@@ -9245,8 +9291,17 @@ async def test_retry_document_delete_retries_after_exception(monkeypatch):
 
     finalize = AsyncMock(side_effect=[RuntimeError("temporary"), {"status": "success"}])
     monkeypatch.setattr(ElasticSearchService, "_finalize_document_delete", finalize)
-    monkeypatch.setattr("management.services.knowledge_base.deletion.DOCUMENT_DELETE_RETRY_INTERVAL_S", 0)
-    monkeypatch.setattr("management.services.knowledge_base.deletion.asyncio.sleep", AsyncMock())
+    snapshot = MagicMock()
+    snapshot.get.return_value = 0.0
+    monkeypatch.setattr(
+        "management.services.knowledge_base.deletion.get_config_snapshot",
+        lambda: snapshot,
+    )
+    sleep = AsyncMock()
+    monkeypatch.setattr(
+        "management.services.knowledge_base.deletion.asyncio.sleep",
+        sleep,
+    )
     key = "retry-after-error"
     service_module._document_delete_tasks.pop(key, None)
     await ElasticSearchService._retry_document_delete(
@@ -9254,7 +9309,55 @@ async def test_retry_document_delete_retries_after_exception(monkeypatch):
         lifecycle_record={"file_id": key, "object_name": "obj"},
     )
     assert finalize.await_count == 2
+    sleep.assert_awaited_once_with(0.2)
     assert key not in service_module._document_delete_tasks
+
+
+@pytest.mark.asyncio
+async def test_retry_document_delete_interval_reads_changed_snapshot(monkeypatch):
+    from management.services.knowledge_base import deletion as service_module
+
+    values = {"DOCUMENT_DELETE_RETRY_INTERVAL_S": 2.0}
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: values[key]
+    monkeypatch.setattr(
+        service_module,
+        "get_config_snapshot",
+        lambda: snapshot,
+    )
+    finalize = AsyncMock(
+        side_effect=[
+            {"status": "pending"},
+            {"status": "pending"},
+            {"status": "success"},
+        ]
+    )
+    monkeypatch.setattr(
+        ElasticSearchService,
+        "_finalize_document_delete",
+        finalize,
+    )
+    sleeps = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) == 1:
+            values["DOCUMENT_DELETE_RETRY_INTERVAL_S"] = 7.0
+
+    monkeypatch.setattr(service_module.asyncio, "sleep", fake_sleep)
+    key = "retry-hot-interval"
+    service_module._document_delete_tasks.pop(key, None)
+
+    await ElasticSearchService._retry_document_delete(
+        index_name="kb",
+        path_or_url="obj",
+        scope="full",
+        vdb_core=MagicMock(),
+        lifecycle_record={"file_id": key, "object_name": "obj"},
+    )
+
+    assert sleeps == [2.0, 7.0]
+    assert finalize.await_count == 3
 
 
 @pytest.mark.asyncio

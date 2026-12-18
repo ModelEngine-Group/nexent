@@ -10,7 +10,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
 from contracts.automation_ingress import AutomationManualCompletion
-from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import AutomationNotFoundError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agent_output.prepared_projection import ProjectedRun, read_assistant_projection
@@ -18,6 +17,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.automation_execution import ACTIVE_RUN_STATUSES, finish_prepared_projection, finish_prepared_run_state
 from infrastructure.rdb import automation_execution as store
 from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt, persist_prepared_assistant_projection
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from runtime.agentos.resume import acknowledge_projection, inspect_run, resume_run, stop_run
 
@@ -78,7 +78,10 @@ async def _project(reference: AgentRunReference, run: dict, actor: ServicePrinci
 
 
 def _timeout_seconds(task: dict) -> float:
-    return max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
+    default_timeout = float(
+        get_config_snapshot().get("AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS")
+    )
+    return max(1.0, float(task.get("timeout_seconds") or default_timeout))
 
 
 async def _finish_timeout(run: dict, task: dict, timeout: float) -> dict:

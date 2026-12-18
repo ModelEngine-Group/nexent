@@ -6,7 +6,7 @@ Covers:
 - ``_prepare_search_embedding`` resolving the embedding model and computing the
   query embedding (and its edge cases: pre-supplied embedding, empty query,
   missing tenant model, embedding-computation failure).
-- ``_build_pipeline_config`` reading the env-var driven constants.
+- ``_build_pipeline_config`` reading one immutable configuration snapshot.
 - ``MemoryContextService.pipeline`` lazy property.
 - ``MemoryContextService.build_context`` for the pipeline-enabled and
   pipeline-disabled branches, including:
@@ -21,6 +21,8 @@ Covers:
 """
 
 from __future__ import annotations
+
+import asyncio
 
 from test.common.contract_stubs import install_business_constant_stubs
 import sys
@@ -328,28 +330,12 @@ sys.modules["management.services.memory.retrieval"] = memory_retrieval_service_m
 sys.modules["management.services.memory.retrieval"] = memory_retrieval_service_mod
 
 
-# Stub ``contracts.constants.environment`` with the constants the unit under test imports.
+# Keep the real environment module. Replacing it here leaks an incomplete
+# module into other test modules that import process-level constants.
+from contracts.constants import environment as consts_mod
+
 consts_pkg = types.ModuleType("consts")
-consts_mod = types.ModuleType("contracts.constants.environment")
-consts_mod.AGENT_SHORT_TERM_HALF_LIFE_DAYS = 14
-consts_mod.MMR_CANDIDATE_TOP_K = 10
-consts_mod.MMR_DUPLICATE_THRESHOLD = 0.92
-consts_mod.MMR_FINAL_TOP_K = 5
-consts_mod.MMR_LAMBDA = 0.7
-consts_mod.MEMORY_TOKEN_BUDGET = 2000
-consts_mod.W_AGENT_SHORT_TERM = 1.0
-consts_mod.W_EXTERNAL = 0.8
-consts_mod.ES_API_KEY = ""
-consts_mod.ES_HOST = ""
-
-
-class _VectorDatabaseType:
-    elasticsearch = "elasticsearch"
-
-
-consts_mod.VectorDatabaseType = _VectorDatabaseType
 sys.modules["consts"] = consts_pkg
-sys.modules["contracts.constants.environment"] = consts_mod
 install_business_constant_stubs(consts_mod)
 
 
@@ -359,6 +345,8 @@ install_business_constant_stubs(consts_mod)
 
 
 from management.services.memory import context as memory_context_service  # noqa: E402
+from infrastructure.system_configuration.catalog import DEFAULT_CATALOG  # noqa: E402
+from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -367,11 +355,17 @@ from management.services.memory import context as memory_context_service  # noqa
 
 
 @pytest.fixture(autouse=True)
-def _reset_pipeline_instances():
+def _reset_pipeline_instances(monkeypatch):
     """Reset the ``_RetrievalPipeline.instances`` cache and module service."""
+    configured = {"snapshot": DEFAULT_CATALOG.build_snapshot(EXPECTED_DEFAULTS)}
+    monkeypatch.setattr(
+        memory_context_service,
+        "get_config_snapshot",
+        lambda: configured["snapshot"],
+    )
     _RetrievalPipeline.instances.clear()
     memory_context_service.reset_memory_context_service()
-    yield
+    yield configured
     _RetrievalPipeline.instances.clear()
     memory_context_service.reset_memory_context_service()
 
@@ -436,20 +430,24 @@ class TestPrepareSearchEmbedding:
 
 
 class TestBuildPipelineConfig:
-    def test_reads_constants_from_consts(self, monkeypatch):
-        # The module imports each constant via ``from contracts.constants.environment import X``,
-        # so the local binding in ``memory_context_service`` is what the
-        # builder reads. Update the local bindings, not the source module.
+    def test_reads_managed_values_from_one_snapshot(
+        self, monkeypatch, _reset_pipeline_instances
+    ):
         monkeypatch.setattr(
             memory_context_service, "AGENT_SHORT_TERM_HALF_LIFE_DAYS", 21
         )
-        monkeypatch.setattr(memory_context_service, "MMR_CANDIDATE_TOP_K", 11)
-        monkeypatch.setattr(memory_context_service, "MMR_DUPLICATE_THRESHOLD", 0.5)
-        monkeypatch.setattr(memory_context_service, "MMR_FINAL_TOP_K", 6)
-        monkeypatch.setattr(memory_context_service, "MMR_LAMBDA", 0.3)
-        monkeypatch.setattr(memory_context_service, "MEMORY_TOKEN_BUDGET", 4096)
         monkeypatch.setattr(memory_context_service, "W_AGENT_SHORT_TERM", 0.4)
         monkeypatch.setattr(memory_context_service, "W_EXTERNAL", 0.6)
+        _reset_pipeline_instances["snapshot"] = DEFAULT_CATALOG.build_snapshot(
+            {
+                **EXPECTED_DEFAULTS,
+                "MMR_CANDIDATE_TOP_K": 11,
+                "MMR_DUPLICATE_THRESHOLD": 0.5,
+                "MMR_FINAL_TOP_K": 6,
+                "MMR_LAMBDA": 0.3,
+                "MEMORY_TOKEN_BUDGET": 4096,
+            }
+        )
 
         cfg = memory_context_service._build_pipeline_config()
 
@@ -479,6 +477,91 @@ class TestServiceInit:
         assert pipeline.cfg.token_budget == 2000
         # Subsequent accesses return the same instance.
         assert service.pipeline is pipeline
+
+    def test_pipeline_rebuilds_only_when_a_managed_value_changes(
+        self, service, _reset_pipeline_instances
+    ):
+        pipeline = service.pipeline
+
+        assert service.pipeline is pipeline
+
+        _reset_pipeline_instances["snapshot"] = DEFAULT_CATALOG.build_snapshot(
+            {
+                **EXPECTED_DEFAULTS,
+                "MMR_LAMBDA": 0.2,
+                "MMR_CANDIDATE_TOP_K": 20,
+                "MMR_FINAL_TOP_K": 8,
+                "MMR_DUPLICATE_THRESHOLD": 0.8,
+                "MEMORY_TOKEN_BUDGET": 4096,
+            }
+        )
+        rebuilt = service.pipeline
+
+        assert rebuilt is not pipeline
+        assert rebuilt.cfg.mmr_lambda == 0.2
+        assert rebuilt.cfg.mmr_candidate_top_k == 20
+        assert rebuilt.cfg.mmr_final_top_k == 8
+        assert rebuilt.cfg.mmr_duplicate_threshold == 0.8
+        assert rebuilt.cfg.token_budget == 4096
+        assert service.pipeline is rebuilt
+
+    @pytest.mark.parametrize(
+        ("key", "value", "attribute"),
+        [
+            ("MMR_LAMBDA", 0.2, "mmr_lambda"),
+            ("MMR_CANDIDATE_TOP_K", 20, "mmr_candidate_top_k"),
+            ("MMR_FINAL_TOP_K", 8, "mmr_final_top_k"),
+            ("MMR_DUPLICATE_THRESHOLD", 0.8, "mmr_duplicate_threshold"),
+            ("MEMORY_TOKEN_BUDGET", 4096, "token_budget"),
+        ],
+    )
+    def test_pipeline_rebuilds_when_each_managed_key_changes(
+        self, service, _reset_pipeline_instances, key, value, attribute
+    ):
+        initial = service.pipeline
+        _reset_pipeline_instances["snapshot"] = DEFAULT_CATALOG.build_snapshot(
+            {**EXPECTED_DEFAULTS, key: value}
+        )
+
+        rebuilt = service.pipeline
+
+        assert rebuilt is not initial
+        assert getattr(rebuilt.cfg, attribute) == value
+
+    @pytest.mark.asyncio
+    async def test_started_retrieval_uses_the_snapshot_captured_at_entry(
+        self, service, fake_retrieval_service, _reset_pipeline_instances
+    ):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def search(*_args, **_kwargs):
+            started.set()
+            await release.wait()
+            return [
+                MemorySearchResult(
+                    memory_id=3, layer=MemoryLayer.AGENT
+                )
+            ]
+
+        fake_retrieval_service.search.side_effect = search
+        task = asyncio.create_task(
+            service.build_context(tenant_id="tn", user_id="u", query="hello")
+        )
+        await started.wait()
+        _reset_pipeline_instances["snapshot"] = DEFAULT_CATALOG.build_snapshot(
+            {
+                **EXPECTED_DEFAULTS,
+                "MMR_LAMBDA": 0.2,
+                "MEMORY_TOKEN_BUDGET": 4096,
+            }
+        )
+        release.set()
+        await task
+
+        assert service._pipeline.cfg.mmr_lambda == 0.7
+        assert service._pipeline.cfg.token_budget == 2000
+        assert service.pipeline.cfg.mmr_lambda == 0.2
 
 
 # ---------------------------------------------------------------------------
