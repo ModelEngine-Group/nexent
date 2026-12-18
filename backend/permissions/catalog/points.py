@@ -73,8 +73,6 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
            "Update the connection details and parameters of an existing model."),
     _point("model", "delete", "从模型管理中移除已接入的模型。",
            "Remove a connected model from Model Management."),
-    _point("model", "full_scope", "查看和管理本租户的所有模型。使用时无需逐个模型授权。",
-           "Manage all models in this tenant and use them without individual model grants."),
     # 知识库
     _point("kb", "view", "浏览知识库中的文档和分片，在对话中检索知识库内容。",
            "Browse documents and chunks in a knowledge base and search its content in chats."),
