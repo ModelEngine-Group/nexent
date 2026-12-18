@@ -1,0 +1,105 @@
+{
+  "modules": {
+    "gateway": [
+      "test/backend/gateway"
+    ],
+    "management": [
+      "test/backend/management"
+    ],
+    "runtime": [
+      "test/backend/runtime",
+      "test/backend/agents",
+      "test/backend/test_runtime_service.py"
+    ],
+    "ops": [
+      "test/backend/ops"
+    ],
+    "data-process": [
+      "test/backend/data_process",
+      "test/backend/test_data_process_service_entrypoint.py"
+    ],
+    "shared-backend": [
+      "test/backend/adapters",
+      "test/backend/configs",
+      "test/backend/configuration",
+      "test/backend/consts",
+      "test/backend/contracts",
+      "test/backend/deploy",
+      "test/backend/deployment",
+      "test/backend/ext_components",
+      "test/backend/infrastructure",
+      "test/backend/memory_provider_plugins",
+      "test/backend/middleware",
+      "test/backend/permissions",
+      "test/backend/utils",
+      "test/backend/test_cluster_summarization.py",
+      "test/backend/test_conversation_model_preference_contracts.py",
+      "test/backend/test_document_vector_integration.py",
+      "test/backend/test_document_vector_utils.py",
+      "test/backend/test_document_vector_utils_coverage.py",
+      "test/backend/test_llm_integration.py",
+      "test/backend/test_model_consts.py",
+      "test/backend/test_model_import_prompt.py",
+      "test/backend/test_model_type_inference.py",
+      "test/backend/test_summary_formatting.py",
+      "test/backend/test_ut_package_metadata.py",
+      "test/backend/test_ut_runner.py",
+      "test/backend/test_ut_runner_coverage.py"
+    ],
+    "legacy-api": [
+      "test/backend/app",
+      "test/backend/apps"
+    ],
+    "legacy-database": [
+      "test/backend/database"
+    ],
+    "legacy-services": [
+      "test/backend/services"
+    ],
+    "sdk": [
+      "test/sdk"
+    ],
+    "external-components": [
+      "test/ext_components"
+    ]
+  },
+  "source_paths": {
+    "backend/gateway": [
+      "gateway",
+      "management",
+      "runtime",
+      "shared-backend",
+      "legacy-api",
+      "legacy-services",
+      "sdk",
+      "external-components"
+    ],
+    "backend/runtime": [
+      "runtime",
+      "management",
+      "ops",
+      "data-process",
+      "shared-backend",
+      "legacy-api",
+      "legacy-database",
+      "legacy-services",
+      "sdk",
+      "external-components"
+    ],
+    "backend/ops": [
+      "ops",
+      "gateway",
+      "shared-backend",
+      "legacy-api",
+      "legacy-services"
+    ],
+    "backend/data_process": [
+      "data-process",
+      "management",
+      "shared-backend",
+      "legacy-api",
+      "legacy-services",
+      "sdk"
+    ]
+  }
+}

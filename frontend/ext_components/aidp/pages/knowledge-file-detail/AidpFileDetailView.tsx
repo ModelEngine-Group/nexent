@@ -2,6 +2,8 @@
 
 "use client";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import dynamic from "next/dynamic";
 import React, { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -47,19 +49,20 @@ interface AidpFileDetailViewProps {
 /**
  * File detail for one ingested AIDP document.
  *
- * The left pane reuses the existing preview stream; the right pane hosts the
- * file tabs. Only the summary and semantic chunk tabs are implemented in this
- * phase; OCR parsing is outside the current version's scope.
+ * Release mode shows chunks at full width. POC mode adds an original preview
+ * and, when configured for the knowledge base, a summary tab.
  */
 const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   kdsId,
   file,
   canEdit,
-  summaryEnabled = false,
+  summaryEnabled: kbSummaryEnabled = false,
   summaryPreview = false,
   binding,
   onBack,
 }) => {
+  const { aidpPocMode } = useDeployment();
+  const filePreviewDisabled = useFilePreviewDisabled();
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [downloading, setDownloading] = useState(false);
@@ -69,6 +72,8 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   const [requestedTab, setRequestedTab] = useState<"summary" | "chunks">(
     "summary"
   );
+  const previewEnabled = aidpPocMode && !filePreviewDisabled;
+  const summaryEnabled = aidpPocMode && kbSummaryEnabled;
   const activeTab = summaryEnabled ? requestedTab : "chunks";
 
   const loadOriginal = useCallback(
@@ -76,7 +81,24 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
     [kdsId, file.file_uuid]
   );
 
-  const previewUrl = aidpKnowledgeService.getPreviewUrl(kdsId, file.file_uuid);
+  const previewProps = previewEnabled
+    ? {
+        open: true,
+        source: "remote" as const,
+        objectName: file.file_uuid,
+        fileName: file.file_name,
+        fileType: file.file_type,
+        fileSize:
+          typeof file.file_size === "string"
+            ? Number(file.file_size)
+            : file.file_size,
+        previewUrl: aidpKnowledgeService.getPreviewUrl(kdsId, file.file_uuid),
+        loadOriginal,
+        pdfRenderer: AidpPdfViewer,
+        rawStream: true,
+        previewContext: "knowledgeBase" as const,
+      }
+    : null;
 
   const handleDownload = async () => {
     setDownloading(true);
@@ -122,7 +144,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
       }}
     >
       <div className={styles.shell}>
-        <div className={styles.split}>
+        <div className={styles.split} data-preview={previewEnabled}>
           <div className={styles.readerHeader}>
             <Button
               type="text"
@@ -142,40 +164,30 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
                 aria-label={t("aidpKnowledge.download")}
               />
             </Tooltip>
-            <Tooltip title={t("aidpKnowledge.chunkFullscreenPreview")}>
-              <Button
-                type="text"
-                icon={<ExpandOutlined />}
-                onClick={() => setFullscreenOpen(true)}
-                aria-label={t("aidpKnowledge.chunkFullscreenPreview")}
-              />
-            </Tooltip>
+            {previewProps && (
+              <Tooltip title={t("aidpKnowledge.chunkFullscreenPreview")}>
+                <Button
+                  type="text"
+                  icon={<ExpandOutlined />}
+                  onClick={() => setFullscreenOpen(true)}
+                  aria-label={t("aidpKnowledge.chunkFullscreenPreview")}
+                />
+              </Tooltip>
+            )}
           </div>
-          <div className={styles.previewPane}>
-            <div className={styles.readerContent}>
-              {/* The preview keeps its own loading/error/format handling; inline
+          {previewProps && (
+            <div className={styles.previewPane}>
+              <div className={styles.readerContent}>
+                {/* The preview keeps its own loading/error/format handling; inline
               mode only removes the drawer chrome so it fills this column. */}
-              <FilePreviewDrawer
-                open
-                source="remote"
-                objectName={file.file_uuid}
-                fileName={file.file_name}
-                fileType={file.file_type}
-                fileSize={
-                  typeof file.file_size === "string"
-                    ? Number(file.file_size)
-                    : file.file_size
-                }
-                previewUrl={previewUrl}
-                loadOriginal={loadOriginal}
-                pdfRenderer={AidpPdfViewer}
-                rawStream
-                presentation="inline"
-                previewContext="knowledgeBase"
-                onClose={() => undefined}
-              />
+                <FilePreviewDrawer
+                  {...previewProps}
+                  presentation="inline"
+                  onClose={() => undefined}
+                />
+              </div>
             </div>
-          </div>
+          )}
           <div className={styles.panelPane}>
             <div className={styles.tabRow} role="tablist">
               {summaryEnabled && (
@@ -221,24 +233,10 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
           </div>
         </div>
 
-        {fullscreenOpen && (
+        {previewProps && fullscreenOpen && (
           <FilePreviewDrawer
-            open
-            source="remote"
-            objectName={file.file_uuid}
-            fileName={file.file_name}
-            fileType={file.file_type}
-            fileSize={
-              typeof file.file_size === "string"
-                ? Number(file.file_size)
-                : file.file_size
-            }
-            previewUrl={previewUrl}
-            loadOriginal={loadOriginal}
-            pdfRenderer={AidpPdfViewer}
-            rawStream
+            {...previewProps}
             presentation="fullscreen"
-            previewContext="knowledgeBase"
             onClose={() => setFullscreenOpen(false)}
           />
         )}

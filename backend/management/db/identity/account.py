@@ -1,12 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Local account persistence; email/ID uniqueness is serialized by transaction locks."""
+"""Local account persistence and transaction-serialized identity uniqueness."""
 
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 
-from contracts.errors.exceptions import AccountConflictError, ForbiddenError
+from contracts.errors.exceptions import (
+    AccountConflictError, ForbiddenError, InvalidUsernameError, UnauthorizedError, UsernameConflictError,
+)
 from contracts.roles import SPECIAL_ROLES, has_any_role, normalize_roles, roles_from_record
 from management.utils.account_passwords import password_scheme
 from infrastructure.rdb.client import get_db_session
@@ -56,35 +58,107 @@ def get_account_by_email(email: str, db_session=None):
     )
 
 
+def normalize_username(username: str) -> str:
+    username = username.strip()
+    if not 1 <= len(username) <= 100 or "@" in username or not username.isprintable():
+        raise InvalidUsernameError("USERNAME_INVALID")
+    return username
+
+
+def lock_username_writes(session) -> None:
+    # Take the migration lock before the username lock, and take the username
+    # lock before acquiring individual account locks in every named write.
+    session.execute(text("SELECT pg_advisory_xact_lock_shared(hashtext('account-writers'))"))
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtext('account-usernames'))"))
+
+
+def get_account_by_username(username: str, db_session=None):
+    return _one(
+        select(UserAccount).where(
+            func.lower(UserAccount.username) == func.lower(username),
+            UserAccount.username.is_not(None),
+            UserAccount.delete_flag == "N",
+        ),
+        db_session,
+    )
+
+
+def username_keys(usernames: set[str], session) -> dict[str, str]:
+    if not usernames:
+        return {}
+    # Use the database's case conversion for both batch duplicates and stored names.
+    return dict(session.execute(
+        text("SELECT name, lower(name) FROM unnest(CAST(:names AS varchar[])) AS input(name)"),
+        {"names": sorted(usernames)},
+    ).all())
+
+
+def username_owners(keys: set[str], session) -> dict[str, str]:
+    if not keys:
+        return {}
+    username_key = func.lower(UserAccount.username)
+    return dict(session.execute(
+        select(username_key, UserAccount.user_id).where(
+            username_key.in_(keys), UserAccount.username.is_not(None), UserAccount.delete_flag == "N",
+        )
+    ).all())
+
+
+def update_account_username(user_id: str, username: str, db_session=None) -> str:
+    username = normalize_username(username)
+    with get_db_session(db_session) as session:
+        lock_username_writes(session)
+        owner = get_account_by_username(username, session)
+        if owner and owner["user_id"] != user_id:
+            raise UsernameConflictError("USERNAME_ALREADY_EXISTS")
+        result = session.execute(
+            update(UserAccount)
+            .where(UserAccount.user_id == user_id, UserAccount.delete_flag == "N")
+            .values(username=username, updated_by=user_id, update_time=datetime.utcnow())
+        )
+        if not result.rowcount:
+            raise UnauthorizedError("Account is unavailable")
+    return username
+
+
 def create_account(
-    email: str | None, password_hash=None, *, user_id=None, db_session=None, api_only=False, created_by=None
+    email: str | None, password_hash=None, *, user_id=None, db_session=None, api_only=False, created_by=None,
+    must_change_password=False, username=None,
 ):
     """Create a login identity or an explicitly passwordless, email-free API identity."""
     user_id = user_id or str(uuid4())
-    if api_only and (email is not None or password_hash is not None):
-        raise ValueError("API-only accounts cannot have an email or password")
+    if api_only and (email is not None or password_hash is not None or username is not None):
+        raise ValueError("API-only accounts cannot have login credentials")
+    username = normalize_username(username) if username is not None else None
     email = None if api_only else str(email or "").strip().lower()
     if not api_only and (
         not email or len(email) > 255 or email.count("@") != 1 or any(character.isspace() for character in email)
     ):
         raise ValueError("Invalid account email")
     with get_db_session(db_session) as session:
+        if username is not None:
+            lock_username_writes(session)
         lock_account_keys(session, user_id, email)
         if get_account(user_id, session) or (email is not None and get_account_by_email(email, session)):
             raise AccountConflictError("Email already exists")
+        if username is not None and get_account_by_username(username, session):
+            raise UsernameConflictError("USERNAME_ALREADY_EXISTS")
+        metadata = {"api_only": True} if api_only else {}
         account = UserAccount(
             user_id=user_id,
             user_email=email,
+            username=username,
             user_roles=[],
             password_hash=password_hash,
             password_hash_scheme=password_scheme(password_hash) if password_hash else None,
             password_login_enabled=bool(password_hash),
+            must_change_password=must_change_password,
             token_version=0,
             email_confirmed_at=None if api_only else datetime.utcnow(),
             created_by=created_by or user_id,
             updated_by=created_by or user_id,
             delete_flag="N",
-            source_metadata={"api_only": True} if api_only else {},
+            source_metadata=metadata,
         )
         session.add(account)
         session.flush()
@@ -120,7 +194,10 @@ def delete_account(user_id: str, db_session=None):
         )
 
 
-def change_password(user_id: str, expected_hash: str, password_hash: str, *, db_session=None):
+def change_password(
+    user_id: str, expected_hash: str, password_hash: str, *,
+    db_session=None, must_change_password: bool = False, actor_id: str | None = None,
+):
     """Compare-and-swap prevents overwriting a concurrent password change.
 
     An optional caller-owned db_session joins the update to a wider
@@ -139,8 +216,9 @@ def change_password(user_id: str, expected_hash: str, password_hash: str, *, db_
                 password_hash=password_hash,
                 password_hash_scheme=password_scheme(password_hash),
                 password_login_enabled=True,
+                must_change_password=must_change_password,
                 token_version=UserAccount.token_version + 1,
-                updated_by=user_id,
+                updated_by=actor_id or user_id,
                 update_time=datetime.utcnow(),
             )
         )

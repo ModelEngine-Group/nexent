@@ -21,8 +21,10 @@ import {
   TeamOutlined,
 } from "@ant-design/icons";
 
+import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
+import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
@@ -42,12 +44,6 @@ interface AidpOntologyPreviewDrawerProps {
 }
 
 type PreviewView = "metadata" | "entities" | "rules";
-
-const TYPE_LABEL_KEYS: Record<string, string> = {
-  string: "aidpKnowledge.ontologyMetadataTypeText",
-  time: "aidpKnowledge.ontologyMetadataTypeDate",
-  number: "aidpKnowledge.ontologyMetadataTypeNumber",
-};
 
 /**
  * Read-only ontology preview used by the knowledge base creation step.
@@ -73,18 +69,9 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
     staleTime: 30_000,
     retry: false,
   });
-  const metadataQuery = useQuery({
-    queryKey: [...scope.key, "ontology-metadata-fields", domainId, page],
-    queryFn: () =>
-      aidpOntologyService.listMetadataFields(
-        domainId as string,
-        page,
-        pageSize
-      ),
-    enabled: scope.enabled && open && !!domainId && view === "metadata",
-    staleTime: 0,
-    retry: false,
-  });
+  const metadataQuery = useAidpMetadataFields(
+    open && view === "metadata" ? domainId : null
+  );
   const entitiesQuery = useQuery({
     queryKey: [...scope.key, "kb-ontology-entities", domainId, page],
     queryFn: () =>
@@ -122,7 +109,8 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       dataIndex: "field_type",
       key: "field_type",
       width: 140,
-      render: (value: string) => t(TYPE_LABEL_KEYS[value] ?? value),
+      render: (value: AidpOntologyMetadataField["field_type"]) =>
+        t(AIDP_METADATA_TYPE_LABEL_KEYS[value]),
     },
   ];
   const entityColumns: TableColumnsType<AidpOntologyEntity> = [
@@ -132,6 +120,14 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       width: 180,
       ellipsis: true,
       render: (_value, record) => record.display_name || record.api_name,
+    },
+    {
+      title: t("aidpKnowledge.ontologyEntityApiName"),
+      dataIndex: "api_name",
+      key: "api_name",
+      width: 160,
+      ellipsis: true,
+      render: (value: string) => value || "—",
     },
     {
       title: t("aidpKnowledge.ontologyEntityDescription"),
@@ -144,8 +140,9 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       title: t("aidpKnowledge.ontologyEntityParent"),
       key: "parent",
       width: 140,
-      render: (_value, record) =>
-        (record.parent_entities ?? []).map((item) => aidpRelationName(item)).join("、") || "—",
+      render: (_value, record) => (
+        <AidpRelationTags relations={record.parent_entities} />
+      ),
     },
   ];
   const ruleColumns: TableColumnsType<AidpOntologyRule> = [
@@ -186,13 +183,13 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
         : (rulesQuery.data?.value ?? []);
   const total =
     view === "metadata"
-      ? (metadataQuery.data?.total_count ?? rows.length)
+      ? rows.length
       : view === "entities"
         ? (entitiesQuery.data?.total_count ?? rows.length)
         : (rulesQuery.data?.total_count ?? rows.length);
   const hasMore =
     view === "metadata"
-      ? (metadataQuery.data?.has_more ?? page * pageSize < total)
+      ? page * pageSize < total
       : view === "entities"
         ? (entitiesQuery.data?.has_more ?? page * pageSize < total)
         : (rulesQuery.data?.has_more ?? page * pageSize < total);
@@ -306,7 +303,10 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
                 size="middle"
                 className={tableStyles.table}
                 columns={metadataColumns}
-                dataSource={rows as AidpOntologyMetadataField[]}
+                dataSource={(rows as AidpOntologyMetadataField[]).slice(
+                  (page - 1) * pageSize,
+                  page * pageSize
+                )}
                 pagination={false}
                 locale={{ emptyText: t("aidpKnowledge.ontologyTableEmpty") }}
               />

@@ -78,10 +78,16 @@ def test_kb_metadata_uses_the_dedicated_document_count_endpoint(mock_aidp_server
     headers = {"Authorization": "Bearer mock-aidp-key"}
     kb_path = "/KnowledgeBase/Tenants/aidp/KnowledgeBases"
 
-    listed = client.get(kb_path, headers=headers).json()["value"][0]
+    listed = client.get(kb_path, params={"keyword": "测试知识库"}, headers=headers).json()["value"][0]
     detail = client.get(f"{kb_path}/kb-1", headers=headers).json()
     count = client.post(f"{kb_path}/kb-1/KnowledgeFiles/Count", headers=headers)
 
+    assert listed["bind_lib_id"] == detail["bind_lib_id"] == 0
+    assert listed["bind_lib_type"] == detail["bind_lib_type"] == "none"
+    server._ONTOLOGY_BINDINGS.append({"kds_id": "kb-1", "od_id": "25"})
+    bound = client.get(kb_path, params={"keyword": "测试知识库"}, headers=headers).json()["value"][0]
+    assert bound["bind_lib_id"] == "25"
+    assert bound["bind_lib_type"] == "ontology"
     assert "document_count" not in listed
     assert "document_count" not in detail
     assert "update_time" not in detail
@@ -487,6 +493,32 @@ def test_history_total_count_is_page_local(mock_aidp_server):
     assert len(second["value"]) == 1 and second["total_count"] == 1
     assert first["total_record_count"] == second["total_record_count"] == 3
     assert first["next_link"] is not None and second["next_link"] is not None
+
+
+def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
+    server = mock_aidp_server
+    server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "Demo"}
+    server._DOCUMENTS_BY_KB["kb-1"] = [
+        {"file_uuid": str(index), "status": status, "first_upload_time": time.time()}
+        for index, status in enumerate([3, 5, "GRAPHFAILED"])
+    ]
+    response = TestClient(server.app).post(
+        "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles/History",
+        headers={"Authorization": "Bearer mock-aidp-key"},
+        json={"dir_path": "/aidp/knowledge/kb-1", "page": 1, "page_size": 1},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["value"]) == 1
+    assert body["failed_record_count"] == 1
+    assert body["graph_failed_record_count"] == 2
+    client = TestClient(server.app)
+    base = "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles"
+    headers = {"Authorization": "Bearer mock-aidp-key"}
+    retry = client.post(f"{base}/Retry", headers=headers, json={
+        "retry_file_info": [{"file_uuid": "2", "only_retry_graph": True}]
+    })
+    assert retry.json()["summary"]["success"] == 1
 
 
 def test_history_total_record_count_is_computed_before_status_filter(mock_aidp_server):

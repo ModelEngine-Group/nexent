@@ -64,7 +64,9 @@ def test_deadline_aborts_active_sync_transport_reclaims_permit_and_preserves_par
     assert time.monotonic() - start < 1
     assert len(sender.calls) == 1 and closed == [True] and scopes[0].cancelled
     assert not parent.cancelled and not parent._closers and not limiter._entries
-    assert [r.message for r in caplog.records] == ["model_request_timeout"]
+    assert len(caplog.records) == 1
+    assert caplog.records[0].message.startswith("model_request_timeout ")
+    assert caplog.records[0].category == "MODEL_RUN_DEADLINE"
     assert caplog.records[0].levelname == "WARNING"
 
 

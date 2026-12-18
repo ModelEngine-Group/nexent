@@ -4,6 +4,10 @@ import i18n from "i18next";
 
 import { STATUS_CODES } from "@/const/auth";
 import { ErrorCode } from "@/const/errorCode";
+import {
+  PASSWORD_CHANGE_REQUIRED,
+  redirectToRequiredPasswordChange,
+} from "@/lib/passwordChange";
 import { withBasePath } from "@/lib/basePath";
 import { handleSessionExpired } from "@/lib/session";
 import log from "@/lib/logger";
@@ -104,6 +108,7 @@ export const API_ENDPOINTS = {
     tokens: `${API_BASE_URL}/user/tokens`,
     deleteToken: (tokenId: number) => `${API_BASE_URL}/user/tokens/${tokenId}`,
     updatePassword: `${API_BASE_URL}/user/password`,
+    updateUsername: `${API_BASE_URL}/user/username`,
   },
   oauth: {
     config: `${API_BASE_URL}/user/oauth/config`,
@@ -280,6 +285,8 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/tool/openapi_service/${encodeURIComponent(serviceName)}`,
     labels: `${API_BASE_URL}/tool/labels`,
     updateLabels: `${API_BASE_URL}/tool/labels`,
+    displayText: `${API_BASE_URL}/tool/display_text`,
+    managedDisplayText: `${API_BASE_URL}/tool/managed_display_text`,
   },
   evaluationSets: {
     list: `${API_BASE_URL}/evaluation-sets`,
@@ -972,6 +979,12 @@ export const API_ENDPOINTS = {
     personalSelf: `${API_BASE_URL}/capacity/personal/me`,
   },
   users: {
+    batchDelete: `${API_BASE_URL}/users/batch-delete`,
+    batchDeletePreview: `${API_BASE_URL}/users/batch-delete/preview`,
+    importWorkbook: (tenantId: string, path: string) =>
+      `${API_BASE_URL}/users/import/${path}?tenant_id=${encodeURIComponent(tenantId)}`,
+    passwordReset: (userId: string, step?: "verify" | "generate") =>
+      `${API_BASE_URL}/users/${encodeURIComponent(userId)}/password-reset${step ? `/${step}` : ""}`,
     assignableRoles: (userId: string) =>
       `${API_BASE_URL}/users/${encodeURIComponent(userId)}/assignable_roles`,
     list: `${API_BASE_URL}/users/list`,
@@ -1078,7 +1091,7 @@ export const fetchWithErrorHandling = async (
     // Handle HTTP errors
     if (!response.ok) {
       // Try to parse JSON response for business error code first
-      let errorCode = response.status;
+      let errorCode: string | number = response.status;
       let errorMessage = `Request failed: ${response.status}`;
       let errorDetails: Record<string, unknown> | null | undefined;
       let errorPayload: Record<string, unknown> | null | undefined;
@@ -1123,6 +1136,11 @@ export const fetchWithErrorHandling = async (
       } catch {
         // Not JSON, use text as message
         errorMessage = errorText || errorMessage;
+      }
+
+      if (errorCode === PASSWORD_CHANGE_REQUIRED) {
+        redirectToRequiredPasswordChange();
+        throw new ApiError(errorCode, errorMessage, errorDetails);
       }
 
       // Check if it's a session expiration error based on business error code

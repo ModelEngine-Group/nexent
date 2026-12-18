@@ -1,27 +1,30 @@
 .statusCell {
+  display: grid;
   min-width: 0;
+  gap: 6px;
+  padding-block: 3px;
 }
 
 .statusLine {
-  display: grid;
-  grid-template-columns: 6px 48px minmax(60px, 1fr) 36px;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 0 6px;
   font-size: 13px;
   line-height: 20px;
 }
 
 .statusLabel {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
 }
 
 .statusDot {
+  flex: none;
   width: 6px;
   height: 6px;
-  flex-shrink: 0;
   border-radius: 50%;
 }
 
@@ -42,24 +45,24 @@
 
 .progressValue {
   color: #595959;
-  text-align: right;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+.detailButton:global(.ant-btn) {
+  height: auto;
+  padding-inline: 0;
+  white-space: normal;
+  text-align: left;
 }
 
 .failureDetail {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: 360px;
+  max-width: min(320px, calc(100vw - 56px));
+  max-height: min(320px, 50vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
   color: #595959;
-  font-size: 12px;
-  line-height: 20px;
-}
-
-.failureLabel {
-  margin-right: 8px;
-  color: #8c8c8c;
-}
-
-.muted {
-  color: #8c8c8c;
+  line-height: 22px;
 }

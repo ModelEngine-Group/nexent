@@ -32,16 +32,17 @@ feature:
       stored object cannot be located shows a warning and starts no request.
   - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-006
     description: >-
-      When enabled, clicking a file name in the AIDP knowledge file page downloads the file instead of opening the file
-      detail view.
+      In AIDP knowledge bases, clicking an available file name always opens file details. The switch hides the
+      original document preview there. Users can still read chunks and download the file with the download button.
   - rule_id: UX-FILE-PREVIEW-SWITCH-RULE-007
     description: When the switch is disabled, every listed entry keeps its baseline behavior.
   required_test_stages: []
   source:
     requirement_ids:
     - UX-FILE-PREVIEW-SWITCH-20261208
+    - AIDP-RELEASE-COMPAT
     spec_path: nexent-doc/docs/Developing/ux-file-preview-download-switch/proposal.md
     notes: >-
       Proven by traditional frontend unit tests plus management service unit tests for the configuration injection; no formal
-      Case is added and no deployment file changes. Existing journeys V5-PW-FILE-01, V5-PW-KB-LOCAL-01, V5-PW-KB-AIDP-01 and
-      AIDP-FE-FILES-01 remain regression owners for the default (disabled) behavior.
+      Case is added and no deployment file changes. Existing journeys V5-PW-FILE-01, V5-PW-KB-LOCAL-01 and V5-PW-KB-AIDP-01
+      cover the default behavior. AIDP-FE-FILES-01 covers both switch settings.

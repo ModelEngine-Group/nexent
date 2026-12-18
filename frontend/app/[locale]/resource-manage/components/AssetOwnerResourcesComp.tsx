@@ -59,7 +59,7 @@ export default function AssetOwnerResourcesComp() {
 
           <Tabs
             defaultActiveKey="users"
-            className="h-full flex flex-col overflow-hidden [&_.ant-tabs-contentHolder]:flex-1 [&_.ant-tabs-contentHolder]:overflow-hidden asset-owner-tabs"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden asset-owner-tabs"
             classNames={{ body: "h-full" }}
             items={[
               {

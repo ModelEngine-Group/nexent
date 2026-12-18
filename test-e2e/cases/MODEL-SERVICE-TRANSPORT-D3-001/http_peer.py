@@ -211,7 +211,10 @@ if __name__ == "__main__":
     server = HTTPServer(("127.0.0.1", 0), Peer)
     server.journal = Path(sys.argv[2])
     server.counts = {}
-    Path(sys.argv[1]).write_text(str(server.server_port))
+    ready = Path(sys.argv[1])
+    pending = ready.with_suffix(".tmp")
+    pending.write_text(str(server.server_port))
+    pending.replace(ready)
     try:
         server.serve_forever(poll_interval=0.05)
     finally:

@@ -47,6 +47,7 @@ def _initialize_monitoring():
         otlp_protocol=environment.OTEL_EXPORTER_OTLP_PROTOCOL,
         otlp_headers=environment.OTLP_HEADERS,
         export_traces=remote_enabled,
+        export_trajectory_content=environment.OTEL_EXPORT_TRAJECTORY_CONTENT,
         export_metrics=remote_enabled and environment.OTEL_EXPORTER_OTLP_METRICS_ENABLED,
         instrument_requests=environment.MONITORING_INSTRUMENT_REQUESTS,
         fastapi_included_urls=environment.MONITORING_FASTAPI_INCLUDED_URLS,

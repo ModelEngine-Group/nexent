@@ -1,6 +1,9 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { useState, useEffect } from "react";
 import { fetchTools } from "@/services/agentConfigService";
 import log from "@/lib/logger";
+import type { ToolDisplayTextPack } from "@/types/agentConfig";
 
 export interface LocalTool {
   id: string;
@@ -12,6 +15,7 @@ export interface LocalTool {
   initParams: any[];
   inputs?: string;
   category?: string;
+  display_text?: ToolDisplayTextPack;
 }
 
 export const useLocalTools = () => {

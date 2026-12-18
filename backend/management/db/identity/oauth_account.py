@@ -201,8 +201,8 @@ def count_oauth_accounts_by_user_id(user_id: str) -> int:
         )
 
 
-def soft_delete_all_oauth_accounts_by_user_id(user_id: str, deleted_by: str) -> int:
-    with get_db_session() as session:
+def soft_delete_all_oauth_accounts_by_user_id(user_id: str, deleted_by: str, *, db_session=None) -> int:
+    with get_db_session(db_session) as session:
         result = (
             session.query(UserOAuthAccount)
             .filter(

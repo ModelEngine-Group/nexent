@@ -51,6 +51,13 @@ def test_docker_prepares_custom_web_routes_before_tls(
     result = run_shell(r'''
 DEPLOYMENT_COMPONENTS="$WEB_TEST_COMPONENTS"
 unset NEXENT_HTTPS_MODE NEXENT_AUTH_COOKIE_SECURE NEXENT_WEB_TLS_CERT_SHA256
+# Some mkdir implementations omit the conflicting path from their diagnostic.
+mkdir() {
+  command mkdir "$@" 2>/dev/null || {
+    printf '%s\n' 'mkdir: Already exists' >&2
+    return 1
+  }
+}
 deployment_https_prepare() {
   printf '%s\n' tls >> "$WEB_TEST_CALLS"
   [ -d "$ROOT_DIR/nginx/routes.d" ] || return 1
@@ -77,9 +84,8 @@ printf '%s\n' "${NEXENT_HTTPS_MODE:-}|${NEXENT_AUTH_COOKIE_SECURE:-}|${NEXENT_WE
     if directory == "conflict":
         assert routes.read_text(encoding="utf-8") == "keep existing file"
         if expected_result is None:
-            # mkdir's error text varies across environments (GNU prints the path,
-            # others print a short "Already exists"), so match the failure itself.
             assert "mkdir" in result.stderr.lower() and "exists" in result.stderr.lower()
+            assert routes.as_posix() in result.stderr
     else:
         assert routes.is_dir()
     if directory == "existing":

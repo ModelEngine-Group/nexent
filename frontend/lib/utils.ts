@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 import { CircleCheck, XCircle, LoaderCircle } from "lucide-react"
@@ -5,6 +7,7 @@ import { DOCUMENT_STATUS } from "@/const/knowledgeBase"
 import React from 'react'
 import log from "@/lib/logger";
 import i18n from "@/app/i18n";
+import type { ToolDisplayLocale, ToolDisplayTextPack } from "@/types/agentConfig";
 
 // Re-export date utilities for unified timezone handling (dayjs-based).
 // Callers importing { formatDate, formatDateTime } from "@/lib/utils" get
@@ -83,6 +86,37 @@ export const getBilingualDescription = (
   return {
     description: description || '',
     ...(description_zh && { description_zh }),
+  };
+};
+
+/**
+ * Map the active UI language to a display-text locale key (zh-CN -> zh).
+ */
+export const getToolDisplayLocale = (locale?: string): ToolDisplayLocale => {
+  const lang =
+    locale ??
+    i18n.language ??
+    (typeof navigator !== "undefined" ? navigator.language : "en");
+  return lang && lang.startsWith("zh") ? "zh" : "en";
+};
+
+/**
+ * Unified tool display-text entry. Consumes the API `display_text` pack
+ * (source-merged single value per locale) and only falls back to the raw tool
+ * name / model-facing English description when no stored text exists.
+ */
+export const getToolDisplayText = (
+  tool: {
+    name?: string;
+    description?: string;
+    display_text?: ToolDisplayTextPack;
+  },
+  locale?: string
+): { name: string; description: string } => {
+  const entry = tool.display_text?.[getToolDisplayLocale(locale)];
+  return {
+    name: entry?.display_name || tool.name || "",
+    description: entry?.display_description || tool.description || "",
   };
 };
 

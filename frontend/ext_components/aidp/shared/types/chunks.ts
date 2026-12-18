@@ -8,7 +8,8 @@ export interface AidpChunk {
   /** AIDP chunk type: text, table, image, caption or multimodal. */
   chunk_type: string;
   file_name: string;
-  file_url: string;
+  /** Image location from chunk details, omitted by chunk search. */
+  file_url?: string;
   /** Source page numbers; the contract exposes no in-page coordinates. */
   page_ids: number[];
   /** System metadata AIDP derives while parsing (not shown in the page). */
