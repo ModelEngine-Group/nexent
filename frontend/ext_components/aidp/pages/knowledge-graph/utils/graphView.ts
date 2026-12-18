@@ -36,6 +36,7 @@ export function projectGraph(
     if (!visible.length) return original;
     return {
       ...original,
+      layout: { ...layout, primaryIds: undefined },
       nodes: visible,
       edges: edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
     };
@@ -108,6 +109,6 @@ export function projectGraph(
       properties: {},
     })),
     groups,
-    layout: { ...layout, positions, radius },
+    layout: { ...layout, positions, radius, primaryIds: undefined },
   };
 }

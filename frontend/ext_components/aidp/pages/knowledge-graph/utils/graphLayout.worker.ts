@@ -3,5 +3,7 @@
 import { extendGraphLayout, type LayoutInput } from "./graphLayout";
 
 self.onmessage = ({ data }: MessageEvent<LayoutInput>) => {
-  self.postMessage(extendGraphLayout(data.previous, data.nodes, data.edges));
+  self.postMessage(
+    extendGraphLayout(data.previous, data.nodes, data.edges, data.preferredIds)
+  );
 };

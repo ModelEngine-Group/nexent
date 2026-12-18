@@ -5,6 +5,8 @@ import type {
   AidpGraphNode,
 } from "@/ext_components/aidp/shared/types/graph";
 
+import { components } from "./graphPacking";
+
 /** Hard cap for nodes currently visible on the canvas. */
 export const GRAPH_MAX_NODES = 1000;
 /** The fixed contract accepts at most 100 seed ids in one sub-graph request. */
@@ -102,14 +104,18 @@ export const nodeDegrees = (edges: AidpGraphEdge[]): Record<string, number> => {
   return degree;
 };
 
-/** Highest-degree node, used as the default main node of the initial preview. */
+/** Keep the preview root in the same largest component as the camera. */
 export const pickPreviewMainNode = (
   nodes: AidpGraphNode[],
   edges: AidpGraphEdge[]
 ): string | null => {
   if (nodes.length === 0) return null;
+  const { parts } = components({ nodes, edges });
+  const main = parts.reduce((a, b) =>
+    a.nodes.length >= b.nodes.length ? a : b
+  );
   const degree = nodeDegrees(edges);
-  return [...nodes].sort((first, second) => {
+  return main.nodes.sort((first, second) => {
     const difference = (degree[second.id] || 0) - (degree[first.id] || 0);
     return difference !== 0 ? difference : first.id.localeCompare(second.id);
   })[0].id;

@@ -412,14 +412,17 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     setSelectedSearchIds([]);
   }, []);
 
-  const handleSelectNode = useCallback((node: AidpGraphNode) => {
-    setHistory([]);
-    setDetailOpen(true);
-    setSelection({ kind: "node", id: node.id });
-    setMode((current) =>
-      current.kind === "near" ? { kind: "near", id: node.id } : current
-    );
-  }, []);
+  const handleSelectNode = useCallback(
+    (node: AidpGraphNode, reveal = false) => {
+      setHistory([]);
+      setDetailOpen(true);
+      setSelection({ kind: "node", id: node.id, reveal });
+      setMode((current) =>
+        current.kind === "near" ? { kind: "near", id: node.id } : current
+      );
+    },
+    []
+  );
 
   const handleSelectEdge = useCallback((edge: AidpGraphEdge) => {
     setHistory([]);
@@ -451,7 +454,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     if (!(await canvas.mergeWithMains(selectedSearchNodes, expansionHop)))
       return;
     setMode({ kind: "all" });
-    handleSelectNode(selectedSearchNodes[0]);
+    handleSelectNode(selectedSearchNodes[0], true);
   }, [canvas, expansionHop, selectedSearchNodes, handleSelectNode]);
 
   const handleToggleSearchResult = useCallback(

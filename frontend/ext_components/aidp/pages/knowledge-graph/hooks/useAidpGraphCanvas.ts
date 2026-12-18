@@ -23,6 +23,7 @@ import {
   type GraphLayout,
   type LayoutInput,
 } from "../utils/graphLayout";
+import { isChunk, nodeSource } from "../utils/graphNodeDetail";
 import { useGraphRead } from "./useAidpGraphQueries";
 
 export type AidpGraphTruncation =
@@ -164,59 +165,72 @@ export const useAidpGraphCanvas = (
     []
   );
 
-  const applyMaps = useCallback((maps: CanvasMaps, preserveLayout = false) => {
-    workerRef.current?.terminate();
-    workerRef.current = null;
-    nodeRef.current = maps.nodes;
-    edgeRef.current = maps.edges;
-    const nodes = Object.values(maps.nodes);
-    const edges = Object.values(maps.edges);
-    const commit = (next: GraphLayout) => {
-      layoutRef.current = next;
-      setNodeMap(maps.nodes);
-      setEdgeMap(maps.edges);
-      setLayout(next);
-      setLayoutPending(false);
-    };
-    const previous = layoutRef.current;
-    // Keep the last coordinates on collapse, including hidden neighbours.
-    if (preserveLayout && nodes.every((node) => previous.positions[node.id])) {
-      commit(previous);
-      return;
-    }
-    const fallback = () => commit(extendGraphLayout(previous, nodes, edges));
-    if (nodes.length < 100 || typeof Worker === "undefined") {
-      fallback();
-      return;
-    }
-    try {
-      const worker = new Worker(
-        new URL("../utils/graphLayout.worker.ts", import.meta.url),
-        { type: "module" }
-      );
-      workerRef.current = worker;
-      setLayoutPending(true);
-      const finish = (next?: GraphLayout) => {
-        if (workerRef.current !== worker) return;
-        worker.terminate();
-        workerRef.current = null;
-        if (next) commit(next);
-        else fallback();
-      };
-      worker.onmessage = ({ data }: MessageEvent<GraphLayout>) => finish(data);
-      worker.onerror = () => finish();
-      worker.addEventListener("messageerror", () => finish(), { once: true });
-      worker.postMessage({
-        previous,
-        nodes: nodes.map(({ id }) => ({ id })),
-        edges: edges.map(({ source, target }) => ({ source, target })),
-      } satisfies LayoutInput);
-    } catch {
+  const applyMaps = useCallback(
+    (maps: CanvasMaps, preserveLayout = false, preferredIds?: string[]) => {
       workerRef.current?.terminate();
       workerRef.current = null;
-      fallback();
-    }
-  }, []);
+      nodeRef.current = maps.nodes;
+      edgeRef.current = maps.edges;
+      const nodes = Object.values(maps.nodes);
+      const edges = Object.values(maps.edges);
+      const commit = (next: GraphLayout) => {
+        layoutRef.current = next;
+        setNodeMap(maps.nodes);
+        setEdgeMap(maps.edges);
+        setLayout(next);
+        setLayoutPending(false);
+      };
+      const previous = layoutRef.current;
+      // Keep the last coordinates on collapse, including hidden neighbours.
+      if (
+        preserveLayout &&
+        nodes.every((node) => previous.positions[node.id])
+      ) {
+        commit(previous);
+        return;
+      }
+      const fallback = () =>
+        commit(extendGraphLayout(previous, nodes, edges, preferredIds));
+      if (nodes.length < 100 || typeof Worker === "undefined") {
+        fallback();
+        return;
+      }
+      try {
+        const worker = new Worker(
+          new URL("../utils/graphLayout.worker.ts", import.meta.url),
+          { type: "module" }
+        );
+        workerRef.current = worker;
+        setLayoutPending(true);
+        const finish = (next?: GraphLayout) => {
+          if (workerRef.current !== worker) return;
+          worker.terminate();
+          workerRef.current = null;
+          if (next) commit(next);
+          else fallback();
+        };
+        worker.onmessage = ({ data }: MessageEvent<GraphLayout>) =>
+          finish(data);
+        worker.onerror = () => finish();
+        worker.addEventListener("messageerror", () => finish(), { once: true });
+        worker.postMessage({
+          previous,
+          nodes: nodes.map(({ id }) => ({ id })),
+          edges: edges.map(({ source, target, relation }) => ({
+            source,
+            target,
+            relation,
+          })),
+          preferredIds,
+        } satisfies LayoutInput);
+      } catch {
+        workerRef.current?.terminate();
+        workerRef.current = null;
+        fallback();
+      }
+    },
+    []
+  );
 
   const applyMainNodeIds = useCallback((ids: string[]) => {
     const unique = Array.from(new Set(ids.filter((id) => Boolean(id))));
@@ -233,8 +247,8 @@ export const useAidpGraphCanvas = (
   }, [applyMainNodeIds, applyMaps]);
 
   const mergeResult = useCallback(
-    (result: MergeResult) => {
-      applyMaps(result.next);
+    (result: MergeResult, preferredIds?: string[]) => {
+      applyMaps(result.next, false, preferredIds);
       if (result.droppedNodes > 0) {
         setTruncation({
           kind: "nodeCap",
@@ -256,13 +270,26 @@ export const useAidpGraphCanvas = (
       if (requestId !== requestIdRef.current) return;
 
       const previewNodes = preview.nodes || [];
-      const previewEdges = preview.edges || [];
-      const previewMain = pickPreviewMainNode(previewNodes, previewEdges);
-
+      const target = initialChunkId
+        ? previewNodes.find(
+            (node) => isChunk(node) && nodeSource(node).chunk === initialChunkId
+          )
+        : undefined;
       layoutRef.current = extendGraphLayout(null, [], []);
       applyMaps(EMPTY_MAPS);
-      const result = mergeSubgraph(EMPTY_MAPS, preview, [], limitRef.current);
-      mergeResult(result);
+      const result = mergeSubgraph(
+        EMPTY_MAPS,
+        preview,
+        target ? [target] : [],
+        limitRef.current
+      );
+      const previewMain =
+        target?.id ??
+        pickPreviewMainNode(
+          Object.values(result.next.nodes),
+          Object.values(result.next.edges)
+        );
+      mergeResult(result, target ? [target.id] : undefined);
       applyMainNodeIds(previewMain ? [previewMain] : []);
       setLoaded(true);
     } catch (caught) {
@@ -317,7 +344,7 @@ export const useAidpGraphCanvas = (
           mainNodes,
           limitRef.current
         );
-        mergeResult(result);
+        mergeResult(result, seeds);
         applyMainNodeIds(seeds);
         setLoaded(true);
         return true;

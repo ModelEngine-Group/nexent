@@ -6,11 +6,21 @@ import type {
 } from "@/ext_components/aidp/shared/types/graph";
 
 import { GraphGrid } from "./graphGrid";
+import {
+  bounds,
+  components,
+  packAround,
+  radialSlots,
+  type Component,
+} from "./graphPacking";
+import { growComponent } from "./graphGrowth";
 
 export interface LayoutInput {
   previous: GraphLayout | null;
   nodes: Pick<AidpGraphNode, "id">[];
-  edges: Pick<AidpGraphEdge, "source" | "target">[];
+  edges: (Pick<AidpGraphEdge, "source" | "target"> &
+    Partial<Pick<AidpGraphEdge, "relation">>)[];
+  preferredIds?: string[];
 }
 
 export interface GraphPoint {
@@ -25,6 +35,8 @@ export interface GraphLayout {
   height: number;
   positions: Record<string, GraphPoint>;
   radius: Record<string, number>;
+  /** Primary components for the initial camera. Manual fit always uses all nodes. */
+  primaryIds?: string[];
   /** Community membership used for layout and the grouped view. */
   communities: Record<string, number>;
 }
@@ -41,15 +53,14 @@ function placeNear(
   grid: GraphGrid,
   point: GraphPoint,
   radius: number,
-  id: string,
-  start = 0
+  id: string
 ) {
   const size = radius + 5;
   let x = point.x,
     y = point.y;
-  if (start || grid.overlaps(x, y, size, size)) {
+  if (grid.overlaps(x, y, size, size)) {
     const angle = seeded(id) * Math.PI * 2;
-    for (let distance = start || size; ; distance += size * 1.5) {
+    for (let distance = size; ; distance += size * 1.5) {
       const slots = Math.max(12, Math.ceil((Math.PI * distance) / size));
       let found = false;
       for (let i = 0; i < slots; i++) {
@@ -151,114 +162,112 @@ const detectCommunities = (
   return communities;
 };
 
-// Components are independent of the communities used by the grouped view.
-// Traverse both directions, keeping the input order within each component.
-export const layoutGraph = (
-  nodes: LayoutInput["nodes"],
-  edges: LayoutInput["edges"]
-): GraphLayout => {
-  const adjacency = new Map(nodes.map(({ id }) => [id, [] as string[]]));
-  for (const { source, target } of edges) {
-    if (!adjacency.has(source) || !adjacency.has(target)) continue;
-    adjacency.get(source)!.push(target);
-    adjacency.get(target)!.push(source);
+const DOCUMENT_LINKS = new Set([
+  "CHUNK_HOP",
+  "cite",
+  "implicit_cite",
+  "has_version",
+]);
+
+const nodeRadius = (total: number, degree: number) =>
+  Math.max(7.5, 15 - Math.log2(total) * 0.9) + Math.min(degree, 10) * 1.05;
+
+// Only fold private leaves. Shared nodes and links between hubs stay in the
+// force graph. The temporary radius reserves the entire star, not just its hub.
+function layoutComponent(part: Component, total: number): GraphLayout {
+  const { nodes, edges } = part;
+  if (nodes.length < 7) return forceLayout(nodes, edges, total);
+  const { neighbors } = components(part);
+  const stars = new Map<string, string[]>();
+  const leaves = new Set<string>();
+  for (const [id, nearby] of neighbors) {
+    if (nearby.size < 6) continue;
+    const privateIds = Array.from(nearby).filter(
+      (other) => neighbors.get(other)!.size === 1
+    );
+    if (privateIds.length < 6 || privateIds.length * 2 < nearby.size) continue;
+    stars.set(id, privateIds.sort());
+    privateIds.forEach((leaf) => leaves.add(leaf));
   }
-  const owner = new Map<string, number>();
-  const parts: Pick<LayoutInput, "nodes" | "edges">[] = [];
-  for (const { id } of nodes) {
-    if (owner.has(id)) continue;
-    const index = parts.length;
-    parts.push({ nodes: [], edges: [] });
-    const queue = [id];
-    owner.set(id, index);
-    for (let i = 0; i < queue.length; i++) {
-      for (const other of adjacency.get(queue[i])!) {
-        if (owner.has(other)) continue;
-        queue.push(other);
-        owner.set(other, index);
+  if (!stars.size) return forceLayout(nodes, edges, total);
+
+  // Keep a single hub's separate arms on the outside even on first load.
+  // With shared descendants the branches form a mesh, so use the solver.
+  if (stars.size === 1) {
+    const hub = Array.from(stars.keys())[0];
+    const ring = neighbors.get(hub)!;
+    if (ring.size + 1 < nodes.length && ring.size * 4 >= nodes.length) {
+      const rest = components({
+        nodes: nodes.filter((n) => n.id !== hub),
+        edges,
+      });
+      const independent = rest.parts.every(
+        (p) => p.nodes.filter((n) => ring.has(n.id)).length === 1
+      );
+      if (independent) {
+        const core = {
+          nodes: nodes.filter((n) => n.id === hub || ring.has(n.id)),
+          edges: edges.filter((e) => e.source === hub || e.target === hub),
+        };
+        const layout = layoutComponent(core, total);
+        growComponent(part, bounds(core.nodes, layout), layout, [], (piece) =>
+          layoutComponent(piece, total)
+        );
+        return layout;
       }
     }
   }
-  if (parts.length < 2) return layoutComponent(nodes, edges, nodes.length);
-  for (const node of nodes) parts[owner.get(node.id)!].nodes.push(node);
-  for (const edge of edges) {
-    const index = owner.get(edge.source);
-    if (index !== undefined && owner.get(edge.target) === index)
-      parts[index].edges.push(edge);
+  const rings = new Map<string, ReturnType<typeof radialSlots>>();
+  const reserved = new Map<string, number>();
+  for (const [id, ids] of stars) {
+    const slots = radialSlots(ids.length);
+    rings.set(id, slots);
+    reserved.set(id, slots[slots.length - 1].distance + 32);
   }
-
-  // Pack non-overlapping rows of component bounds, tallest first. Translate
-  // each component as a unit so packing preserves the clearance around nodes.
-  const gap = 44;
-  const boxes = parts
-    .map((part) => {
-      const layout = layoutComponent(part.nodes, part.edges, nodes.length);
-      let left = Infinity,
-        right = -Infinity,
-        top = Infinity,
-        bottom = -Infinity;
-      for (const { id } of part.nodes) {
-        const { x, y } = layout.positions[id],
-          r = layout.radius[id];
-        left = Math.min(left, x - r);
-        right = Math.max(right, x + r);
-        top = Math.min(top, y - r);
-        bottom = Math.max(bottom, y + r);
-      }
-      return {
-        layout,
-        left,
-        top,
-        width: right - left + gap,
-        height: bottom - top + gap,
-      };
-    })
-    .sort((a, b) => b.height - a.height);
-  const area = boxes.reduce((sum, b) => sum + b.width * b.height, 0);
-  const rowWidth = Math.max(
-    Math.sqrt((area * CONTENT_WIDTH) / CONTENT_HEIGHT),
-    ...boxes.map((b) => b.width)
+  // Compaction can otherwise undo the weaker spring between two stars.
+  // Allow one extra gutter per hub, irrespective of parallel link count.
+  const separated = new Set<string>();
+  for (const { source, target, relation } of edges) {
+    if (
+      source !== target &&
+      relation &&
+      DOCUMENT_LINKS.has(relation) &&
+      stars.has(source) &&
+      stars.has(target)
+    ) {
+      separated.add(source);
+      separated.add(target);
+    }
+  }
+  for (const id of separated) reserved.set(id, reserved.get(id)! + 28);
+  const layout = forceLayout(
+    nodes.filter((n) => !leaves.has(n.id)),
+    edges.filter((e) => !leaves.has(e.source) && !leaves.has(e.target)),
+    total,
+    reserved
   );
-  const positions: GraphLayout["positions"] = {},
-    radius: GraphLayout["radius"] = {},
-    communities: GraphLayout["communities"] = {};
-  let x = 0,
-    y = 0,
-    height = 0,
-    width = 0,
-    communityOffset = 0;
-  for (const box of boxes) {
-    if (x && x + box.width > rowWidth) {
-      y += height;
-      x = height = 0;
-    }
-    for (const [id, p] of Object.entries(box.layout.positions)) {
-      positions[id] = { x: x + p.x - box.left, y: y + p.y - box.top };
-      radius[id] = box.layout.radius[id];
-      communities[id] = communityOffset + box.layout.communities[id];
-    }
-    communityOffset += 1 + Math.max(...Object.values(box.layout.communities));
-    x += box.width;
-    width = Math.max(width, x);
-    height = Math.max(height, box.height);
+  for (const [id, ids] of stars) {
+    const center = layout.positions[id];
+    layout.radius[id] = nodeRadius(total, neighbors.get(id)!.size);
+    const slots = rings.get(id)!;
+    ids.forEach((leaf, index) => {
+      const { angle, distance } = slots[index];
+      layout.positions[leaf] = {
+        x: center.x + Math.cos(angle) * distance,
+        y: center.y + Math.sin(angle) * distance,
+      };
+      layout.radius[leaf] = nodeRadius(total, 1);
+      layout.communities[leaf] = layout.communities[id];
+    });
   }
-  for (const point of Object.values(positions)) {
-    point.x += (WORLD_WIDTH - width + gap) / 2;
-    point.y += (WORLD_HEIGHT - y - height + gap) / 2;
-  }
-  return {
-    width: WORLD_WIDTH,
-    height: WORLD_HEIGHT,
-    positions,
-    radius,
-    communities,
-  };
-};
+  return layout;
+}
 
-function layoutComponent(
+function forceLayout(
   nodes: LayoutInput["nodes"],
   edges: LayoutInput["edges"],
-  total: number
+  total: number,
+  reserved = new Map<string, number>()
 ): GraphLayout {
   const count = nodes.length;
   const positions: Record<string, GraphPoint> = {};
@@ -318,13 +327,13 @@ function layoutComponent(
     };
     // Base radius shrinks as the graph grows; degree adds emphasis so hubs
     // remain readable when several hundred nodes are loaded.
-    const baseRadius = Math.max(7.5, 15 - Math.log2(total) * 0.9);
-    radius[node.id] = baseRadius + Math.min(degree[node.id] || 0, 10) * 1.05;
+    radius[node.id] =
+      reserved.get(node.id) ?? nodeRadius(total, degree[node.id] || 0);
   });
 
   if (count === 1) {
     positions[nodes[0].id] = { x: centerX, y: centerY };
-    radius[nodes[0].id] = 18;
+    radius[nodes[0].id] = total === 1 ? 18 : nodeRadius(total, 1);
     return {
       width: WORLD_WIDTH,
       height: WORLD_HEIGHT,
@@ -350,6 +359,22 @@ function layoutComponent(
       radius: radius[id] || 12,
     };
   });
+  // Document links should not pull two populated neighborhoods into one.
+  // Keep the original strength on leaves and within a community.
+  const springs = edges.map(({ source, target, relation }) => ({
+    source,
+    target,
+    strength:
+      relation &&
+      DOCUMENT_LINKS.has(relation) &&
+      (degree[source] > 1 || reserved.has(source)) &&
+      (degree[target] > 1 || reserved.has(target)) &&
+      (communityOf[source] !== communityOf[target] ||
+        reserved.has(source) ||
+        reserved.has(target))
+        ? 0.32
+        : 1,
+  }));
   const iterations = Math.min(
     MAX_ITERATIONS,
     Math.max(48, Math.round(90000 / count))
@@ -393,14 +418,14 @@ function layoutComponent(
     }
 
     // Attraction along edges; weaker than the repulsion so clusters survive.
-    for (const edge of edges) {
+    for (const edge of springs) {
       const source = positions[edge.source];
       const target = positions[edge.target];
       if (!source || !target) continue;
       const dx = source.x - target.x;
       const dy = source.y - target.y;
       const distance = Math.max(0.01, Math.sqrt(dx * dx + dy * dy));
-      const force = (distance * distance) / (ideal * 2.8);
+      const force = (edge.strength * (distance * distance)) / (ideal * 2.8);
       const fx = (dx / distance) * force;
       const fy = (dy / distance) * force;
       displacement[edge.source].x -= fx;
@@ -524,121 +549,83 @@ function layoutComponent(
   };
 }
 
-/**
- * Extend an existing layout without moving nodes already on the canvas.
- *
- * Initial loads still use layoutGraph(). Expansion only places the new nodes
- * near their existing neighbours; collapse simply drops the removed nodes and
- * keeps every remaining coordinate. This is what prevents a full graph jump
- * when the user opens or closes one node.
- */
-export const extendGraphLayout = (
+export const layoutGraph = (
+  nodes: LayoutInput["nodes"],
+  edges: LayoutInput["edges"],
+  preferredIds: string[] = []
+) => extendGraphLayout(null, nodes, edges, preferredIds);
+
+/** Both first load and incremental updates pack whole connected components. */
+export function extendGraphLayout(
   previous: GraphLayout | null,
   nodes: LayoutInput["nodes"],
-  edges: LayoutInput["edges"]
-): GraphLayout => {
-  if (!previous || Object.keys(previous.positions).length === 0) {
-    return layoutGraph(nodes, edges);
-  }
-
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const positions: Record<string, GraphPoint> = {};
-  const radius: Record<string, number> = {};
-  for (const node of nodes) {
-    const point = previous.positions[node.id];
-    if (!point) continue;
-    positions[node.id] = { ...point };
-    radius[node.id] = previous.radius[node.id] || 14;
-  }
-
-  const placedIds = new Set(Object.keys(positions));
-  if (placedIds.size === 0) {
-    return layoutGraph(nodes, edges);
-  }
-
-  const adjacency = new Map<string, string[]>();
-  for (const node of nodes) adjacency.set(node.id, []);
-  for (const edge of edges) {
-    if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) continue;
-    adjacency.get(edge.source)?.push(edge.target);
-    adjacency.get(edge.target)?.push(edge.source);
-  }
-
-  const degree: Record<string, number> = {};
-  for (const edge of edges) {
-    degree[edge.source] = (degree[edge.source] || 0) + 1;
-    degree[edge.target] = (degree[edge.target] || 0) + 1;
-  }
-
-  let centroidX = 0;
-  let centroidY = 0;
-  for (const point of Object.values(positions)) {
-    centroidX += point.x;
-    centroidY += point.y;
-  }
-  centroidX /= placedIds.size;
-  centroidY /= placedIds.size;
-
-  const existingNodes = nodes.filter((node) => placedIds.has(node.id));
-  // Visit each new layer after its parents, even if a grandchild's ID sorts
-  // first. Disconnected additions still have the centroid as a fallback.
-  const order = [...placedIds];
-  const queued = new Set(order);
-  for (let i = 0; i < order.length; i++) {
-    for (const id of adjacency.get(order[i]) ?? []) {
-      if (queued.has(id)) continue;
-      queued.add(id);
-      order.push(id);
-    }
-  }
-  const newNodes = order.slice(placedIds.size).map((id) => ({ id }));
-  for (const node of nodes) if (!queued.has(node.id)) newNodes.push(node);
-
-  const occupied = new GraphGrid();
-  for (const { id } of existingNodes) {
-    const point = positions[id];
-    occupied.add(point.x, point.y, radius[id] + 5, radius[id] + 5);
-  }
-  for (const node of newNodes) {
-    const placedNeighbours = (adjacency.get(node.id) || []).filter((id) =>
-      placedIds.has(id)
-    );
-    let anchorX = centroidX;
-    let anchorY = centroidY;
-    if (placedNeighbours.length > 0) {
-      anchorX = 0;
-      anchorY = 0;
-      for (const id of placedNeighbours) {
-        const point = positions[id];
-        anchorX += point.x;
-        anchorY += point.y;
-      }
-      anchorX /= placedNeighbours.length;
-      anchorY /= placedNeighbours.length;
-    }
-
-    const baseDistance =
-      38 + Math.min(46, 14 + Math.sqrt(Math.max(1, existingNodes.length)) * 8);
-    const baseRadius = Math.max(
-      7.5,
-      15 - Math.log2(Math.max(2, nodes.length)) * 0.9
-    );
-    radius[node.id] = baseRadius + Math.min(degree[node.id] || 0, 10) * 1.05;
-    positions[node.id] = placeNear(
-      occupied,
-      { x: anchorX, y: anchorY },
-      radius[node.id],
-      node.id,
-      baseDistance
-    );
-    placedIds.add(node.id);
-  }
-
-  return {
-    width: previous.width || WORLD_WIDTH,
-    height: previous.height || WORLD_HEIGHT,
-    positions,
-    radius,
-    communities: detectCommunities(nodes, edges),
+  edges: LayoutInput["edges"],
+  preferredIds: string[] = []
+): GraphLayout {
+  if (!nodes.length) return forceLayout(nodes, edges, 0);
+  const { parts, owner } = components({ nodes, edges });
+  const preferred = new Set(
+    preferredIds.map((id) => owner.get(id)).filter((p) => p !== undefined)
+  );
+  parts.sort(
+    (a, b) =>
+      Number(preferred.has(b)) - Number(preferred.has(a)) ||
+      b.nodes.length - a.nodes.length
+  );
+  const result: GraphLayout = {
+    width: WORLD_WIDTH,
+    height: WORLD_HEIGHT,
+    positions: {},
+    radius: {},
+    communities: {},
   };
-};
+  const fixed = new Map<Component, ReturnType<typeof bounds>>();
+  if (previous) {
+    for (const part of parts) {
+      for (const { id } of part.nodes) {
+        if (!previous.positions[id]) continue;
+        result.positions[id] = previous.positions[id];
+        result.radius[id] = previous.radius[id];
+      }
+      if (part.nodes.some((n) => result.positions[n.id]))
+        fixed.set(part, bounds(part.nodes, result));
+    }
+  }
+  const fresh = parts.filter((part) => !fixed.has(part));
+  const arrange = (part: Component) => layoutComponent(part, nodes.length);
+  for (const [part, box] of fixed) {
+    if (part.nodes.every((n) => result.positions[n.id])) continue;
+    growComponent(
+      part,
+      box,
+      result,
+      Array.from(fixed.values()).filter((other) => other !== box),
+      arrange
+    );
+    fixed.set(part, bounds(part.nodes, result));
+  }
+  const pending = fresh.map(arrange);
+  const add = (layout: GraphLayout) => {
+    Object.assign(result.positions, layout.positions);
+    Object.assign(result.radius, layout.radius);
+  };
+  if (!fixed.size) {
+    add(pending.shift()!);
+    fixed.set(parts[0], bounds(parts[0].nodes, result));
+  }
+  if (pending.length) {
+    packAround(fixed.values().next().value!, [...fixed.values()], pending);
+    pending.forEach(add);
+  }
+  result.communities = detectCommunities(nodes, edges);
+  if (
+    parts.length > 1 &&
+    (preferred.size ||
+      (parts[0].nodes.length >= 6 &&
+        parts[0].nodes.length >= 2 * parts[1].nodes.length))
+  ) {
+    const targets = preferred.size ? [...preferred] : [parts[0]];
+    result.primaryIds = targets.flatMap((part) => part.nodes.map((n) => n.id));
+  }
+  return result;
+}

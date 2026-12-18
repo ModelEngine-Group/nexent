@@ -241,74 +241,111 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
   );
 
   const { routes, pending } = useGraphRoutes(nodes, edges, layout);
-  const fitView = useCallback(() => {
-    if (nodes.length === 0 || viewport.width <= 0 || viewport.height <= 0) {
-      return;
-    }
-    let minX = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    for (const node of nodes) {
-      const point = layout.positions[node.id];
-      if (!point) continue;
-      const radius = layout.radius[node.id] || 14;
-      minX = Math.min(minX, point.x - radius);
-      maxX = Math.max(maxX, point.x + radius);
-      minY = Math.min(minY, point.y - radius);
-      maxY = Math.max(maxY, point.y + radius);
-    }
-    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return;
-    // Include bends and loops outside the node bounds when fitting a scene.
-    for (const { start, segments } of routes) {
-      let p = start;
-      for (const { control, end } of segments) {
-        const x = (p.x + 2 * control.x + end.x) / 4,
-          y = (p.y + 2 * control.y + end.y) / 4;
-        minX = Math.min(minX, x, p.x, end.x);
-        maxX = Math.max(maxX, x, p.x, end.x);
-        minY = Math.min(minY, y, p.y, end.y);
-        maxY = Math.max(maxY, y, p.y, end.y);
-        p = end;
+  const fitScene = useCallback(
+    (automatic: boolean) => {
+      if (nodes.length === 0 || viewport.width <= 0 || viewport.height <= 0) {
+        return;
       }
-    }
-    const contentWidth = Math.max(1, maxX - minX);
-    const contentHeight = Math.max(1, maxY - minY);
-    const rightInset = Math.max(TOOLBAR_WIDTH, insets.right);
-    const availableWidth = Math.max(
-      120,
-      viewport.width - insets.left - rightInset - FIT_PADDING * 2
-    );
-    const availableHeight = Math.max(
-      120,
-      viewport.height - insets.top - insets.bottom - FIT_PADDING * 2
-    );
-    const scale = clampScale(
-      Math.min(availableWidth / contentWidth, availableHeight / contentHeight)
-    );
-    const centerX = (minX + maxX) / 2;
-    const centerY = (minY + maxY) / 2;
-    const viewCenterX =
-      insets.left + (viewport.width - insets.left - rightInset) / 2;
-    const viewCenterY =
-      insets.top + (viewport.height - insets.top - insets.bottom) / 2;
-    setView({
-      scale,
-      tx: viewCenterX - centerX * scale,
-      ty: viewCenterY - centerY * scale,
-    });
-  }, [
-    clampScale,
-    insets.bottom,
-    insets.left,
-    insets.right,
-    insets.top,
-    layout.positions,
-    layout.radius,
-    nodes,
-    routes,
-    viewport,
-  ]);
+      let minX = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      for (const node of nodes) {
+        const point = layout.positions[node.id];
+        if (!point) continue;
+        const radius = layout.radius[node.id] || 14;
+        minX = Math.min(minX, point.x - radius);
+        maxX = Math.max(maxX, point.x + radius);
+        minY = Math.min(minY, point.y - radius);
+        maxY = Math.max(maxY, point.y + radius);
+      }
+      if (!Number.isFinite(minX) || !Number.isFinite(minY)) return;
+      // Include bends and loops outside the node bounds when fitting a scene.
+      for (const { start, segments } of routes) {
+        let p = start;
+        for (const { control, end } of segments) {
+          const x = (p.x + 2 * control.x + end.x) / 4,
+            y = (p.y + 2 * control.y + end.y) / 4;
+          minX = Math.min(minX, x, p.x, end.x);
+          maxX = Math.max(maxX, x, p.x, end.x);
+          minY = Math.min(minY, y, p.y, end.y);
+          maxY = Math.max(maxY, y, p.y, end.y);
+          p = end;
+        }
+      }
+      const contentWidth = Math.max(1, maxX - minX);
+      const contentHeight = Math.max(1, maxY - minY);
+      const rightInset = Math.max(TOOLBAR_WIDTH, insets.right);
+      // A long label can extend past the node radius at either side.
+      const horizontalPadding = Math.max(
+        FIT_PADDING,
+        56 - Math.min(insets.left, rightInset)
+      );
+      const availableWidth = Math.max(
+        120,
+        viewport.width - insets.left - rightInset - horizontalPadding * 2
+      );
+      const availableHeight = Math.max(
+        120,
+        viewport.height - insets.top - insets.bottom - FIT_PADDING * 2
+      );
+      let scale = clampScale(
+        Math.min(availableWidth / contentWidth, availableHeight / contentHeight)
+      );
+      let centerX = (minX + maxX) / 2;
+      let centerY = (minY + maxY) / 2;
+      // On entry, don't shrink a dominant or explicitly requested component
+      // to fit remote islands. The Fit button and 0 always reveal everything.
+      if (automatic && layout.primaryIds?.length) {
+        let left = Infinity,
+          right = -Infinity,
+          top = Infinity,
+          bottom = -Infinity;
+        for (const id of layout.primaryIds) {
+          const p = layout.positions[id];
+          if (!p) continue;
+          const r = layout.radius[id] + 20;
+          left = Math.min(left, p.x - r);
+          right = Math.max(right, p.x + r);
+          top = Math.min(top, p.y - r);
+          bottom = Math.max(bottom, p.y + r);
+        }
+        const mainScale = Math.min(
+          availableWidth / (right - left),
+          availableHeight / (bottom - top),
+          0.85
+        );
+        if (mainScale > scale) {
+          scale = mainScale;
+          centerX = (left + right) / 2;
+          centerY = (top + bottom) / 2;
+        }
+      }
+      const viewCenterX =
+        insets.left + (viewport.width - insets.left - rightInset) / 2;
+      const viewCenterY =
+        insets.top + (viewport.height - insets.top - insets.bottom) / 2;
+      setView({
+        scale,
+        tx: viewCenterX - centerX * scale,
+        ty: viewCenterY - centerY * scale,
+      });
+    },
+    [
+      clampScale,
+      insets.bottom,
+      insets.left,
+      insets.right,
+      insets.top,
+      layout.positions,
+      layout.radius,
+      layout.primaryIds,
+      nodes,
+      routes,
+      viewport,
+    ]
+  );
+  const fitView = useCallback(() => fitScene(false), [fitScene]);
 
   useEffect(() => {
     if (!nodes.length) {
@@ -322,12 +359,12 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       if (fittedRef.current && lastFitSignalRef.current === fitSignal) return;
       lastFitSignalRef.current = fitSignal;
       fittedRef.current = true;
-      fitView();
+      fitScene(true);
     });
     return () => cancelAnimationFrame(frame);
   }, [
     fitSignal,
-    fitView,
+    fitScene,
     nodes.length,
     pending,
     viewport.height,
