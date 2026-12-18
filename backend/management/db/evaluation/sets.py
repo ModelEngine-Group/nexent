@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from sqlalchemy import or_
+from sqlalchemy import or_, select
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
@@ -15,6 +15,19 @@ from management.db.models import AgentEvaluation, EvaluationSet, EvaluationSetCa
 logger = logging.getLogger(__name__)
 
 
+PRIVATE_SET = "__evolution_private__"
+
+
+def public_set():
+    return EvaluationSet.source_filename.is_distinct_from(PRIVATE_SET)
+
+
+def public_cases():
+    return EvaluationSetCase.evaluation_set_id.notin_(select(EvaluationSet.evaluation_set_id).where(
+        EvaluationSet.source_filename == PRIVATE_SET
+    ))
+
+
 def create_evaluation_set(
     tenant_id: str,
     name: str,
@@ -22,6 +35,8 @@ def create_evaluation_set(
     source_filename: str | None,
     created_by: str | None,
 ) -> dict[str, Any]:
+    if source_filename == PRIVATE_SET:
+        raise AppException(ErrorCode.AGENT_EVOLUTION_INVALID)
     with get_db_session() as session:
         rec = EvaluationSet(
             tenant_id=tenant_id,
@@ -40,6 +55,7 @@ def create_evaluation_set(
 def update_evaluation_set_case_count(evaluation_set_id: int, case_count: int, updated_by: str | None = None) -> None:
     with get_db_session() as session:
         session.query(EvaluationSet).filter(
+            public_set(),
             EvaluationSet.evaluation_set_id == evaluation_set_id,
         ).update(
             {"case_count": case_count, "updated_by": updated_by},
@@ -52,6 +68,7 @@ def list_evaluation_sets(tenant_id: str, limit: int = 50, offset: int = 0) -> li
         q = (
             session.query(EvaluationSet)
             .filter(
+                public_set(),
                 EvaluationSet.tenant_id == tenant_id,
                 # Hide virtual sets created by no-set evaluation mode.
                 # - New virtual sets have source_filename='__no_set_virtual__'
@@ -76,6 +93,7 @@ def get_evaluation_set(evaluation_set_id: int, tenant_id: str) -> dict[str, Any]
         rec = (
             session.query(EvaluationSet)
             .filter(
+                public_set(),
                 EvaluationSet.evaluation_set_id == evaluation_set_id,
                 EvaluationSet.tenant_id == tenant_id,
             )
@@ -91,6 +109,7 @@ def count_evaluation_sets(tenant_id: str) -> int:
         return (
             session.query(EvaluationSet)
             .filter(
+                public_set(),
                 EvaluationSet.tenant_id == tenant_id,
             )
             .count()
@@ -138,6 +157,7 @@ def list_evaluation_set_cases(
 ) -> list[dict[str, Any]]:
     with get_db_session() as session:
         q = session.query(EvaluationSetCase).filter(
+            public_cases(),
             EvaluationSetCase.evaluation_set_id == evaluation_set_id,
             EvaluationSetCase.tenant_id == tenant_id,
             EvaluationSetCase.delete_flag == "N",
@@ -165,6 +185,7 @@ def count_evaluation_set_cases(
 ) -> int:
     with get_db_session() as session:
         q = session.query(EvaluationSetCase).filter(
+            public_cases(),
             EvaluationSetCase.evaluation_set_id == evaluation_set_id,
             EvaluationSetCase.tenant_id == tenant_id,
             EvaluationSetCase.delete_flag == "N",
@@ -179,6 +200,7 @@ def get_evaluation_set_cases_all(evaluation_set_id: int, tenant_id: str) -> list
         q = (
             session.query(EvaluationSetCase)
             .filter(
+                public_cases(),
                 EvaluationSetCase.evaluation_set_id == evaluation_set_id,
                 EvaluationSetCase.tenant_id == tenant_id,
                 EvaluationSetCase.delete_flag == "N",
@@ -202,6 +224,7 @@ def batch_delete_evaluation_set_cases(case_ids: list, tenant_id: str, evaluation
         rows = (
             session.query(EvaluationSetCase)
             .filter(
+                public_cases(),
                 EvaluationSetCase.evaluation_set_case_id.in_(case_ids),
                 EvaluationSetCase.tenant_id == tenant_id,
                 EvaluationSetCase.evaluation_set_id == evaluation_set_id,
@@ -222,6 +245,7 @@ def soft_delete_evaluation_set(
         rows = (
             session.query(EvaluationSet)
             .filter(
+                public_set(),
                 EvaluationSet.evaluation_set_id == evaluation_set_id,
                 EvaluationSet.tenant_id == tenant_id,
                 EvaluationSet.delete_flag == "N",
@@ -244,12 +268,14 @@ def hard_delete_evaluation_set(evaluation_set_id: int, tenant_id: str) -> int:
     deleted = 0
     with get_db_session() as session:
         session.query(EvaluationSetCase).filter(
+            public_cases(),
             EvaluationSetCase.evaluation_set_id == evaluation_set_id,
             EvaluationSetCase.tenant_id == tenant_id,
         ).delete(synchronize_session=False)
         deleted += (
             session.query(EvaluationSet)
             .filter(
+                public_set(),
                 EvaluationSet.evaluation_set_id == evaluation_set_id,
                 EvaluationSet.tenant_id == tenant_id,
             )
@@ -351,37 +377,7 @@ def materialize_virtual_evaluation_set_for_run(
                 "Pending agent evaluation not found",
             )
 
-        evaluation_set = EvaluationSet(
-            tenant_id=tenant_id,
-            name=name,
-            description=None,
-            source_filename="__no_set_virtual__",
-            case_count=len(cases),
-            generation_status="DONE",
-            generation_progress=100,
-            created_by=created_by,
-            updated_by=created_by,
-            delete_flag="N",
-        )
-        session.add(evaluation_set)
-        session.flush()
-
-        for index, case in enumerate(cases):
-            session.add(
-                EvaluationSetCase(
-                    tenant_id=tenant_id,
-                    evaluation_set_id=evaluation_set.evaluation_set_id,
-                    inputs=case["inputs"],
-                    label=case["label"],
-                    order_no=int(case.get("order_no", index)),
-                    session_id=case.get("session_id"),
-                    turn_order=int(case.get("turn_order", 0)),
-                    created_by=created_by,
-                    updated_by=created_by,
-                    delete_flag="N",
-                )
-            )
-
+        evaluation_set, _ = materialize_cases(session, tenant_id, name, cases, created_by, "__no_set_virtual__")
         run.evaluation_set_id = evaluation_set.evaluation_set_id
         run.progress_total = len(cases)
         run.updated_by = created_by
@@ -397,6 +393,7 @@ def list_case_turn_orders_by_session(
     """Return all turn_orders for a session, optionally excluding some case_ids."""
     with get_db_session() as session:
         q = session.query(EvaluationSetCase.turn_order).filter(
+            public_cases(),
             EvaluationSetCase.evaluation_set_id == evaluation_set_id,
             EvaluationSetCase.session_id == session_id,
             EvaluationSetCase.delete_flag == "N",
@@ -416,6 +413,7 @@ def get_case_ids_by_session(
         rows = (
             session.query(EvaluationSetCase.evaluation_set_case_id)
             .filter(
+                public_cases(),
                 EvaluationSetCase.evaluation_set_id == evaluation_set_id,
                 EvaluationSetCase.session_id == session_id,
                 EvaluationSetCase.delete_flag == "N",
@@ -435,6 +433,7 @@ def get_cases_by_ids(
         return []
     with get_db_session() as session:
         q = session.query(EvaluationSetCase).filter(
+            public_cases(),
             EvaluationSetCase.evaluation_set_case_id.in_(case_ids),
             EvaluationSetCase.tenant_id == tenant_id,
             EvaluationSetCase.delete_flag == "N",
@@ -443,3 +442,42 @@ def get_cases_by_ids(
             q = q.filter(EvaluationSetCase.evaluation_set_id == evaluation_set_id)
         rows = q.all()
         return [as_dict(r) for r in rows]
+
+
+
+def materialize_cases(session, tenant_id, name, cases, created_by, marker):
+    """Write internal cases in the same transaction as the owning run or task."""
+    evaluation_set = EvaluationSet(
+        tenant_id=tenant_id,
+        name=name,
+        description=None,
+        source_filename=marker,
+        case_count=len(cases),
+        generation_status="DONE",
+        generation_progress=100,
+        created_by=created_by,
+        updated_by=created_by,
+        delete_flag="N",
+    )
+    session.add(evaluation_set)
+    session.flush()
+
+    records = []
+    for index, case in enumerate(cases):
+        record = EvaluationSetCase(
+            tenant_id=tenant_id,
+            evaluation_set_id=evaluation_set.evaluation_set_id,
+            inputs=case["inputs"],
+            label=case["label"], source_ref=case.get("source_ref"),
+            order_no=int(case.get("order_no", index)),
+            session_id=case.get("session_id"),
+            turn_order=int(case.get("turn_order", 0)),
+            created_by=created_by,
+            updated_by=created_by,
+            delete_flag="N",
+        )
+        session.add(record)
+        records.append(record)
+
+    session.flush()
+    return evaluation_set, [record.evaluation_set_case_id for record in records]

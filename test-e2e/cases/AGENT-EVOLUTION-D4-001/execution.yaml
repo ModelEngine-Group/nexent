@@ -12,7 +12,7 @@ preparation:
   d4_groups: []
 notes: >
   Uses the actual desktop application and case-local controlled HTTP responses for
-  deterministic histories, cross-page reply selection, evaluation and revision lineage.
+  deterministic histories, cross-page reply selection, evaluation and accepted changes.
   No writes go to a shared backend. The browser fixture owns and clears synthetic data,
   routes and cookies. PostgreSQL release and rollback are verified separately by D3.
 acceptance_bindings:

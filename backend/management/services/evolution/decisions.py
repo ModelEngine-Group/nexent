@@ -46,27 +46,18 @@ def apply_edit(parent, target, value):
     return delta, list(current.values())
 
 
-def artifact_revisions(candidates):
-    """Number edits by creation order but inherit bindings along the actual parent edge."""
-    counts, by_candidate, revisions = {}, {}, {}
-    for cid, parent, delta in candidates:
-        inherited = by_candidate.get(parent, {}).copy()
-        kind = "skill" if delta["component"] == "new_skill" else delta["component"].split("_")[0]
-        key = kind, delta.get("binding_id")
-        previous = inherited.get(key, 0)
-        if delta.get("before") != delta["after"]:
-            counts[key] = counts.get(key, 0) + 1
-            inherited[key] = counts[key]
-        revisions[cid] = dict(
-            kind=kind,
-            binding_id=key[1],
-            revision_no=inherited.get(key, 0),
-            parent_revision_no=previous,
-            component=delta["component"],
-            field_path=delta["field_path"],
-        )
-        by_candidate[cid] = inherited
-    return revisions
+def change_origins(candidate_id, lineage, changes):
+    """Follow only actual parent edges, resolving each remaining field once."""
+    remaining = {field_key(change) for change in changes}
+    origins = {}
+    while candidate_id in lineage and remaining:
+        parent_id, delta = lineage[candidate_id]
+        key = field_key(delta)
+        if key in remaining:
+            origins[key] = candidate_id
+            remaining.remove(key)
+        candidate_id = parent_id
+    return origins
 
 
 def scores(report):

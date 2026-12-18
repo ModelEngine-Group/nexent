@@ -12,6 +12,7 @@ from infrastructure.rdb.workbench_skill_records import read_workbench_skill_rows
 from infrastructure.skill_execution import capture_skill_files
 from management.clients.model import invoke_chat_messages, invoke_chat_prompt
 from management.db.skill.repository import get_skill_by_id
+from management.services.evolution.context import publishable_skill
 from management.services.evolution.decisions import apply_edit
 from management.services.model.creator_snapshot import prepare_creator_model
 from management.services.model.text import remove_think_blocks
@@ -54,7 +55,7 @@ def _bound_skill(reply):
     else:
         bindings = read_bound_skills(aid, version, tenant)
     binding = attribution(reply, bindings)
-    if not binding:
+    if not binding or (reply["workbench_version"] is None and not publishable_skill(binding)):
         return None
     sid = binding["skill_id"]
     skill = get_skill_by_id(sid, tenant)

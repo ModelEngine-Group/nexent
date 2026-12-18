@@ -5,14 +5,12 @@ import type { ApiMessage } from "@/types/conversation";
 import type {
   Change,
   ComponentId,
-  EvolutionAttempt,
   EvolutionScope,
   ReportInput,
   TaskRow,
   Source,
   StartValues,
   TraceDraft,
-  Revision,
   CaseGroups,
   StageSummary,
   Target,
@@ -93,8 +91,11 @@ export function formRequest(values: StartValues) {
     !title?.trim() ||
     !rest.agent_id ||
     !rest.agent_version_no ||
-    !rest.evaluation_set_id ||
-    !primary_evaluator_id ||
+    (rest.trace_sources
+      ? !rest.trace_sources.length ||
+        !rest.issues?.length ||
+        rest.issues.some((x) => !x.evidence.length)
+      : !rest.evaluation_set_id || !primary_evaluator_id) ||
     rest.case_ids?.length === 0 ||
     rest.focus_case_ids?.some(
       (i) => rest.case_ids && !rest.case_ids.includes(i)
@@ -179,56 +180,16 @@ export function feedbackPayload(
     ...(comment === undefined ? {} : { comment: comment.trim() || null }),
   };
 }
-export const revisionKey = (r: Pick<Revision, "kind" | "binding_id">) =>
-  r.kind + ":" + (r.binding_id ?? "");
 export const artifactKey = (c: Change) =>
-  revisionKey({
-    kind:
-      c.component === "prompt"
-        ? "prompt"
-        : c.component.startsWith("tool")
-          ? "tool"
-          : "skill",
-    binding_id: c.binding_id,
-  });
+  (c.component === "prompt"
+    ? "prompt"
+    : c.component.startsWith("tool")
+      ? "tool"
+      : "skill") +
+  ":" +
+  (c.binding_id ?? "");
 export const changeKey = (c: Change) =>
   [artifactKey(c), c.tool_id, c.skill_id, c.field_path].join(":");
-export function artifactDiff(from: Change[], to: Change[]) {
-  const a = new Map(from.map((c) => [changeKey(c), c])),
-    b = new Map(to.map((c) => [changeKey(c), c]));
-  return Array.from(new Set([...a.keys(), ...b.keys()]), (k) => {
-    const old = a.get(k),
-      updated = b.get(k);
-    const restricted = old?.restricted || updated?.restricted;
-    return {
-      ...(updated || old!),
-      before: restricted ? undefined : old ? old.after : updated?.before,
-      after: restricted ? undefined : updated ? updated.after : old?.before,
-      restricted,
-    };
-  }).filter(
-    (d) =>
-      d.restricted ||
-      d.before === undefined ||
-      d.after === undefined ||
-      JSON.stringify(d.before) !== JSON.stringify(d.after)
-  );
-}
-export function resolveRevision(
-  attempts: EvolutionAttempt[],
-  candidateId: number | undefined,
-  key: string
-) {
-  const byId = new Map(attempts.map((a) => [a.candidate_id, a]));
-  let id: number | undefined | null = candidateId;
-  while (id) {
-    const a = byId.get(id);
-    if (!a) return;
-    if (a.artifact_revision && revisionKey(a.artifact_revision) === key)
-      return a;
-    id = a.parent_id;
-  }
-}
 export const validationPassed = (reason?: string) =>
   reason === "two_stage_improvement_confirmed" ||
   reason === "joint_passed" ||
@@ -264,19 +225,6 @@ export function taskLinkLabel(task: TaskRow) {
   return "see";
 }
 
-export function candidateFor(t: {
-  attempts: EvolutionAttempt[];
-  selected_candidate_id?: number | null;
-  approved_candidate_id?: number | null;
-}) {
-  const latest = t.attempts.findLast((a) => a.candidate_id);
-  return (
-    t.approved_candidate_id ||
-    (latest?.candidate_status === "DRAFT" && latest.candidate_id) ||
-    t.selected_candidate_id ||
-    latest?.candidate_id
-  );
-}
 export function validGroups(groups: Partial<CaseGroups>) {
   const ids = VALIDATION_GROUPS.flatMap((k) => groups[k] ?? []);
   return (

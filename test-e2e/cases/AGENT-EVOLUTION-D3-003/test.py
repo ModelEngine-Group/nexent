@@ -34,7 +34,7 @@ from management.db.evaluation.models import EvaluationSet, EvaluationSetCase
 from management.db.evolution import repository
 from management.db.evolution.models import EvolutionTask
 from management.services.agent import runtime_client
-from management.services.conversation.reply_trace import _evidence
+from management.services.conversation.reply_trace import project_execution
 from management.services.evolution import decisions, material, mutations, online, online_skills, runner, views
 from management.services.skill import service
 from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
@@ -182,12 +182,14 @@ async def _trace(monkeypatch, snapshot, *, positive=False):
 
     @wraps(read)
     def traced(self, *args, **kwargs):
-        with tracer.start_as_current_span("read_skill_md") as span:
+        with tracer.start_as_current_span("agent") as root, tracer.start_as_current_span("read_skill_md") as span:
+            root.set_attributes({"nexent.trajectory_id": trajectory, "nexent.trajectory.root": True})
+            span.set_attribute("openinference.span.kind", "TOOL")
             span.set_attributes({"nexent.trajectory_id": trajectory, "tool.name": "read_skill_md"})
             result = read(self, *args, **kwargs)
             span.set_attribute("output.value", str(result))
-        exported = span_request(span)
-        nodes.append(_evidence(exported["resourceSpans"][0]["scopeSpans"][0]["spans"][0], trajectory))
+        steps, _ = project_execution([span_request(root), span_request(span)], trajectory, complete=True)
+        nodes.extend(step for step in steps if step["dispatched"])
         return result
 
     with monkeypatch.context() as capture:
@@ -465,8 +467,10 @@ async def _cumulative(state):
     with repository.locked(tid, TENANT) as (_, task):
         runner.finish(task, USER, "rounds")
     detail = views.get_task(tid, USER, TENANT)
-    revisions = [a["artifact_revision"] for a in detail["attempts"] if a.get("candidate_id")]
-    assert [(v["binding_id"], v["revision_no"], v["parent_revision_no"]) for v in revisions] == [(8, 1, 0), (8, 2, 1)]
+    first, last = [a for a in detail["attempts"] if a.get("candidate_id")]
+    assert last["parent_id"] == first["candidate_id"] and detail["display_candidate_id"] == previous
+    assert not views.get_candidate(first["candidate_id"], USER, TENANT)["actions"]
+    assert all(change["binding_id"] == 8 for change in candidate["cumulative_diff"])
     review = dict(content_digest=candidate["content_digest"], target=candidate["target"])
     calls = len(state.requests)
     await mutations.mutate(previous, "approve", review, USER, TENANT)

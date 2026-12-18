@@ -10,7 +10,10 @@ from management.db.evaluation.models import EvaluationSet, EvaluationSetCase
 
 
 def target_cases(session, tenant_id: str, set_id: int, *, lock=False):
+    from management.db.evaluation.sets import public_set
+
     target = select(EvaluationSet).where(
+        public_set(),
         EvaluationSet.tenant_id == tenant_id, EvaluationSet.evaluation_set_id == set_id,
         EvaluationSet.delete_flag == "N",
     )

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { lazy, Suspense, useState, useEffect, useContext } from "react";
 import {
+  Checkbox,
   Alert,
   App,
   Button,
@@ -27,6 +28,7 @@ import { VALIDATION_GROUPS } from "@/const/evolution";
 import { skillDraftValue } from "@/lib/skillCreationDraft";
 import type { SkillFormData, SkillFileContent } from "@/types/skill";
 import type {
+  PrivateCase,
   CaseGroups,
   CandidateInput,
   EvolutionCandidate,
@@ -42,6 +44,7 @@ import {
   CaseInput,
   useSetCases,
 } from "./Inputs";
+import { Trial } from "./Trial";
 import { Diff, Verification } from "./Evidence";
 
 const SkillDraftPanel = lazy(
@@ -52,7 +55,7 @@ interface ActionProps {
   task: EvolutionTask;
   candidate: EvolutionCandidate;
   label: string;
-  onSelect: (id: number) => void;
+
   resumeSet?: number;
 }
 
@@ -130,6 +133,7 @@ function ValidationForm({
   const e = useEvolutionText();
   const access = useEvolutionAccess();
   const source = task.source_summary;
+  const saved = task.validation_input;
   const mount = source?.conversation_id && source.workbench_version != null;
   const [chooseWorkbench, setWorkbench] = useState(
     c.target ? c.target.kind === "workbench_mount" : !!mount
@@ -138,23 +142,43 @@ function ValidationForm({
     agent_id: c.target?.agent_id ?? task.agent_id,
     agent_version_no:
       c.target?.base_version ?? task.agent_version_no ?? task.base_version,
-    evaluation_set_id: resumeSet ?? c.validation?.evaluation_set_id,
-    primary_evaluator_id: c.validation?.primary_evaluator_id,
-    required_evaluator_ids: c.validation?.required_evaluator_ids,
+    evaluation_set_id:
+      resumeSet ?? c.validation?.evaluation_set_id ?? saved?.evaluation_set_id,
+    primary_evaluator_id:
+      c.validation?.primary_evaluator_id ?? saved?.primary_evaluator_id,
+    required_evaluator_ids:
+      c.validation?.required_evaluator_ids ?? saved?.required_evaluator_ids,
   });
   const newSet = !!resumeSet && resumeSet !== c.validation?.evaluation_set_id;
   const [groups, setGroups] = useState<Partial<CaseGroups>>(
     newSet ? {} : (c.validation?.case_groups ?? {})
   );
   const [targetCases, setTargetCases] = useState<number[]>(
-    newSet ? [] : (c.validation?.target_ids ?? [])
+    newSet ? [] : (c.validation?.target_ids ?? saved?.target_case_ids ?? [])
   );
   const offline = task.kind === "offline";
   const isNew =
     c.delta.component === "new_skill" ||
     (typeof c.delta.after === "object" && !!c.delta.after);
   const workbench = isNew ? chooseWorkbench : !!mount;
-  const cases = useSetCases(offline ? undefined : values.evaluation_set_id);
+  const unfrozen =
+    offline && source?.origin === "trace" && !task.evaluation_scope;
+  const [own, setOwn] = useState(!!saved?.cases?.length);
+  const blank = (is_target: boolean): PrivateCase => ({
+    inputs: { query: "" },
+    label: { answer: "" },
+    review: "human_verified",
+    is_target,
+  });
+  const [rows, setRows] = useState(saved?.cases ?? [blank(true), blank(false)]);
+  const [confirmed, confirm] = useState(false);
+  const patchRow = (index: number, patch: Partial<PrivateCase>) => {
+    confirm(false);
+    setRows(rows.map((r, i) => (index === i ? { ...r, ...patch } : r)));
+  };
+  const cases = useSetCases(
+    (offline && !unfrozen) || own ? undefined : values.evaluation_set_id
+  );
   const limit = Math.max(0, (cases.data?.length ?? 0) - 1);
   const target: Target | undefined = offline
     ? releaseTarget(task, c)
@@ -173,13 +197,27 @@ function ValidationForm({
         };
   const ready =
     !!target &&
-    (offline ||
-      ((workbench || !!(target.agent_id && target.base_version)) &&
-        !!values.primary_evaluator_id &&
-        !!values.evaluation_set_id &&
-        (isNew
-          ? validGroups(groups)
-          : !!targetCases.length && targetCases.length <= limit)));
+    (unfrozen
+      ? !!values.primary_evaluator_id &&
+        (own
+          ? confirmed &&
+            rows.some((r) => r.is_target) &&
+            rows.some((r) => !r.is_target) &&
+            rows.every(
+              (r) =>
+                r.inputs.query.trim() &&
+                (r.label.answer?.trim() || r.label.requirements?.length)
+            )
+          : !!values.evaluation_set_id &&
+            !!targetCases.length &&
+            targetCases.length <= limit)
+      : offline ||
+        ((workbench || !!(target.agent_id && target.base_version)) &&
+          !!values.primary_evaluator_id &&
+          !!values.evaluation_set_id &&
+          (isNew
+            ? validGroups(groups)
+            : !!targetCases.length && targetCases.length <= limit)));
   const change = (patch: StartValues) => {
     if ("evaluation_set_id" in patch) {
       setGroups({});
@@ -190,6 +228,116 @@ function ValidationForm({
   return (
     <Flex vertical gap={14}>
       <Alert type="info" title={e("validateHint")} />
+      {unfrozen && (
+        <>
+          <Radio.Group
+            value={own}
+            onChange={(ev) => setOwn(ev.target.value)}
+            options={[
+              { label: e("existingSet"), value: false },
+              { label: e("privateCases"), value: true },
+            ]}
+          />
+          <EvaluationInputs hideSet={own} value={values} change={change} />
+          {own ? (
+            <>
+              {rows.map((row, i) => (
+                <Flex key={i} vertical gap={6}>
+                  <Flex justify="space-between">
+                    <Checkbox
+                      checked={row.is_target}
+                      onChange={(ev) =>
+                        patchRow(i, { is_target: ev.target.checked })
+                      }
+                    >
+                      {e("targetCases")} #{i + 1}
+                    </Checkbox>
+                    {rows.length > 2 && (
+                      <Button
+                        type="text"
+                        onClick={() => {
+                          confirm(false);
+                          setRows(rows.filter((_, n) => n !== i));
+                        }}
+                      >
+                        {e("removeRow")}
+                      </Button>
+                    )}
+                  </Flex>
+                  <Input.TextArea
+                    placeholder={e("trialQuery")}
+                    value={row.inputs.query}
+                    onChange={(ev) =>
+                      patchRow(i, {
+                        inputs: { ...row.inputs, query: ev.target.value },
+                      })
+                    }
+                  />
+                  <Input.TextArea
+                    placeholder={e("attachmentRefs")}
+                    value={row.inputs.attachment_refs?.join("\n") ?? ""}
+                    onChange={(ev) =>
+                      patchRow(i, {
+                        inputs: {
+                          ...row.inputs,
+                          attachment_refs: ev.target.value.split("\n"),
+                        },
+                      })
+                    }
+                  />
+                  <Input.TextArea
+                    placeholder={e("expected")}
+                    value={row.label.answer}
+                    onChange={(ev) =>
+                      patchRow(i, {
+                        label: { ...row.label, answer: ev.target.value },
+                      })
+                    }
+                  />
+                  <Input.TextArea
+                    value={row.label.requirements?.join("\n") ?? ""}
+                    placeholder={e("processChecks")}
+                    onChange={(ev) =>
+                      patchRow(i, {
+                        label: {
+                          ...row.label,
+                          requirements: ev.target.value
+                            .split("\n")
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        },
+                      })
+                    }
+                  />
+                </Flex>
+              ))}
+              <Button
+                onClick={() => {
+                  confirm(false);
+                  setRows([...rows, blank(false)]);
+                }}
+              >
+                {e("addCase")}
+              </Button>
+              <Checkbox
+                checked={confirmed}
+                onChange={(ev) => confirm(ev.target.checked)}
+              >
+                {e("confirmPrivate")}
+              </Checkbox>
+            </>
+          ) : (
+            <CaseInput
+              cases={cases}
+              label={e("targetCases")}
+              value={targetCases}
+              maxCount={limit}
+              onChange={setTargetCases}
+            />
+          )}
+          <span>{e("controlHint")}</span>
+        </>
+      )}
       {!offline && (
         <>
           <strong>{e("approvalTarget")}</strong>
@@ -268,17 +416,32 @@ function ValidationForm({
         loading={pending}
         onClick={() =>
           submit(
-            offline
-              ? { target }
-              : {
+            unfrozen && own
+              ? {
                   target,
-                  evaluation_set_id: values.evaluation_set_id,
+                  cases: rows.map((row) => ({
+                    ...row,
+                    inputs: {
+                      ...row.inputs,
+                      attachment_refs: row.inputs.attachment_refs
+                        ?.map((ref) => ref.trim())
+                        .filter(Boolean),
+                    },
+                  })),
                   primary_evaluator_id: values.primary_evaluator_id,
-                  required_evaluator_ids: values.required_evaluator_ids || [],
-                  ...(isNew
-                    ? { case_groups: groups as CaseGroups }
-                    : { target_case_ids: targetCases }),
+                  required_evaluator_ids: values.required_evaluator_ids ?? [],
                 }
+              : offline && !unfrozen
+                ? { target }
+                : {
+                    target,
+                    evaluation_set_id: values.evaluation_set_id,
+                    primary_evaluator_id: values.primary_evaluator_id,
+                    required_evaluator_ids: values.required_evaluator_ids || [],
+                    ...(isNew
+                      ? { case_groups: groups as CaseGroups }
+                      : { target_case_ids: targetCases }),
+                  }
           )
         }
       >
@@ -291,7 +454,7 @@ export function CandidateActions({
   task,
   candidate: c,
   label,
-  onSelect,
+
   resumeSet,
 }: ActionProps) {
   const e = useEvolutionText();
@@ -307,7 +470,6 @@ export function CandidateActions({
     (input: CandidateInput) =>
       evolutionService.candidateAction(c, action!, input),
     (r) => {
-      if (action === "revisions" && r.candidate_id) onSelect(r.candidate_id);
       if (unboundSkill(r.release)) {
         message.warning(e("notBound") + " #" + r.release?.skill_id);
       } else {
@@ -333,9 +495,10 @@ export function CandidateActions({
   const publishLabel = e(
     target?.kind === "workbench_mount" ? "mount" : "publish"
   );
+  const discard = c.operation === "manual" && c.status === "DRAFT";
   const titles = {
     approve: e("confirmApprove"),
-    reject: e("reject"),
+    reject: e(discard ? "discardDraft" : "reject"),
     publish: publishLabel,
     revisions: e("edit"),
     validate: e("validate"),
@@ -347,6 +510,7 @@ export function CandidateActions({
   const submit = (payload: CandidateInput) => request.mutate(payload);
   return (
     <Space wrap>
+      {allows("trial") && <Trial candidate={c} />}
       {allows("reject") && (
         <Button
           type="text"
@@ -354,7 +518,7 @@ export function CandidateActions({
           disabled={busy}
           onClick={() => setAction("reject")}
         >
-          {e("reject")}
+          {titles.reject}
         </Button>
       )}
       {allows("revise") && c.delta.after != null && (
@@ -478,7 +642,9 @@ export function CandidateActions({
                     ? "approveHint"
                     : action === "publish"
                       ? "publishHint"
-                      : "alertReject"
+                      : discard
+                        ? "discardHint"
+                        : "alertReject"
                 )}
               />
               {action !== "reject" && target && (

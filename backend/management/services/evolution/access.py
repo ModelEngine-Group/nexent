@@ -10,6 +10,8 @@ APPROVED = {"APPROVED", "PUBLISHED"}
 
 def authorized(task, user):
     """Online tasks are private to the requester. Automatic tasks belong to the conversation owner."""
+    if getattr(task, "snapshot", {}).get("origin") == "trace" and task.created_by != user:
+        raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND)
     if task.kind == "online":
         if task.created_by != user:
             raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND)
@@ -47,11 +49,19 @@ def select_candidate(task, candidates):
     selected = next((c for c in candidates if c.candidate_id == task.selected_candidate_id), None)
     latest = candidates[-1] if candidates else None
     draft = latest if latest and latest.status == "DRAFT" else None
-    return approved or draft or selected or latest
+    if approved:
+        return approved
+    if getattr(task, "stop_reason", None) == "review_rejected":
+        return None
+    if task.status in ACTIVE and task.kind == "offline":
+        draft = None
+    return draft or (selected if selected and selected.status == "VALIDATED" else None)
 
 
 def candidate_actions(task, candidate, approved_id, can_edit, stale, *, latest=True):
-    if not can_edit or task.status in ACTIVE or task.status == "CANCELLED" or candidate is None:
+    if not latest or not can_edit or task.status in ACTIVE or task.status == "CANCELLED" or candidate is None:
+        return []
+    if task.kind == "offline" and task.status == "FAILED":
         return []
     if candidate.release and (candidate.release.get("skill_id") or candidate.release.get("skill_ids")):
         return []
@@ -62,7 +72,10 @@ def candidate_actions(task, candidate, approved_id, can_edit, stale, *, latest=T
     if stale or candidate.status in {"PUBLISHED", "REJECTED", "STALE"}:
         return []
     if candidate.status == "DRAFT":
-        return ["revise", "validate", "reject"] if latest else ["revise", "reject"]
-    if candidate.status == "VALIDATED" and candidate.validation:
-        return ["revise", "approve", "reject"]
+        return (["trial"] if task.kind == "offline" else []) + ["revise", "validate", "reject"]
+    if (candidate.status == "VALIDATED" and task.status == "COMPLETED"
+            and task.selected_candidate_id == candidate.candidate_id and candidate.validation):
+        if not (candidate.validation.get("full") or candidate.validation.get("joint")):
+            return []
+        return (["trial"] if task.kind == "offline" else []) + ["revise", "approve", "reject"]
     return []

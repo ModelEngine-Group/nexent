@@ -146,8 +146,9 @@ def runtime(monkeypatch, proposal_manager):
     state = Runtime()
     original = deepcopy(state.agent)
     with context_database(monkeypatch) as engine:
-        for model in (EvolutionTask, EvolutionAttempt, EvolutionCandidate):
-            model.__table__.create(engine)
+        from management.db.evaluation.sets import EvaluationSet, EvaluationSetCase
+        for model in (EvolutionTask, EvolutionAttempt, EvolutionCandidate, EvaluationSet, EvaluationSetCase):
+            model.__table__.create(engine, checkfirst=True)
         with get_db_session() as session:
             session.add(ConversationRecord(conversation_id=777, conversation_title="Independent", created_by="owner"))
         app = FastAPI()
@@ -252,11 +253,16 @@ def test_evolution_contract_history_cancel(runtime):
     assert second["report_ref"] and first["parent_id"] is second["parent_id"] is None
     assert first["result"] == "REJECTED" and second["result"] == "ACCEPTED"
     assert third["parent_id"] == second["candidate_id"]
-    assert [a["artifact_revision"]["revision_no"] for a in (first, second, third)] == [1, 2, 1]
-    assert [a["artifact_revision"]["parent_revision_no"] for a in (first, second, third)] == [0, 0, 0]
+    assert summary["display_candidate_id"] == task["display_candidate_id"] == third["candidate_id"]
+    for previous in (first, second):
+        historical = r.request(f"/api/evolution/candidates/{previous['candidate_id']}")
+        assert not historical["actions"]
+        r.request(f"/api/evolution/candidates/{previous['candidate_id']}/approve",
+                  body=dict(target=historical["target"], content_digest=historical["content_digest"]), expected=409)
     detail = r.request(f"/api/evolution/candidates/{third['candidate_id']}")
     assert detail["task_id"] == task_id and detail["parent_id"] == second["candidate_id"]
     assert detail["delta"]["component"] == "skill_content" and len(detail["cumulative_diff"]) == 2
+    assert {d["origin"]["attempt_id"] for d in detail["cumulative_diff"]} == {second["attempt_id"], third["attempt_id"]}
     assert detail["validation"]["evidence"] and "approve" in detail["actions"]
     r.full_score = True
     r.start(max_agent_runs=12)
@@ -324,3 +330,76 @@ def test_evolution_contract_scope(runtime):
         assert task.snapshot["scope_mode"] == "custom" and task.snapshot["resolved_components"] == ["prompt"]
         frozen = material.read(TENANT, task.snapshot["asset_ref"])
         assert {row["component"] for row in frozen["targets"]} == {"prompt"}
+
+
+def test_evolution_contract_trace(runtime, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from management.services.evolution import attribution
+    from management.services.agent.preparation import evaluation_snapshot
+
+    r = runtime
+    reference = dict(trajectory_id="run", node_id="root", trace_id="t", span_id="s")
+    source = dict(conversation_id=1, assistant_message_id=2, reply_revision=1, feedback_revision=0)
+    node = dict(reference, root=True, agent_id=42, agent_version_no=7, kind="agent")
+    monkeypatch.setattr(attribution, "_load", AsyncMock(return_value=dict(source=source, nodes=[node])))
+    monkeypatch.setattr(context, "query_current_version_no", lambda *_: 7)
+    assets = asyncio.run(r.frozen())
+    prepared = SimpleNamespace(model_dump=lambda **_: assets["prepared"],
+                               models=SimpleNamespace(llm=SimpleNamespace(model_id=4)))
+    monkeypatch.setattr(evaluation_snapshot, "prepare_evaluation_snapshot", AsyncMock(return_value=prepared))
+    edit = AsyncMock(return_value=dict(operation="trace_first", analysis=[reference], target=dict(
+        component="prompt", field_path="agent_info.prompt", value="Calculate totals"),
+        value="Subtotal by ISO currency"))
+    monkeypatch.setattr(sys.modules["management.services.evolution.jiuwen"], "trace_proposal", edit, raising=False)
+    request = dict(title="trace", agent_id=42, agent_version_no=7, trace_sources=[source], max_rounds=1,
+                   issues=[dict(cause="unit", expected="cents", verification="compare", evidence=[reference])])
+    preview = r.request(ROOT + "/preview", body=request)
+    assert preview["can_start"] and preview["validation_missing"] and not edit.called
+    r.request(ROOT, body=dict(request, config_digest="old"), expected=409)
+    tid = r.request(ROOT, body=dict(request, config_digest=preview["config_digest"]), expected=202)["task_id"]
+    draft = r.drain()
+    assert not r.reports and draft["status"] == "COMPLETED" and draft["candidate_status"] == "DRAFT"
+    assert draft["attempts"][0]["target_ids"] == [] and "trial" in draft["candidate_actions"]
+    cid = draft["display_candidate_id"]
+    url = f"/api/evolution/candidates/{cid}"
+    content = r.request(url)
+    body = dict(content_digest=content["content_digest"], target=content["target"])
+    r.request(url + "/approve", body=body, expected=409)
+    inputs = dict(body, evaluation_set_id=10, primary_evaluator_id=11, target_case_ids=[2])
+    r.cases.pop()
+    r.request(url + "/validate", body=dict(inputs, target_case_ids=[1, 2]), expected=422)
+    r.request(url + "/validate", body=inputs, expected=202)
+    r.request(url + "/validate", body=inputs, expected=202)
+    assert len(r.pending) == 1
+    result = r.drain()
+    assert result["task_id"] == tid and result["selected_candidate_id"] == cid and edit.await_count == 1
+    assert [s[0] for s in r.reports] == ["BASELINE", "TARGET_EVAL", "FULL_EVAL"]
+    revised = r.request(url + "/revisions", body=dict(content_digest=content["content_digest"], value="More detail"))
+    assert revised["candidate_id"] != cid and not r.request(url)["actions"]
+    r.request(url + "/validate", body=inputs, expected=409)
+    r.request(url + "/approve", body=body, expected=409)
+    r.request(url + "/trial", body=dict(content_digest=content["content_digest"], inputs={"query": "Q"}), expected=409)
+
+    from management.db.evaluation import sets
+
+    private = dict(request, primary_evaluator_id=11, cases=[
+        dict(inputs=dict(query=q), label=dict(answer="expected"), is_target=i == 1, review="human_verified")
+        for i, q in enumerate(("unrelated control", "primary target"))
+    ])
+    prepared = r.request(ROOT + "/preview", body=private)
+    r.request(ROOT, body=dict(private, config_digest=prepared["config_digest"]), expected=202)
+    validated = r.drain()
+    assert validated["source_summary"]["private_set"] and validated["selected_candidate_id"]
+    assert edit.await_count == 2 and "evaluation_set_id" not in validated["source_summary"]
+    frozen = r.reports[-1][1]
+    sid = frozen["evaluation_set_id"]
+    assert frozen["focus_case_ids"] == frozen["case_ids"][1:]
+    from contracts.errors.exceptions import AppException
+    with pytest.raises(AppException, match="Evaluation set not found"):
+        sets.get_evaluation_set(sid, TENANT)
+    assert not sets.list_evaluation_sets(TENANT)
+    assert not sets.get_evaluation_set_cases_all(sid, TENANT)
+    assert not sets.get_cases_by_ids(frozen["case_ids"], TENANT)
+    assert not sets.hard_delete_evaluation_set(sid, TENANT)

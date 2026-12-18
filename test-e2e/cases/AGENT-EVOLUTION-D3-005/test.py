@@ -21,7 +21,7 @@ from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo, ToolInstance
 from management.services.evolution.context import tool_targets
-from management.services.evolution.decisions import apply_edit, artifact_revisions, decide_full, screen
+from management.services.evolution.decisions import apply_edit, change_origins, decide_full, screen
 
 from management.services.evolution.publication import apply_tool
 from management.services.evolution.scoring import check_effects
@@ -198,8 +198,8 @@ async def test_evolution_tool_replay(monkeypatch, tmp_path, core, component):
             repeated = await execute(snapshot, "FULL_EVAL", **options)
             decision = decide_full(before, before, repeated, provisional, "incorrect")
             assert not decision["accepted"] and decision["failed_case_ids"] == [2]
-            history = artifact_revisions([(3, None, rejected), (4, None, delta)])
-            assert [(d["revision_no"], d["parent_revision_no"]) for d in history.values()] == [(1, 0), (2, 0)]
+            origins = change_origins(4, {3: (None, rejected), 4: (None, delta)}, changes)
+            assert set(origins.values()) == {4} and rejected["after"] != delta["after"]
         opts = dict(target_ids=[1], candidate_id=4, delta=[delta], cumulative_diff=changes)
         trial = await execute(snapshot, "TARGET_EVAL", case_ids=[1], **opts)
         assert trial["status"] == "VALID" and trial["cases"][0]["passed"], (trial, calls)

@@ -28,7 +28,6 @@ import { evolutionService } from "@/services/evolutionService";
 import {
   artifactKey,
   changeKey,
-  candidateFor,
   candidateStep,
   reviewRejected,
 } from "@/lib/evolution";
@@ -40,6 +39,7 @@ import type {
 } from "@/types/evolution";
 import { Artifacts } from "./Artifacts";
 import {
+  Diff,
   Readable,
   Report,
   Verification,
@@ -162,6 +162,20 @@ const completedPhase: Record<string, string> = {
   VALIDATING: "validationStage",
 };
 
+function HistoryDelta({ id, task }: { id: number; task: EvolutionTask }) {
+  const e = useEvolutionText();
+  const query = useCandidate(id, task);
+  const row = query.data;
+  return row &&
+    row.task_id === task.task_id &&
+    row.candidate_id === id &&
+    !query.error ? (
+    <Diff changes={[row.delta]} left={e("before")} right={e("after")} />
+  ) : query.error ? (
+    <span>{e("restricted")}</span>
+  ) : null;
+}
+
 function TaskDetail({
   task: t,
   resume,
@@ -171,13 +185,12 @@ function TaskDetail({
 }) {
   const e = useEvolutionText();
   const access = useEvolutionAccess();
-  const preferred = candidateFor(t);
+  const preferred = t.display_candidate_id ?? undefined;
   const step = preferred && candidateStep(t);
   const current = useCandidate(preferred, t);
   const [open, setOpen] = useState<(Resume & { key?: string }) | undefined>(
     () =>
-      resume?.candidateId &&
-      t.attempts.some((a) => a.candidate_id === resume.candidateId)
+      resume?.candidateId && preferred === resume.candidateId
         ? resume
         : undefined
   );
@@ -243,7 +256,17 @@ function TaskDetail({
           )}
         </Space>
       </Flex>
+      {t.review_reason && (
+        <Alert
+          type="info"
+          title={e("review_rejected")}
+          description={t.review_reason}
+        />
+      )}
       <EvaluationScope scope={t.evaluation_scope} />
+      {t.validation_missing?.map((k) => (
+        <Alert key={k} type="info" title={e(k)} />
+      ))}
       {step && (
         <Alert
           showIcon
@@ -256,18 +279,21 @@ function TaskDetail({
           }
         />
       )}
-      {!step && t.stop_reason && (!stopInResults || !!latest?.gaps?.length) && (
-        <Alert
-          showIcon
-          type={t.status === "FAILED" ? "error" : "info"}
-          title={e(t.stop_reason)}
-          description={
-            access.center && latest?.gaps?.length ? (
-              <DiagnosticGaps gaps={latest.gaps} />
-            ) : undefined
-          }
-        />
-      )}
+      {!step &&
+        !t.review_reason &&
+        t.stop_reason &&
+        (!stopInResults || !!latest?.gaps?.length) && (
+          <Alert
+            showIcon
+            type={t.status === "FAILED" ? "error" : "info"}
+            title={e(t.stop_reason)}
+            description={
+              access.center && latest?.gaps?.length ? (
+                <DiagnosticGaps gaps={latest.gaps} />
+              ) : undefined
+            }
+          />
+        )}
       <div className="grid grid-cols-2 gap-4">
         <Card title={e("question")} size="small">
           <Flex vertical gap={8}>
@@ -453,6 +479,7 @@ function TaskDetail({
               </span>
               <DiagnosticGaps gaps={r.gaps} />
               <Readable value={r.evidence} />
+              {r.candidate_id && <HistoryDelta id={r.candidate_id} task={t} />}
               <Report id={r.report_evaluation_id} />
             </Flex>
           ),

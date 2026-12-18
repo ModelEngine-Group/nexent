@@ -57,6 +57,7 @@ const api = vi.hoisted(() => ({
   preview: vi.fn(),
   start: vi.fn(),
   candidate: vi.fn(),
+  trial: vi.fn(),
   candidateAction: vi.fn(),
   updateOpinion: vi.fn(),
   sets: vi.fn(),
@@ -197,14 +198,8 @@ const attempts = changes.map(({ component, field_path, binding_id }, i) => ({
   result: i === 1 ? "REJECTED" : "ACCEPTED",
   candidate_status: i === 1 ? "REJECTED" : "VALIDATED",
   component,
-  artifact_revision: {
-    kind: ["prompt", "tool", "tool", "skill"][i],
-    binding_id,
-    component,
-    field_path,
-    revision_no: i === 2 ? 2 : 1,
-    parent_revision_no: 0,
-  },
+  field_path,
+  binding_id,
 }));
 const task = {
   task_id: 5,
@@ -217,13 +212,14 @@ const task = {
   actions: [],
   candidate_count: 4,
   selected_candidate_id: 14,
+  display_candidate_id: 14,
   attempts,
 };
 beforeEach(() => {
   api.canAccessRoute.mockReturnValue(false);
   api.candidateAction.mockReset().mockResolvedValue({});
   api.task.mockResolvedValue(task);
-  api.candidate.mockImplementation(async (id: number) => ({
+  api.candidate.mockClear().mockImplementation(async (id: number) => ({
     candidate_id: id,
     task_id: 5,
     attempt_id: id - 10,
@@ -394,7 +390,7 @@ it("distinguishes reviewer rejection from automatic validation failure on each c
   expect(document.querySelector(".ant-alert-success")).toBeNull();
 });
 
-it("preserves the rejected review with its reports and allows inspection of an earlier passing candidate", async () => {
+it("preserves the rejected review with its reports and does not restore earlier approval actions", async () => {
   api.canAccessRoute.mockReturnValue(true);
   api.task.mockResolvedValue({
     ...task,
@@ -427,14 +423,9 @@ it("preserves the rejected review with its reports and allows inspection of an e
   await within(drawer).findByText("Please confirm the exchange rate");
   expect(within(drawer).getByText("reviewRejectedAfterPass")).toBeVisible();
   expect(drawer.querySelector(".ant-alert-success")).toBeNull();
-  fireEvent.click(within(drawer).getByText("C3"));
-  await within(drawer).findByText("approve C3");
-  expect(
-    within(drawer).getByText(success).closest(".ant-alert-success")
-  ).toBeVisible();
-  expect(within(drawer).queryByText("reviewRejectedAfterPass")).toBeNull();
+  expect(within(drawer).queryByText(/approve/)).toBeNull();
+  expect(api.candidate).toHaveBeenCalledTimes(1);
 });
-
 it("shows completed attempt names and links to each validation report only once", async () => {
   api.canAccessRoute.mockReturnValue(true);
   api.task.mockResolvedValue({
@@ -996,56 +987,77 @@ it("refreshes an open candidate on validation completion without reopening the d
     content_digest: "sha",
   });
   mount(<Artifacts id={5} onClose={vi.fn()} />);
-  await screen.findByRole(
-    "button",
-    { name: "skill_contentviewRevision" },
-    { timeout: 5000 }
-  );
+  await screen.findByText("deduplicate");
   expect(screen.queryByText("approve C4")).toBeNull();
   expect(
     await screen.findByText("approve C4", {}, { timeout: 7000 })
   ).toBeVisible();
   expect(api.candidateAction).not.toHaveBeenCalled();
 });
-it("returns from a shared revision's source to the inspected revision and then the actual C4, never C3", async () => {
+it("keeps trial results outside the validation and approval flow", async () => {
+  const sample = {
+    agent_runs: 1,
+    model_calls: 2,
+    duration_ms: 30,
+    tools: ["lookup"],
+  };
+  api.trial.mockResolvedValue({
+    baseline: { ...sample, answer: "old answer" },
+    candidate: { ...sample, answer: "new answer" },
+  });
+  api.candidate.mockResolvedValue({
+    task_id: 5,
+    candidate_id: 14,
+    content_digest: "sha",
+    delta: changes[0],
+    cumulative_diff: [changes[0]],
+    actions: ["trial"],
+    status: "DRAFT",
+  });
   mount(<Artifacts id={5} onClose={vi.fn()} />);
-  fireEvent.click(
-    await screen.findByRole(
-      "button",
-      { name: "tool_descriptionviewRevision" },
-      { timeout: 5000 }
-    )
+  fireEvent.click(await screen.findByText("trial"));
+  expect(button("runTrial")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("trialQuery"), {
+    target: { value: "rate?" },
+  });
+  fireEvent.click(button("runTrial"));
+  await waitFor(() => expect(screen.getByText("new answer")).toBeVisible(), {
+    timeout: 5000,
+  });
+  expect(screen.getByText("old answer")).toBeVisible();
+  expect(api.trial).toHaveBeenCalledWith(
+    expect.objectContaining({ candidate_id: 14 }),
+    expect.objectContaining({ inputs: { query: "rate?" } })
   );
-  fireEvent.click(await screen.findByText("origin C3", {}, { timeout: 5000 }));
-  expect(button("returnRevision")).toBeVisible();
-  fireEvent.click(button("returnRevision"));
-  fireEvent.click(button("backTo C4"));
-  expect(
-    await screen.findByText("approve C4", {}, { timeout: 5000 })
-  ).toBeVisible();
   expect(api.candidateAction).not.toHaveBeenCalled();
 });
-it("can approve a previous winner, while rejecting attempts cannot be approved and approval never starts a release", async () => {
+it("never fetches a historical candidate when the display id is absent", async () => {
+  api.task.mockResolvedValue({ ...task, display_candidate_id: null });
+  mount(<Artifacts id={5} candidateId={11} onClose={vi.fn()} />);
+  await screen.findByText("noChange");
+  expect(api.candidate).not.toHaveBeenCalled();
+});
+it("ignores historical ids and only approves the designated candidate", async () => {
   api.candidateAction.mockResolvedValue({ status: "APPROVED" });
-  mount(<Artifacts id={5} onClose={vi.fn()} />);
-  await screen.findByText("approve C4", {}, { timeout: 5000 });
-  fireEvent.click(button(/^C2/));
-  await screen.findByText("bad");
-  expect(screen.queryByRole("button", { name: "approve C2" })).toBeNull();
-  fireEvent.click(button(/^C1/));
-  fireEvent.click(await screen.findByText("approve C1", {}, { timeout: 5000 }));
+  mount(
+    <Artifacts id={5} candidateId={11} initialKey="tool:7" onClose={vi.fn()} />
+  );
+  fireEvent.click(await screen.findByText("approve C4"));
+  expect(api.candidate).toHaveBeenCalledTimes(1);
+  expect(api.candidate).toHaveBeenCalledWith(14);
+  expect(screen.queryByText("bad")).toBeNull();
   fireEvent.click(button("revert"));
   expect(api.candidateAction).not.toHaveBeenCalled();
-  fireEvent.click(button("approve C1"));
+  fireEvent.click(button("approve C4"));
   fireEvent.click(button("confirmApprove"));
   await waitFor(() => expect(api.candidateAction).toHaveBeenCalledTimes(1));
   expect(api.candidateAction.mock.calls[0]).toMatchObject([
-    { candidate_id: 11 },
+    { candidate_id: 14 },
     "approve",
     { target: { agent_id: 3, base_version: 7 } },
   ]);
 });
-it("opens the historical approved item from a version without altering the active tool tab", async () => {
+it("opens only the current result from a version without altering the active tool tab", async () => {
   const detail = {
     name: "A",
     tools: [
@@ -1065,9 +1077,8 @@ it("opens the historical approved item from a version without altering the activ
   fireEvent.click(
     screen.getAllByRole("button", { name: "versionArtifacts" }).at(-1)!
   );
-  expect(
-    await screen.findByRole("button", { name: /^C1/ }, { timeout: 6000 })
-  ).toHaveAttribute("aria-pressed", "true");
+  await screen.findByText("approve C4");
+  expect(api.candidate).toHaveBeenCalledWith(14);
   fireEvent.click(button("close"));
   expect(screen.getByText(/query unit/)).toBeVisible();
   expect(screen.getByRole("tab", { name: /group.tool/ })).toHaveAttribute(
@@ -1192,7 +1203,7 @@ it("shows a partial workbench release in chat with its actionable links", () => 
     "/workbench?conversation_id=" + source.conversation_id
   );
 });
-it("compares both reports, rendering per-case runtime evidence as labelled fields", async () => {
+it("shows only the current report, rendering per-case runtime evidence as labelled fields", async () => {
   api.canAccessRoute.mockReturnValue(true);
   api.candidate.mockImplementation(async (id: number) => ({
     task_id: 5,
@@ -1233,9 +1244,8 @@ it("compares both reports, rendering per-case runtime evidence as labelled field
     },
   }));
   mount(<Artifacts id={5} onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByText("onlyRound", {}, { timeout: 5000 }));
-  expect(await screen.findByText("report #93")).toBeVisible();
-  expect(screen.getByText("report #94")).toBeVisible();
+  expect(await screen.findByText("report #94")).toBeVisible();
+  expect(screen.queryByText("report #93")).toBeNull();
   fireEvent.click(screen.getAllByText("evidence").at(-1)!);
   expect(await screen.findByText(/1234/)).toBeVisible();
   expect(screen.getByText("skillNotRead")).toBeVisible();
@@ -1284,6 +1294,7 @@ it("keeps a validated candidate accessible after a later no-op analysis", () => 
           status: "COMPLETED",
           candidate_status: "VALIDATED",
           candidate_count: 1,
+          display_candidate_id: 14,
           stop_reason: undefined,
           source_summary: { ...source, feedback_revision: 1 },
         },
@@ -1483,6 +1494,7 @@ it("keeps task title links and offers one permission-aware next step", async () 
         ...noChange,
         task_id: 9,
         candidate_count: 1,
+        display_candidate_id: 14,
         status: "COMPLETED",
         display_status: "pending_review",
         title: "Review",
@@ -1500,7 +1512,7 @@ it("keeps task title links and offers one permission-aware next step", async () 
     ],
   });
   mount(<EvolutionPage />);
-  await screen.findByRole("button", { name: "goReview" });
+  await screen.findByRole("button", { name: "goReview" }, { timeout: 6000 });
   expect(screen.getByRole("link", { name: "viewSuggestion" })).toBeVisible();
   const links = screen.getAllByRole("link", {
     name: /^(Empty|Review|Suggestion)$/,
@@ -1525,7 +1537,9 @@ it("switches the optimization focus without losing the other evaluator", async (
       change={change}
     />
   );
-  fireEvent.click(await screen.findByRole("radio", { name: "Tools" }));
+  fireEvent.click(
+    await screen.findByRole("radio", { name: "Tools" }, { timeout: 6000 })
+  );
   expect(change).toHaveBeenCalledWith({
     primary_evaluator_id: 2,
     required_evaluator_ids: [1],

@@ -155,17 +155,12 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
       candidate_status: "DRAFT",
       rationale: task.suggestion.summary,
       evidence: [{ name: "ReadSkillMdTool", skill_id: 9 }],
-      artifact_revision: {
-        kind: "skill",
-        binding_id: delta.binding_id,
-        revision_no: task.attempts.length + 1,
-        parent_revision_no: task.attempts.length,
-      },
     };
     task.attempts.push(a);
     Object.assign(task, {
       status: "COMPLETED",
       display_status: "draft",
+      display_candidate_id: id,
       candidate_count: task.attempts.length,
       candidate_status: "DRAFT",
       actions: [],
@@ -717,7 +712,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
   });
   await contract.step(units[2], async () => {
     await task(103);
-    await page.getByRole("button",{name:/^(版本对比|去审核|去验证|去发布|去挂载)$/}).click();
+    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
     await expect(page.locator(".ant-drawer:visible").last()).toContainText(
       "Deduplicate by refund ID.",
     );
@@ -783,7 +778,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
       expect(writes("/105/draft")).toHaveLength(2);
       releaseDraft();
       await button("查看改进", card).click();
-      await page.getByRole("button",{name:/^(版本对比|去审核|去验证|去发布|去挂载)$/}).click();
+      await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
       for (const view of [conversation, page]) {
         await expect(view.locator(".ant-drawer:visible").last()).toContainText(
           "report-skill",
@@ -810,7 +805,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     expect(writes("/revisions")[0].body).not.toHaveProperty("target");
   });
   await contract.step(units[5], async () => {
-    await page.getByRole("button",{name:/^(版本对比|去审核|去验证|去发布|去挂载)$/}).click();
+    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
     await button("验证改进").click();
     await dialog().getByRole("link", { name: "补充评测用例" }).click();
     await expect(page).toHaveURL(
@@ -844,7 +839,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     const separate = suggestion(115, "auto", "Rename after validation");
     candidate(separate);
     await task(115);
-    await page.getByRole("button",{name:/^(版本对比|去审核|去验证|去发布|去挂载)$/}).click();
+    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
     await validate(true);
     await button("编辑候选").click();
     await dialog().locator('input[value="report-skill"]').fill("renamed-audit");
@@ -852,7 +847,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     await expect.poll(() => writes("/1151/revisions").length).toBe(1);
     await page.reload();
     await expect(page.getByText("草稿 · 未验证").first()).toBeVisible();
-    await page.getByRole("button",{name:/^(版本对比|去审核|去验证|去发布|去挂载)$/}).click();
+    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
     const drawer = page.locator(".ant-drawer:visible").last();
     await expect(drawer).toContainText("renamed-audit");
     await expect(button("验证改进", drawer)).toBeVisible();
@@ -880,7 +875,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     conflict.approved_candidate_id = c.candidate_id;
     conflict.candidate_status = "APPROVED";
     await task(107);
-    await page.getByRole("button",{name:/^(版本对比|去审核|去验证|去发布|去挂载)$/}).click();
+    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
     await mount();
     const drawer = page.locator(".ant-drawer:visible").last();
     await expect(drawer).toContainText("#2071");

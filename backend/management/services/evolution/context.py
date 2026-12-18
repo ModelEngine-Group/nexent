@@ -6,14 +6,14 @@ from types import SimpleNamespace
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AgentDraftEditError, AgentNotFoundError, AppException, ForbiddenError
 from infrastructure.skill_execution import capture_skill_files
-from management.db.agent.version import query_agent_snapshot, search_version_by_version_no
+from management.db.agent.version import query_agent_snapshot, query_current_version_no, search_version_by_version_no
 from management.db.evaluation.evaluator import get_evaluator
 from management.db.evaluation.runs import get_agent_evaluation
 from management.db.evaluation.sets import get_evaluation_set, get_evaluation_set_cases_all
 from management.db.evolution.repository import bound_tools, report_inputs
 from management.db.skill.repository import get_skill_by_id, query_skill_instances_by_agent_id
 from management.services.agent.authorization import authorize_debug_version, require_agent_draft_edit
-from management.services.evolution.preflight import compile_plan, expand_cases
+from management.services.evolution.preflight import TraceInput, compile_plan, digest, expand_cases
 from management.services.skill.permission import _can_edit_skill
 from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
 from nexent.skills.skill_loader import SkillLoader
@@ -73,7 +73,11 @@ def tool_targets(binding, tool):
                 )
 
 
-def root_targets(agent, bindings, resource, user, tenant):
+def publishable_skill(binding):
+    return not binding.get("uses_shared_tool_config")
+
+
+def root_targets(agent, bindings, resource, user, tenant, unavailable=None):
     if agent.get("prompt"):
         yield dict(
             component="prompt", field_path="agent_info.prompt", name=agent["name"], value=agent["prompt"]
@@ -91,6 +95,10 @@ def root_targets(agent, bindings, resource, user, tenant):
     for binding in query_skill_instances_by_agent_id(agent["agent_id"], tenant, agent["version_no"]):
         sid = binding["skill_instance_id"]
         if not binding["enabled"] or sid not in attached:
+            continue
+        if not publishable_skill(binding):
+            if unavailable is not None:
+                unavailable.update(skill_content="official_shared_skill", skill_description="official_shared_skill")
             continue
         skill = get_skill_by_id(binding["skill_id"], tenant)
         if not skill or not _can_edit_skill(skill, user):
@@ -114,6 +122,14 @@ def load_evaluation(request, tenant):
         fail("evaluation_set_unavailable", ErrorCode.COMMON_RESOURCE_NOT_FOUND)
     cases = get_evaluation_set_cases_all(request.evaluation_set_id, tenant)
     reasons = []
+    evaluators = load_evaluators(request, tenant, reasons)
+    settings = {"evaluation_set_name": dataset["name"], "evaluators": evaluators}
+    if request.source_evaluation_id:
+        return load_report(request, tenant, cases, settings, reasons)
+    return cases, settings, reasons
+
+
+def load_evaluators(request, tenant, reasons):
     evaluators = []
     for eid in [request.primary_evaluator_id, *sorted(request.required_evaluator_ids)]:
         evaluator = get_evaluator(eid, tenant)
@@ -127,28 +143,30 @@ def load_evaluation(request, tenant):
         ):
             reasons.append("invalid_score_range")
         evaluators.append(evaluator)
-    settings = {"evaluation_set_name": dataset["name"], "evaluators": evaluators}
-    if request.source_evaluation_id:
-        original = get_agent_evaluation(request.source_evaluation_id, tenant)
-        config = original.get("evaluator_config") or {}
-        if (
-            original["status"] != "COMPLETED"
-            or config.get("no_set_mode")
-            or original["agent_id"] != request.agent_id
-            or original["agent_version_no"] != request.agent_version_no
-            or original["evaluation_set_id"] != request.evaluation_set_id
-        ):
-            reasons.append("source_evaluation_mismatch")
-            return cases, settings, reasons
-        inputs = report_inputs(tenant, request.source_evaluation_id)
-        current = {row["evaluation_set_case_id"]: (row["inputs"], row["label"]) for row in cases}
-        if any(k not in inputs or current.get(k) != inputs[k] for k in request.focus_case_ids):
-            reasons.append("source_case_changed")
-        settings.update(
-            source_case_count=original["progress_total"],
-            judge_model_id=original.get("judge_model_id"),
-            field_mappings=config.get("field_mappings", {}),
-        )
+    return evaluators
+
+
+def load_report(request, tenant, cases, settings, reasons):
+    original = get_agent_evaluation(request.source_evaluation_id, tenant)
+    config = original.get("evaluator_config") or {}
+    if (
+        original["status"] != "COMPLETED"
+        or config.get("no_set_mode")
+        or original["agent_id"] != request.agent_id
+        or original["agent_version_no"] != request.agent_version_no
+        or original["evaluation_set_id"] != request.evaluation_set_id
+    ):
+        reasons.append("source_evaluation_mismatch")
+        return cases, settings, reasons
+    inputs = report_inputs(tenant, request.source_evaluation_id)
+    current = {row["evaluation_set_case_id"]: (row["inputs"], row["label"]) for row in cases}
+    if any(k not in inputs or current.get(k) != inputs[k] for k in request.focus_case_ids):
+        reasons.append("source_case_changed")
+    settings.update(
+        source_case_count=original["progress_total"],
+        judge_model_id=original.get("judge_model_id"),
+        field_mappings=config.get("field_mappings", {}),
+    )
     return cases, settings, reasons
 
 
@@ -166,6 +184,8 @@ async def resolve(request, user, tenant):
     agent, tools, _ = query_agent_snapshot(request.agent_id, tenant, request.agent_version_no)
     if not agent or agent["tenant_id"] != tenant or agent.get("agent_origin") == "SYSTEM":
         fail("invalid_root_agent")
+    if isinstance(request, TraceInput):
+        return await trace_plan(request, agent, tools, user, tenant)
     cases, settings, reasons = load_evaluation(request, tenant)
     settings.update(
         agent_name=agent.get("display_name") or agent["name"],
@@ -184,12 +204,101 @@ async def resolve(request, user, tenant):
         )
         settings.update(frozen)
         resource = frozen["prepared"]["resource"]
-        targets = list(root_targets(agent, tools, resource, user, tenant))
+        targets = list(root_targets(agent, tools, resource, user, tenant, settings.setdefault("unavailable", {})))
         if any(row["enabled"] for row in tools):
-            settings["unavailable"] = dict(
+            settings["unavailable"].update(
                 tool_description="tool_description_unverifiable",
                 tool_parameter_description="tool_description_unverifiable",
             )
     except ValueError as exc:
         reasons.append(str(exc) if str(exc).isidentifier() else "input_unavailable")
     return compile_plan(request, cases, targets, settings, reasons)
+
+
+def matching_rule(request, tenant):
+    """A verified name must identify exactly one published rule, never a fuzzy match."""
+    from management.db.evaluation.evaluator import list_evaluators
+
+    if request.primary_evaluator_id or request.required_evaluator_ids:
+        return None
+    if not (request.cases or (request.evaluation_set_id and request.target_case_ids)):
+        return None
+    names = {item.verification.strip() for item in request.issues}
+    if len(names) != 1:
+        return None
+    matches = [rule for rule in list_evaluators(tenant, status="PUBLISHED") if rule["name"] in names]
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+async def trace_plan(request, agent, tools, user, tenant):
+    from contracts.agentos import EvaluationAgentRun
+    from management.services.agent.preparation.evaluation_snapshot import prepare_evaluation_snapshot
+    from management.services.evolution.attribution import _load
+
+    if query_current_version_no(request.agent_id, tenant) != request.agent_version_no:
+        conflict("agent_version_changed")
+    sources, steps, roots = [], {}, set()
+    for source in request.trace_sources:
+        record = await _load(source, user, tenant)
+        sources.append(record["source"])
+        for node in record["nodes"]:
+            identity = tuple(node[key] for key in ("trajectory_id", "node_id", "trace_id", "span_id"))
+            steps[identity] = node
+            if node["root"]:
+                roots.add(str(node["agent_id"]))
+    if str(request.agent_id) not in roots:
+        fail("invalid_root_agent")
+    evidence = {}
+    for issue in request.issues:
+        for ref in [*issue.evidence, *issue.counterevidence]:
+            key = (ref.trajectory_id, ref.node_id, ref.trace_id, ref.span_id)
+            node = steps.get(key)
+            if not node:
+                fail("unknown_evidence")
+            evidence[key] = {k: node.get(k) for k in (
+                "trajectory_id", "node_id", "trace_id", "span_id", "agent_id", "agent_version_no", "name",
+                "business_status", "recovered_by", "dispatched", "skill_id", "skill_name", "kind",
+            )}
+    run = EvaluationAgentRun(agent_id=request.agent_id, version_no=request.agent_version_no, query="")
+    prepared = await prepare_evaluation_snapshot(run, user, tenant)
+    if prepared is None:
+        fail("agent_version_unavailable")
+    payload = prepared.model_dump(mode="json")
+    unavailable = {}
+    fields = list(root_targets(agent, tools, payload["resource"], user, tenant, unavailable))
+    observed = [n for n in evidence.values() if str(n["agent_id"]) == str(request.agent_id)]
+    bindings = {}
+    for field in fields:
+        if field["component"].startswith("tool_"):
+            bindings.setdefault(field["name"], set()).add(field["binding_id"])
+        elif field.get("skill_id"):
+            bindings.setdefault(field["skill_id"], set()).add(field["binding_id"])
+
+    def supported(field):
+        if field["component"] == "prompt":
+            return True
+        if field.get("skill_id"):
+            return len(bindings[field["skill_id"]]) == 1 and any(str(n["skill_id"]) == str(field["skill_id"]) and n["skill_name"] == field["name"]
+                       for n in observed)
+        return len(bindings[field["name"]]) == 1 and any(
+            n["dispatched"] and n["name"] == field["name"] for n in observed
+        )
+
+    targets = [field for field in fields if supported(field)]
+    missing = []
+    matched = matching_rule(request, tenant)
+    if matched:
+        request = request.model_copy(update={"primary_evaluator_id": matched["evaluator_id"]})
+    if not request.primary_evaluator_id:
+        missing.append("evaluator_required")
+    if not ((request.evaluation_set_id and request.target_case_ids) or request.cases):
+        missing.append("target_and_control")
+    settings = dict(agent_name=agent.get("display_name") or agent["name"], unavailable=unavailable,
+                    prepared=payload, attachments={}, model_ref={"model_id": prepared.models.llm.model_id},
+                    resource_digest=digest(payload), evidence=list(evidence.values()),
+                    validation_missing=missing, trace_sources=sources,
+                    matched_rule=matched["name"] if matched else None,
+                    policy={"min_gain": 0.05, "max_regression": 0.05})
+    return compile_plan(request, [], targets, settings)

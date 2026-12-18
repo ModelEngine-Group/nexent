@@ -65,6 +65,7 @@ export function useEvolutionQuery<T>(
   return useQuery({
     queryKey: ["evolution", ...scope, ...key],
     queryFn: fn,
+    staleTime: key[0] === "candidate" ? 5000 : 0,
     enabled,
     retry: false,
   });
@@ -74,6 +75,7 @@ export function useTask(id: number, enabled = true) {
   return useQuery({
     queryKey: ["evolution", ...scope, "task", id],
     queryFn: () => service.task(id),
+    staleTime: 5000,
     enabled: enabled && id > 0,
     retry: false,
     refetchInterval: (q) => (inProgress(q.state.data) ? 2500 : false),
@@ -87,6 +89,7 @@ export function useCandidate(id?: number, task?: EvolutionTask) {
       "candidate",
       id,
       task?.status,
+      task?.display_candidate_id,
       attempt?.candidate_status,
       task?.approved_candidate_id,
     ],
@@ -99,7 +102,26 @@ export function useEvolutionError() {
   return (error: unknown) => {
     const reason =
       error instanceof ApiError ? error.details?.reason : undefined;
-    if (reason === "runtime_mismatch" || reason === "environment_changed")
+    if (
+      typeof reason === "string" &&
+      [
+        "runtime_mismatch",
+        "environment_changed",
+        "independent_control_required",
+        "verified_answer_required",
+        "evaluator_required",
+        "invalid_case_selection",
+        "tool_not_replayable",
+        "missing_attachment",
+        "input_unavailable",
+        "agent_version_changed",
+        "snapshot_changed",
+        "budget_exhausted",
+        "session_gap",
+        "evaluator_unavailable",
+        "unknown_evidence",
+      ].includes(reason)
+    )
       return e(reason);
     const code = error instanceof ApiError ? String(error.code) : "";
     return e(

@@ -1,22 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import {
-  Alert,
-  Button,
-  Card,
-  Descriptions,
-  Flex,
-  Tag,
-  Typography,
-  Space,
-} from "antd";
+import { Alert, Card, Descriptions, Flex, Tag, Typography, Space } from "antd";
 import Link from "next/link";
 import {
   useEvolutionAccess,
   useEvolutionText,
 } from "@/hooks/evolution/useEvolution";
 import {
-  artifactKey,
   changeKey,
   reviewRejected,
   unboundSkill,
@@ -382,14 +372,10 @@ export function Diff({
   changes,
   left,
   right,
-  onInspect,
-  caption,
 }: {
   changes: Change[];
   left: string;
   right: string;
-  onInspect?: (key: string) => void;
-  caption?: (key: string, side: "left" | "right") => string;
 }) {
   const e = useEvolutionText();
   if (!changes.length)
@@ -397,7 +383,6 @@ export function Diff({
   return (
     <Flex vertical gap={12}>
       {changes.map((d) => {
-        const key = artifactKey(d);
         return (
           <Card
             size="small"
@@ -415,16 +400,6 @@ export function Diff({
                 <Typography.Text type="secondary" className="text-xs">
                   {d.field_path}
                 </Typography.Text>
-                {onInspect && (
-                  <Button
-                    type="link"
-                    size="small"
-                    aria-label={e(d.component) + e("viewRevision")}
-                    onClick={() => onInspect(key)}
-                  >
-                    {e("viewRevision")}
-                  </Button>
-                )}
               </Space>
             }
           >
@@ -432,7 +407,6 @@ export function Diff({
               <div className="min-w-0">
                 <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
                   {left}
-                  {caption?.(key, "left")}
                 </div>
                 <VersionValue
                   value={d.restricted ? undefined : d.before}
@@ -443,7 +417,6 @@ export function Diff({
               <div className="min-w-0 border-l border-[var(--color-border)] pl-4">
                 <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
                   {right}
-                  {caption?.(key, "right")}
                 </div>
                 <VersionValue
                   value={d.restricted ? undefined : d.after}

@@ -18,6 +18,16 @@ from management.db.models import AgentEvaluation, AgentEvaluationCase, AgentInfo
 logger = logging.getLogger("agent_evaluation_db")
 
 
+def _public_report():
+    return AgentEvaluation.evaluator_config["evolution"]["private_task_id"].astext.is_(None)
+
+
+def _public_rows():
+    return AgentEvaluationCase.agent_evaluation_id.notin_(
+        select(AgentEvaluation.agent_evaluation_id).where(~_public_report())
+    )
+
+
 def create_agent_evaluation(
     tenant_id: str,
     agent_id: int,
@@ -171,11 +181,13 @@ def update_agent_evaluation_analysis_report(
         session.commit()
 
 
-def get_agent_evaluation(agent_evaluation_id: int, tenant_id: str) -> dict[str, Any]:
+def get_agent_evaluation(agent_evaluation_id: int, tenant_id: str, *, private_task_id=None) -> dict[str, Any]:
     with get_db_session() as session:
         rec = (
             session.query(AgentEvaluation)
             .filter(
+                _public_report() if private_task_id is None else
+                AgentEvaluation.evaluator_config["evolution"]["private_task_id"].astext == str(private_task_id),
                 AgentEvaluation.agent_evaluation_id == agent_evaluation_id,
                 AgentEvaluation.tenant_id == tenant_id,
             )
@@ -271,7 +283,7 @@ def list_agent_evaluations_by_agent(
                 (AgentEvaluation.judge_model_id == ModelRecord.model_id)
                 & (AgentEvaluation.tenant_id == ModelRecord.tenant_id),
             )
-            .filter(*filters)
+            .filter(_public_report(), *filters)
             .order_by(AgentEvaluation.create_time.desc())
         )
         if limit > 0:
@@ -439,6 +451,7 @@ def list_agent_evaluation_cases(
     anno_schema_ids: list[int] | None = None,
     anno_values: list[str] | None = None,
     session_id: str | None = None,
+    private_task_id: int | None = None,
 ) -> dict[str, Any]:
     """Return paginated cases with total count for an evaluation run.
 
@@ -481,6 +494,12 @@ def list_agent_evaluation_cases(
             AgentEvaluationCase.agent_evaluation_id == agent_evaluation_id,
             AgentEvaluationCase.tenant_id == tenant_id,
         )
+        if private_task_id is None:
+            base = base.filter(_public_rows())
+        else:
+            base = base.filter(AgentEvaluationCase.agent_evaluation_id.in_(select(
+                AgentEvaluation.agent_evaluation_id
+            ).where(AgentEvaluation.evaluator_config["evolution"]["private_task_id"].astext == str(private_task_id))))
         if pass_filter:
             base = base.filter(AgentEvaluationCase.pass_status == pass_filter)
 
@@ -535,8 +554,7 @@ def get_evaluation_case_scores(
     with get_db_session() as session:
         rows = (
             session.query(AgentEvaluationCase)
-            .filter(
-                AgentEvaluationCase.agent_evaluation_id == agent_evaluation_id,
+            .filter(_public_rows(), AgentEvaluationCase.agent_evaluation_id == agent_evaluation_id,
                 AgentEvaluationCase.tenant_id == tenant_id,
             )
             .all()
@@ -564,8 +582,7 @@ def get_agent_evaluation_case(agent_evaluation_case_id: int, tenant_id: str) -> 
     with get_db_session() as session:
         rec = (
             session.query(AgentEvaluationCase)
-            .filter(
-                AgentEvaluationCase.agent_evaluation_case_id == agent_evaluation_case_id,
+            .filter(_public_rows(), AgentEvaluationCase.agent_evaluation_case_id == agent_evaluation_case_id,
                 AgentEvaluationCase.tenant_id == tenant_id,
             )
             .first()
@@ -647,6 +664,11 @@ def hard_delete_agent_evaluation(
     set (no-set mode) — see ``delete_agent_evaluation_run_impl``.
     """
     with get_db_session() as session:
+        if session.query(AgentEvaluation.agent_evaluation_id).filter(
+            AgentEvaluation.agent_evaluation_id == agent_evaluation_id, AgentEvaluation.tenant_id == tenant_id,
+            ~_public_report(),
+        ).first():
+            return
         # Collect all case_ids belonging to this run before deleting them
         case_rows = (
             session.query(AgentEvaluationCase.agent_evaluation_case_id)
@@ -703,6 +725,7 @@ def cleanup_aged_evaluations(tenant_id: str, retention_days: int = 30) -> int:
             )
             .filter(
                 AgentEvaluation.tenant_id == tenant_id,
+                _public_report(),
                 AgentEvaluation.create_time < cutoff,
                 AgentEvaluation.status.in_((EvalRunStatus.COMPLETED, EvalRunStatus.FAILED)),
             )
@@ -920,6 +943,7 @@ def count_total_runs(tenant_id: str) -> int:
         return (
             session.query(AgentEvaluation)
             .filter(
+                _public_report(),
                 AgentEvaluation.tenant_id == tenant_id,
             )
             .count()

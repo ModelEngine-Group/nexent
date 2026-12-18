@@ -28,6 +28,12 @@ def read(tenant, key):
 
 def persist_snapshot(tenant, snapshot):
     result = snapshot.copy()
+    if snapshot.get("origin") == "trace" and not snapshot.get("case_ids"):
+        fields = ("prepared", "targets", "diagnosis_fields", "attachments", "evidence", "issues", "validation_input")
+        result["asset_ref"] = put(tenant, "asset_ref", {key: result.pop(key) for key in fields})
+        return result
+    if snapshot.get("origin") == "trace":
+        result["issue_bundle_ref"] = put(tenant, "trace", {k: result.pop(k) for k in ("issues", "evidence")})
     for key, fields in (
         ("dataset_ref", ("cases",)),
         ("evaluator_bundle_ref", ("evaluators",)),
@@ -39,6 +45,11 @@ def persist_snapshot(tenant, snapshot):
 
 def restore_snapshot(tenant, record):
     snapshot = record.copy()
+    if record.get("origin") == "trace" and not record.get("case_ids"):
+        snapshot.update(read(tenant, record["asset_ref"]))
+        return snapshot
+    if record.get("issue_bundle_ref"):
+        snapshot.update(read(tenant, record["issue_bundle_ref"]))
     for key in ("dataset_ref", "evaluator_bundle_ref", "asset_ref"):
         snapshot.update(read(tenant, record[key]))
     return snapshot

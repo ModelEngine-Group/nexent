@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Authorized read models. Resolve revisions without materializing the whole diff in task lists."""
+"""Authorized read models. Resolve the current result without materializing diffs in task lists."""
 
 from datetime import timezone
 
@@ -17,7 +17,7 @@ from management.services.evolution.access import (
     select_candidate,
     task_actions,
 )
-from management.services.evolution.decisions import artifact_revisions
+from management.services.evolution.decisions import change_origins, field_key
 
 
 def presentation(task, candidates, can_edit, stale):
@@ -27,7 +27,9 @@ def presentation(task, candidates, can_edit, stale):
     release = chosen.release if chosen else None
     actions = candidate_actions(task, chosen, approved, can_edit, stale)
     display = task.status.lower()
-    if state == "PUBLISHED":
+    if getattr(task, "stop_reason", None) == "review_rejected":
+        display = "rejected"
+    elif state == "PUBLISHED":
         display = "mounted" if (release or {}).get("workbench_version") else "published"
     elif release and (release.get("skill_id") or release.get("skill_ids")):
         display = "unbound"
@@ -43,6 +45,7 @@ def presentation(task, candidates, can_edit, stale):
             }.get(state, display)
         )
     return dict(
+        display_candidate_id=chosen.candidate_id if chosen else None,
         candidate_status=state,
         approved_candidate_id=approved,
         candidate_count=len(candidates),
@@ -50,16 +53,16 @@ def presentation(task, candidates, can_edit, stale):
         actions=task_actions(task, can_edit, has_candidate=bool(candidates)) if not approved else [],
         candidate_actions=actions,
         validation_summary=(
-            {key: value for key, value in chosen.validation.items() if key != "evidence"}
+            {key: value for key, value in chosen.validation.items() if key not in {"evidence", "case_changes"}}
             if chosen and chosen.validation else None
         ),
         release=release,
     )
 
 
-def attempt_view(a, candidate, revisions, can_edit):
+def attempt_view(a, candidate, can_edit):
     decision = a.decision or {}
-    fields = ["reason", "diagnosis_category", "component", "field_path", "binding_id", "tool_id", "skill_id"]
+    fields = ["operation", "discarded", "review_rejected", "reason", "diagnosis_category", "component", "field_path", "binding_id", "tool_id", "skill_id"]
     if can_edit:
         fields.extend(
             [
@@ -92,7 +95,6 @@ def attempt_view(a, candidate, revisions, can_edit):
         result.update(
             candidate_id=candidate.candidate_id,
             candidate_status=candidate.status,
-            artifact_revision=revisions.get(candidate.candidate_id),
         )
     return result
 
@@ -109,8 +111,12 @@ def task_view(session, task, user, *, detail=False):
     stale = task.kind == "offline" and production != task.base_version
     snapshot = task.snapshot
     source = dict(snapshot.get("source") or {})
+    if snapshot.get("origin"):
+        source["origin"] = snapshot["origin"]
+    if snapshot.get("private_set"):
+        source["private_set"] = True
     for key in ("evaluation_set_id", "evaluation_set_name", "source_evaluation_id", "workbench_version"):
-        if snapshot.get(key) is not None:
+        if snapshot.get(key) is not None and not snapshot.get("private_set"):
             source[key] = snapshot[key]
     suggestion = {
         k: v
@@ -145,12 +151,9 @@ def task_view(session, task, user, *, detail=False):
                 "available_case_count": snapshot.get("available_case_count"),
                 "focus_case_count": len(snapshot.get("focus_case_ids") or []),
             }
-        edits = [
-            (c.candidate_id, a.parent_id, material.read(task.tenant_id, c.delta_ref)) for a, c in rows if c
-        ]
-        revisions = artifact_revisions(edits)
         result.update(
-            attempts=[attempt_view(a, c, revisions, can_edit) for a, c in rows],
+            validation_missing=snapshot.get("validation_missing", []),
+            attempts=[attempt_view(a, c, can_edit) for a, c in rows],
             base_version=task.base_version,
             production_version=production,
             max_rounds=task.max_rounds,
@@ -158,7 +161,24 @@ def task_view(session, task, user, *, detail=False):
             consumed_runs=task.consumed_runs,
             objective=task.objective,
         )
+        if snapshot.get("origin") == "trace" and not snapshot.get("case_ids") and can_edit:
+            result["validation_input"] = material.read(task.tenant_id, snapshot["asset_ref"])["validation_input"]
+        if snapshot.get("private_set"):
+            result["attempts"] = [public_summary(row) for row in result["attempts"]]
+            result["validation_summary"] = public_summary(result["validation_summary"])
+        rejected = next((c for a, c in rows if c and (a.decision or {}).get("review_rejected")), None)
+        if rejected and can_edit:
+            result["review_reason"] = rejected.release_note
     return result
+
+
+def public_summary(value):
+    """Private reports have no standalone route. Keep measurements in the task."""
+    if isinstance(value, dict):
+        return {k: public_summary(v) for k, v in value.items() if k not in {"report_ref", "report_evaluation_id"}}
+    if isinstance(value, list):
+        return [public_summary(v) for v in value]
+    return value
 
 
 def list_tasks(
@@ -254,6 +274,26 @@ def get_candidate(candidate_id, user, tenant):
             )
 
         changes = material.read(tenant, c.cumulative_diff_ref)
+        current = select_candidate(task, [x for _, x in rows if x])
+        lineage, attempts = {}, {}
+        for attempt, item in rows:
+            if not item:
+                continue
+            info = attempt.decision or {}
+            if info.get("component") and info.get("field_path"):
+                lineage[item.candidate_id] = (attempt.parent_id, info)
+                attempts[item.candidate_id] = attempt
+        origins = change_origins(candidate_id, lineage, changes)
+        output = []
+        for change in changes:
+            item = visible(change)
+            origin = origins.get(field_key(change))
+            if origin is not None:
+                item = dict(item, origin=attempt_view(attempts[origin], None, can_edit))
+            output.append(item)
+        validation = _validation_detail(c, a, changes, can_edit, tenant)
+        if task.snapshot.get("private_set"):
+            validation = public_summary(validation)
         return dict(
             task_id=task.task_id,
             candidate_id=candidate_id,
@@ -262,12 +302,13 @@ def get_candidate(candidate_id, user, tenant):
             status=c.status,
             content_digest=c.content_digest,
             delta=visible(material.read(tenant, c.delta_ref)),
-            cumulative_diff=[visible(d) for d in changes],
-            validation=_validation_detail(c, a, changes, can_edit, tenant),
+            cumulative_diff=output,
+            operation=(a.decision or {}).get("operation"),
+            validation=validation,
             reason=c.release_note if c.status == "REJECTED" else (a.decision or {}).get("reason"),
             approved_target=c.approved_target,
             target=(c.validation or {}).get("destination") or (task.suggestion or {}).get("target"),
             release=c.release,
             can_publish=can_edit,
-            actions=candidate_actions(task, c, approved, can_edit, stale, latest=rows[-1][0] is a),
+            actions=candidate_actions(task, c, approved, can_edit, stale, latest=c is current),
         )

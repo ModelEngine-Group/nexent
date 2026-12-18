@@ -9,6 +9,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     conversation_id: id,
     trajectory_id: "a0000000-0000-4000-8000-00000000000" + id,
   }));
+  const previews: unknown[] = [];
   const writes: string[] = [];
   const issue = {
     id: "1.1",
@@ -19,7 +20,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     expected: "正常响应",
     verification: "核对结果",
     evidence: [
-      { ...sources[0], node_id: "lookup", name: "查询", recovered_by: "retry" },
+      { ...sources[0], node_id: "lookup", trace_id:"trace", span_id:"span", name: "查询", recovered_by: "retry" },
     ],
     counterevidence: [],
     missing: [],
@@ -33,10 +34,15 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
       await page.route("**/api/**", async (route) => {
         const req = route.request(),
           path = new URL(req.url()).pathname;
+        if(path==="/api/agent/42/versions") return route.fulfill({json:{items:[{version_no:7,status:"PUBLISHED"}]}});
+        if(path==="/api/agent/published_list") return route.fulfill({json:{items:[{agent_id:42,name:"Audit0"}]}});
+        if(path==="/api/evolution/tasks/preview"){
+          previews.push(req.postDataJSON());
+          return route.fulfill({json:{can_start:true,reasons:[],validation_missing:["target_and_control"],resolved_components:["prompt"],component_options:[{component:"prompt",available:true,target_count:1}],config_digest:"preview"}});
+        }
         if (
           [
             "/api/agent-evaluations",
-            "/api/agent/published_list",
             "/api/evaluators",
             "/api/evaluation-sets",
             "/api/model/list",
@@ -55,7 +61,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
                   roles: ["OPS", "DEV"],
                   group_ids: [],
                   permissions: [],
-                  accessiblePages: ["/", "/evaluation", "/observability"],
+                  accessiblePages: ["/", "/evaluation", "/observability","/evolution"],
                 },
               },
             },
@@ -102,7 +108,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
               items: sources.map((source, i) => ({
                 source,
                 status: i ? "failed" : "findings",
-                segments: [],
+                segments: [{...source,agent_id:"42",agent_version_no:7,complete:true}],
                 findings: i ? [] : [issue],
                 missing: i ? ["analysis_failed"] : [],
               })),
@@ -141,11 +147,20 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await page.getByRole("checkbox", { name: "首次查询失败" }).check();
     await expect(page.getByText("已选问题 1")).toBeVisible();
     expect(page.url()).not.toContain("a0000000");
+  });
+  await contract.step(contract.expectedIds("steps")[1],async()=>{
+    await page.getByRole("button",{name:"从已选问题发起优化"}).click();
+    await expect(page.getByText("正式验证还需目标题和独立对照题。")).toBeVisible();
+    await page.getByRole("button",{name:"取消",exact:true}).click();
     await page.getByRole("button", { name: "关闭并清空" }).click();
   });
   await contract.assertion(contract.expectedIds("assertions")[0], async () => {
     await expect(page.getByRole("button", { name: "开始分析" })).toBeDisabled();
     await expect(page.getByText("服务超时")).toHaveCount(0);
+    expect(writes).toEqual(["/api/attribution/analyze"]);
+  });
+  await contract.assertion(contract.expectedIds("assertions")[1],async()=>{
+    expect(previews).toEqual([expect.objectContaining({agent_id:42,agent_version_no:7,trace_sources:[sources[0]],issues:[expect.objectContaining({cause:issue.cause,evidence:[{trajectory_id:sources[0].trajectory_id,node_id:"lookup",span_id:"span",trace_id:"trace"}]})]})]);
     expect(writes).toEqual(["/api/attribution/analyze"]);
   });
 });

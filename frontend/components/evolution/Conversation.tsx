@@ -411,7 +411,7 @@ export function Feedback({
                 <ReleaseInfo release={t.release} source={t.source_summary} />
                 <Space wrap>
                   <TaskButtons task={t} />
-                  {t.candidate_count > 0 && (
+                  {!!t.display_candidate_id && (
                     <Button onClick={() => showArtifact(t.task_id)}>
                       {e("suggestionReady")}
                     </Button>

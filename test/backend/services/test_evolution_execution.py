@@ -211,7 +211,9 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
                         "code": "def evaluate(query, expected, actual, runtime_events):\n"
                                 "    return {'score': int(actual == 'root' + query)}"}],
     }
+    completed = {}
     result = await execution.execute_phase(
+        checkpoint=lambda row, _: completed.update({str(row["case_id"]): row}),
         task_id=13, attempt_id=1, phase="BASELINE", user_id="u", tenant_id="t", snapshot=snapshot,
     )
     assert result["report_ref"] == 53
@@ -223,6 +225,14 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
     assert received[1].input.attachment_refs[0].name == "second.txt"
     assert received[2].input.history[-1].content == "root2"
     assert len({r.conversation_id for r in received}) == 3
+    assert set(completed) == {"1", "2", "3"}
+    completed.pop("3")
+    resumed = await execution.execute_phase(
+        task_id=13, attempt_id=2, phase="BASELINE", user_id="u", tenant_id="t", snapshot=snapshot, completed=completed,
+    )
+    assert resumed["agent_runs"] == 1 and len(received) == 4
+    assert received[-1].input.history == received[2].input.history
+    assert [row["answer"] for row in resumed["cases"]] == ["root2", "root4"]
     assert all("private" not in r.model_dump_json() and "child" not in r.model_dump_json() for r in received)
 
 

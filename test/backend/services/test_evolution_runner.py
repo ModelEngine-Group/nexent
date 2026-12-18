@@ -88,3 +88,9 @@ def test_exact_threshold_rejects_without_full():
     target["cases"].pop()
     proof, result = review(initial, initial, target, None, [1], {})
     assert not proof["qualified"] and not result["accepted"]
+
+
+def test_trace_baseline_is_never_the_first_candidate_report():
+    rows = [(Row(result="ACCEPTED", phase="FULL_EVAL", decision={"baseline_ref": "raw", "result_ref": "better"}),
+             Row(candidate_id=11))]
+    assert choose_parent(rows, 11) == ("raw", "better")

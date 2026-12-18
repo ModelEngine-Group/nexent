@@ -5,7 +5,7 @@ import pytest
 
 from management.services.evolution.decisions import (
     apply_edit,
-    artifact_revisions,
+    change_origins,
     decide_full,
     screen,
     validate_value,
@@ -81,7 +81,8 @@ def test_failed_sibling_does_not_become_parent():
         (4, 3, skill),
         (5, 4, dict(tool, before="c", after="d")),
     ]
-    result = artifact_revisions(data)
-    assert [r["revision_no"] for r in result.values()] == [1, 1, 2, 1, 3]
-    assert result[3]["parent_revision_no"] == 0
-    assert result[5]["parent_revision_no"] == 2
+    lineage = {i: (parent, delta) for i, parent, delta in data}
+    result = change_origins(5, lineage, [prompt, tool, skill])
+    assert set(result.values()) == {1, 4, 5}
+    assert set(change_origins(3, lineage, [prompt, tool]).values()) == {1, 3}
+    assert set(change_origins(5, lineage, [prompt, skill]).values()) == {1, 4}

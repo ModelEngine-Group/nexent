@@ -166,3 +166,42 @@ def test_preview_shows_only_matching_report_count(monkeypatch, matches, changed)
         assert preview.get("source_case_count") is None and "judge_model_id" not in settings
         assert "source_evaluation_mismatch" in preview["reasons"]
         inputs.assert_not_called()
+
+
+def test_trace_preview_without_evaluation_does_not_relax_normal_start():
+    from management.services.evolution.preflight import TraceInput
+
+    base = dict(title="audit", agent_id=2, agent_version_no=7)
+    with pytest.raises(ValidationError):
+        TaskInput(**base)
+    source = dict(conversation_id=1, assistant_message_id=2, reply_revision=1, feedback_revision=0)
+    issue = dict(cause="missing check", expected="check currency", verification="verify units",
+                 evidence=[dict(trajectory_id="run", node_id="call", trace_id="t", span_id="s")])
+    args = dict(base, trace_sources=[source], issues=[issue])
+    request = TraceInput(**args)
+    result, snapshot = compile_plan(request, [], [dict(component="prompt", field_path="p", value="x")], {})
+    assert result["can_start"] and result["validation_missing"] and not snapshot["case_ids"]
+    assert snapshot["origin"] == "trace" and result["baseline_runs"] == 0
+    for bad in (dict(issues=[]), dict(scope_mode="custom", components=[]),
+                dict(allow_tool_config=True, components=["prompt"]), dict(trace_sources=[])):
+        with pytest.raises(ValidationError):
+            TraceInput(**{**args, **bad})
+
+
+def test_automatic_rule_needs_a_unique_name_and_process_checks_must_use_events(monkeypatch):
+    from types import SimpleNamespace
+    from management.db.evaluation import evaluator
+    from management.services.evolution.context import matching_rule
+    from management.services.evolution.validation import process_only
+
+    request = SimpleNamespace(issues=[SimpleNamespace(verification="calls")], primary_evaluator_id=None,
+                              required_evaluator_ids=[], cases=[1])
+    rules = [dict(name="calls", evaluator_id=23)]
+    monkeypatch.setattr(evaluator, "list_evaluators", lambda *args, **kwargs: rules)
+    assert matching_rule(request, "tenant") == rules[0]
+    rules.append(dict(name="calls", evaluator_id=24))
+    assert not matching_rule(request, "tenant")
+    prefix = "def evaluate(query, expected, actual, events): return "
+    assert process_only(prefix + "len(events)")
+    assert not process_only(prefix + "len(events) and actual == expected")
+    assert not process_only(prefix + "1")

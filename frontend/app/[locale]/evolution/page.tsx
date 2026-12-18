@@ -56,7 +56,7 @@ function Tasks() {
     display_status: search.get("display_status") || undefined,
     pending_only: search.get("pending_only") === "true" || undefined,
   };
-  const [comparison, setComparison] = useState<number>();
+  const [artifact, setArtifact] = useState<number>();
   const [start, setStart] = useState(false);
   const from = encodeURIComponent(search.toString());
   const detailHref = (id: number) =>
@@ -264,9 +264,9 @@ function Tasks() {
               align: "center",
               render: (_, r) => {
                 const step = candidateStep(r);
-                return step ? (
-                  <Button type="link" onClick={() => setComparison(r.task_id)}>
-                    {e(step)}
+                return r.display_candidate_id ? (
+                  <Button type="link" onClick={() => setArtifact(r.task_id)}>
+                    {e(step ?? "artifacts")}
                   </Button>
                 ) : (
                   <Link
@@ -281,8 +281,8 @@ function Tasks() {
           ]}
         />
       )}
-      {comparison != null && (
-        <Artifacts id={comparison} onClose={() => setComparison(undefined)} />
+      {artifact != null && (
+        <Artifacts id={artifact} onClose={() => setArtifact(undefined)} />
       )}
       {start && <StartTask onClose={() => setStart(false)} />}
     </Flex>

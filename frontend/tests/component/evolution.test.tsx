@@ -4,24 +4,19 @@ import en from "@/public/locales/en/common.json";
 import zh from "@/public/locales/zh/common.json";
 import { expect, it, vi } from "vitest";
 import {
-  artifactDiff,
-  candidateFor,
+  changeKey,
+  artifactKey,
   componentScope,
   formRequest,
   groupComponents,
   sourceKey,
   mergeSelection,
-  resolveRevision,
   reportSeed,
   compareReportCase,
   reviewedCases,
 } from "@/lib/evolution";
 import { evolutionService } from "@/services/evolutionService";
-import type {
-  Change,
-  EvolutionAttempt,
-  EvolutionCandidate,
-} from "@/types/evolution";
+import type { Change, EvolutionCandidate } from "@/types/evolution";
 
 vi.mock("@/lib/auth", () => ({
   getAuthHeaders: () => ({ "Content-Type": "application/json" }),
@@ -162,16 +157,28 @@ it("renumbers only reviewed turns from the previous set's tail, keeping the sour
   ]);
   expect(reviewed.find((r) => r.session_id === "B")?.turn_order).toBe(1);
 });
-it("opens the latest draft before an older recommendation until someone explicitly approves", () => {
-  const attempts = [
-    { candidate_id: 1, candidate_status: "VALIDATED" },
-    { candidate_id: 2, candidate_status: "DRAFT" },
-  ] as EvolutionAttempt[];
-  const t = { attempts, selected_candidate_id: 1 };
-  expect(candidateFor(t)).toBe(2);
-  expect(candidateFor({ ...t, approved_candidate_id: 1 })).toBe(1);
-  attempts[1].candidate_status = "REJECTED";
-  expect(candidateFor(t)).toBe(1);
+it("previews a trace without scoring resources and keeps assessment input strict", () => {
+  const values = { agent_id: 5, agent_version_no: 3, title: "Fix receipt" };
+  expect(formRequest(values)).toBeNull();
+  const trace = {
+    ...values,
+    trace_sources: [{ conversation_id: 7, trajectory_id: "z" }],
+    issues: [
+      {
+        cause: "omission",
+        expected: "include",
+        verification: "check",
+        evidence: [
+          { node_id: "n", trajectory_id: "z", trace_id: "t", span_id: "s" },
+        ],
+      },
+    ],
+  };
+  expect(formRequest(trace)).toMatchObject(trace);
+  expect(
+    formRequest({ ...trace, scope_mode: "custom", components: [] })
+  ).toBeNull();
+  expect(formRequest({ ...trace, issues: [] })).toBeNull();
 });
 const tool: Change = {
   component: "tool_description",
@@ -199,53 +206,12 @@ const changes: Change[] = [
     after: 8,
   },
 ];
-it("joins the six object types by binding and field and never revives hidden text", () => {
-  expect(artifactDiff([], changes)).toHaveLength(6);
-  expect(artifactDiff([tool], [tool])).toEqual([]);
-  expect(artifactDiff([tool], [{ ...tool, binding_id: 9 }])).toHaveLength(2);
-  expect(
-    artifactDiff([tool], [{ ...tool, after: undefined }])[0].after
-  ).toBeUndefined();
-  expect(artifactDiff([tool], [])[0]).toMatchObject({
-    before: "new",
-    after: "old",
-  });
-});
-it("tracks revisions through actual parents and opens the approved historical candidate", () => {
-  const attempts = [
-    { candidate_id: 9 },
-    {
-      candidate_id: 10,
-      parent_id: 9,
-      result: "REJECTED",
-      artifact_revision: {
-        kind: "tool",
-        binding_id: 7,
-        revision_no: 1,
-        parent_revision_no: 0,
-      },
-    },
-    {
-      candidate_id: 16,
-      parent_id: 9,
-      artifact_revision: {
-        kind: "tool",
-        binding_id: 7,
-        revision_no: 2,
-        parent_revision_no: 0,
-      },
-    },
-    { candidate_id: 17, parent_id: 16 },
-  ] as EvolutionAttempt[];
-  expect(resolveRevision(attempts, 17, "tool:7")?.candidate_id).toBe(16);
-  expect(resolveRevision(attempts, 9, "tool:7")).toBeUndefined();
-  expect(
-    candidateFor({
-      attempts,
-      approved_candidate_id: 9,
-      selected_candidate_id: 17,
-    })
-  ).toBe(9);
+it("groups by binding and distinguishes all six fields", () => {
+  expect(new Set(changes.map(changeKey)).size).toBe(6);
+  expect(artifactKey(tool)).not.toEqual(
+    artifactKey({ ...tool, binding_id: 9 })
+  );
+  expect(artifactKey(changes[2])).toEqual(artifactKey(changes[3]));
 });
 it("submits one approval without publishing and does not retry conflicts", async () => {
   const fetch = vi

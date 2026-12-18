@@ -54,6 +54,16 @@ export interface EvaluationParams {
   required_evaluator_ids?: number[];
 }
 export interface StartValues extends Partial<EvaluationParams> {
+  trace_sources?: DiagnosisSource[];
+  issues?: {
+    cause: string;
+    expected: string;
+    verification: string;
+    evidence: StepReference[];
+    counterevidence?: StepReference[];
+  }[];
+  review_first?: boolean;
+  target_case_ids?: number[];
   title?: string;
   objective?: string;
   source_evaluation_id?: number;
@@ -84,6 +94,15 @@ export interface ScopeOption {
   }[];
 }
 export interface Preview {
+  validation_missing?: string[];
+  matched_rule?: string;
+  editable_targets?: {
+    component: ComponentId;
+    field_path: string;
+    binding_id?: number;
+    name?: string;
+    value?: string | number;
+  }[];
   can_start: boolean;
   reasons: string[];
   case_count: number;
@@ -133,14 +152,7 @@ export interface Change {
   tool_id?: number;
   name?: string;
   restricted?: boolean;
-}
-export interface Revision {
-  kind: "prompt" | "skill" | "tool";
-  binding_id?: number;
-  revision_no: number;
-  parent_revision_no: number;
-  component: Change["component"];
-  field_path: string;
+  origin?: EvolutionAttempt;
 }
 export interface EvolutionAttempt {
   attempt_id: number;
@@ -148,7 +160,9 @@ export interface EvolutionAttempt {
   parent_id?: number | null;
   candidate_id?: number;
   candidate_status?: string;
-  artifact_revision?: Revision;
+  operation?: string;
+  discarded?: boolean;
+  review_rejected?: boolean;
   phase: string;
   run_count?: number;
   result: string;
@@ -201,6 +215,14 @@ export interface ExecutionEvidence {
   }[];
 }
 export interface Validation extends StageSummary, Partial<EvaluationParams> {
+  baseline?: StageSummary;
+  from_baseline?: StageSummary;
+  case_changes?: {
+    case_id: number;
+    before?: number;
+    after?: number;
+    passed?: boolean;
+  }[];
   destination?: Target;
   case_groups?: CaseGroups;
   target?: StageSummary;
@@ -210,6 +232,7 @@ export interface Validation extends StageSummary, Partial<EvaluationParams> {
   evidence?: ExecutionEvidence[];
 }
 export type CandidateAction =
+  | "trial"
   | "revise"
   | "validate"
   | "approve"
@@ -222,6 +245,7 @@ export interface EvolutionCandidate {
   attempt_id: number;
   parent_id?: number;
   status: string;
+  operation?: string;
   content_digest: string;
   delta: Change;
   cumulative_diff: Change[];
@@ -235,6 +259,7 @@ export interface EvolutionCandidate {
   evidence_refs?: unknown;
 }
 export interface TaskRow {
+  display_candidate_id?: number | null;
   latest_attempt_id?: number;
   task_id: number;
   title: string;
@@ -248,6 +273,8 @@ export interface TaskRow {
   allow_tool_config?: boolean;
   source_summary?: Partial<Source> & {
     evaluation_set_id?: number;
+    origin?: string;
+    private_set?: boolean;
     source_evaluation_id?: number;
     evaluation_set_name?: string;
     workbench_version?: number;
@@ -271,6 +298,9 @@ export interface TaskRow {
   release?: Release;
 }
 export interface EvolutionTask extends TaskRow {
+  validation_input?: CandidateInput;
+  review_reason?: string;
+  validation_missing?: string[];
   evaluation_scope?: {
     case_count: number;
     available_case_count: number | null;
@@ -306,7 +336,29 @@ export type CaseGroups = Record<
   "positive" | "varied_input" | "negative" | "regression",
   number[]
 >;
+export interface TrialInput {
+  inputs: { query: string; attachment_refs?: string[] };
+  history?: { query: string; answer: string; attachment_refs?: string[] }[];
+}
+export interface TrialResult {
+  answer: string;
+  agent_runs: number;
+  model_calls: number;
+  tools: string[];
+  duration_ms: number;
+  execution_id: string;
+}
+export interface PrivateCase {
+  inputs: TrialInput["inputs"];
+  label: { answer?: string; requirements?: string[] };
+  review: "human_verified";
+  is_target: boolean;
+  source?: Source;
+  session_id?: string;
+  turn_order?: number;
+}
 export interface CandidateInput extends Partial<EvaluationParams> {
+  cases?: PrivateCase[];
   target?: Target;
   release_note?: string;
   reason?: string;

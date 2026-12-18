@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D3-007
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_trial_protocol
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained prepared agent snapshot and controlled signed execution client. No persistent resources. Pytest releases
+  the owned substitutes.
+acceptance_bindings:
+  AC-034:
+  - test_trial_protocol

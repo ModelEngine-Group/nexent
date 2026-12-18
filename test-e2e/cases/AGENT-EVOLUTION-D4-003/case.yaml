@@ -6,8 +6,10 @@ case:
   feature_id: MGMT-AGENT-EVOLUTION
   requirement_ids:
   - MGMT-AGENT-ATTRIBUTION-V34
+  - MGMT-AGENT-TRACE-RSI-V34
   business_rule_ids:
   - EV-R14
+  - EV-R15
   title: 评估页按需分析已有来源并选择问题
   type: E2E
   priority: P0
@@ -19,6 +21,7 @@ case:
     - AC-031
     - AC-053
     - AC-054
+    - AC-033
   execution:
     profiles:
     - name: mock
@@ -35,10 +38,15 @@ case:
   - order: 1
     action: 打开评估页，切到诊断，导入来源，点击开始分析，展开问题并勾选，再关闭报告
     expected: 默认评测，手动分析只请求一次，成功及失败项并存，问题可选择且关闭后清除
+  - order: 2
+    action: 勾选一个问题，打开启动窗口核对来源，取消并清空
+    expected: 从已选问题打开启动窗口，只带入相关来源，取消无写入
   expected_results:
   - 默认评测，手动分析只请求一次，成功及失败项并存，问题可选择且关闭后清除
+  - 从已选问题打开启动窗口，只带入相关来源，取消无写入
   forbidden_side_effects:
   - 不得创建任务、修改评测集、生成摘要或把来源正文放入地址
+  - 不得自动创建任务或导入评测集
   cleanup:
   - 关闭独立浏览器上下文，销毁受控路由和状态
   actor: 拥有评估权限的当前用户
@@ -73,3 +81,11 @@ case:
     - 1
     forbidden_side_effects:
     - 1
+  - id: AC-033
+    description: 从已选问题打开启动窗口，只带入相关来源，取消无写入
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 2

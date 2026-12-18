@@ -29,7 +29,7 @@ def test_failed_attempt_has_no_foreign_report_or_raw_evidence():
         target_ids=[11],
         decision={"reason": "invalid_score", "comparison_ref": "private"},
     )
-    result = attempt_view(a, None, {}, False)
+    result = attempt_view(a, None, False)
     assert result["reason"] == "invalid_score"
     assert result["run_count"] == 3
     assert "comparison_ref" not in result and not result.get("report_evaluation_id")

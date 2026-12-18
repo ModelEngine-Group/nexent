@@ -10,7 +10,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.reply_trace import ReplySource, StrictBody
 from management.services.evolution import context, mutations, runner, views
-from management.services.evolution.preflight import StartInput, TaskInput
+from management.services.evolution.preflight import StartInput, TaskCase, TaskInput, TraceInput, TraceStart, TrialInput
 from management.services.permission.identity.session import get_current_user_info
 
 router = APIRouter(prefix="/evolution")
@@ -46,6 +46,7 @@ class Destination(CandidateInput):
 
 
 class Validation(Destination):
+    cases: list[TaskCase] | None = Field(default=None, min_length=1)
     evaluation_set_id: PositiveInt | None = None
     primary_evaluator_id: PositiveInt | None = None
     required_evaluator_ids: list[PositiveInt] | None = None
@@ -62,13 +63,13 @@ class Rejection(CandidateInput):
 
 
 @router.post("/tasks/preview")
-async def preview(body: TaskInput, caller: Identity):
+async def preview(body: TaskInput | TraceInput, caller: Identity):
     result, _ = await context.resolve(body, *caller)
     return result
 
 
 @router.post("/tasks", status_code=202)
-async def start(body: StartInput, caller: Identity):
+async def start(body: StartInput | TraceStart, caller: Identity):
     return await runner.start(body, *caller)
 
 
@@ -145,9 +146,14 @@ async def revise(candidate_id: PositiveInt, body: Revision, caller: Identity):
     return await mutations.mutate(candidate_id, "revise", body.model_dump(), *caller)
 
 
+@router.post("/candidates/{candidate_id}/trial")
+async def trial(candidate_id: PositiveInt, body: TrialInput, caller: Identity):
+    return await mutations.trial(candidate_id, body, *caller)
+
+
 @router.post("/candidates/{candidate_id}/validate", status_code=202)
 async def validate(candidate_id: PositiveInt, body: Validation, caller: Identity):
-    return await mutations.mutate(candidate_id, "validate", body.model_dump(exclude_none=True), *caller)
+    return await mutations.mutate(candidate_id, "validate", body.model_dump(mode="json", exclude_none=True), *caller)
 
 
 @router.post("/candidates/{candidate_id}/approve")

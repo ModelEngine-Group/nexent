@@ -100,6 +100,7 @@ export function SetInput({ value, change, readOnly }: Props) {
         onChange={(evaluation_set_id) =>
           change({
             evaluation_set_id,
+            target_case_ids: undefined,
             case_ids: undefined,
             focus_case_ids: undefined,
           })
@@ -109,9 +110,10 @@ export function SetInput({ value, change, readOnly }: Props) {
   );
 }
 export function EvaluationInputs({
+  hideSet = false,
   focusSelector,
   ...props
-}: Props & { focusSelector?: ReactNode }) {
+}: Props & { hideSet?: boolean; focusSelector?: ReactNode }) {
   const e = useEvolutionText();
   const { value, change } = props;
   const [order, setOrder] = useState<number[]>([]);
@@ -146,10 +148,10 @@ export function EvaluationInputs({
     <>
       <Flex vertical gap={6}>
         <Flex gap={16}>
-          <SetInput {...props} />
+          {!hideSet && <SetInput {...props} />}
           {focusSelector}
         </Flex>
-        {focusSelector && (
+        {!value.trace_sources && focusSelector && (
           <span className="text-body-1 text-[var(--color-text-secondary)]">
             {e("focusHint")}
           </span>

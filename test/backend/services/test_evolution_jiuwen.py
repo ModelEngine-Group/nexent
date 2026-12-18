@@ -314,3 +314,35 @@ async def test_empty_diagnosis_does_not_hide_a_failed_case(monkeypatch):
     result = await propose(snapshot, parent, [], "tenant", lambda _: pytest.fail("no issue"), user="u")
     assert result["reason"] == "no_supported_issue"
     assert not result["analysis"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("index", range(6))
+async def test_trace_single_field_without_scores(monkeypatch, index):
+    from types import SimpleNamespace
+    from management.services.evolution import jiuwen
+    from openjiuwen.rsi.harness_rsi.member_optimizer import action_executor as native
+
+    field = fields()[index]
+    value = 6 if index == 5 else "Reconcile before reporting."
+    if index == 5:
+        field.update(type="integer", min=1, max=10)
+
+    def create(workspace, declared_write_paths, **kwargs):
+        async def invoke(**params):
+            target = workspace / declared_write_paths[0]
+            target.write_text(value, encoding="utf8")
+            return '{"status":"succeeded"}'
+        return SimpleNamespace(card=None, invoke=invoke)
+
+    async def edit(**kwargs):
+        import json
+        return json.dumps(value)
+
+    monkeypatch.setattr(native, "create_action_execution_agent", create)
+    monkeypatch.setattr(jiuwen, "model_config", lambda *args: "config")
+    monkeypatch.setattr("management.clients.model.invoke_chat_prompt", edit)
+    snapshot = dict(targets=[field], diagnosis_fields=fields(), model_ref={"model_id": 3},
+                    issues=[dict(cause="order", expected="reconcile", verification="compare")], evidence=[])
+    result = await jiuwen.trace_proposal(snapshot, "user", "tenant")
+    assert result["target"] == field and result["value"] == value and result["operation"] == "trace_first"

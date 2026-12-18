@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: MGMT-AGENT-TRACE-RSI-V34
+  requirement_id: MGMT-AGENT-TRACE-RSI-V34
+  change_type: requirement
+  title: 从轨迹生成修改、验证和整版操作
+  description: TASK-018、019、020、025。独立试跑，原任务冻结评分条件，按已采用路径展示。
+  feature_contract_changed: true
+  affected_features:
+    existing:
+    - CHAT-TRAJECTORY
+    modified:
+    - MGMT-AGENT-EVOLUTION
+    added: []
+    retired: []
+  affected_cases:
+    existing:
+    - AGENT-EVOLUTION-D2-003
+    added:
+    - AGENT-EVOLUTION-D3-007
+    modified:
+    - AGENT-EVOLUTION-D2-001
+    - AGENT-EVOLUTION-D3-003
+    - AGENT-EVOLUTION-D3-005
+    - AGENT-EVOLUTION-D4-001
+    - AGENT-EVOLUTION-D4-002
+    - AGENT-EVOLUTION-D4-003
+    retired: []
+  traditional_ut:
+    decision: add
+    reason: 原测试要求评测先行且允许历史获选项，缺少首轮、补充材料和当前编号保护。
+    behaviors:
+    - 验证先生成再验证、私有输入、对照、预算、断点和只读历史。
+    test_selectors:
+    - test/backend/services/test_evolution_access.py
+    - test/backend/services/test_evolution_preflight.py
+    - test/backend/services/test_evolution_runner.py
+    - test/backend/services/test_evolution_execution.py
+    - test/backend/services/test_evolution_decisions.py
+    - frontend/tests/component/evolutionInteractions.test.tsx
+  notes: 复用 evaluation 测试责任域。原 D1 不变，纯判定使用 UT。D2 验证 PostgreSQL 与 HTTP，D3 校验运行授权和双份输入，D4 验证入口和选中问题。

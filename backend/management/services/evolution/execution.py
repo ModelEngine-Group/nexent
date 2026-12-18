@@ -4,6 +4,7 @@
 import hashlib
 import json
 from contextlib import closing
+from time import monotonic
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -210,6 +211,10 @@ def _without_duty(run):
 
 
 def _open_report(snapshot, metadata, scored, user_id, tenant_id):
+    private = {}
+    if snapshot.get("private_set"):
+        metadata["private_task_id"] = metadata["task_id"]
+        private["private_task_id"] = metadata["task_id"]
     config = {"evaluator_ids": [snapshot["primary_evaluator_id"], *snapshot.get("required_evaluator_ids", [])],
               "language": snapshot["prepared"]["language"], "evolution": metadata}
     record = runs.create_agent_evaluation(
@@ -221,7 +226,7 @@ def _open_report(snapshot, metadata, scored, user_id, tenant_id):
     report = record["agent_evaluation_id"]
     runs.update_agent_evaluation_status(report, tenant_id, EvalRunStatus.RUNNING, updated_by=user_id)
     runs.create_agent_evaluation_cases(tenant_id, report, scored, user_id)
-    records = runs.list_agent_evaluation_cases(report, tenant_id, limit=len(scored))["items"]
+    records = runs.list_agent_evaluation_cases(report, tenant_id, limit=len(scored), **private)["items"]
     return report, {c["evaluation_set_case_id"]: c["agent_evaluation_case_id"] for c in records}
 
 
@@ -241,7 +246,8 @@ def _write_case(row, evaluation_case_id, tenant_id, user_id):
 
 async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: dict, tenant_id: str, user_id: str,
                         candidate_id=None, cumulative_diff=None, case_ids=None, target_ids=None, is_cancelled=None,
-                        delta=None, new_skill=None):
+                        delta=None, new_skill=None, completed=None, checkpoint=None):
+    completed = completed or {}
     ids = set(snapshot["case_ids"] if case_ids is None else case_ids)
     plan = session_plan(snapshot["cases"], ids)
     scored = [row for turns in plan for row in turns if row["evaluation_set_case_id"] in ids]
@@ -260,6 +266,12 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
                 if is_cancelled and is_cancelled():
                     raise ValueError("cancelled")
                 case_id = case["evaluation_set_case_id"]
+                previous = completed.get(str(case_id))
+                if previous:
+                    if case_id in ids:
+                        rows.append(previous)
+                    history.extend(_history(case["inputs"], previous["answer"]))
+                    continue
                 query = case["inputs"]["query"]
                 files = _materials(case["inputs"])
                 model_input = build_evaluation_input(query, files, history, user_id, tenant_id)
@@ -278,27 +290,18 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
                 result = await _run_case(client, payload, snapshot.get("workbench"), user_id, tenant_id)
                 if is_cancelled and is_cancelled():
                     raise ValueError("cancelled")
-                receipt = result.receipt
-                if not receipt or any(receipt.get(key) != value for key, value in {
-                    "core": snapshot["core"], "runtime_build": snapshot["runtime_build"], "phase": phase,
-                    "task_id": task_id, "attempt_id": attempt_id, "candidate_id": candidate_id, "case_id": case_id,
-                    "asset_digest": snapshot["asset_digest"],
-                }.items()):
-                    raise ValueError("runtime_mismatch")
-                answer = receipt.get("root_answer")
-                if receipt["blocked"]:
-                    raise ValueError("replay_blocked")
-                if not answer:
-                    raise ValueError("root_answer_missing")
-                if not receipt["requests"]:
-                    raise ValueError("model_request_missing")
+                receipt = verified_receipt(result, scope)
+                answer = receipt["root_answer"]
                 if case_id in ids:
                     row = await assess_case(
                         snapshot, case, receipt, result.events, history, user_id, tenant_id,
                     )
                     rows.append(row)
-                history.extend([SimpleNamespace(role="user", content=query, minio_files=files),
-                                SimpleNamespace(role="assistant", content=answer, minio_files=[])])
+                else:
+                    row = dict(case_id=case_id, status="VALID", answer=answer)
+                if checkpoint and row["status"] == "VALID":
+                    checkpoint(row, report)
+                history.extend(_history(case["inputs"], answer))
         check_effects(rows, changes, set(target_ids or ids), delta=delta, full=phase == "FULL_EVAL")
         if new_skill:
             check_joint_skill(rows, new_skill, snapshot["case_groups"])
@@ -321,3 +324,56 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
         score_overall=sum(row["quality_score"] for row in rows) / total if status == "VALID" else None,
     )
     return {"report_ref": report, "cases": rows, "agent_runs": agent_runs, "status": status}
+
+
+def verified_receipt(result, scope):
+    receipt = result.receipt
+    if not receipt or any(receipt.get(key) != value for key, value in {
+        "core": scope.expected_core, "runtime_build": scope.expected_runtime_build, "phase": scope.phase,
+        "task_id": scope.task_id, "attempt_id": scope.attempt_id, "candidate_id": scope.candidate_id, "case_id": scope.case_id,
+        "asset_digest": scope.asset_digest,
+    }.items()):
+        raise ValueError("runtime_mismatch")
+    answer = receipt.get("root_answer")
+    if receipt["blocked"]:
+        raise ValueError("replay_blocked")
+    if not answer:
+        raise ValueError("root_answer_missing")
+    if not receipt["requests"]:
+        raise ValueError("model_request_missing")
+    return receipt
+
+
+def _history(inputs, answer):
+    return [SimpleNamespace(role="user", content=inputs["query"], minio_files=_materials(inputs)),
+            SimpleNamespace(role="assistant", content=answer, minio_files=[])]
+
+
+async def trial_pair(task_id, attempt_id, candidate_id, agent_id, version, changes, body, user, tenant, expected):
+    """Reuse the signed evaluation route, without opening or scoring an evaluation."""
+    from nexent.monitor.local_content import local_content_value
+
+    turns = [dict(evaluation_set_case_id=i, inputs=turn.model_dump())
+             for i, turn in enumerate([*body.history, body.inputs], 1)]
+    frozen = await freeze_execution(agent_id=agent_id, agent_version_no=version, cases=turns,
+                                    user_id=user, tenant_id=tenant)
+    if expected and expected != digest(frozen["prepared"]):
+        raise ValueError("snapshot_changed")
+    history = [message for turn in body.history for message in _history(turn.model_dump(), turn.answer)]
+    inputs = build_evaluation_input(body.inputs.query, _materials(body.inputs.model_dump()), history, user, tenant)
+    results = {}
+    for name, cid, edits in (("baseline", None, []), ("candidate", candidate_id, changes)):
+        prepared = await _phase_snapshot(frozen, edits, user, tenant)
+        scope = EvolutionScope(task_id=task_id, attempt_id=attempt_id, candidate_id=cid, phase="TRIAL",
+                               case_id=len(turns), expected_core=frozen["core"],
+                               expected_runtime_build=frozen["runtime_build"], asset_digest=frozen["asset_digest"],
+                               attachment_digests=frozen["attachments"], changes=edits)
+        payload = prepared.model_copy(update=dict(input=inputs, conversation_id=-uuid4().int, evolution_scope=scope))
+        started = monotonic()
+        run = await _run_case(_agentos_client(), payload, None, user, tenant)
+        receipt = verified_receipt(run, scope)
+        tools = [event["tool_name"] for event in run.events if event.get("type") == "tool" and event.get("tool_name")]
+        results[name] = dict(answer=local_content_value(receipt["root_answer"], redact_json_strings=True),
+                             execution_id=receipt["execution_id"], duration_ms=round((monotonic() - started) * 1000),
+                             model_calls=len(receipt["requests"]), tools=tools, agent_runs=1)
+    return results

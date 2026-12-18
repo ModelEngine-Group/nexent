@@ -24,10 +24,12 @@ import {
 import { useDiagnosis } from "@/hooks/evolution/diagnosis";
 import { trajectoryService } from "@/services/trajectoryService";
 import type {
+  StartValues,
   DiagnosisSource,
   StepReference,
   DiagnosisReport,
 } from "@/types/evolution";
+import { StartTask } from "./StartTask";
 import { evolutionService } from "@/services/evolutionService";
 
 function sourceName(source: DiagnosisSource) {
@@ -472,7 +474,54 @@ export function DiagnosisResults({
   );
 }
 
+function selectedTrace(
+  report: DiagnosisReport,
+  selected: string[],
+  objective: string
+): StartValues {
+  const refs = (items: StepReference[]) =>
+    items.map(({ trajectory_id, node_id, span_id, trace_id }) => ({
+      trajectory_id,
+      node_id,
+      span_id,
+      trace_id,
+    }));
+  const trace_sources: DiagnosisSource[] = [];
+  const versions = new Map<
+    string,
+    { agent_id: number; agent_version_no: number }
+  >();
+  const issues = report.items.flatMap((item) => {
+    const chosen = item.findings.filter((issue) => selected.includes(issue.id));
+    if (!chosen.length) return [];
+    trace_sources.push(item.source);
+    for (const s of item.segments ?? []) {
+      if (Number(s.agent_id) > 0 && s.agent_version_no)
+        versions.set(s.agent_id + "/" + s.agent_version_no, {
+          agent_id: Number(s.agent_id),
+          agent_version_no: s.agent_version_no,
+        });
+    }
+    return chosen.map(
+      ({ cause, expected, verification, evidence, counterevidence }) => ({
+        cause,
+        expected,
+        verification,
+        evidence: refs(evidence),
+        counterevidence: refs(counterevidence),
+      })
+    );
+  });
+  return {
+    trace_sources,
+    issues,
+    objective,
+    title: issues[0]?.cause.slice(0, 100),
+    ...(versions.size === 1 ? [...versions.values()][0] : {}),
+  };
+}
 export function Diagnosis() {
+  const [seed, launch] = useState<StartValues>();
   const state = useDiagnosis();
   const access = useEvolutionAccess();
   const t = useEvolutionText();
@@ -561,6 +610,22 @@ export function Diagnosis() {
           onSelect={(selected) => state.edit({ selected })}
           onLocate={setStep}
         />
+      )}
+      {access.center && state.report && !evaluation && (
+        <>
+          <Button
+            type="primary"
+            disabled={state.loading || !state.selected.length}
+            onClick={() =>
+              launch(
+                selectedTrace(state.report!, state.selected, state.objective)
+              )
+            }
+          >
+            {t("traceStart")}
+          </Button>
+          {seed && <StartTask seed={seed} onClose={() => launch(undefined)} />}
+        </>
       )}
       {state.report && step?.agent_evaluation_id && access.evaluation && (
         <CaseEvidence reference={step} close={() => setStep(undefined)} />

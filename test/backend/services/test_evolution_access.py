@@ -18,7 +18,7 @@ def test_approved_history_overrides_recommendation_only_for_display_and_publish(
     t = record()
     earlier, newer = version(3), version(8)
     assert select_candidate(t, [earlier, newer]) == newer
-    assert "approve" in candidate_actions(t, earlier, None, True, False)
+    assert not candidate_actions(t, earlier, None, True, False)
     earlier.status = "APPROVED"
     assert select_candidate(t, [earlier, newer]) == earlier
     assert "publish" in candidate_actions(t, earlier, 3, True, False)
@@ -47,3 +47,10 @@ def test_a_stale_frozen_core_requires_a_new_baseline():
     assert task_actions(task, True) == []
     task.stop_reason = "execution_failed"
     assert task_actions(task, True) == ["retry"]
+
+
+def test_unselected_failed_history_has_no_default():
+    task = record("NO_IMPROVEMENT")
+    task.selected_candidate_id = None
+    assert select_candidate(task, [version(9, "REJECTED")]) is None
+    assert candidate_actions(record("FAILED"), version(8), None, True, False) == []

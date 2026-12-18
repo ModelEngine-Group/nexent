@@ -7,7 +7,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
-from contracts.constants.constants import MAX_EVALUATORS_PER_RUN
+from contracts.constants.constants import MAX_CASES_PER_SET, MAX_EVALUATORS_PER_RUN
+from contracts.reply_trace import ReplySource, StrictBody, TraceInputs
+from management.services.evolution.attribution import Execution
 
 Component = Literal[
     "prompt",
@@ -27,23 +29,18 @@ UNAVAILABLE = {
 }
 
 
-class TaskInput(BaseModel):
+class CommonInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
 
     title: str = Field(min_length=1, max_length=100)
     agent_id: PositiveInt
     agent_version_no: PositiveInt
-    evaluation_set_id: PositiveInt
-    source_evaluation_id: PositiveInt | None = None
-    primary_evaluator_id: PositiveInt
     required_evaluator_ids: list[PositiveInt] = Field(
         default_factory=list, max_length=MAX_EVALUATORS_PER_RUN - 1
     )
     scope_mode: Literal["auto", "custom"] = "auto"
     allow_tool_config: bool = False
     components: list[Component] | None = Field(default=None, min_length=1)
-    case_ids: list[PositiveInt] | None = Field(default=None, min_length=1)
-    focus_case_ids: list[PositiveInt] = Field(default_factory=list)
     objective: str | None = None
     max_rounds: PositiveInt = 3
     batch_size: PositiveInt = 5
@@ -56,21 +53,96 @@ class TaskInput(BaseModel):
                 raise ValueError("automatic_scope_conflict")
         elif not self.components or "allow_tool_config" in self.model_fields_set:
             raise ValueError("custom_scope_conflict")
-        for values in (
-            self.components,
-            self.case_ids,
-            self.focus_case_ids,
-            [self.primary_evaluator_id, *self.required_evaluator_ids],
-        ):
+        if self.components and len(set(self.components)) != len(self.components):
+            raise ValueError("duplicate_selection")
+        return self
+
+    def normalized(self):
+        fields = self.model_dump(mode="json", exclude={"allow_tool_config" if self.components else "components"})
+        return {key: sorted(value) if isinstance(value, list) and key not in ("trace_sources", "issues", "cases")
+                else value for key, value in fields.items()}
+
+
+class TaskInput(CommonInput):
+    evaluation_set_id: PositiveInt
+    source_evaluation_id: PositiveInt | None = None
+    primary_evaluator_id: PositiveInt
+    case_ids: list[PositiveInt] | None = Field(default=None, min_length=1)
+    focus_case_ids: list[PositiveInt] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_selection(self):
+        for values in (self.case_ids, self.focus_case_ids, [self.primary_evaluator_id, *self.required_evaluator_ids]):
             if values and len(values) != len(set(values)):
                 raise ValueError("duplicate_selection")
         if self.case_ids and not set(self.focus_case_ids).issubset(self.case_ids):
             raise ValueError("focus_outside_coverage")
         return self
 
-    def normalized(self):
-        fields = self.model_dump(exclude={"allow_tool_config" if self.components else "components"})
-        return {key: sorted(value) if isinstance(value, list) else value for key, value in fields.items()}
+class Evidence(StrictBody):
+    trajectory_id: str
+    node_id: str
+    trace_id: str
+    span_id: str
+
+
+class Issue(StrictBody):
+    cause: str = Field(min_length=1, max_length=2000)
+    expected: str = Field(min_length=1, max_length=3000)
+    verification: str = Field(min_length=1, max_length=3000)
+    evidence: list[Evidence] = Field(min_length=1)
+    counterevidence: list[Evidence] = []
+
+
+class PrivateLabel(StrictBody):
+    answer: str = ""
+    requirements: list[str] = []
+
+
+class PriorTurn(TraceInputs):
+    answer: str = Field(min_length=1)
+
+
+class TrialInput(StrictBody):
+    content_digest: str
+    inputs: TraceInputs
+    history: list[PriorTurn] = Field(default_factory=list, max_length=50)
+
+
+class TaskCase(StrictBody):
+    inputs: TraceInputs
+    label: PrivateLabel
+    source: ReplySource | Execution | None = None
+    is_target: bool
+    review: Literal["human_verified"]
+    session_id: str | None = Field(default=None, min_length=1, max_length=128)
+    turn_order: PositiveInt | None = None
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if (self.session_id is None) != (self.turn_order is None):
+            raise ValueError("session_gap")
+        return self
+
+
+class TraceInput(CommonInput):
+    trace_sources: list[ReplySource | Execution] = Field(min_length=1, max_length=MAX_CASES_PER_SET)
+    issues: list[Issue] = Field(min_length=1, max_length=MAX_CASES_PER_SET)
+    review_first: bool = False
+    evaluation_set_id: PositiveInt | None = None
+    primary_evaluator_id: PositiveInt | None = None
+    target_case_ids: list[PositiveInt] | None = Field(default=None, min_length=1)
+    cases: list[TaskCase] | None = Field(default=None, min_length=1, max_length=MAX_CASES_PER_SET)
+
+    @model_validator(mode="after")
+    def one_dataset(self):
+        if self.cases and (self.evaluation_set_id or self.target_case_ids):
+            raise ValueError("ambiguous_dataset")
+        return self
+
+
+class TraceStart(TraceInput):
+    config_digest: str
 
 
 class StartInput(TaskInput):
@@ -98,14 +170,21 @@ def expand_cases(cases, ids):
     ]
 
 
-def compile_plan(request: TaskInput, cases, targets, execution, reasons=()):
+def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, reasons=()):
     reasons = list(reasons)
     args = request.normalized()
     args.pop("config_digest", None)
+    trace = isinstance(request, TraceInput)
+    if trace:
+        execution = dict(execution, validation_input={k: args.pop(k) for k in (
+            "cases", "target_case_ids", "evaluation_set_id", "primary_evaluator_id", "required_evaluator_ids"
+        )})
+        args.update(case_ids=[], focus_case_ids=[], source_evaluation_id=None)
+    args["origin"] = "trace" if trace else ("evaluation" if request.source_evaluation_id else "set")
     available = {row["evaluation_set_case_id"] for row in cases}
     ids = args["case_ids"] or sorted(available)
     selected = set(ids)
-    if not selected or not selected <= available or not set(request.focus_case_ids) <= selected:
+    if not trace and (not selected or not selected <= available or not set(request.focus_case_ids) <= selected):
         reasons.append("invalid_case_selection")
     covered = expand_cases(cases, ids)
     n = len(covered)
@@ -130,7 +209,7 @@ def compile_plan(request: TaskInput, cases, targets, execution, reasons=()):
         or context.get("hard_input_budget_tokens")
     )
     run_estimate = n * (1 + 2 * request.max_rounds)
-    if request.max_agent_runs is not None and request.max_agent_runs < 2 * n + 1:
+    if not trace and request.max_agent_runs is not None and request.max_agent_runs < 2 * n + 1:
         reasons.append("budget_insufficient")
     requested = set(request.components or UNAVAILABLE)
     if request.scope_mode == "auto" and not request.allow_tool_config:
@@ -176,7 +255,10 @@ def compile_plan(request: TaskInput, cases, targets, execution, reasons=()):
             c["evaluation_set_case_id"] for c in covered if c["evaluation_set_case_id"] not in selected
         ],
         baseline_runs=n,
-        min_agent_runs=2 * n + 1,
+        min_agent_runs=2 * n + 1 if n else 0,
+        validation_missing=execution.get("validation_missing", ["target_and_control", "evaluator_required"] if trace else []),
+        editable_targets=snapshot["targets"] if trace else [],
+        matched_rule=execution.get("matched_rule"),
         run_estimate=run_estimate,
         token_budget=limit * run_estimate if limit else None,
         token_budget_basis="max_input_tokens_per_run",

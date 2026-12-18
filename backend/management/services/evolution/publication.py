@@ -91,7 +91,8 @@ def checked_report(task, candidate, tenant):
     validation = candidate.validation
     report_id = (validation.get("full") or validation["joint"])["report_evaluation_id"]
     try:
-        report = get_agent_evaluation(report_id, tenant)
+        private = {"private_task_id": task.task_id} if (getattr(task, "snapshot", None) or {}).get("private_set") else {}
+        report = get_agent_evaluation(report_id, tenant, **private)
     except AppException as exc:
         if exc.error_code == ErrorCode.COMMON_RESOURCE_NOT_FOUND:
             conflict("validation_changed")

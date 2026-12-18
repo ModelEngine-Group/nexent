@@ -24,6 +24,8 @@ def choose_parent(rows, parent_id):
     baseline = next(
         (a.decision["result_ref"] for a, c in rows if a.phase == "BASELINE" and a.result == "ACCEPTED"), None
     )
+    if not baseline:
+        baseline = next((a.decision["baseline_ref"] for a, _ in rows if (a.decision or {}).get("baseline_ref")), None)
     if parent_id is None:
         return baseline, baseline
     parent = next(
@@ -173,14 +175,17 @@ async def start(request, user, tenant):
             agent_id=request.agent_id,
             base_version=request.agent_version_no,
             objective=request.objective,
-            source_evaluation_id=request.source_evaluation_id,
+            source_evaluation_id=snapshot.get("source_evaluation_id"),
             snapshot=record,
             max_rounds=request.max_rounds,
             batch_size=request.batch_size,
             max_agent_runs=request.max_agent_runs,
         )
         task_id = task.task_id
-        add_attempt(session, task, [], user, "BASELINE", None, target_ids=snapshot["case_ids"])
+        if snapshot.get("origin") == "trace":
+            add_attempt(session, task, [], user, "GENERATING", None, target_ids=[], decision={"operation": "trace_first"})
+        else:
+            add_attempt(session, task, [], user, "BASELINE", None, target_ids=snapshot["case_ids"])
     dispatch(run_offline, task_id, user, tenant)
     return dict(task_id=task_id, status="QUEUED")
 
@@ -189,7 +194,15 @@ def retry(session, task, attempt_id, user):
     rows = db.history(session, task)
     if not rows or rows[-1][0].attempt_id != attempt_id:
         conflict("attempt_changed")
-    phase = "DIAGNOSING" if choose_parent(rows, None)[0] else "BASELINE"
+    current, draft = rows[-1]
+    if draft:
+        if draft.status != "DRAFT":
+            conflict("candidate_state_changed")
+        db.touch(current, user, result=None, end_time=None)
+        db.touch(task, user, status="QUEUED", stop_reason=None)
+        return current.attempt_id
+    trace = (current.decision or {}).get("operation") == "trace_first"
+    phase = "GENERATING" if trace else ("DIAGNOSING" if choose_parent(rows, None)[0] else "BASELINE")
     attempt = add_attempt(
         session,
         task,
@@ -198,6 +211,7 @@ def retry(session, task, attempt_id, user):
         phase,
         task.selected_candidate_id,
         target_ids=task.snapshot["case_ids"] if phase == "BASELINE" else [],
+        decision={k: v for k, v in (current.decision or {}).items() if k in {"operation", "checkpoint_ref"}},
     )
     db.touch(task, user, status="QUEUED", stop_reason=None)
     return attempt.attempt_id
@@ -217,37 +231,33 @@ async def run_offline(task_id, user, tenant):
             rows = db.history(session, task)
             a, c = rows[-1]
             if a.result:
-                rounds = sum(
-                    x.phase != "BASELINE" and x.result not in ("INCONCLUSIVE", None) for x, _ in rows
-                )
+                rounds = sum(1 for x, candidate in rows if candidate and
+                             (x.decision or {}).get("operation") != "manual")
                 if rounds >= task.max_rounds:
                     finish(task, user, "round_limit")
                     return
-                a = add_attempt(
-                    session, task, rows, user, "DIAGNOSING", task.selected_candidate_id, target_ids=[]
-                )
+                a = add_attempt(session, task, rows, user, "DIAGNOSING", task.selected_candidate_id, target_ids=[])
                 c = None
-            manual = c is not None
-            aid = a.attempt_id
-            if a.phase == "BASELINE":
-                if task.max_agent_runs and task.consumed_runs + len(snapshot["cases"]) > task.max_agent_runs:
-                    finish(task, user, "budget_exhausted")
-                    return
-                base_ref = None
-            else:
-                base_ref, parent_ref = choose_parent(rows, None if manual else a.parent_id)
-                parent = next((p for _, p in rows if p and p.candidate_id == a.parent_id), None)
-                changes_ref = parent.cumulative_diff_ref if parent else None
-                if manual:
-                    validation_parent = (a.decision or {}).get("comparison_parent_id")
-                    base_ref, parent_ref = choose_parent(rows, validation_parent)
+            decision = a.decision or {}
+            manual = decision.get("operation") == "manual"
+            aid, has_candidate = a.attempt_id, c is not None
+            base_ref, parent_ref = choose_parent(rows, decision.get("comparison_parent_id", a.parent_id))
+            parent = next((p for _, p in rows if p and p.candidate_id == a.parent_id), None)
+            changes_ref = parent.cumulative_diff_ref if parent else None
         job = Experiment(task_id, aid, snapshot, user, tenant)
+        if snapshot.get("origin") == "trace" and not snapshot["case_ids"]:
+            if not has_candidate and not job.generate(None, []):
+                return
+            if not await job.prepare_trace():
+                return
+            snapshot = job.snapshot
+            has_candidate = True
         if base_ref is None:
             await job.baseline()
             continue
         initial = material.read(tenant, base_ref)
         parent = initial if base_ref == parent_ref else material.read(tenant, parent_ref)
-        if not manual:
+        if not has_candidate:
             changes = material.read(tenant, changes_ref) if changes_ref else []
             if not job.generate(parent, changes):
                 return
@@ -271,6 +281,30 @@ class Experiment:
         if task.status != "RUNNING" or a.attempt_id != self.aid:
             raise ValueError("cancelled")
         return a, c
+
+    async def prepare_trace(self):
+        from contracts.errors.exceptions import AppException
+        from management.services.evolution.validation import freeze_validation
+
+        reason = "review_first" if self.snapshot["review_first"] else "validation_required"
+        if not self.snapshot["review_first"] and not self.snapshot["validation_missing"]:
+            try:
+                with self.lock() as (session, task):
+                    a, _ = self.current(session, task)
+                    self.snapshot = await freeze_validation(
+                        session, task, a, self.snapshot["validation_input"], self.user, self.tenant
+                    )
+                return True
+            except AppException as exc:
+                reason = (exc.details or {}).get("reason", "validation_required")
+        with self.lock() as (session, task):
+            a, _ = self.current(session, task)
+            db.touch(a, self.user, phase="VALIDATING", end_time=db.utcnow())
+            pending = dict(task.snapshot)
+            if reason != "review_first" and reason != "validation_required":
+                pending["validation_missing"] = [reason]
+            db.touch(task, self.user, status="COMPLETED", stop_reason=reason, snapshot=pending)
+        return False
 
     async def execute(self, phase, **kwargs):
         from management.services.evolution.execution import execute_phase
@@ -303,14 +337,32 @@ class Experiment:
         return report
 
     async def baseline(self):
-        report = await self.execute("BASELINE")
+        with self.lock() as (session, task):
+            a, _ = self.current(session, task)
+            key = (a.decision or {}).get("checkpoint_ref")
+            completed = material.read(self.tenant, key) if key else {}
+            missing = len(self.snapshot["cases"]) - len(completed)
+            if task.max_agent_runs and task.consumed_runs + missing > task.max_agent_runs:
+                raise ValueError("budget_exhausted")
+
+        def checkpoint(row, report_id):
+            completed[str(row["case_id"])] = dict(row, report_ref=report_id)
+            ref = material.put(self.tenant, "baseline", completed)
+            with self.lock() as (session, task):
+                a, _ = self.current(session, task)
+                db.touch(a, self.user, decision={**(a.decision or {}), "checkpoint_ref": ref})
+
+        report = await self.execute("BASELINE", completed=completed, checkpoint=checkpoint)
         scores(report)
         if set(self.snapshot["case_ids"]) != {r["case_id"] for r in report["cases"]}:
             raise ValueError("incomplete_coverage")
         ref = material.put(self.tenant, "results", report)
         with self.lock() as (session, task):
-            a, _ = self.current(session, task)
-            db.touch(a, self.user, result="ACCEPTED", decision=dict(result_ref=ref), end_time=db.utcnow())
+            a, draft = self.current(session, task)
+            if draft:
+                db.touch(a, self.user, phase="VALIDATING", decision={**a.decision, "baseline_ref": ref})
+            else:
+                db.touch(a, self.user, result="ACCEPTED", decision=dict(result_ref=ref), end_time=db.utcnow())
 
     def generate(self, parent, changes):
         from nexent.core.agents.cores.jiuwen.execution_loop import get_execution_loop
@@ -340,11 +392,19 @@ class Experiment:
 
         # Evaluation workers have separate loops. Jiuwen's shared callbacks and HTTP clients
         # must stay on the SDK-owned loop, even for concurrent runs of the same model.
-        proposal = get_execution_loop(config_thread_manager).run(
-            lambda: propose(self.snapshot, parent, changes, self.tenant, generating, user=self.user)
-        )
+        if parent is None:
+            from management.services.evolution.jiuwen import trace_proposal
+
+            proposal = get_execution_loop(config_thread_manager).run(
+                lambda: trace_proposal(self.snapshot, self.user, self.tenant)
+            )
+        else:
+            proposal = get_execution_loop(config_thread_manager).run(
+                lambda: propose(self.snapshot, parent, changes, self.tenant, generating, user=self.user)
+            )
         if proposal is None:
             return False
+        proposal = dict(proposal)
         issue = proposal.pop("analysis", None)
         ref = material.put(self.tenant, "analysis", issue) if issue else None
         with self.lock() as (session, task):
@@ -365,7 +425,9 @@ class Experiment:
                 }
             )
             db.touch(a, self.user, phase="VALIDATING", issue_ref=ref, decision=proposal)
-            save_candidate(session, a, delta, cumulative, self.user, self.tenant)
+            candidate = save_candidate(session, a, delta, cumulative, self.user, self.tenant)
+            if parent is None:
+                db.touch(candidate, self.user, validation={"destination": destination(task, cumulative)})
         return True
 
     async def validate(self, initial, parent):
@@ -374,7 +436,9 @@ class Experiment:
             ids = a.target_ids
             if not ids:
                 raise ValueError("missing_targets")
-            if task.max_agent_runs and task.consumed_runs + budget(self.snapshot, ids) > task.max_agent_runs:
+            prior = (a.decision or {}).get("screen_ref")
+            needed = len(self.snapshot["cases"]) if prior else budget(self.snapshot, ids)
+            if task.max_agent_runs and task.consumed_runs + needed > task.max_agent_runs:
                 raise ValueError("budget_exhausted")
             changes = material.read(self.tenant, c.cumulative_diff_ref)
             delta = material.read(self.tenant, c.delta_ref)
@@ -394,7 +458,13 @@ class Experiment:
                 "destination": destination(task, changes),
                 "target_ids": ids,
             }
-        target = await self.execute("TARGET_EVAL", case_ids=ids, **kwargs)
+        if prior:
+            saved = material.read(self.tenant, prior)
+            if saved["identity"] != identity:
+                raise ValueError("invalid_target_proof")
+            target = saved["target"]
+        else:
+            target = await self.execute("TARGET_EVAL", case_ids=ids, **kwargs)
         proof, outcome = review(initial, parent, target, None, ids, identity)
         validation["target"] = summarize(parent, target)
         comparison = dict(proof=proof, target=target)
@@ -403,11 +473,19 @@ class Experiment:
             with self.lock() as (session, task):
                 a, c = self.current(session, task)
                 db.touch(c, self.user, validation=validation)
-                db.touch(a, self.user, decision={**a.decision, "proof": proof})
+                screen_ref = prior or material.put(self.tenant, "screen", dict(identity=identity, target=target))
+                db.touch(a, self.user, decision={**a.decision, "proof": proof, "screen_ref": screen_ref})
             full = await self.execute("FULL_EVAL", **kwargs)
             outcome = decide_full(initial, parent, full, proof, identity)
             validation["full"] = summarize(parent, full)
             validation.update(validation["full"])
+            validation["from_baseline"] = summarize(initial, full)
+            validation["baseline"] = summarize(initial, initial)
+            baseline_scores = scores(initial)
+            validation["case_changes"] = [
+                dict(case_id=row["case_id"], before=baseline_scores[str(row["case_id"])], after=row["quality_score"],
+                     passed=row["passed"]) for row in full["cases"]
+            ]
             result_ref = material.put(self.tenant, "results", full)
             validation["evidence"] = [
                 dict(case_id=r["case_id"], execution_id=r["receipt"]["execution_id"]) for r in full["cases"]

@@ -6,7 +6,7 @@ from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import bound_ambient_session, get_db_session
 from management.db.evolution import repository as db
 from management.services.evolution import material, runner, views
-from management.services.evolution.access import APPROVED, authorized, candidate_actions, task_actions
+from management.services.evolution.access import APPROVED, authorized, candidate_actions, select_candidate, task_actions
 from management.services.evolution.context import conflict, fail
 from management.services.evolution.decisions import apply_edit, field_key
 from management.services.evolution.preflight import digest
@@ -80,6 +80,7 @@ def revision(session, task, rows, a, c, changes, value, user, tenant):
         if k in {"component", "field_path", "binding_id", "skill_id", "tool_id", "diagnosis_category"}
     }
     decision.update(
+        operation="manual",
         comparison_parent_id=c.candidate_id
         if a.result == "ACCEPTED"
         else (a.decision or {}).get("comparison_parent_id", a.parent_id)
@@ -87,7 +88,10 @@ def revision(session, task, rows, a, c, changes, value, user, tenant):
     attempt = runner.add_attempt(
         session, task, rows, user, "VALIDATING", c.candidate_id, target_ids=a.target_ids, decision=decision
     )
-    return runner.save_candidate(session, attempt, change, updated, user, tenant).candidate_id
+    draft = runner.save_candidate(session, attempt, change, updated, user, tenant)
+    if task.kind == "offline":
+        db.touch(draft, user, validation={"destination": runner.destination(task, updated)})
+    return draft.candidate_id
 
 
 async def mutate(candidate_id, action, body, user, tenant):
@@ -100,7 +104,20 @@ async def mutate(candidate_id, action, body, user, tenant):
         rows = db.history(session, task)
         a, c = next((a, c) for a, c in rows if c and c.candidate_id == candidate_id)
         approved = next((x.candidate_id for _, x in rows if x and x.status in APPROVED), None)
+        current = select_candidate(task, [x for _, x in rows if x])
+        # While validating, the UI shows the last accepted result. Only the running
+        # attempt itself can acknowledge a duplicate validation submission.
+        pending = (action == "validate" and task.kind == "offline" and task.status in {"QUEUED", "RUNNING"}
+                   and c is rows[-1][1] and c.status == "DRAFT" and not approved
+                   and (c.validation or {}).get("request_digest") == digest(body))
+        if current is not c and not pending:
+            conflict("candidate_changed")
+        if task.kind == "offline" and task.status in {"CANCELLED", "FAILED"}:
+            conflict("task_state_changed")
         if body["content_digest"] != c.content_digest:
+            conflict("candidate_changed")
+        changes = material.read(tenant, c.cumulative_diff_ref)
+        if not changes or digest(changes) != c.content_digest:
             conflict("candidate_changed")
         if action == "publish" and c.release and (c.status == "PUBLISHED" or c.release.get("skill_id")):
             if c.approved_target != target:
@@ -109,6 +126,13 @@ async def mutate(candidate_id, action, body, user, tenant):
         if action == "approve" and c.status == "APPROVED":
             if c.approved_target != target:
                 conflict("target_changed")
+            if task.status != "COMPLETED":
+                conflict("task_state_changed")
+            check_approval(a, c, target)
+            from management.services.evolution.publication import checked_report, check_destination
+
+            checked_report(task, c, tenant)
+            check_destination(task, target, user, tenant)
             db.touch(c, user, release_note=body.get("release_note", c.release_note))
             return dict(status=c.status, candidate_id=candidate_id, approved_target=target)
         if (
@@ -123,13 +147,16 @@ async def mutate(candidate_id, action, body, user, tenant):
                 if current["request_digest"] != c.validation["environment_digest"]:
                     conflict("environment_changed")
             return dict(task_id=task_id)
-        if action not in candidate_actions(task, c, approved, True, False):
+        stale = (task.kind == "offline" and task.snapshot.get("origin") == "trace"
+                 and views.batch_query_current_version_nos([task.agent_id], tenant).get(task.agent_id) != task.base_version)
+        if action not in candidate_actions(task, c, approved, True, stale):
             conflict("candidate_state_changed")
-        changes = material.read(tenant, c.cumulative_diff_ref)
-        if not changes or digest(changes) != c.content_digest:
-            conflict("candidate_changed")
         if action == "reject":
+            discard = c.status == "DRAFT" and (a.decision or {}).get("operation") == "manual"
             db.touch(c, user, status="REJECTED", release_note=body.get("reason"))
+            db.touch(a, user, decision={**(a.decision or {}), "discarded" if discard else "review_rejected": True})
+            if not discard:
+                db.touch(task, user, stop_reason="review_rejected")
         elif action == "revise":
             candidate_id = revision(session, task, rows, a, c, changes, body["value"], user, tenant)
         elif action == "validate":
@@ -141,12 +168,18 @@ async def mutate(candidate_id, action, body, user, tenant):
                     validate_online,
                 )
 
+                if body.get("cases"):
+                    fail("invalid_case_selection")
                 prepared = await prepare_validation(task, c, body, user, tenant)
                 dispatch = (validate_online, candidate_id, prepared)
             else:
                 if runner.destination(task, changes) != target:
                     conflict("target_changed")
-                if any(k not in ("target", "content_digest") for k in body):
+                if task.snapshot.get("origin") == "trace" and not task.snapshot.get("case_ids"):
+                    from management.services.evolution.validation import freeze_validation
+
+                    await freeze_validation(session, task, a, body, user, tenant)
+                elif any(k not in ("target", "content_digest") for k in body):
                     fail("frozen_evaluation_required")
                 dispatch = (runner.run_offline,)
             db.touch(task, user, status="QUEUED", stop_reason=None)
@@ -187,3 +220,27 @@ async def mutate(candidate_id, action, body, user, tenant):
         runner.dispatch(dispatch[0], task_id, user, tenant, *dispatch[1:])
         return dict(task_id=task_id)
     return views.get_candidate(candidate_id, user, tenant)
+
+
+async def trial(candidate_id, body, user, tenant):
+    from management.services.evolution.execution import trial_pair
+
+    with get_db_session() as session, bound_ambient_session(session):
+        task = db.task_for_candidate(session, tenant, candidate_id, lock=True)
+        require_write(task, user)
+        rows = db.history(session, task)
+        current = select_candidate(task, [c for _, c in rows if c])
+        if not current or current.candidate_id != candidate_id or current.content_digest != body.content_digest:
+            conflict("candidate_changed")
+        stale = views.batch_query_current_version_nos([task.agent_id], tenant).get(task.agent_id) != task.base_version
+        if "trial" not in candidate_actions(task, current, None, True, stale):
+            conflict("candidate_state_changed")
+        changes = material.read(tenant, current.cumulative_diff_ref)
+        if digest(changes) != body.content_digest:
+            conflict("candidate_changed")
+        args = (task.task_id, current.attempt_id, candidate_id, task.agent_id, task.base_version, changes,
+                body, user, tenant, task.snapshot.get("resource_digest"))
+    try:
+        return await trial_pair(*args)
+    except ValueError as exc:
+        fail(str(exc) if str(exc).isidentifier() else "input_unavailable")

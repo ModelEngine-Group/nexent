@@ -27,7 +27,12 @@ import {
 import { formRequest, groupComponents } from "@/lib/evolution";
 import { evolutionService as service } from "@/services/evolutionService";
 import type { ComponentId, Preview, StartValues } from "@/types/evolution";
-import { AgentInputs, EvaluationInputs } from "./Inputs";
+import {
+  AgentInputs,
+  EvaluationInputs,
+  useSetCases,
+  CaseInput,
+} from "./Inputs";
 import { CoverageInput, FocusInput } from "./CaseSelection";
 
 export function ScopePicker({
@@ -196,6 +201,8 @@ export function StartTask({
     const id = setTimeout(() => settle(value), 300);
     return () => clearTimeout(id);
   }, [value]);
+  const trace = !!value.trace_sources;
+  const cases = useSetCases(trace ? value.evaluation_set_id : undefined);
   const request = formRequest(value);
   const preview = useQuery({
     queryKey: ["evolution", ...scope, "preview", request],
@@ -222,7 +229,7 @@ export function StartTask({
       : undefined;
   const advanced = (
     <Flex vertical gap={16}>
-      <CoverageInput value={value} change={change} />
+      {!trace && <CoverageInput value={value} change={change} />}
       <Flex gap={16}>
         {(["max_rounds", "batch_size", "max_agent_runs"] as const).map((k) => (
           <label className="flex min-w-0 flex-1 flex-col gap-1.5" key={k}>
@@ -273,12 +280,60 @@ export function StartTask({
           change={change}
           readOnly={!!value.source_evaluation_id}
         />
-        <EvaluationInputs
-          value={value}
-          change={change}
-          readOnly={!!value.source_evaluation_id}
-          focusSelector={<FocusInput value={value} change={change} />}
-        />
+        {trace ? (
+          <Flex vertical gap={10}>
+            <strong>
+              {e("traceIssues")} · {value.trace_sources?.length}{" "}
+              {e("diagnosis.sources")}
+            </strong>
+            {value.issues?.map((issue, i) => (
+              <div key={i}>
+                {issue.cause} → {issue.expected} · {issue.verification}
+              </div>
+            ))}
+            <Checkbox
+              checked={value.review_first}
+              onChange={(ev) => change({ review_first: ev.target.checked })}
+            >
+              {e("reviewFirst")}
+            </Checkbox>
+            <Collapse
+              size="small"
+              items={[
+                {
+                  key: "validation",
+                  label: e("optionalValidation"),
+                  children: (
+                    <EvaluationInputs
+                      value={value}
+                      change={change}
+                      focusSelector={
+                        <CaseInput
+                          cases={cases}
+                          label={e("targetCases")}
+                          value={value.target_case_ids}
+                          onChange={(ids) =>
+                            change({
+                              target_case_ids: ids.length ? ids : undefined,
+                            })
+                          }
+                          maxCount={Math.max(0, (cases.data?.length ?? 0) - 1)}
+                        />
+                      }
+                    />
+                  ),
+                },
+              ]}
+            />
+          </Flex>
+        ) : (
+          <EvaluationInputs
+            value={value}
+            change={change}
+            readOnly={!!value.source_evaluation_id}
+            focusSelector={<FocusInput value={value} change={change} />}
+          />
+        )}
         <ScopePicker value={value} change={change} preview={current} />
         <label className="flex flex-col gap-1.5">
           {e("objective")}
@@ -315,58 +370,97 @@ export function StartTask({
             title={e("preview")}
             description={
               <Flex vertical gap={4}>
-                <Space wrap size={[16, 2]}>
-                  {current.source_case_count != null && (
+                {trace ? (
+                  <>
+                    {current.matched_rule && (
+                      <span>
+                        {e("matchedRule")} · {current.matched_rule}
+                      </span>
+                    )}
+                    {current.validation_missing?.map((k) => (
+                      <span key={k}>{e(k)}</span>
+                    ))}
+                    {!!current.editable_targets?.length && (
+                      <Collapse
+                        size="small"
+                        items={current.editable_targets.map((x, i) => ({
+                          key: i,
+                          label: [
+                            e(x.component),
+                            x.name,
+                            x.binding_id,
+                            x.field_path,
+                          ]
+                            .filter(Boolean)
+                            .join(" · "),
+                          children: (
+                            <pre className="whitespace-pre-wrap break-words">
+                              {x.value ?? "—"}
+                            </pre>
+                          ),
+                        }))}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Space wrap size={[16, 2]}>
+                      {current.source_case_count != null && (
+                        <span>
+                          {e("sourceCases")} {current.source_case_count}
+                        </span>
+                      )}
+                      {current.available_case_count != null && (
+                        <span>
+                          {e("availableCases")} {current.available_case_count}
+                        </span>
+                      )}
+                      <span>
+                        {e("coveredCases")} {current.case_count}
+                      </span>
+                      {uncovered != null && (
+                        <span>{e("notCovered", { count: uncovered })}</span>
+                      )}
+                    </Space>
+                    {!!uncovered && (
+                      <Typography.Text type="warning">
+                        {e("notCoveredHint")}
+                      </Typography.Text>
+                    )}
+                    {!!current.prefix_case_ids?.length && (
+                      <Typography.Paragraph
+                        className="!mb-0"
+                        ellipsis={{ rows: 2, expandable: true }}
+                      >
+                        {e("prefixCases")}{" "}
+                        {current.prefix_case_ids
+                          .map((id) => "#" + id)
+                          .join(", ")}
+                      </Typography.Paragraph>
+                    )}
+                    <Space wrap size={[16, 2]}>
+                      <span>
+                        {e("baselineRuns")}{" "}
+                        {current.baseline_runs ?? current.case_count}
+                      </span>
+                      {current.min_agent_runs != null && (
+                        <span>
+                          {e("minimumRuns")} {current.min_agent_runs}
+                        </span>
+                      )}
+                      <span>
+                        {e("estimatedRuns")} {current.run_estimate}
+                      </span>
+                      <strong>
+                        {e("budgetLimit")}{" "}
+                        {value.max_agent_runs ?? e("unlimited")}
+                      </strong>
+                    </Space>
                     <span>
-                      {e("sourceCases")} {current.source_case_count}
+                      Core · {current.core} · {current.runtime_build}
                     </span>
-                  )}
-                  {current.available_case_count != null && (
-                    <span>
-                      {e("availableCases")} {current.available_case_count}
-                    </span>
-                  )}
-                  <span>
-                    {e("coveredCases")} {current.case_count}
-                  </span>
-                  {uncovered != null && (
-                    <span>{e("notCovered", { count: uncovered })}</span>
-                  )}
-                </Space>
-                {!!uncovered && (
-                  <Typography.Text type="warning">
-                    {e("notCoveredHint")}
-                  </Typography.Text>
+                  </>
                 )}
-                {!!current.prefix_case_ids?.length && (
-                  <Typography.Paragraph
-                    className="!mb-0"
-                    ellipsis={{ rows: 2, expandable: true }}
-                  >
-                    {e("prefixCases")}{" "}
-                    {current.prefix_case_ids.map((id) => "#" + id).join(", ")}
-                  </Typography.Paragraph>
-                )}
-                <Space wrap size={[16, 2]}>
-                  <span>
-                    {e("baselineRuns")}{" "}
-                    {current.baseline_runs ?? current.case_count}
-                  </span>
-                  {current.min_agent_runs != null && (
-                    <span>
-                      {e("minimumRuns")} {current.min_agent_runs}
-                    </span>
-                  )}
-                  <span>
-                    {e("estimatedRuns")} {current.run_estimate}
-                  </span>
-                  <strong>
-                    {e("budgetLimit")} {value.max_agent_runs ?? e("unlimited")}
-                  </strong>
-                </Space>
-                <span>
-                  Core · {current.core} · {current.runtime_build}
-                </span>
                 <Space wrap>
                   {e("available")}
                   {current.resolved_components.length
