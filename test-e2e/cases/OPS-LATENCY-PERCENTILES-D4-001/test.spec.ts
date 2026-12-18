@@ -529,6 +529,10 @@ journey("OPS-LATENCY-PERCENTILES-D4-001", async ({ page, contract }) => {
     ).toBeVisible();
     await expect(panel()).toHaveCount(0);
     expect(requests).toHaveLength(reads);
+    await expectLatencyColumnOrder("MCP 服务明细", [
+      "平均调用耗时（ms）",
+      "调用耗时分位数（ms）",
+    ]);
     await expect(
       detailTable("MCP 服务明细").getByText("P99 30", { exact: true }),
     ).toHaveCSS("text-align", "right");

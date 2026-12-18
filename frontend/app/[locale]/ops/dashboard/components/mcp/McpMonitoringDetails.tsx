@@ -167,7 +167,7 @@ export function McpMonitoringDetails({
       key: "latency_percentiles",
       width: 250,
       align: "right",
-      title: t("ops.monitoring.latency.listColumn"),
+      title: label("latencyPercentiles"),
       render: (_, row) => (
         <LatencyListValues values={row.latency_percentiles} />
       ),
