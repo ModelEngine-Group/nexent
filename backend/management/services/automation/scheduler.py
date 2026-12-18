@@ -8,15 +8,9 @@ from typing import Any, Dict, Hashable
 
 from contracts.automation import ScheduleTrigger
 from contracts.constants import environment
-from contracts.constants.environment import (
-    AGENT_AUTOMATION_ENABLED,
-    AGENT_AUTOMATION_LEASE_SECONDS,
-    AGENT_AUTOMATION_MAX_CONCURRENT_RUNS,
-    AGENT_AUTOMATION_POLL_INTERVAL_SECONDS,
-    AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS,
-)
+from contracts.constants.environment import AGENT_AUTOMATION_ENABLED
 from infrastructure.automation_schedule import compute_next_fire_at as compute_next_fire_at
-from infrastructure.system_configuration.catalog import SystemConfigurationSnapshot
+from infrastructure.system_configuration.catalog import DEFAULT_CATALOG, SystemConfigurationSnapshot
 from infrastructure.system_configuration.runtime import (
     ConfigurationNotReadyError,
     add_configuration_listener,
@@ -232,14 +226,15 @@ class AgentAutomationScheduler:
         self._store = AgentAutomationLeaseStore()
         self._recovery_task: asyncio.Task | None = None
         self._unsubscribe_configuration = None
+        defaults = DEFAULT_CATALOG.defaults
         self._scheduler = LeaseScheduler(
             store=self._store,
             executor=execute_agent_automation,
             config=SchedulerConfig(
-                poll_interval_seconds=AGENT_AUTOMATION_POLL_INTERVAL_SECONDS,
-                lease_seconds=AGENT_AUTOMATION_LEASE_SECONDS,
-                max_concurrency=AGENT_AUTOMATION_MAX_CONCURRENT_RUNS,
-                shutdown_grace_seconds=AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS,
+                poll_interval_seconds=float(defaults["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"]),
+                lease_seconds=float(defaults["AGENT_AUTOMATION_LEASE_SECONDS"]),
+                max_concurrency=int(defaults["AGENT_AUTOMATION_MAX_CONCURRENT_RUNS"]),
+                shutdown_grace_seconds=float(defaults["AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS"]),
             ),
         )
 

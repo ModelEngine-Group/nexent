@@ -13,15 +13,6 @@ def mock_consts(monkeypatch):
     monkeypatch.setattr(
         "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_ENABLED", True
     )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_LEASE_SECONDS", 120.0
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_MAX_CONCURRENCY", 2
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_POLL_SECONDS", 30.0
-    )
 
 
 @pytest.fixture
@@ -234,15 +225,6 @@ def test_dreaming_scheduler_properties(monkeypatch, mock_consts):
 async def test_dreaming_scheduler_start_disabled(monkeypatch):
     monkeypatch.setattr(
         "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_ENABLED", False
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_LEASE_SECONDS", 120.0
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_MAX_CONCURRENCY", 2
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_POLL_SECONDS", 30.0
     )
 
     with patch("management.services.memory.dreaming.scheduler.LeaseScheduler") as MockScheduler:
