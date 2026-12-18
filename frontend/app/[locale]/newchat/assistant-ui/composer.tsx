@@ -441,6 +441,11 @@ export const Composer: FC<ComposerProps> = ({
     const sendConfig = {
       ...config.custom,
       ...feedback,
+      onStopUnconfirmed: () => {
+        if (runtime.threads.getState().mainThreadId === threadId) {
+          setSendError(t("chatInterface.stopUnconfirmed"));
+        }
+      },
       modelPreferenceScope: modelParameterScope,
       confirmModelSelection,
     };
