@@ -23,16 +23,9 @@ export const groupComponents = (group: keyof typeof SCOPE_GROUPS) =>
   SCOPE_GROUPS[group];
 export function componentScope(
   mode: "auto" | "custom",
-  components: ComponentId[],
-  config: boolean,
-  scripts = false
+  components: ComponentId[]
 ): EvolutionScope | null {
-  if (mode === "auto")
-    return {
-      scope_mode: "auto",
-      allow_tool_config: config,
-      ...(scripts && { allow_skill_script: true }),
-    };
+  if (mode === "auto") return { scope_mode: "auto" };
   return components.length
     ? { scope_mode: "custom", components: [...new Set(components)] }
     : null;
@@ -87,19 +80,12 @@ export function formRequest(values: StartValues) {
   const {
     scope_mode = "auto",
     components = [],
-    allow_tool_config = false,
-    allow_skill_script = false,
     title,
     primary_evaluator_id,
     required_evaluator_ids = [],
     ...rest
   } = values;
-  const scope = componentScope(
-    scope_mode,
-    components,
-    allow_tool_config,
-    allow_skill_script
-  );
+  const scope = componentScope(scope_mode, components);
   if (
     !scope ||
     !title?.trim() ||
@@ -324,6 +310,20 @@ export function candidateStep(task: TaskRow) {
   if (actions.includes("approve")) return "goReview";
   if (actions.includes("validate")) return "goValidate";
 }
+export function taskSource(task: TaskRow, e: (key: string) => string) {
+  const source = task.source_summary;
+  if (task.kind === "online")
+    return e(task.trigger === "auto" ? "autoTrace" : "manualTrace");
+  if (source?.origin === "trace") return e("fromTrace");
+  if (source?.source_evaluation_id)
+    return e("fromReport") + " #" + source.source_evaluation_id;
+  if (source?.evaluation_set_name) return source.evaluation_set_name;
+  return (
+    e("set") +
+    (source?.evaluation_set_id ? " #" + source.evaluation_set_id : "")
+  );
+}
+
 export function taskLinkLabel(task: TaskRow) {
   if (task.actions?.includes("draft")) return "viewSuggestion";
   if (["QUEUED", "RUNNING"].includes(task.status)) return "viewProgress";

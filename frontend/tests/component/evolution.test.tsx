@@ -10,6 +10,7 @@ import {
   formRequest,
   groupComponents,
   sourceKey,
+  taskSource,
   mergeSelection,
   orderedTaskCases,
   reportSeed,
@@ -17,7 +18,7 @@ import {
   reviewedCases,
 } from "@/lib/evolution";
 import { evolutionService } from "@/services/evolutionService";
-import type { Change, EvolutionCandidate } from "@/types/evolution";
+import type { Change, EvolutionCandidate, TaskRow } from "@/types/evolution";
 
 vi.mock("@/lib/auth", () => ({
   getAuthHeaders: () => ({ "Content-Type": "application/json" }),
@@ -42,20 +43,21 @@ it("explains failed plans and invalid candidate fields in both languages", () =>
   }
 });
 
-it("keeps tool config separate and clears grants on mode changes", () => {
+it("automatically considers every available component and limits custom scope", () => {
   expect(groupComponents("tool")).toEqual([
     "tool_description",
     "tool_parameter_description",
+    "tool_config",
   ]);
-  expect(componentScope("auto", ["tool_config"], false)).toEqual({
+  expect(groupComponents("skill")).toContain("skill_script");
+  expect(componentScope("auto", ["tool_config"])).toEqual({
     scope_mode: "auto",
-    allow_tool_config: false,
   });
-  expect(componentScope("custom", ["skill_content", "prompt"], true)).toEqual({
+  expect(componentScope("custom", ["skill_content", "prompt"])).toEqual({
     scope_mode: "custom",
     components: ["skill_content", "prompt"],
   });
-  expect(componentScope("custom", [], false)).toBeNull();
+  expect(componentScope("custom", [])).toBeNull();
 });
 it("uses the first evaluator as focus without narrowing coverage", () => {
   const report = {
@@ -308,4 +310,13 @@ it("renumbers reviewed turns after omissions and keeps the original source and i
     turn_order: 1,
     inputs: { context: "earlier 4" },
   });
+});
+
+it("describes trace and private tasks even without a public set ID", () => {
+  const label = (source_summary: TaskRow["source_summary"]) =>
+    taskSource({ kind: "offline", source_summary } as TaskRow, (k) => k);
+  expect(label({ private_set: true, origin: "trace" })).toBe("fromTrace");
+  expect(label({})).toBe("set");
+  expect(label({ evaluation_set_name: "Returns" })).toBe("Returns");
+  expect(label({ evaluation_set_id: 12 })).toBe("set #12");
 });

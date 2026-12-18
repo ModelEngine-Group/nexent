@@ -4,8 +4,8 @@ import type { ComponentId } from "@/types/evolution";
 export const SCOPE_GROUPS: Record<"prompt" | "skill" | "tool", ComponentId[]> =
   {
     prompt: ["prompt"],
-    skill: ["skill_description", "skill_content"],
-    tool: ["tool_description", "tool_parameter_description"],
+    skill: ["skill_description", "skill_content", "skill_script"],
+    tool: ["tool_description", "tool_parameter_description", "tool_config"],
   };
 export const VALIDATION_GROUPS = [
   "positive",

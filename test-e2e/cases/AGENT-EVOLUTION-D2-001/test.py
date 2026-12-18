@@ -337,18 +337,18 @@ def test_evolution_contract_cancel_usage(runtime, monkeypatch):
 def test_evolution_contract_scope(runtime):
     r = runtime
     auto = r.preview()
-    assert set(auto["resolved_components"]) == FIELDS - {"tool_config"}
-    assert auto["config_digest"] == r.preview(allow_tool_config=False)["config_digest"]
-    allowed = r.preview(allow_tool_config=True)
-    script, = [item for item in allowed["component_options"] if item["component"] == "skill_script"]
+    assert set(auto["resolved_components"]) == FIELDS
+    r.preview(allow_tool_config=False, expected=422)
+    r.preview(allow_skill_script=True, expected=422)
+    script, = [item for item in auto["component_options"] if item["component"] == "skill_script"]
     assert not script["available"] and script["target_count"] == 0
-    assert len(allowed["component_options"]) == 7 and set(allowed["resolved_components"]) == FIELDS
-    config, = [field for field in allowed["component_options"] if field["component"] == "tool_config"]
+    assert len(auto["component_options"]) == 7 and set(auto["resolved_components"]) == FIELDS
+    config, = [field for field in auto["component_options"] if field["component"] == "tool_config"]
     assert config["available"] and config["target_count"] == 1
     target, = config["targets"]
     assert (target["binding_id"], target["field_path"], target["value"]) == (102, "params.top_k", 3)
     assert (target["type"], target["min"], target["max"]) == ("integer", 1, 10)
-    assert "opaque" not in json.dumps(allowed)
+    assert "opaque" not in json.dumps(auto)
     for field in FIELDS:
         result = r.preview(scope_mode="custom", components=[field])
         assert result["can_start"] and result["resolved_components"] == [field]
@@ -358,10 +358,9 @@ def test_evolution_contract_scope(runtime):
     r.preview(scope_mode="custom", expected=422)
     r.preview(components=["prompt"], expected=422)
     r.preview(scope_mode="custom", components=["prompt"], allow_tool_config=False, expected=422)
-    r.start(digest=auto["config_digest"], allow_tool_config=True, expected=409)
     r.start(digest=auto["config_digest"], scope_mode="custom", components=["prompt"], expected=409)
     r.tools[1]["params"].pop("top_k")
-    r.start(digest=allowed["config_digest"], allow_tool_config=True, expected=409)
+    r.start(digest=auto["config_digest"], expected=409)
     missing = r.preview(scope_mode="custom", components=["prompt", "tool_config"])
     assert not missing["can_start"] and not missing["resolved_components"]
     assert "no_tunable_parameter" in missing["reasons"]

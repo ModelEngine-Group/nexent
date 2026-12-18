@@ -41,8 +41,6 @@ class CommonInput(BaseModel):
         default_factory=list, max_length=MAX_EVALUATORS_PER_RUN - 1
     )
     scope_mode: Literal["auto", "custom"] = "auto"
-    allow_tool_config: bool = False
-    allow_skill_script: bool = False
     components: list[Component] | None = Field(default=None, min_length=1)
     objective: str | None = None
     max_rounds: PositiveInt = 3
@@ -54,14 +52,14 @@ class CommonInput(BaseModel):
         if self.scope_mode == "auto":
             if "components" in self.model_fields_set:
                 raise ValueError("automatic_scope_conflict")
-        elif not self.components or {"allow_tool_config", "allow_skill_script"} & self.model_fields_set:
+        elif not self.components:
             raise ValueError("custom_scope_conflict")
         if self.components and len(set(self.components)) != len(self.components):
             raise ValueError("duplicate_selection")
         return self
 
     def normalized(self):
-        fields = self.model_dump(mode="json", exclude={"allow_tool_config", "allow_skill_script"} if self.components else {"components"})
+        fields = self.model_dump(mode="json", exclude=set() if self.components else {"components"})
         return {key: sorted(value) if isinstance(value, list) and key not in ("trace_sources", "issues", "cases")
                 else value for key, value in fields.items()}
 
@@ -219,10 +217,6 @@ def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, rea
     if not trace and request.max_agent_runs is not None and request.max_agent_runs < 2 * n + 1:
         reasons.append("budget_insufficient")
     requested = set(request.components or UNAVAILABLE)
-    if request.scope_mode == "auto" and not request.allow_tool_config:
-        requested.remove("tool_config")
-    if request.scope_mode == "auto" and not request.allow_skill_script:
-        requested.remove("skill_script")
     options, resolved = [], []
     targets = sorted(targets, key=lambda x: (x["component"], x.get("binding_id", 0), x["field_path"]))
     for name, unavailable in UNAVAILABLE.items():

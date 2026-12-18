@@ -63,6 +63,7 @@ const scope = [
   "prompt",
   "skill_description",
   "skill_content",
+  "skill_script",
   "tool_description",
   "tool_parameter_description",
   "tool_config",
@@ -572,8 +573,7 @@ sys.stdout.buffer.write(output.getvalue())`,
       const active = scope.filter(
         (c) =>
           (body.agent_version_no !== 6 || !c.startsWith("tool")) &&
-          (body.components?.includes(c) ??
-            (c !== "tool_config" || body.allow_tool_config)),
+          (body.components?.includes(c) ?? true),
       );
       return send({
         config_digest: "d-" + requests.length,
@@ -1185,8 +1185,10 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(btn("启动演进")).toBeEnabled();
         expect(preview().scope_mode).toBe("auto");
         expect(preview().components).toBeUndefined();
-        await box("允许调整工具预设参数值").check();
-        await expect.poll(() => preview().allow_tool_config).toBe(true);
+        expect(preview()).not.toHaveProperty("allow_tool_config");
+        expect(preview()).not.toHaveProperty("allow_skill_script");
+        await expect(box("允许调整工具预设参数值")).toHaveCount(0);
+        await expect(box("允许修改已有技能脚本")).toHaveCount(0);
         await page.getByText("自定义范围", { exact: true }).click();
         await expect(box("工具预设参数值")).not.toBeChecked();
         for(const group of ["提示词","技能","工具"]) await expect(box(group)).toHaveCount(0);
@@ -1209,6 +1211,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         await box("工具参数说明").uncheck();
         for (const [label, key] of [
           ["技能摘要", "skill_description"],
+          ["技能脚本", "skill_script"],
           ["工具说明", "tool_description"],
           ["工具参数说明", "tool_parameter_description"],
           ["工具预设参数值", "tool_config"],
@@ -1227,7 +1230,10 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(drawer.getByRole("combobox",{name:"对照版本"})).toHaveCount(0);
         await expect(drawer.getByRole("link",{name:"查看评测报告 #924"})).toBeVisible();
         await expect(drawer.getByRole("link",{name:"查看评测报告 #921"})).toHaveCount(0);
-        await expect(drawer).toContainText("#3");
+        await expect(drawer).toContainText("按分返回金额");
+        await expect(drawer).toContainText("按退款编号去重");
+        await expect(drawer).not.toContainText("尝试记录");
+        await expect(drawer).not.toContainText("trajectory_id");
         await expect(drawer).not.toContainText("重复换算");
         await expect(tool()).toBeVisible();
         await expect(drawer.getByText("技能正文",{exact:true})).toBeVisible();

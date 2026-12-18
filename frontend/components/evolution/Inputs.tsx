@@ -41,7 +41,6 @@ export function AgentInputs({ value, change, readOnly }: Props) {
                 agent_id,
                 agent_version_no: undefined,
                 components: [],
-                allow_tool_config: false,
               })
             }
           />
@@ -67,7 +66,6 @@ export function AgentInputs({ value, change, readOnly }: Props) {
               change({
                 agent_version_no,
                 components: [],
-                allow_tool_config: false,
               })
             }
           />

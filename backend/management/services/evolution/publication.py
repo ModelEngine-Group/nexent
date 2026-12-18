@@ -114,7 +114,8 @@ async def _check_environment(task, candidate, user, tenant):
         request = {key: v[key] for key in ("evaluation_set_id", "primary_evaluator_id", "required_evaluator_ids")}
         request.update(target=candidate.approved_target, content_digest=candidate.content_digest)
         if v.get("case_groups"):
-            request["case_groups"] = v["case_groups"]
+            if not v.get("auto_grouped"):
+                request["case_groups"] = v["case_groups"]
         else:
             request["target_case_ids"] = v["target_ids"]
         fresh = await prepare_validation(task, candidate, request, user, tenant)

@@ -20,7 +20,7 @@ import {
 import { Plus, RefreshCw, Search } from "lucide-react";
 import { TASK_STATES } from "@/const/evolution";
 import { Artifacts } from "@/components/evolution/Artifacts";
-import { candidateStep, taskLinkLabel } from "@/lib/evolution";
+import { candidateStep, taskSource, taskLinkLabel } from "@/lib/evolution";
 import { TaskBadge } from "@/components/evolution/TaskView";
 import { StartTask } from "@/components/evolution/StartTask";
 import {
@@ -208,18 +208,15 @@ function Tasks() {
               title: e("agent"),
               render: (_, r) => (
                 <>
-                  {r.agent_name || "#" + r.agent_id}{" "}
+                  {r.agent_name ||
+                    (r.agent_id ? "#" + r.agent_id : e("workbench_mount"))}{" "}
                   {r.agent_version_no != null && " · v" + r.agent_version_no}
                 </>
               ),
             },
             {
               title: e("source"),
-              render: (_, r) =>
-                r.kind === "online"
-                  ? e(r.trigger === "auto" ? "autoTrace" : "manualTrace")
-                  : r.source_summary?.evaluation_set_name ||
-                    "#" + r.source_summary?.evaluation_set_id,
+              render: (_, r) => taskSource(r, e),
             },
             { title: e("state"), render: (_, r) => <TaskBadge task={r} /> },
             {

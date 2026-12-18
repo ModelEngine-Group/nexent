@@ -56,13 +56,7 @@ export function ScopePicker({
     });
   const custom = value.scope_mode === "custom";
   const scripts = option("skill_script");
-  const allowScripts = custom
-    ? selected.includes("skill_script")
-    : !!value.allow_skill_script;
   const preset = option("tool_config");
-  const allowPreset = custom
-    ? selected.includes("tool_config")
-    : !!value.allow_tool_config;
   return (
     <Flex vertical gap={12}>
       <Flex justify="space-between" align="center">
@@ -77,8 +71,6 @@ export function ScopePicker({
             change({
               scope_mode: mode === "auto" ? "auto" : "custom",
               components: [],
-              allow_tool_config: false,
-              allow_skill_script: false,
             })
           }
         />
@@ -90,7 +82,7 @@ export function ScopePicker({
           return (
             <div
               key={group}
-              className="grid grid-cols-[6rem_1fr_1fr] items-start gap-x-4 px-4 py-3"
+              className="grid grid-cols-[6rem_1fr_1fr_1fr] items-start gap-x-4 px-4 py-3"
             >
               <div className="font-medium">{e("group." + group)}</div>
               {items.map((id) => {
@@ -98,7 +90,7 @@ export function ScopePicker({
                 return (
                   <div
                     key={id}
-                    className={items.length === 1 ? "col-span-2" : undefined}
+                    className={items.length === 1 ? "col-span-3" : undefined}
                   >
                     {custom ? (
                       <Checkbox
@@ -129,73 +121,35 @@ export function ScopePicker({
                 );
               })}
               {group === "skill" && (
-                <Flex vertical gap={4} className="col-span-2 col-start-2 mt-3">
-                  <Checkbox
-                    checked={allowScripts}
-                    onChange={(ev) =>
-                      custom
-                        ? toggle("skill_script", ev.target.checked)
-                        : change({ allow_skill_script: ev.target.checked })
-                    }
-                  >
-                    {e("allowScripts")}
-                  </Checkbox>
+                <Flex vertical gap={4} className="col-span-3 col-start-2 mt-3">
                   <Typography.Text type="secondary">
                     {e("scriptHint")}
                   </Typography.Text>
-                  {allowScripts && scripts?.reason && (
-                    <Typography.Text type="warning">
-                      {e(scripts.reason)}
-                    </Typography.Text>
-                  )}
-                  {allowScripts &&
-                    scripts?.targets?.map((item) => (
-                      <span key={item.binding_id + item.field_path}>
-                        {item.name} #{item.binding_id} · {item.field_path}
-                      </span>
-                    ))}
+                  {scripts?.targets?.map((item) => (
+                    <span key={item.binding_id + item.field_path}>
+                      {item.name} #{item.binding_id} · {item.field_path}
+                    </span>
+                  ))}
                 </Flex>
               )}
               {group === "tool" && (
-                <Flex vertical gap={4} className="col-span-2 col-start-2 mt-3">
-                  <Checkbox
-                    checked={allowPreset}
-                    disabled={preset?.available === false && !allowPreset}
-                    onChange={(ev) =>
-                      custom
-                        ? toggle("tool_config", ev.target.checked)
-                        : change({ allow_tool_config: ev.target.checked })
-                    }
-                  >
-                    {e(custom ? "tool_config" : "authorize")}
-                  </Checkbox>
-                  <Flex vertical gap={4} className="pl-6">
-                    <Typography.Text type="secondary" className="text-body-1">
-                      {e("toolConfigHint")}
-                    </Typography.Text>
-                    {preset?.reason && (
-                      <Typography.Text type="secondary">
-                        {e(preset.reason)}
-                      </Typography.Text>
-                    )}
-                    {preset?.targets?.map((item) => (
-                      <Flex
-                        key={item.binding_id + item.field_path}
-                        gap={12}
-                        wrap
-                      >
-                        <span>
-                          #{item.binding_id} · {item.field_path} ={" "}
-                          {String(item.value)}
-                        </span>
-                        {item.min != null && item.max != null && (
-                          <Typography.Text type="secondary">
-                            {e("presetRange", { min: item.min, max: item.max })}
-                          </Typography.Text>
-                        )}
-                      </Flex>
-                    ))}
-                  </Flex>
+                <Flex vertical gap={4} className="col-span-3 col-start-2 mt-3">
+                  <Typography.Text type="secondary" className="text-body-1">
+                    {e("toolConfigHint")}
+                  </Typography.Text>
+                  {preset?.targets?.map((item) => (
+                    <Flex key={item.binding_id + item.field_path} gap={12} wrap>
+                      <span>
+                        #{item.binding_id} · {item.field_path} ={" "}
+                        {String(item.value)}
+                      </span>
+                      {item.min != null && item.max != null && (
+                        <Typography.Text type="secondary">
+                          {e("presetRange", { min: item.min, max: item.max })}
+                        </Typography.Text>
+                      )}
+                    </Flex>
+                  ))}
                 </Flex>
               )}
             </div>
@@ -222,7 +176,6 @@ export function StartTask({
   const router = useRouter();
   const [value, set] = useState<StartValues>({
     scope_mode: "auto",
-    allow_tool_config: false,
     max_rounds: 3,
     batch_size: 5,
     max_agent_runs: 100,
@@ -238,8 +191,6 @@ export function StartTask({
         ...v,
         ...patch,
         ...(changed && {
-          allow_skill_script: false,
-          allow_tool_config: false,
           components: [],
         }),
       };

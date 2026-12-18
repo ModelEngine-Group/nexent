@@ -60,19 +60,24 @@ def _creator(tenant):
     return prepare_creator_model(NL2ModelControlsRequest(), tenant)["model"].model_id
 
 
-async def _ask(user, tenant, facts):
+async def ask_json(user, tenant, facts, prompt):
     model = await run_blocking("trace-creator", _creator, tenant, lane="control-io", owner="management")
     text = await invoke_chat_prompt(
-        model_id=model, tenant_id=tenant, user_id=user, system_prompt=PROMPT + (
+        model_id=model, tenant_id=tenant, user_id=user, system_prompt=prompt,
+        user_prompt=json.dumps(facts, ensure_ascii=False),
+    )
+    return json.loads(remove_think_blocks(text).strip().removeprefix("```json").removeprefix("```").removesuffix("```"))
+
+
+async def _ask(user, tenant, facts):
+    prompt = PROMPT + (
             " Investigate missing work, unjustified retries, answer support and reusable successful practices. "
             "The objective is a future request, not proof of earlier failure. Also return direction: "
             "skill_content only for a compatible correction implicating a successful guide read in evidence, "
             "offline for other findings, new_skill only for a successful reusable workflow without findings, "
             "or none. Never suggest duplicating a faulty script." if facts.get("online") else ""
-        ),
-        user_prompt=json.dumps(facts, ensure_ascii=False),
-    )
-    return json.loads(remove_think_blocks(text).strip().removeprefix("```json").removeprefix("```").removesuffix("```"))
+        )
+    return await ask_json(user, tenant, facts, prompt)
 
 
 def _excerpt(value, limit=1500):

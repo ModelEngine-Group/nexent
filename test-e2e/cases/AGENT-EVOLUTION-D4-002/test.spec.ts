@@ -573,15 +573,23 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
       await active.press("Escape");
     await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
   };
-  const validate = async (isNew: boolean) => {
+  const validate = async (isNew: boolean, manual = false) => {
     await button("验证改进").click();
     await expect(button("验证改进", dialog())).toBeDisabled();
     await select("评测集", "Monthly");
     await select("评估器", "Currency matching");
     if (isNew) {
+      await expect(dialog().getByText(/默认自动识别/)).toBeVisible();
+      await expect(button("验证改进", dialog())).toBeEnabled();
+      await expect(dialog().getByRole("combobox", {name: labels[0]})).toHaveCount(0);
+    }
+    if (manual) {
+      await dialog().getByText("高级设置").click();
+      await dialog().getByText("手动选择四组用例").click();
+      await expect(button("验证改进", dialog())).toBeDisabled();
       for (const [i, label] of labels.entries())
         await select(label, prompts[i]);
-    } else await select("复现问题用例", prompts[0]);
+    } else if (!isNew) await select("复现问题用例", prompts[0]);
     await button("验证改进", dialog()).click();
     await expect(button(/^晋升/)).toBeVisible();
   };
@@ -824,7 +832,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     await expect(page.locator(".ant-drawer:visible").last()).toContainText(
       "monthly-report",
     );
-    await validate(true);
+    await validate(true, true);
     await approve();
     await mount();
     expect(Object.values(writes("/validate")[1].body.case_groups)).toEqual([
@@ -849,6 +857,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     await task(115);
     await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
     await validate(true);
+    expect(writes("/1151/validate")[0].body).not.toHaveProperty("case_groups");
     await button("编辑候选").click();
     await dialog().locator('input[value="report-skill"]').fill("renamed-audit");
     await button("保存修改", dialog()).click();

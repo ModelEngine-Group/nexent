@@ -30,6 +30,7 @@ import {
   artifactKey,
   changeKey,
   candidateStep,
+  taskSource,
   reviewRejected,
 } from "@/lib/evolution";
 import type {
@@ -253,12 +254,16 @@ function TaskDetail({
             <TaskBadge task={t} />
           </Space>
           <div className="mt-2 text-[var(--color-text-secondary)]">
-            {e(t.kind)} · {t.agent_name || "#" + t.agent_id} · v
-            {t.base_version ?? t.agent_version_no ?? "—"} ·{" "}
-            {source?.evaluation_set_name ||
-              (t.kind === "online"
-                ? e(t.trigger === "auto" ? "autoTrace" : "manualTrace")
-                : "")}
+            {[
+              e(t.kind),
+              t.agent_name ||
+                (t.agent_id ? "#" + t.agent_id : e("workbench_mount")),
+              (t.base_version ?? t.agent_version_no) &&
+                "v" + (t.base_version ?? t.agent_version_no),
+              taskSource(t, e),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </div>
         </div>
         <Space wrap>
@@ -321,14 +326,26 @@ function TaskDetail({
             }
           />
         )}
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card title={e("question")} size="small">
           <Flex vertical gap={8}>
             {t.suggestion && (
               <>
-                <strong>{t.suggestion.title}</strong>
-                <Readable value={t.suggestion.summary} />
-                <Readable value={t.suggestion.requirements} />
+                {t.suggestion.title && t.suggestion.title !== t.title && (
+                  <strong>{t.suggestion.title}</strong>
+                )}
+                {t.suggestion.summary && (
+                  <Typography.Paragraph
+                    className="!mb-0"
+                    ellipsis={{
+                      rows: 3,
+                      expandable: true,
+                      symbol: e("showMore"),
+                    }}
+                  >
+                    {t.suggestion.summary}
+                  </Typography.Paragraph>
+                )}
                 {t.suggestion.kind === "offline" &&
                   t.suggestion.findings?.length &&
                   access.observe &&
@@ -413,28 +430,32 @@ function TaskDetail({
                 {e("expected")} · {a.expected_answer}
               </div>
             )}
-            <div>
-              {e("diagnosis")} · {a?.diagnosis_category || "—"} {a?.diagnosis}
-            </div>
-            <div>
-              {e("recommendation")} · {a?.recommended_action || "—"}
-            </div>
-            {!!a?.evidence && <Readable value={a.evidence} />}
+            {(a?.diagnosis_category || a?.diagnosis) && (
+              <div>
+                {e("diagnosis")} · {a.diagnosis_category} {a.diagnosis}
+              </div>
+            )}
+            {a?.recommended_action && (
+              <div>
+                {e("recommendation")} · {a.recommended_action}
+              </div>
+            )}
             {!t.stop_reason && <DiagnosticGaps gaps={a?.gaps} />}
           </Flex>
         </Card>
         <Card title={e("changes")} size="small" loading={current.isLoading}>
           <Flex vertical gap={8}>
-            {a?.rationale && (
+            {a?.rationale && a.rationale !== t.suggestion?.summary && (
               <div>
                 {e("rationale")} · {a.rationale}
               </div>
             )}
-            {a?.expected_behavior && (
-              <div>
-                {e("outcome")} · {a.expected_behavior}
-              </div>
-            )}
+            {a?.expected_behavior &&
+              a.expected_behavior !== t.suggestion?.summary && (
+                <div>
+                  {e("outcome")} · {a.expected_behavior}
+                </div>
+              )}
             {c?.cumulative_diff.map((d) => (
               <button
                 key={changeKey(d)}
@@ -443,7 +464,9 @@ function TaskDetail({
               >
                 <strong>{e(d.component)}</strong>
                 <span>
-                  {d.name} · {d.field_path}
+                  {d.name ||
+                    (typeof d.after === "object" && d.after?.name) ||
+                    d.field_path}
                 </span>
                 <ChevronRight size={16} />
               </button>
@@ -455,15 +478,25 @@ function TaskDetail({
             )}
           </Flex>
         </Card>
-        <Card title={e("effect")} size="small">
-          <Verification
-            validation={validation}
-            candidateStatus={c?.status ?? t.candidate_status}
-            reason={c?.reason}
-            reportId={a?.report_evaluation_id}
-          />
-        </Card>
-        <Card title={e("destination")} size="small">
+        {!!(validation || c?.reason || a?.report_evaluation_id) && (
+          <Card title={e("effect")} size="small">
+            <Verification
+              validation={validation}
+              candidateStatus={c?.status ?? t.candidate_status}
+              reason={c?.reason}
+              reportId={a?.report_evaluation_id}
+            />
+          </Card>
+        )}
+        <Card
+          title={e("destination")}
+          size="small"
+          className={
+            !(validation || c?.reason || a?.report_evaluation_id)
+              ? "md:col-span-2"
+              : undefined
+          }
+        >
           <Flex vertical gap={8}>
             {version && (
               <strong>
@@ -517,11 +550,12 @@ function TaskDetail({
       </div>
       <Space wrap size={16}>
         <strong>{e("history")}</strong>
-        {t.consumed_runs != null && (
-          <span>
-            {e("consumedRuns")} {t.consumed_runs}
-          </span>
-        )}
+        {t.consumed_runs != null &&
+          (t.kind === "offline" || t.consumed_runs > 0) && (
+            <span>
+              {e("consumedRuns")} {t.consumed_runs}
+            </span>
+          )}
         {t.kind === "offline" && t.max_agent_runs !== undefined && (
           <span>
             {e("budgetLimit")} {t.max_agent_runs ?? e("unlimited")}
@@ -532,56 +566,96 @@ function TaskDetail({
         <Typography.Text type="secondary">{e(t.stop_reason)}</Typography.Text>
       )}
       <Collapse
-        items={t.attempts.map((r) => ({
-          key: r.attempt_id,
-          label: (
-            <Space>
-              #{r.attempt_no}{" "}
-              {e(
-                r === latest && inProgress(t) && !r.result
-                  ? r.phase.toLowerCase()
-                  : (completedPhase[r.phase] ?? r.phase.toLowerCase())
-              )}{" "}
-              {r.component && e(r.component)}{" "}
-              {r.run_count != null && (
+        items={t.attempts.map((r, index) => {
+          const running = r === latest && inProgress(t) && !r.result;
+          const identified =
+            r.phase === "DIAGNOSING" &&
+            r.result === "NO_CHANGE" &&
+            !!t.attempts[index + 1]?.candidate_id;
+          const outcome = running
+            ? "running"
+            : identified
+              ? "identified"
+              : r.candidate_status === "DRAFT" && !r.result
+                ? "draft"
+                : r.result === "ACCEPTED" && r.candidate_status === "REJECTED"
+                  ? "reviewRejectedAfterPass"
+                  : r.result?.toLowerCase();
+          return {
+            key: r.attempt_id,
+            label: (
+              <Flex wrap align="center" gap={10}>
+                <strong>
+                  {index + 1}.{" "}
+                  <span>
+                    {e(completedPhase[r.phase] ?? r.phase.toLowerCase())}
+                  </span>
+                </strong>
+                {r.component && !identified && <span>{e(r.component)}</span>}
+                {!!r.run_count && (
+                  <span>
+                    {e("attemptRuns")} {r.run_count}
+                  </span>
+                )}
+                {outcome && (
+                  <Tag
+                    color={
+                      outcome === "accepted"
+                        ? "success"
+                        : outcome === "rejected"
+                          ? "error"
+                          : "default"
+                    }
+                  >
+                    {e(outcome)}
+                  </Tag>
+                )}
+                {r.reason &&
+                  !identified &&
+                  r.result !== "ACCEPTED" &&
+                  r.reason !== validation?.reason &&
+                  e(r.reason)}
+              </Flex>
+            ),
+            children: (
+              <Flex vertical gap={8}>
                 <span>
-                  {e("attemptRuns")} {r.run_count}
+                  {r.diagnosis_category} {r.recommended_action}
                 </span>
-              )}
-              {r.result && (
-                <Tag>
-                  {e(
-                    r.result === "ACCEPTED" && r.candidate_status === "REJECTED"
-                      ? "reviewRejectedAfterPass"
-                      : r.result.toLowerCase()
-                  )}
-                </Tag>
-              )}
-              {r.reason && r.result !== "ACCEPTED" && e(r.reason)}
-            </Space>
-          ),
-          children: (
-            <Flex vertical gap={8}>
-              <span>
-                {r.diagnosis_category} {r.recommended_action}
-              </span>
-              <span>
-                {r.field_path} {r.rationale} {r.expected_behavior}
-              </span>
-              {(r.planner || r.generator) && (
-                <Space wrap>
-                  {r.planner && <Tag>{e(r.planner)}</Tag>}
-                  {r.generator && <Tag>{e(r.generator)}</Tag>}
-                  {r.binding_id && <Tag>#{r.binding_id}</Tag>}
-                </Space>
-              )}
-              <DiagnosticGaps gaps={r.gaps} />
-              <Readable value={r.evidence} />
-              {r.candidate_id && <HistoryDelta id={r.candidate_id} task={t} />}
-              <Report id={r.report_evaluation_id} />
-            </Flex>
-          ),
-        }))}
+                <span>
+                  {r.field_path} {r.rationale} {r.expected_behavior}
+                </span>
+                {(r.planner || r.generator) && (
+                  <Space wrap>
+                    {r.planner && <Tag>{e(r.planner)}</Tag>}
+                    {r.generator && <Tag>{e(r.generator)}</Tag>}
+                    {r.binding_id && <Tag>#{r.binding_id}</Tag>}
+                  </Space>
+                )}
+                <DiagnosticGaps gaps={r.gaps} />
+                {index === 0 && t.suggestion?.requirements && (
+                  <Readable value={t.suggestion.requirements} />
+                )}
+                {!!r.evidence && (
+                  <Collapse
+                    size="small"
+                    items={[
+                      {
+                        key: "evidence",
+                        label: e("evidence"),
+                        children: <Readable value={r.evidence} />,
+                      },
+                    ]}
+                  />
+                )}
+                {r.candidate_id && (
+                  <HistoryDelta id={r.candidate_id} task={t} />
+                )}
+                <Report id={r.report_evaluation_id} />
+              </Flex>
+            ),
+          };
+        })}
       />
       {open && (
         <Artifacts
@@ -604,7 +678,6 @@ function TaskDetail({
             objective: t.objective,
             scope_mode: t.scope_mode,
             components: t.resolved_components,
-            allow_tool_config: t.allow_tool_config,
           }}
           onClose={() => setStart(false)}
         />

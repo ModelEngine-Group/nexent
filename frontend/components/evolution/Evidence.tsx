@@ -219,8 +219,7 @@ export function Verification({
   const reasons = new Set([v?.reason, reason]);
   const extraReport =
     reportId && !stages.some(([, s]) => s.report_evaluation_id === reportId);
-  if (!stages.length && !v?.reason && !reason && !reportId)
-    return <Typography.Text type="secondary">—</Typography.Text>;
+  if (!stages.length && !v?.reason && !reason && !reportId) return null;
   const stage = (s: StageSummary, label: string) => (
     <Flex key={label} wrap align="center" gap={8}>
       <strong>{e(label)}</strong>
@@ -266,6 +265,11 @@ export function Verification({
   );
   return (
     <Flex vertical gap={6}>
+      {!!v?.missing_groups?.length && (
+        <Typography.Text type="warning">
+          {e("missingGroups")} · {v.missing_groups.map((k) => e(k)).join(" / ")}
+        </Typography.Text>
+      )}
       {stages.map(([key, value]) => stage(value, key))}
       {extraReport && <Report id={reportId} />}
       {declined ? (
@@ -419,28 +423,36 @@ export function Diff({
               </Space>
             }
           >
-            <div className="grid grid-cols-2 gap-4">
-              <div className="min-w-0">
-                <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
-                  {left}
+            {d.component === "new_skill" && d.before == null ? (
+              <VersionValue
+                value={d.restricted ? undefined : d.after}
+                other={d.before}
+                side="new"
+              />
+            ) : (
+              <div className="grid grid-cols-2 gap-4">
+                <div className="min-w-0">
+                  <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
+                    {left}
+                  </div>
+                  <VersionValue
+                    value={d.restricted ? undefined : d.before}
+                    other={d.after}
+                    side="old"
+                  />
                 </div>
-                <VersionValue
-                  value={d.restricted ? undefined : d.before}
-                  other={d.after}
-                  side="old"
-                />
-              </div>
-              <div className="min-w-0 border-l border-[var(--color-border)] pl-4">
-                <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
-                  {right}
+                <div className="min-w-0 border-l border-[var(--color-border)] pl-4">
+                  <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
+                    {right}
+                  </div>
+                  <VersionValue
+                    value={d.restricted ? undefined : d.after}
+                    other={d.before}
+                    side="new"
+                  />
                 </div>
-                <VersionValue
-                  value={d.restricted ? undefined : d.after}
-                  other={d.before}
-                  side="new"
-                />
               </div>
-            </div>
+            )}
           </Card>
         );
       })}

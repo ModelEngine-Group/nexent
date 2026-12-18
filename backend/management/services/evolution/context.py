@@ -241,7 +241,7 @@ async def resolve(request, user, tenant):
         settings.update(frozen)
         resource = frozen["prepared"]["resource"]
         targets = list(root_targets(agent, tools, resource, user, tenant, settings.setdefault("unavailable", {}),
-                                    scripts=request.allow_skill_script or "skill_script" in (request.components or [])))
+                                    scripts=request.scope_mode == "auto" or "skill_script" in (request.components or [])))
         if any(row["enabled"] for row in tools):
             settings["unavailable"].update(
                 tool_description="tool_description_unverifiable",
@@ -305,7 +305,7 @@ async def trace_plan(request, agent, tools, user, tenant):
     payload = prepared.model_dump(mode="json")
     unavailable = {}
     fields = list(root_targets(agent, tools, payload["resource"], user, tenant, unavailable,
-                               scripts=request.allow_skill_script or "skill_script" in (request.components or [])))
+                               scripts=request.scope_mode == "auto" or "skill_script" in (request.components or [])))
     observed = [n for n in evidence.values() if str(n["agent_id"]) == str(request.agent_id)]
     bindings = {}
     for field in fields:

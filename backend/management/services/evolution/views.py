@@ -139,7 +139,6 @@ def task_view(session, task, user, *, detail=False):
         agent_version_no=task.base_version,
         scope_mode=snapshot.get("scope_mode"),
         resolved_components=snapshot.get("resolved_components"),
-        allow_tool_config=snapshot.get("allow_tool_config"),
         source_summary=source,
         suggestion=suggestion or None,
         selected_candidate_id=task.selected_candidate_id,

@@ -24,7 +24,6 @@ import {
   Verification,
   ReleaseInfo,
   EvaluationScope,
-  Readable,
 } from "./Evidence";
 
 interface ArtifactProps {
@@ -47,7 +46,7 @@ function Basis({ origin }: { origin: EvolutionAttempt }) {
   const access = useEvolutionAccess();
   const [step, show] = useState<StepReference>();
   if (origin.operation !== "trace_first" || !Array.isArray(origin.evidence))
-    return <Readable value={origin.evidence} />;
+    return null;
   return (
     <Flex wrap gap={6}>
       {origin.evidence.map((ref: StepReference, i) => {
@@ -145,7 +144,7 @@ export function Artifacts(props: ArtifactProps) {
         <Flex vertical gap={16}>
           <Flex align="center" wrap gap={12}>
             <Tag>{e(t.display_status)}</Tag>
-            {t.consumed_runs != null && (
+            {!!t.consumed_runs && (
               <span>
                 {e("consumedRuns")} {t.consumed_runs}
               </span>
@@ -241,20 +240,7 @@ export function Artifacts(props: ArtifactProps) {
                 .join(" · "),
               children: changes.map((d) => (
                 <Flex key={changeKey(d)} vertical gap={8}>
-                  {d.origin && !d.restricted && (
-                    <div>
-                      <strong>
-                        {e("history")} #{d.origin.attempt_no}
-                      </strong>{" "}
-                      · {d.origin.rationale} {d.origin.expected_behavior}
-                      {d.origin.recommended_action && (
-                        <div>
-                          {e("recommendation")} · {d.origin.recommended_action}
-                        </div>
-                      )}
-                      <Basis origin={d.origin} />
-                    </div>
-                  )}
+                  {d.origin && !d.restricted && <Basis origin={d.origin} />}
                   <Diff changes={[d]} left={e("before")} right={e("after")} />
                 </Flex>
               )),

@@ -129,3 +129,54 @@ async def test_failed_report_write_cannot_select_a_candidate(monkeypatch):
     assert task.selected_candidate_id is None and attempt.result == "INCONCLUSIVE"
     assert candidate.status == "DRAFT"
     assert attempt.report_refs == {"BASELINE": 17, "FULL_EVAL": 18}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [None, "regression", "negative", "varied_input", "positive"])
+async def test_auto_grouping_runs_all_but_requires_full_coverage(monkeypatch, missing):
+    from management.services.evolution import trace_agent
+    from management.services.evolution.mutations import check_approval
+    from contracts.errors.exceptions import AppException
+
+    validation, task, attempt, candidate = _online(monkeypatch)
+    body = _body()
+    del body["case_groups"]
+    prepared = await validation.prepare_validation(task, candidate, body, "u", "t")
+    candidate.validation = {"destination": prepared["destination"]}
+    roles = {"1": "negative", "2": "regression", "3": "positive", "4": "varied_input", "5": "unknown"}
+    ask = AsyncMock(return_value={key: "unknown" if role == missing else role for key, role in roles.items()})
+    monkeypatch.setattr(trace_agent, "ask_json", ask)
+    reports = [] if missing == "regression" else [_report([2], 17)]
+    runner = AsyncMock(side_effect=[*reports, _report(range(1, 6), 18)])
+    monkeypatch.setattr(validation, "execute_phase", runner)
+    await validation.validate_online(8, 5, prepared, "u", "t")
+    assert ask.await_args.args[:2] == ("u", "t")
+    assert "label" not in str(ask.await_args.args[2]) and "content" not in ask.await_args.args[2]
+    assert runner.await_count == len(reports) + 1
+    assert candidate.validation["joint"]["total"] == 5
+    assert candidate.validation["missing_groups"] == ([missing] if missing else [])
+    if missing:
+        assert candidate.status == "DRAFT" and task.selected_candidate_id is None
+        assert task.stop_reason == "incomplete_case_groups"
+        with pytest.raises(AppException):
+            check_approval(attempt, candidate, body["target"])
+    else:
+        assert candidate.status == "VALIDATED" and attempt.target_ids == [3, 4]
+        assert runner.await_args_list[0].kwargs["case_ids"] == [2]
+        check_approval(attempt, candidate, body["target"])
+
+
+@pytest.mark.asyncio
+async def test_invalid_auto_grouping_can_retry_manually(monkeypatch):
+    from management.services.evolution import trace_agent
+
+    validation, task, attempt, candidate = _online(monkeypatch)
+    body = _body()
+    del body["case_groups"]
+    prepared = await validation.prepare_validation(task, candidate, body, "u", "t")
+    monkeypatch.setattr(trace_agent, "ask_json", AsyncMock(return_value={"999": "positive"}))
+    monkeypatch.setattr(validation, "execute_phase", AsyncMock())
+    await validation.validate_online(8, 5, prepared, "u", "t")
+    validation.execute_phase.assert_not_called()
+    assert task.stop_reason == "grouping_failed" and candidate.status == "DRAFT"
+    assert (await validation.prepare_validation(task, candidate, _body(), "u", "t"))["snapshot"]["target_ids"] == [1, 2]

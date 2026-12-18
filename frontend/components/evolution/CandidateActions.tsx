@@ -4,6 +4,7 @@ import Link from "next/link";
 import { lazy, Suspense, useState, useEffect, useContext } from "react";
 import {
   Checkbox,
+  Collapse,
   Alert,
   App,
   Button,
@@ -178,6 +179,7 @@ function ValidationForm({
       c.validation?.required_evaluator_ids ?? saved?.required_evaluator_ids,
   });
   const newSet = !!resumeSet && resumeSet !== c.validation?.evaluation_set_id;
+  const [manual, setManual] = useState(false);
   const [groups, setGroups] = useState<Partial<CaseGroups>>(
     newSet ? {} : (c.validation?.case_groups ?? {})
   );
@@ -216,7 +218,9 @@ function ValidationForm({
     setRows(rows.map((r, i) => (index === i ? { ...r, ...patch } : r)));
   };
   const cases = useSetCases(
-    (offline && !unfrozen) || own ? undefined : values.evaluation_set_id
+    (offline && !unfrozen) || own || (isNew && !manual)
+      ? undefined
+      : values.evaluation_set_id
   );
   const limit = Math.max(0, (cases.data?.length ?? 0) - 1);
   const target: Target | undefined = offline
@@ -255,7 +259,7 @@ function ValidationForm({
           !!values.primary_evaluator_id &&
           !!values.evaluation_set_id &&
           (isNew
-            ? validGroups(groups)
+            ? !manual || validGroups(groups)
             : !!targetCases.length && targetCases.length <= limit)));
   const change = (patch: StartValues) => {
     if ("evaluation_set_id" in patch) {
@@ -484,18 +488,44 @@ function ValidationForm({
           )}
           {isNew ? (
             <>
-              <span>{e("jointHint")}</span>
-              {VALIDATION_GROUPS.map((key) => (
-                <CaseInput
-                  key={key}
-                  cases={cases}
-                  label={e(key)}
-                  value={groups[key]}
-                  onChange={(ids) =>
-                    setGroups((prev) => ({ ...prev, [key]: ids }))
-                  }
-                />
-              ))}
+              <Typography.Text type="secondary">
+                {e("autoGroups")}
+              </Typography.Text>
+              <Collapse
+                size="small"
+                items={[
+                  {
+                    key: "groups",
+                    label: e("advanced"),
+                    children: (
+                      <Flex vertical gap={12}>
+                        <Checkbox
+                          checked={manual}
+                          onChange={(ev) => setManual(ev.target.checked)}
+                        >
+                          {e("manualGroups")}
+                        </Checkbox>
+                        {manual && (
+                          <>
+                            <span>{e("jointHint")}</span>
+                            {VALIDATION_GROUPS.map((key) => (
+                              <CaseInput
+                                key={key}
+                                cases={cases}
+                                label={e(key)}
+                                value={groups[key]}
+                                onChange={(ids) =>
+                                  setGroups((prev) => ({ ...prev, [key]: ids }))
+                                }
+                              />
+                            ))}
+                          </>
+                        )}
+                      </Flex>
+                    ),
+                  },
+                ]}
+              />
             </>
           ) : (
             <>
@@ -542,7 +572,9 @@ function ValidationForm({
                     primary_evaluator_id: values.primary_evaluator_id,
                     required_evaluator_ids: values.required_evaluator_ids || [],
                     ...(isNew
-                      ? { case_groups: groups as CaseGroups }
+                      ? manual
+                        ? { case_groups: groups as CaseGroups }
+                        : {}
                       : { target_case_ids: targetCases }),
                   }
           )

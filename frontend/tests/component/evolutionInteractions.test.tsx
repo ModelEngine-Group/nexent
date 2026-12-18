@@ -135,13 +135,14 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const checkbox = (name: string) => screen.getByRole("checkbox", { name });
 it("selects only concrete fields and never grants presets through another field", () => {
   mount(<Scope />);
-  fireEvent.click(checkbox("authorize"));
-  expect(checkbox("authorize")).toBeChecked();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.getByText("tool_config")).toBeVisible();
+  expect(screen.getByText("skill_script")).toBeVisible();
   fireEvent.click(screen.getByText("custom"));
   expect(screen.getAllByRole("checkbox")).toHaveLength(7);
-  expect(checkbox("allowScripts")).not.toBeChecked();
-  fireEvent.click(checkbox("allowScripts"));
-  expect(checkbox("allowScripts")).toBeChecked();
+  expect(checkbox("skill_script")).not.toBeChecked();
+  fireEvent.click(checkbox("skill_script"));
+  expect(checkbox("skill_script")).toBeChecked();
   expect(screen.queryByRole("checkbox", { name: /group\./ })).toBeNull();
   expect(checkbox("tool_config")).not.toBeChecked();
   for (const id of [
@@ -158,7 +159,10 @@ it("selects only concrete fields and never grants presets through another field"
   expect(checkbox("skill_content")).toBeDisabled();
   fireEvent.click(checkbox("tool_config"));
   fireEvent.click(screen.getByText("auto"));
-  expect(checkbox("authorize")).not.toBeChecked();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(screen.getByText("custom"));
+  expect(checkbox("skill_script")).not.toBeChecked();
+  expect(checkbox("tool_config")).not.toBeChecked();
 });
 
 const changes: Change[] = [
@@ -756,7 +760,7 @@ it.each([null, 18])(
     });
     mount(<TaskView id={5} />);
     expect(await screen.findByText("consumedRuns 0")).toBeVisible();
-    expect(screen.getByText("attemptRuns 0")).toBeVisible();
+    expect(screen.queryByText("attemptRuns 0")).toBeNull();
     expect(
       screen.getByText("budgetLimit " + (cap ?? "unlimited"))
     ).toBeVisible();

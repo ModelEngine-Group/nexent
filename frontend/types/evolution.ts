@@ -85,8 +85,6 @@ export interface TaskTraceReview {
 export type EvolutionScope =
   | {
       scope_mode: "auto";
-      allow_tool_config: boolean;
-      allow_skill_script?: boolean;
     }
   | { scope_mode: "custom"; components: ComponentId[] };
 export interface EvaluationParams {
@@ -117,8 +115,6 @@ export interface StartValues extends Partial<EvaluationParams> {
   max_agent_runs?: number;
   scope_mode?: "auto" | "custom";
   components?: ComponentId[];
-  allow_tool_config?: boolean;
-  allow_skill_script?: boolean;
 }
 export interface ScopeOption {
   component: ComponentId;
@@ -281,6 +277,7 @@ export interface Validation extends StageSummary, Partial<EvaluationParams> {
   }[];
   destination?: Target;
   case_groups?: CaseGroups;
+  missing_groups?: (keyof CaseGroups)[];
   target?: StageSummary;
   full?: StageSummary;
   joint?: StageSummary;
@@ -326,8 +323,6 @@ export interface TaskRow {
   agent_version_no?: number;
   scope_mode?: "auto" | "custom";
   resolved_components?: ComponentId[];
-  allow_tool_config?: boolean;
-  allow_skill_script?: boolean;
   source_summary?: Partial<Source> & {
     evaluation_set_id?: number;
     origin?: string;

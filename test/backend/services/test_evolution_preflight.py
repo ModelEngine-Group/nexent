@@ -39,15 +39,16 @@ def freeze(**kw):
     return compile_plan(TaskInput(**config(**kw)), cases, targets, {"core": "native", "runtime_build": "abc"})
 
 
-def test_minimum_budget_and_automatic_exclusions():
+def test_minimum_budget_and_automatic_scope():
     result, snapshot = freeze(max_agent_runs=6)
     assert not result["can_start"] and "budget_insufficient" in result["reasons"]
     result, snapshot = freeze(max_agent_runs=7)
-    assert result["can_start"] and result["resolved_components"] == ["prompt"]
+    assert result["can_start"] and result["resolved_components"] == ["prompt", "tool_config"]
     assert len(result["component_options"]) == 7
-    assert snapshot["targets"][0]["value"] == "sum" and len(snapshot["targets"]) == 1
-    assert result["config_digest"] != freeze(max_agent_runs=7, allow_tool_config=True)[0]["config_digest"]
-    assert freeze(allow_tool_config=True)[1]["resolved_components"] == ["prompt", "tool_config"]
+    assert snapshot["targets"][0]["value"] == "sum" and len(snapshot["targets"]) == 2
+    limited, frozen = freeze(max_agent_runs=7, scope_mode="custom", components=["prompt"])
+    assert result["config_digest"] != limited["config_digest"]
+    assert frozen["resolved_components"] == ["prompt"]
 
 
 def test_custom_scope_is_a_set_but_never_silently_shrinks():
@@ -207,13 +208,13 @@ def test_automatic_rule_needs_a_unique_name_and_process_checks_must_use_events(m
     assert not process_only(prefix + "1")
 
 
-def test_script_scope_requires_independent_consent():
+def test_script_scope_automatic_and_custom():
     target = dict(component="skill_script", field_path="scripts/fee.py", binding_id=9, skill_id=8,
                   name="fee", value="print(30)")
     cases = [dict(evaluation_set_case_id=i, inputs={"query": str(i)}) for i in (1, 2)]
-    disabled, snapshot = compile_plan(TaskInput(**config(allow_tool_config=True)), cases, [target], {})
+    disabled, snapshot = compile_plan(TaskInput(**config(scope_mode="custom", components=["prompt"])), cases, [target], {})
     assert not snapshot["targets"] and "print(30)" not in str(disabled)
-    enabled, snapshot = compile_plan(TaskInput(**config(allow_skill_script=True)), cases, [target], {})
+    enabled, snapshot = compile_plan(TaskInput(**config()), cases, [target], {})
     assert snapshot["targets"] == [target] and "print(30)" not in str(enabled)
     assert enabled["config_digest"] != disabled["config_digest"]
     with pytest.raises(ValidationError):
