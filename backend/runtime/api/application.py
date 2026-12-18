@@ -26,6 +26,7 @@ from runtime.model.service import ModelService
 from runtime.agentos.conversation_projection import recover_pending_turns
 from runtime.agentos.first_conversation import recover_first_turns
 from runtime.agentos.memory_completion import recover_memory_jobs
+from runtime.compaction_monitoring import compaction_outbox_lifespan
 from runtime.recovery import recover_streaming_runs, watch_executions
 from infrastructure.rdb.model_records import fail_detecting_models_on_startup, get_model_by_model_id
 from infrastructure.model_adapter import get_adapter_from_config
@@ -152,7 +153,8 @@ async def _runtime_services(_app):
         automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
-            yield
+            async with compaction_outbox_lifespan():
+                yield
         finally:
             recovery.cancel()
             first_recovery.cancel()

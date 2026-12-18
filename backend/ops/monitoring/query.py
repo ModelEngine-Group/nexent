@@ -22,6 +22,7 @@ from ops.monitoring.agent import summarize_agent
 from ops.monitoring.mcp_tool import summarize as summarize_mcp_tool
 from ops.monitoring.model import summarize
 from ops.monitoring.search import filters
+from ops.monitoring.token_usage import PROJECTION as TOKEN_USAGE_PROJECTION, summarize_token_usage
 
 
 def days_inclusive(start: date, end: date):
@@ -76,7 +77,7 @@ def group_scope_ids(tenant: str | None, kind: str, resource_group: ResourceGroup
 
 
 def _read_published_rows(service, *, tenant, kind, start, end, exclude_system_agents=False,
-                         resource_scope=None, **criteria):
+                         resource_scope=None, projection=None, **criteria):
     rows = []
     with service.publication_snapshot(tenant, kind, start, end) as (states, point):
         published = [row for row in states if row["publish_id"]]
@@ -87,7 +88,7 @@ def _read_published_rows(service, *, tenant, kind, start, end, exclude_system_ag
                             publish_id=str(state["publish_id"]))
                     for state in published[offset:offset + 250]
                 ], "minimum_should_match": 1}}
-                constraints = filters(fact_kind=kind, **{name: value for name, value in criteria.items() if value})
+                constraints = filters(fact_kind=projection or kind, **{name: value for name, value in criteria.items() if value})
                 if resource_scope is not None:
                     field, ids = resource_scope
                     constraints["bool"]["filter"].append({"terms": {field: sorted(ids)}})
@@ -137,6 +138,32 @@ def read_models(service, *, tenant, start: date, end: date, groups, model_id, mo
         states=states, published=published, write_failed=write_failed,
     )
     return rows, inventory, available, status
+
+
+def token_usage_snapshot(service, *, tenant: str, start: date, end: date):
+    rows, states, published = _read_published_rows(
+        service, tenant=tenant, kind="model", projection=TOKEN_USAGE_PROJECTION, start=start, end=end,
+    )
+    usage_dates = {date.fromisoformat(row["statistic_date"]) for row in rows}
+    # A legacy model publication does not prove coverage of the usage projection.
+    usage_publications = [row for row in published if row["statistic_date"] in usage_dates]
+    coverage_starts = service.store.coverage_starts({tenant}, "model") if usage_publications else {}
+    started = coverage_starts.get(tenant)
+    covered_days = {
+        day for day in usage_dates
+        if started is not None and started <= datetime.combine(day, time.min, tzinfo=service.zone)
+    }
+    status = _publication_status(
+        service, kind="model", start=start, end=end, tenants={tenant}, states=states, published=usage_publications,
+        write_failed=service.store.has_failed_batches(tenant, "model", start, end), coverage_starts=coverage_starts,
+    )
+    return rows, usage_dates, covered_days, status
+
+
+def read_token_usage(service, *, tenant: str, start: date, end: date):
+    rows, usage_dates, _, status = token_usage_snapshot(service, tenant=tenant, start=start, end=end)
+    values = summarize_token_usage(rows, covered=status["coverage_state"] == "covered")
+    return {"data": {**values, "sample_dates": sorted(usage_dates)}, **status}
 
 
 def agent_catalog_tenants(agent_id: int | None) -> set[str]:
@@ -431,6 +458,31 @@ def _filtered_mcp_inventory(tenant, groups, server_id, server_type, resource_gro
     return inventory
 
 
+def mcp_fact_constraints(tenant, groups, server_id, server_type, tool_name, resource_group, *, inventory=None):
+    """Apply the same registered-service and built-in scope to daily rows and facts."""
+    criteria = []
+    if groups or resource_group is not None:
+        if inventory is None:
+            inventory = _filtered_mcp_inventory(tenant, groups, server_id, server_type, resource_group)
+        allowed = sorted({entry["mcp_server_id"] for entry in inventory if entry["mcp_server_id"] is not None})
+        criteria.append({"terms": {"mcp_server_id": allowed}})
+    if server_id is not None:
+        criteria.append({"term": {"mcp_server_id": server_id}})
+    if tool_name:
+        criteria.append({"term": {"tool_name": tool_name}})
+    if server_id is None and server_type == "builtin":
+        criteria.append({"bool": {"should": [
+            {"term": {"mcp_server_type": "builtin"}},
+            {"bool": {"filter": [
+                {"term": {"mcp_server_type": "api_convert"}},
+                {"term": {"mcp_server_name": LOCAL_MCP_NAME}},
+            ], "must_not": [{"exists": {"field": "mcp_server_id"}}]}},
+        ], "minimum_should_match": 1}})
+    elif server_type:
+        criteria.append({"term": {"mcp_server_type": server_type}})
+    return criteria
+
+
 def read_mcp_tools(service, *, tenant, start: date, end: date, groups, server_id, server_type, tool_name,
                    resource_group=None, include_tool_directory=False):
     """Read published MCP daily documents and the selected registered inventory.
@@ -440,12 +492,12 @@ def read_mcp_tools(service, *, tenant, start: date, end: date, groups, server_id
     """
     write_failed = service.store.has_failed_batches(tenant, "mcp_tool", start, end)
     inventory = _filtered_mcp_inventory(tenant, groups, server_id, server_type, resource_group)
-    allowed_ids = sorted({entry["mcp_server_id"] for entry in inventory
-                          if entry["mcp_server_id"] is not None})
+    criteria = mcp_fact_constraints(tenant, groups, server_id, server_type, tool_name, resource_group,
+                                    inventory=inventory)
     rows = []
     with service.publication_snapshot(tenant, "mcp_tool", start, end) as (states, point):
         published = [row for row in states if row["publish_id"]]
-        if point is not None and (resource_group is None or allowed_ids):
+        if point is not None and (resource_group is None or inventory):
             for offset in range(0, len(published), 250):
                 selection = {"bool": {"should": [
                     filters(tenant_id=state["tenant_id"], statistic_date=state["statistic_date"].isoformat(),
@@ -453,21 +505,7 @@ def read_mcp_tools(service, *, tenant, start: date, end: date, groups, server_id
                     for state in published[offset:offset + 250]
                 ], "minimum_should_match": 1}}
                 constraints = filters(fact_kind="mcp_tool")
-                if groups or resource_group is not None:
-                    constraints["bool"]["filter"].append({"terms": {"mcp_server_id": allowed_ids}})
-                for name, value in (("mcp_server_id", server_id), ("tool_name", tool_name)):
-                    if value:
-                        constraints["bool"]["filter"].extend(filters(**{name: value})["bool"]["filter"])
-                if server_id is None and server_type == "builtin":
-                    constraints["bool"]["filter"].append({"bool": {"should": [
-                        {"term": {"mcp_server_type": "builtin"}},
-                        {"bool": {"filter": [
-                            {"term": {"mcp_server_type": "api_convert"}},
-                            {"term": {"mcp_server_name": LOCAL_MCP_NAME}},
-                        ], "must_not": [{"exists": {"field": "mcp_server_id"}}]}},
-                    ], "minimum_should_match": 1}})
-                elif server_type:
-                    constraints["bool"]["filter"].append({"term": {"mcp_server_type": server_type}})
+                constraints["bool"]["filter"].extend(criteria)
                 constraints["bool"]["filter"].append(selection)
                 rows.extend(point.documents(constraints))
     available = sorted({row["statistic_date"] for row in published})

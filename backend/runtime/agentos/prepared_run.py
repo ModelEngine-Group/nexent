@@ -20,6 +20,7 @@ from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunR
 from contracts.constants.environment import (
     NEXENT_AGENT_CORE, NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS,
 )
+from contracts.turn_metrics import PENDING_TURN_METRICS
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import (
     ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running, track_execution,
@@ -232,13 +233,16 @@ class _RunEventWriter:
             self.facts[self.index] = (record, fact.get("summary"), fact.get("model_view"))
         await self.write(frames)
 
-    async def finish(self, metrics):
+    async def finish(self, metrics, *, compaction_scope=None):
         # An unconfirmed write may have committed only a prefix. Terminal repair
         # uses the actual Redis tail, so do not append metrics at a guessed ID.
         if self.write_failed:
             return
         if metrics is not None:
-            await self.append("agentos_observer", {"type": "turn_metrics_pending", "content": metrics.finish()})
+            turn_metrics = metrics.finish()
+            if compaction_scope is not None:
+                turn_metrics["ops_compaction_scope"] = compaction_scope
+            await self.append("agentos_observer", {"type": PENDING_TURN_METRICS, "content": turn_metrics})
         for fact_index, (record, original_summary, original_view) in self.facts.items():
             update = {}
             if record.summary and record.summary != original_summary:
@@ -251,12 +255,15 @@ class _RunEventWriter:
 
 async def _run_snapshot(payload, actor, identity, journal, slot=None):
     options = {"settle_on_cancel": True} if NEXENT_RECOVERY_MODE == "fixed_replicas" else {}
+    origin = getattr(payload, "token_origin", None)
     metadata = AgentRunMetadata(
         user_id=actor.user_id, tenant_id=actor.tenant_id, conversation_id=identity.conversation_id,
         agent_id=payload.resource.agent_id, query=payload.input.trace_query, language=payload.language,
         is_debug=False, memory_enabled=bool(payload.memory_enabled), history_count=len(payload.input.history),
         minio_files_count=len(payload.input.attachment_refs),
         extra_metadata={"agentos_run_id": identity.run_id},
+        monitoring_initiator_source=origin.source if origin is not None else None,
+        monitoring_initiator_source_id=origin.source_id if origin is not None else None,
     )
     timing = RunTiming(run_id=identity.run_id)
     timing.start()
@@ -344,7 +351,16 @@ async def _run_loaded_snapshot(info, payload, actor, identity, journal, slot, me
         raise
     finally:
         try:
-            await writer.finish(metrics)
+            compaction_scope = None
+            if metrics is not None and status == "completed":
+                timing = getattr(info, "run_timing", None)
+                started = timing.execution_started_at if timing is not None else None
+                if started is not None:
+                    compaction_scope = {
+                        "agent_id": payload.resource.agent_id,
+                        "execution_started_at": started.isoformat(),
+                    }
+            await writer.finish(metrics, compaction_scope=compaction_scope)
         finally:
             if slot is None:
                 release_prepared_run(info, identity.conversation_id, identity.user_id, status)

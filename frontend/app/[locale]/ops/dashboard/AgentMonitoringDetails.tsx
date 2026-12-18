@@ -32,6 +32,7 @@ import {
 } from "./useAgentMonitoring";
 import { resourceKey } from "./useMonitoringDirectories";
 import { MonitoringColumnSearch } from "./components/shared/MonitoringColumnSearch";
+import { LatencyListValues } from "./components/shared/LatencyListColumn";
 import styles from "./agentMonitoring.module.css";
 
 const defaultList: AgentListRequest = {
@@ -72,13 +73,31 @@ export function AgentMonitoringDetails({
     if (list.page !== 1) setList({ ...list, page: 1 });
   }
   const request = listScope === scope ? list : { ...list, page: 1 };
+  const showLatency = !selectedResource;
+  const requestedLatency = showLatency ? "agent_duration" : undefined;
   const details = useQuery({
-    queryKey: [...queryKey, "list", request],
+    queryKey: [...queryKey, "list", request, requestedLatency],
     queryFn: ({ signal }) =>
-      getAgentMonitoringList(selection!, request, signal),
+      getAgentMonitoringList(selection!, request, signal, requestedLatency),
     enabled: selection !== null,
     placeholderData: keepPreviousData,
   });
+  const firstAnswerDetails = useQuery({
+    queryKey: [...queryKey, "list", request, "agent_ttft"],
+    queryFn: ({ signal }) =>
+      getAgentMonitoringList(selection!, request, signal, "agent_ttft"),
+    enabled: selection !== null && showLatency,
+    placeholderData: keepPreviousData,
+  });
+  const firstAnswerRows = firstAnswerDetails.isPlaceholderData
+    ? undefined
+    : firstAnswerDetails.data?.data.items;
+  const firstAnswerLatency = new Map(
+    firstAnswerRows?.map((row) => [
+      resourceKey(row.tenant_id, row.agent_id),
+      row.latency_percentiles,
+    ])
+  );
   const response = details.isPlaceholderData ? undefined : details.data;
   const statusTenants = canReadInventory
     ? Array.from(
@@ -127,10 +146,13 @@ export function AgentMonitoringDetails({
   );
   const sortColumn = (
     key: AgentListSort,
-    title: string
+    title: string,
+    width: number
   ): NonNullable<TableProps<AgentMonitoringRow>["columns"]>[number] => ({
     key,
     title,
+    width,
+    ellipsis: { showTitle: false },
     sorter: true,
     sortDirections: ["ascend", "descend"],
     sortOrder:
@@ -157,6 +179,8 @@ export function AgentMonitoringDetails({
         </span>
       ),
       key: "display_name",
+      width: 188,
+      ellipsis: true,
       render: (_, row) => {
         const name =
           row.display_name ||
@@ -175,11 +199,15 @@ export function AgentMonitoringDetails({
     {
       title: label("name"),
       dataIndex: "name",
+      width: 138,
+      ellipsis: true,
       render: (name: AgentMonitoringRow["name"]) => name || "—",
     },
     {
       title: label("model"),
       key: "model",
+      width: 160,
+      ellipsis: true,
       render: (_, row) => {
         const names = row.model_ids?.map((id) =>
           modelNames.get(resourceKey(row.tenant_id, id))
@@ -196,6 +224,8 @@ export function AgentMonitoringDetails({
     {
       title: label("status"),
       key: "status",
+      width: 76,
+      ellipsis: true,
       render: (_, row) => {
         if (row.agent_deleted) return label("statusDeleted");
         if (!row.is_current)
@@ -220,11 +250,11 @@ export function AgentMonitoringDetails({
       },
     },
     {
-      ...sortColumn("execution_count", t("ops.monitoring.agent.execution")),
+      ...sortColumn("execution_count", t("ops.monitoring.agent.execution"), 88),
       render: (_, row) => number(row.metrics?.execution_count),
     },
     {
-      ...sortColumn("total_tokens", t("ops.monitoring.agent.tokenCard")),
+      ...sortColumn("total_tokens", t("ops.monitoring.agent.tokenCard"), 108),
       render: (_, row) => (
         <MonitoringTokenCell
           className={styles.tokenValue}
@@ -234,15 +264,45 @@ export function AgentMonitoringDetails({
       ),
     },
     {
-      ...sortColumn("avg_duration_ms", label("duration")),
+      ...sortColumn("avg_duration_ms", label("duration"), 124),
       render: (_, row) => number(row.metrics?.avg_duration_ms),
     },
+    ...(showLatency
+      ? [
+          {
+            key: "duration_percentiles",
+            width: 230,
+            align: "right" as const,
+            title: label("durationPercentiles"),
+            render: (_: unknown, row: AgentMonitoringRow) => (
+              <LatencyListValues values={row.latency_percentiles} />
+            ),
+          },
+        ]
+      : []),
     {
-      ...sortColumn("avg_ttft_ms", label("firstToken")),
+      ...sortColumn("avg_ttft_ms", label("firstAnswer"), 130),
       render: (_, row) => number(row.metrics?.avg_ttft_ms),
     },
+    ...(showLatency
+      ? [
+          {
+            key: "ttft_percentiles",
+            width: 230,
+            align: "right" as const,
+            title: label("firstAnswerPercentiles"),
+            render: (_: unknown, row: AgentMonitoringRow) => (
+              <LatencyListValues
+                values={firstAnswerLatency.get(
+                  resourceKey(row.tenant_id, row.agent_id)
+                )}
+              />
+            ),
+          },
+        ]
+      : []),
     {
-      ...sortColumn("success_rate", t("ops.monitoring.agent.successCard")),
+      ...sortColumn("success_rate", t("ops.monitoring.agent.successCard"), 104),
       render: (_, row) =>
         formatMonitoringTableRate(
           row.metrics ? getAgentSuccessRate(row.metrics) : null,
@@ -252,6 +312,8 @@ export function AgentMonitoringDetails({
     {
       title: label("action"),
       key: "action",
+      width: 126,
+      ellipsis: true,
       render: (_, row) => {
         const key = resourceKey(row.tenant_id, row.agent_id);
         const available = canViewStatistics(key);
@@ -297,6 +359,8 @@ export function AgentMonitoringDetails({
         <Alert type="error" showIcon title={label("failed")} />
       )}
       <Table<AgentMonitoringRow>
+        className={styles.detailsTable}
+        tableLayout="fixed"
         columns={columns}
         dataSource={response?.data.items ?? []}
         rowKey={(row) => resourceKey(row.tenant_id, row.agent_id)}
@@ -320,7 +384,9 @@ export function AgentMonitoringDetails({
             ),
         }}
         onChange={onTableChange}
-        scroll={{ x: 1140 }}
+        scroll={{
+          x: columns.reduce((width, column) => width + Number(column.width), 0),
+        }}
         size="small"
       />
       {total !== undefined && (

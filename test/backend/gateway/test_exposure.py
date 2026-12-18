@@ -184,6 +184,8 @@ def test_nl2agent_card_operations_have_explicit_session_routes(operation):
 
 WEB_CREATOR_OPERATIONS = [
     ("GET", "/api/users/{user_id}/assignable_roles", "management"),
+    ("GET", "/api/ops/v1/monitoring/token-usage/users", "ops"),
+    ("GET", "/api/ops/v1/monitoring/token-usage/users/{user_id}", "ops"),
     ("POST", "/api/conversation/{conversation_id}/creation_mode_responses", "management"),
     ("GET", "/api/conversation/creator_histories", "management"),
     ("PATCH", "/api/conversation/{conversation_id}/target", "management"),

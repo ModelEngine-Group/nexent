@@ -3,6 +3,8 @@
 
 import asyncio
 import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -17,6 +19,7 @@ async def test_ready_frames_flush_before_facts_and_terminal(runtime, payload, mo
     journal = runtime.journal.return_value
     order = []
     frame = '{"type":"thought","content":"step"}'
+    started = datetime(2026, 12, 18, 8, tzinfo=timezone.utc)
 
     async def append(index, data):
         order.append((index, [data]))
@@ -30,6 +33,7 @@ async def test_ready_frames_flush_before_facts_and_terminal(runtime, payload, mo
 
     async def source(info, *, thread_manager, batch_size):
         assert batch_size == 32
+        info.run_timing = SimpleNamespace(execution_started_at=started)
         history = info.observer.execution_history
         key = history.register("agent-owner", {"OUTPUT": "result"})
         record = history.get(key)
@@ -56,7 +60,12 @@ async def test_ready_frames_flush_before_facts_and_terminal(runtime, payload, mo
         "invoke-1", "tool-1", "step-1",
     )
     assert "final_answer" in order[3][1][0]
-    assert "turn_metrics_pending" in order[4][1][0]
+    pending = json.loads(order[4][1][0].split("data: ", 1)[1])
+    assert pending["type"] == "turn_metrics_pending"
+    assert pending["content"]["ops_compaction_scope"] == {
+        "agent_id": payload.resource.agent_id,
+        "execution_started_at": started.isoformat(),
+    }
     assert json.loads(order[5][1][0].split("data: ", 1)[1]) == {
         "fact_sequence": 3, "summary": "summary", "model_view": {"text": "updated"},
     }

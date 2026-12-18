@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-MONITORING-GROUP-SCOPES-20261218
+  change_type: bugfix
+  bug_id: OPS-MONITORING-GROUP-SCOPES-20261218
+  title: Isolate user membership filters from resource ownership filters
+  description: Keep the Token user table group selection independent from resource page selections.
+  observed_behavior: A shared reducer field carries the user table selection into resource pages despite different group semantics.
+  expected_behavior: User and resource group selections persist independently across tabs and both clear on tenant change. Overview latency and compaction remain tenant/date scoped.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Existing tests covered tenant reset and user usage filtering but omitted cross-tab group isolation.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    modified: [OPS-TOKEN-ATTRIBUTION]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [OPS-TOKEN-ATTRIBUTION-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [frontend/tests/component/monitoringFilters.test.tsx, frontend/tests/component/monitoringOverview.test.tsx]
+    behaviors:
+    - Keep user membership and resource ownership group updates independent.
+    - Preserve dates and unrelated resource selections, and reset both groups on tenant changes.
+    reason: Frontend reducer tests prove independent state transitions; existing user-panel tests cover scoped reads. Backend contracts and Python behavior are unchanged, so no Python UT or additional D1 is required.
+  notes: Reuse the Ops dashboard metric expansion SPEC linked by OPS-TOKEN-ATTRIBUTION. Strengthen its existing D4 navigation journey. Component and formal browser execution are reported separately; no API or deployment behavior changes.

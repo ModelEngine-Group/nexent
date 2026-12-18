@@ -22,11 +22,15 @@ from contracts.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.constants.environment import JWT_SECRET
 from contracts.errors.exceptions import UnauthorizedError
 from gateway.identity.context import trusted_identity
+from gateway.identity.token_codec import is_local_session_id
 from infrastructure.rdb.account_access import filter_tenant_group_ids
-from management.services.permission.identity.session import authenticate
+from management.services.permission.identity.session import authenticate, extract_session_id_from_authorization
 from ops.monitoring.agent_tokens import read_agent_tokens
+from ops.monitoring.compaction import read_compaction
+from ops.monitoring.latency import METRICS, LatencyMetric, read_latency_percentiles, read_page_latency
 from ops.monitoring.mcp_tool import summarize as summarize_mcp_tool
 from ops.monitoring.model import summarize
+from ops.monitoring.named_token_usage import read_named_token_usage
 from ops.monitoring.query import (
     ResourceGroup,
     days_inclusive,
@@ -43,6 +47,7 @@ from ops.monitoring.query import (
     read_mcp_tools,
     read_models,
     read_skills,
+    read_token_usage,
     skill_metric_value,
     skill_rows,
 )
@@ -216,6 +221,38 @@ def _resource_group(scope, tenant: str | None) -> ResourceGroup | None:
     return group_id
 
 
+@ops_router.get("/latency-percentiles")
+def latency_percentiles(
+    request: Request, principal: Annotated[OpsPrincipal, Depends(ops_principal)],
+    metric: LatencyMetric, start_date: date, end_date: date, tenant_id: str | None = None,
+    resource_group: ResourceGroupQuery = None, agent_id: PositiveResourceId | None = None,
+    model_id: PositiveResourceId | None = None, server_id: PositiveResourceId | None = None,
+    server_type: McpServerType | None = None, tool_name: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+):
+    tenant = ops_scoped_tenant(principal, tenant_id)
+    _validate_range(start_date, end_date, None)
+    kind, _ = METRICS[metric]
+    if ((agent_id is not None and kind != "agent") or (model_id is not None and kind != "model")
+            or (kind != "mcp_tool" and any(value is not None for value in (server_id, server_type, tool_name)))
+            or (kind == "model" and resource_group is not None)):
+        raise HTTPException(422, "Resource filters do not match the latency metric")
+    scope = MonitoringSelection(tenant_id=tenant_id, start_date=start_date, end_date=end_date, group_ids=[],
+                                resource_group=resource_group)
+    group = _resource_group(scope, tenant)
+    service = getattr(request.app.state, "monitoring", None)
+    if service is None:
+        raise HTTPException(503, "Latency percentiles are unavailable")
+    try:
+        data = read_latency_percentiles(
+            service, metric=metric, tenant=tenant, start=start_date, end=end_date, resource_group=group,
+            agent_id=agent_id, model_id=model_id, server_id=server_id, server_type=server_type, tool_name=tool_name,
+        )
+    except Exception as error:
+        logger.warning("Latency percentile query failed error=%s", type(error).__name__)
+        raise HTTPException(503, "Latency percentiles are temporarily unavailable") from None
+    return {"data": data}
+
+
 def _read(request, scope, tenant):
     service = getattr(request.app.state, "monitoring", None)
     if service is None:
@@ -246,16 +283,31 @@ def _items(rows, catalog, status, metric, search="", descending=True):
     return sorted(present, key=lambda item: metric_value(item, metric), reverse=descending) + missing
 
 
+def _latency_page(request, scope, tenant, items, metric):
+    if metric is None or not items:
+        return items
+    resource_group = _resource_group(scope, tenant)
+    try:
+        return read_page_latency(
+            request.app.state.monitoring, metric=metric, tenant=tenant,
+            start=scope.start_date, end=scope.end_date, rows=items, resource_group=resource_group,
+        )
+    except Exception as error:
+        logger.warning("Resource latency percentile query failed error=%s", type(error).__name__)
+        return [{**item, "latency_percentiles": None} for item in items]
+
+
 @ops_router.get("/models")
 def models(request: Request, scope: Annotated[Selection, Depends(selection)],
            tenant: Annotated[str | None, Depends(ops_tenant)],
            page: Annotated[int, Query(ge=1)] = 1, page_size: Annotated[int, Query(ge=1, le=100)] = 20,
            search: Annotated[str, Query(max_length=100)] = "", sort_by: Metric | Literal["name"] = "request_count",
-           descending: bool = True):
+           descending: bool = True, latency_metric: Literal["model_duration", "model_ttft"] | None = None):
     rows, catalog, _, status = _read(request, scope, tenant)
     items = _items(rows, catalog, status, sort_by, search, descending)
     start = (page - 1) * page_size
-    return {"data": {"items": items[start:start + page_size], "total": len(items)}, **status}
+    results = _latency_page(request, scope, tenant, items[start:start + page_size], latency_metric)
+    return {"data": {"items": results, "total": len(items)}, **status}
 
 
 @ops_router.get("/models/summary")
@@ -373,6 +425,93 @@ def agent_selection(
                           group_ids=group_ids or [], resource_group=resource_group, agent_id=agent_id)
 
 
+@ops_router.get("/token-usage/summary")
+def token_usage_summary(
+    request: Request, principal: Annotated[OpsPrincipal, Depends(ops_principal)],
+    start_date: date, end_date: date, tenant_id: Annotated[str, Query(min_length=1, max_length=100)],
+):
+    tenant = ops_scoped_tenant(principal, tenant_id)
+    _validate_range(start_date, end_date, None)
+    service = getattr(request.app.state, "monitoring", None)
+    if service is None:
+        raise HTTPException(503, "Token usage monitoring is unavailable")
+    try:
+        return read_token_usage(service, tenant=tenant, start=start_date, end=end_date)
+    except Exception as error:
+        logger.warning("Token usage query failed error=%s", type(error).__name__)
+        raise HTTPException(503, "Token usage is temporarily unavailable") from None
+
+
+def named_token_selection(
+    principal: Annotated[OpsPrincipal, Depends(ops_principal)], start_date: date, end_date: date,
+    tenant_id: Annotated[str, Query(min_length=1, max_length=100)], resource_group: ResourceGroupQuery = None,
+) -> MonitoringSelection:
+    if principal.kind != "session":
+        raise HTTPException(403, "Named Token usage requires an operations session")
+    tenant = ops_scoped_tenant(principal, tenant_id)
+    _validate_range(start_date, end_date, None)
+    return MonitoringSelection(tenant_id=tenant, start_date=start_date, end_date=end_date,
+                               group_ids=[], resource_group=resource_group)
+
+
+def _named_token_result(request: Request, scope: MonitoringSelection, **selection):
+    group = _resource_group(scope, scope.tenant_id)
+    service = getattr(request.app.state, "monitoring", None)
+    if service is None:
+        raise HTTPException(503, "Token usage monitoring is unavailable")
+    session_id = extract_session_id_from_authorization(request.headers.get("Authorization"))
+    try:
+        result = read_named_token_usage(
+            service, tenant=scope.tenant_id, start=scope.start_date, end=scope.end_date,
+            group=group, cas_viewer=bool(session_id) and not is_local_session_id(session_id), **selection,
+        )
+    except Exception as error:
+        logger.warning("Named Token usage query failed error=%s", type(error).__name__)
+        raise HTTPException(503, "Token usage is temporarily unavailable") from None
+    if result is None:
+        raise HTTPException(404, "User not found in this scope")
+    return result
+
+
+@ops_router.get("/token-usage/users")
+def token_usage_users(
+    request: Request, scope: Annotated[MonitoringSelection, Depends(named_token_selection)],
+    search: Annotated[str, Query(max_length=255)] = "",
+    page: Annotated[int, Query(ge=1, le=2**31 - 1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    return _named_token_result(request, scope, search=search, page=page, page_size=page_size)
+
+
+@ops_router.get("/token-usage/users/{user_id}")
+def token_usage_user_detail(
+    request: Request, scope: Annotated[MonitoringSelection, Depends(named_token_selection)], user_id: str,
+):
+    if not 1 <= len(user_id) <= 100:
+        raise HTTPException(422, "Invalid user ID")
+    return _named_token_result(request, scope, user_id=user_id)
+
+
+@ops_router.get("/compaction/summary")
+def compaction_summary(request: Request, principal: Annotated[OpsPrincipal, Depends(ops_principal)],
+                       scope: Annotated[AgentSelection, Depends(agent_selection)]):
+    tenant = ops_scoped_tenant(principal, scope.tenant_id)
+    if scope.group_ids:
+        raise HTTPException(422, "Select a resource group for compaction monitoring")
+    resource_group = _resource_group(scope, tenant)
+    service = getattr(request.app.state, "monitoring", None)
+    if service is None:
+        raise HTTPException(503, "Context compaction monitoring is unavailable")
+    try:
+        return read_compaction(
+            service, tenant=tenant, start=scope.start_date, end=scope.end_date,
+            agent_id=scope.agent_id, resource_group=resource_group,
+        )
+    except Exception as error:
+        logger.warning("Context compaction query failed error=%s", type(error).__name__)
+        raise HTTPException(503, "Context compaction monitoring is temporarily unavailable") from None
+
+
 @ops_router.get("/agents/summary", tags=["agent monitoring"])
 def agent_summary(request: Request, scope: Annotated[AgentSelection, Depends(agent_selection)],
                   principal: Annotated[OpsPrincipal, Depends(ops_principal)]):
@@ -446,11 +585,15 @@ def agents(request: Request, scope: Annotated[AgentSelection, Depends(agent_sele
            principal: Annotated[OpsPrincipal, Depends(ops_principal)],
            page: Annotated[int, Query(ge=1)] = 1, page_size: Annotated[int, Query(ge=1, le=100)] = 20,
            search: Annotated[str, Query(max_length=100)] = "", sort_by: AgentMetric | Literal["name"] = "execution_count",
-           descending: bool = True):
+           descending: bool = True, latency_metric: Literal["agent_duration", "agent_ttft"] | None = None):
     items, current_count, _, status = _read_agent_views(request, scope, principal)
     items = _agent_items(items, sort_by, search, descending)
     start = (page - 1) * page_size
-    return {"data": {"items": items[start:start + page_size], "total": len(items),
+    results = items[start:start + page_size]
+    if latency_metric is not None:
+        tenant = ops_scoped_tenant(principal, scope.tenant_id)
+        results = _latency_page(request, scope, tenant, results, latency_metric)
+    return {"data": {"items": results, "total": len(items),
                      "current_agent_count": current_count}, **status}
 
 
@@ -701,7 +844,7 @@ def mcp_tools(request: Request, scope: Annotated[ToolSelection, Depends(tool_sel
               dimension: Literal["tools", "services"] = "services",
               page: Annotated[int, Query(ge=1)] = 1, page_size: Annotated[int, Query(ge=1, le=100)] = 20,
               search: Annotated[str, Query(max_length=100)] = "", sort_by: ToolMetric | Literal["name"] = "request_count",
-              descending: bool = True):
+              descending: bool = True, latency_metric: Literal["mcp_duration"] | None = None):
     rows, inventory, _, status = _read_tools(request, scope, tenant, include_tool_directory=dimension == "tools")
     if dimension == "services":
         items = _server_items(rows, inventory, status, sort_by, search, descending)
@@ -709,7 +852,10 @@ def mcp_tools(request: Request, scope: Annotated[ToolSelection, Depends(tool_sel
         items = _tool_items(rows, sort_by, search, descending, inventory=inventory,
                             covered=status["coverage_state"] == "covered")
     start = (page - 1) * page_size
-    return {"data": {"items": items[start:start + page_size], "total": len(items)}, **status}
+    results = items[start:start + page_size]
+    if dimension == "services":
+        results = _latency_page(request, scope, tenant, results, latency_metric)
+    return {"data": {"items": results, "total": len(items)}, **status}
 
 
 @ops_router.get("/mcp-tools/summary")

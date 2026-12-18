@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.monitoring_usage import PreparedTokenOrigin
 from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.automation import AutomationRunStatus
 from contracts.automation_ingress import AutomationPreparedSource
@@ -293,6 +294,7 @@ class AgentAutomationRunner:
                 agent_request, reference, run["user_id"], run["tenant_id"],
                 current_user_message_id=turn["user_message_id"], owned_conversation=conversation,
                 workbench=workbench, automation_execution=True,
+                token_origin=PreparedTokenOrigin(source="scheduled_task", source_id=str(task["task_id"])),
             )
         except WorkbenchError as exc:
             return self._fail_run(run, task, exc.code, f"Workbench execution setup failed: {exc.code}.")

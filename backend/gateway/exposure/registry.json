@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-759-rows",
+  "revision": "generated-764-rows",
   "routes": [
     {
       "method": "GET",
@@ -5001,6 +5001,28 @@
     },
     {
       "method": "GET",
+      "path": "/api/ops/v1/monitoring/compaction/summary",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring.py",
+      "route_id": "ops-compaction-summary",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/monitoring/latency-percentiles",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring.py",
+      "route_id": "ops-monitoring-latency-percentiles",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/ops/v1/monitoring/mcp-tools",
       "transport": "http",
       "target": "ops",
@@ -5215,6 +5237,39 @@
       "target": "ops",
       "source": "backend/ops/api/monitoring.py",
       "route_id": "ops-skill-monitoring-trends",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/monitoring/token-usage/summary",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring.py",
+      "route_id": "ops-token-usage-summary",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/monitoring/token-usage/users",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring.py",
+      "route_id": "ops-token-usage-users",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/monitoring/token-usage/users/{user_id}",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring.py",
+      "route_id": "ops-token-usage-user-detail",
       "credential_kinds": [
         "session"
       ]
