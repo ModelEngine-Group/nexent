@@ -1519,11 +1519,40 @@ def test_fusion_filters_user_metadata_and_filename_before_recall(mock_aidp_serve
         server, kds_list=[_CHUNK_KB], query="UPS", search_method="vector_search",
         hybrid_search_config=_hybrid(), topk=10,
         metadata_condition={"logical_operator": "and", "conditions": [
-            {"name": key, "comparison_operator": "is", "value": value}
-            for key, value in [
-                ("original_file_name", "UPS"), ("area", "west"), ("count", 0), ("day", "2026-12-18"),
-            ]
+            {"name": "original_file_name", "comparison_operator": "is", "value": "UPS"},
+            {"name": "area", "comparison_operator": "in", "value": ["west", "east"]},
+            {"name": "count", "comparison_operator": "=", "value": 0},
+            {"name": "count", "comparison_operator": "not empty"},
+            {"name": "day", "comparison_operator": "after", "value": "2026-12-18"},
+            {"name": "day", "comparison_operator": "before", "value": "2026-12-19"},
         ]},
     )
     assert response.status_code == 200, response.text
     assert [item["id"] for item in response.json()["result"]] == [3]
+
+
+def test_graph_metadata_filter_preserves_only_matching_chunk_nodes(mock_aidp_server, monkeypatch):
+    server = mock_aidp_server
+    kb = "aidp-kb-faq"
+    monkeypatch.setattr(server, "_retrieval_chunks_for_kb", lambda _: [
+        {"id": i, "title": f"Doc{i}", "text": "UPS", "metadata": {"dept": dept},
+         "retrieval_sources": ["graph_search", "vector_search"]}
+        for i, dept in enumerate(["B", "b", "", None], 1)
+    ])
+    for method in ("graph_search", "vector_search|full_text_search|graph_search"):
+        for op, value, expected in [("is", "B", {1}), ("not in", ["B"], {2}), ("is", "C", set())]:
+            response = _fusion(
+                server, kds_list=[kb], query="UPS", search_method=method, topk=10,
+                graph_search_config={"with_logic_chain": True},
+                **({"hybrid_search_config": _hybrid()} if "|" in method else {}),
+                metadata_condition={"conditions": [{"name": "dept", "comparison_operator": op, "value": value}]},
+            )
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert {hit["id"] for hit in body["result"]} == expected
+            if not expected:
+                assert body["trace_graph"] is None
+            else:
+                assert {edge["target"] for edge in body["trace_graph"]["edges"]} == {
+                    f"original_text:{i}" for i in expected
+                }

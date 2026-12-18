@@ -5,13 +5,27 @@ export type AidpMetadataFilterOperator =
   | "contains"
   | "is"
   | "starts_with"
-  | "ends_with";
+  | "ends_with"
+  | "not_contains"
+  | "is_not"
+  | "in"
+  | "not_in"
+  | "="
+  | "!="
+  | ">"
+  | "<"
+  | ">="
+  | "<="
+  | "before"
+  | "after"
+  | "empty"
+  | "not_empty";
 
 export interface AidpFilterCondition {
   field_name?: string;
   field_type?: "string" | "number" | "date";
   operator: AidpMetadataFilterOperator;
-  value: string;
+  value?: string | string[] | null;
 }
 
 export type AidpMetadataFilterMatch = "all" | "any";
@@ -50,8 +64,9 @@ export function normalizeAidpMetadataFilter(
   const seen = new Set<string>();
   const conditions: AidpFilterCondition[] = [];
   filter.conditions.forEach((condition) => {
-    const value = condition.value.trim();
-    if (!value) return;
+    const value = Array.isArray(condition.value)
+      ? condition.value.map((item) => item.trim())
+      : condition.value?.trim();
     const key = JSON.stringify([
       condition.field_name,
       condition.field_type,
@@ -65,7 +80,7 @@ export function normalizeAidpMetadataFilter(
   return {
     enabled: true,
     match: filter.match,
-    conditions: conditions.slice(0, 20),
+    conditions,
   };
 }
 

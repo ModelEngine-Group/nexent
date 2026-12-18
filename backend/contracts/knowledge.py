@@ -67,24 +67,51 @@ class ClassifiedIngestionException:
 
 
 KnowledgeScopeMode = Literal["inherit", "override", "disabled"]
-AidpMetadataFilterOperator = Literal["contains", "is", "starts_with", "ends_with"]
+AidpMetadataFilterOperator = Literal[
+    "contains", "not_contains", "is", "is_not", "starts_with", "ends_with", "in", "not_in",
+    "=", "!=", ">", "<", ">=", "<=", "before", "after", "empty", "not_empty",
+]
 AIDP_FILTER_VALUE_MAX_LENGTH = 256
+FilterText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=AIDP_FILTER_VALUE_MAX_LENGTH)
+]
+_FIELD_OPERATORS = {
+    "string": {"contains", "not_contains", "is", "is_not", "starts_with", "ends_with", "in", "not_in"},
+    "number": {"=", "!=", ">", "<", ">=", "<="},
+    "date": {"before", "after"},
+}
 
 
 class AidpFileNameCondition(BaseModel):
-    """One conversation-scoped file-name condition for AIDP retrieval."""
+    """A file name is the only built-in field exposed to conversations."""
 
-    model_config = {"extra": "forbid"}
+    model_config = {"extra": "forbid", "strict": True}
 
     operator: AidpMetadataFilterOperator = "contains"
-    value: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True,
-            min_length=1,
-            max_length=AIDP_FILTER_VALUE_MAX_LENGTH,
-        ),
-    ]
+    value: FilterText | list[FilterText] | None = None
+
+    @model_validator(mode="after")
+    def validate_comparison(self):
+        kind = getattr(self, "field_type", "string")
+        if self.operator in ("empty", "not_empty"):
+            if self.value is not None:
+                raise ValueError("Empty checks do not take a value")
+            return self
+        if self.operator not in _FIELD_OPERATORS[kind]:
+            raise ValueError("Unsupported operator for metadata field type")
+        if self.operator in ("in", "not_in"):
+            if not isinstance(self.value, list) or not self.value:
+                raise ValueError("Expected a non-empty list of strings")
+            return self
+        if not isinstance(self.value, str):
+            raise ValueError("Expected a single comparison value")
+        if kind == "number":
+            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+            if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
+                raise ValueError("Expected a finite number")
+        if kind == "date" and date.fromisoformat(self.value).isoformat() != self.value:
+            raise ValueError("Expected YYYY-MM-DD")
+        return self
 
 
 class AidpOntologyCondition(AidpFileNameCondition):
@@ -93,19 +120,14 @@ class AidpOntologyCondition(AidpFileNameCondition):
     field_name: str = Field(min_length=1, max_length=63)
     field_type: Literal["string", "number", "date"]
 
-    @model_validator(mode="after")
-    def validate_field(self):
-        if not self.field_name.strip() or self.field_name == "original_file_name":
+    @field_validator("field_name")
+    @classmethod
+    def validate_name(cls, name: str) -> str:
+        if name != name.strip() or name in {
+            "original_file_name", "uploader", "source", "upload_time", "last_update_time"
+        }:
             raise ValueError("Invalid ontology field name")
-        if self.field_type != "string" and self.operator != "is":
-            raise ValueError("Number and date fields require equality")
-        if self.field_type == "number":
-            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-            if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
-                raise ValueError("Expected a finite number")
-        if self.field_type == "date" and date.fromisoformat(self.value).isoformat() != self.value:
-            raise ValueError("Expected YYYY-MM-DD")
-        return self
+        return name
 
 
 AIDP_FILTER_CONDITIONS_MAX = 20
@@ -119,6 +141,8 @@ class AidpMetadataFilterRequest(BaseModel):
     (all/any).
     """
 
+    model_config = {"extra": "forbid"}
+
     enabled: bool = False
     match: AidpMetadataFilterMatch = "all"
     conditions: List[AidpOntologyCondition | AidpFileNameCondition] = Field(
@@ -130,7 +154,7 @@ class AidpMetadataFilterRequest(BaseModel):
         unique = []
         seen = set()
         for condition in self.conditions:
-            key = tuple(condition.model_dump().items())
+            key = condition.model_dump_json()
             if key in seen:
                 continue
             seen.add(key)

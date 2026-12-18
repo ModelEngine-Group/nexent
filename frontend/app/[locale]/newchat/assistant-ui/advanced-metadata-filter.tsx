@@ -18,32 +18,75 @@ import type {
   AidpMetadataFilterOperator,
 } from "@/types/knowledgeScope";
 
-const OPERATOR_OPTIONS: Array<{
-  value: AidpMetadataFilterOperator;
-  labelKey: string;
-  defaultLabel: string;
-}> = [
-  {
-    value: "contains",
-    labelKey: "chat.knowledgeScope.filterOperatorContains",
-    defaultLabel: "包含",
-  },
-  {
-    value: "is",
-    labelKey: "chat.knowledgeScope.filterOperatorIs",
-    defaultLabel: "等于",
-  },
-  {
-    value: "starts_with",
-    labelKey: "chat.knowledgeScope.filterOperatorStartsWith",
-    defaultLabel: "开头是",
-  },
-  {
-    value: "ends_with",
-    labelKey: "chat.knowledgeScope.filterOperatorEndsWith",
-    defaultLabel: "结尾是",
-  },
-];
+const FIELD_OPERATORS: Record<
+  NonNullable<AidpFilterCondition["field_type"]>,
+  AidpMetadataFilterOperator[]
+> = {
+  string: [
+    "contains",
+    "not_contains",
+    "is",
+    "is_not",
+    "starts_with",
+    "ends_with",
+    "in",
+    "not_in",
+  ],
+  number: ["=", "!=", ">", ">=", "<", "<="],
+  date: ["before", "after"],
+};
+
+const OPERATOR_LABELS: Partial<Record<AidpMetadataFilterOperator, string>> = {
+  contains: "filterOperatorContains",
+  not_contains: "filterOperatorNotContains",
+  is: "filterOperatorIs",
+  is_not: "filterOperatorIsNot",
+  starts_with: "filterOperatorStartsWith",
+  ends_with: "filterOperatorEndsWith",
+  in: "filterOperatorIn",
+  not_in: "filterOperatorNotIn",
+  before: "filterOperatorBefore",
+  after: "filterOperatorAfter",
+  empty: "filterOperatorEmpty",
+  not_empty: "filterOperatorNotEmpty",
+};
+
+function inputMode(operator: AidpMetadataFilterOperator) {
+  if (operator === "empty" || operator === "not_empty") return "none";
+  if (operator === "in" || operator === "not_in") return "list";
+  return "single";
+}
+
+export function isValidFilterCondition(condition: AidpFilterCondition) {
+  const { operator, value, field_type: type } = condition;
+  if ("conditions" in condition || "condition_groups" in condition)
+    return false;
+  if (inputMode(operator) === "none") return value == null;
+  if (!FIELD_OPERATORS[type ?? "string"]?.includes(operator)) return false;
+  if (inputMode(operator) === "list") {
+    return (
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every((item) => item.trim().length > 0 && item.trim().length <= 256)
+    );
+  }
+  if (typeof value !== "string" || !value.trim() || value.trim().length > 256)
+    return false;
+  if (type === "number")
+    return (
+      /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) &&
+      Number.isFinite(Number(value))
+    );
+  if (type === "date") {
+    const date = new Date(value);
+    return (
+      /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      !Number.isNaN(date.getTime()) &&
+      date.toISOString().slice(0, 10) === value
+    );
+  }
+  return true;
+}
 
 /** One KB the file-name search may query. */
 export interface FileSearchTarget {
@@ -59,7 +102,6 @@ interface FileSearchResult {
 interface AdvancedMetadataFilterProps {
   value: AidpMetadataFilter;
   targets: FileSearchTarget[];
-  graphSearchEnabled: boolean;
   missingField: boolean;
   metadata: {
     fields: AidpOntologyMetadataField[];
@@ -118,7 +160,7 @@ function FilterConditionRow({
   };
 
   const runSearch = () => {
-    const keyword = condition.value.trim();
+    const keyword = singleValue.trim();
     if (!keyword || disabled) return;
     abortSearches();
     const generation = generationRef.current;
@@ -204,6 +246,14 @@ function FilterConditionRow({
 
   const isFilename = !condition.field_name;
   const isText = isFilename || condition.field_type === "string";
+  const singleValue =
+    typeof condition.value === "string" ? condition.value : "";
+  const mode = inputMode(condition.operator);
+  const operators: AidpMetadataFilterOperator[] = [
+    ...FIELD_OPERATORS[condition.field_type ?? "string"],
+    "empty",
+    "not_empty",
+  ];
   const visibleResults = results ? results.slice(0, SEARCH_DISPLAY_LIMIT) : [];
 
   return (
@@ -228,7 +278,7 @@ function FilterConditionRow({
               ? {
                   field_name: field.field_name,
                   field_type: field.field_type,
-                  operator: field.field_type === "string" ? "contains" : "is",
+                  operator: FIELD_OPERATORS[field.field_type][0],
                   value: "",
                 }
               : { operator: "contains", value: "" }
@@ -236,26 +286,56 @@ function FilterConditionRow({
         }}
       />
       <Select
-        className="w-24 shrink-0"
+        className="w-28 shrink-0"
         value={condition.operator}
         disabled={disabled}
-        options={OPERATOR_OPTIONS.filter(
-          (option) => isText || option.value === "is"
-        ).map((option) => ({
-          value: option.value,
-          label: t(option.labelKey, option.defaultLabel),
+        options={operators.map((operator) => ({
+          value: operator,
+          label: OPERATOR_LABELS[operator]
+            ? t(`chat.knowledgeScope.${OPERATOR_LABELS[operator]}`)
+            : operator,
         }))}
-        onChange={(nextOperator) =>
-          updateCondition({ ...condition, operator: nextOperator })
-        }
+        onChange={(operator) => {
+          abortSearches();
+          const nextMode = inputMode(operator);
+          updateCondition({
+            ...condition,
+            operator,
+            value:
+              nextMode === mode
+                ? condition.value
+                : nextMode === "none"
+                  ? undefined
+                  : nextMode === "list"
+                    ? []
+                    : "",
+          });
+        }}
       />
       <div className="min-w-0 flex-1">
-        {!isFilename ? (
+        {mode === "none" ? null : mode === "list" ? (
+          <Select
+            mode="tags"
+            className="w-full"
+            open={false}
+            disabled={disabled}
+            placeholder={t("chat.knowledgeScope.filterListPlaceholder")}
+            value={Array.isArray(condition.value) ? condition.value : []}
+            onChange={(values: string[]) =>
+              updateCondition({
+                ...condition,
+                value: Array.from(
+                  new Set(values.map((v) => v.trim()).filter(Boolean))
+                ),
+              })
+            }
+          />
+        ) : !isFilename ? (
           <Input
             type={isText ? "text" : condition.field_type}
             step={condition.field_type === "number" ? "any" : undefined}
             aria-label={condition.field_name}
-            value={condition.value}
+            value={singleValue}
             disabled={disabled}
             maxLength={256}
             placeholder={t(
@@ -269,7 +349,7 @@ function FilterConditionRow({
           />
         ) : (
           <Input
-            value={condition.value}
+            value={singleValue}
             disabled={disabled}
             allowClear
             maxLength={256}
@@ -361,7 +441,6 @@ export function AdvancedMetadataFilter({
   targets,
   metadata,
   missingField,
-  graphSearchEnabled,
   disabled = false,
   onChange,
 }: AdvancedMetadataFilterProps) {
@@ -442,11 +521,7 @@ export function AdvancedMetadataFilter({
         />
         {!enabled ? (
           <span className="ml-auto text-xs text-muted-foreground">
-            {t(
-              graphSearchEnabled
-                ? "chat.knowledgeScope.filterGraphDisabled"
-                : "chat.knowledgeScope.advancedFilterOffHint"
-            )}
+            {t("chat.knowledgeScope.advancedFilterOffHint")}
           </span>
         ) : null}
       </div>

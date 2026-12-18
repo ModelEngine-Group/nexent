@@ -25,7 +25,7 @@
       {
         "order": 1,
         "action": "Construct both actual SDK tools for seven method sets and legacy partial settings, then send via a local HTTP protocol fixture.",
-        "expected": "POST FusionSearch uses topk/multi_modal_enable, fixed candidate values, zero caps, channel-specific objects and no inactive fields. Request with_logic_chain only on graph-enabled searches."
+        "expected": "POST FusionSearch uses topk/multi_modal_enable, fixed candidate values, zero caps, channel-specific objects and no inactive fields. Request with_logic_chain only on graph-enabled searches. Shared graph and mixed retrieval retain file and ontology conditions alongside the nested trace flag, including on empty results."
       },
       {
         "order": 2,
@@ -34,7 +34,7 @@
       }
     ],
     "expected_results": [
-      "POST FusionSearch uses topk/multi_modal_enable, fixed candidate values, zero caps, channel-specific objects and no inactive fields. Request with_logic_chain only on graph-enabled searches.",
+      "POST FusionSearch uses topk/multi_modal_enable, fixed candidate values, zero caps, channel-specific objects and no inactive fields. Request with_logic_chain only on graph-enabled searches. Shared graph and mixed retrieval retain file and ontology conditions alongside the nested trace flag, including on empty results.",
       "Both wrappers preserve scope, citations and complete chunks. A returned graph adds an English description, short node IDs and all directed edges to the model JSON only. Missing or empty graphs preserve the legacy shape. Both wrappers share retrieval errors; missing/null/non-list result is rejected while an empty list is valid; retries remain limited to three transient attempts; invalid configuration causes no HTTP."
     ],
     "forbidden_side_effects": [
@@ -43,7 +43,7 @@
     "acceptance": [
       {
         "id": "AC-01",
-        "description": "POST FusionSearch uses topk/multi_modal_enable, fixed candidate values, zero caps, channel-specific objects and no inactive fields. Request with_logic_chain only on graph-enabled searches.; Both wrappers preserve scope, citations and complete chunks. A returned graph adds an English description, short node IDs and all directed edges to the model JSON only. Missing or empty graphs preserve the legacy shape. Both wrappers share retrieval errors; missing/null/non-list result is rejected while an empty list is valid; retries remain limited to three transient attempts; invalid configuration causes no HTTP.",
+        "description": "POST FusionSearch uses topk/multi_modal_enable, fixed candidate values, zero caps, channel-specific objects and no inactive fields. Request with_logic_chain only on graph-enabled searches. Shared graph and mixed retrieval retain file and ontology conditions alongside the nested trace flag, including on empty results.; Both wrappers preserve scope, citations and complete chunks. A returned graph adds an English description, short node IDs and all directed edges to the model JSON only. Missing or empty graphs preserve the legacy shape. Both wrappers share retrieval errors; missing/null/non-list result is rejected while an empty list is valid; retries remain limited to three transient attempts; invalid configuration causes no HTTP.",
         "steps": [
           1,
           2
@@ -62,7 +62,7 @@
       "method": "POST",
       "endpoint": "/KnowledgeBase/Tenants/{tenant_id}/Retrieval/FusionSearch",
       "request_expectations": [
-        "POST FusionSearch uses topk/multi_modal_enable, fixed candidate values, zero caps, channel-specific objects and no inactive fields. Request with_logic_chain only on graph-enabled searches."
+        "POST FusionSearch uses topk/multi_modal_enable, fixed candidate values, zero caps, channel-specific objects and no inactive fields. Request with_logic_chain only on graph-enabled searches. Shared graph and mixed retrieval retain file and ontology conditions alongside the nested trace flag, including on empty results."
       ],
       "response_expectations": [
         "Both wrappers preserve scope, citations and complete chunks. A returned graph adds an English description, short node IDs and all directed edges to the model JSON only. Missing or empty graphs preserve the legacy shape. Both wrappers share retrieval errors; missing/null/non-list result is rejected while an empty list is valid; retries remain limited to three transient attempts; invalid configuration causes no HTTP."

@@ -36,7 +36,6 @@ from .retrieval_config import (
     ALL_CHANNELS,
     CONFIG_KEYS,
     DEFAULTS,
-    active_channels,
     build_payload,
     validate_config,
 )
@@ -687,20 +686,7 @@ class AidpSearchTool(Tool):
                 scope.scope_was_specified,
             )
 
-        metadata_condition = None
-        if self.metadata_filter.get("enabled"):
-            if "graph_search" in active_channels(self.search_method):
-                # Graph retrieval does not consume metadata_condition. The
-                # conversation filter is ignored for graph-enabled methods so
-                # the retrieval still runs; the assistant UI disables the filter
-                # entry for these Agents.
-                logger.info(
-                    "AIDP metadata filter ignored because graph retrieval is enabled"
-                )
-            else:
-                metadata_condition = metadata_filter_rules.build_metadata_condition(
-                    self.metadata_filter
-                )
+        metadata_condition = metadata_filter_rules.build_metadata_condition(self.metadata_filter)
 
         self._emit_running_prompt(query)
 

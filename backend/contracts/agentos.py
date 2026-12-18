@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from contracts.knowledge import AidpFileNameCondition, AidpOntologyCondition
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
 
@@ -449,20 +450,10 @@ class SkillDerivedLocalToolBinding(LocalToolBinding):
     tool_id: PositiveInt
 
 
-class ScopedSharedAidpFileNameCondition(RunSpecModel):
-    operator: Literal["contains", "is", "starts_with", "ends_with"] = "contains"
-    value: str = Field(min_length=1, max_length=256)
-
-
-class ScopedSharedAidpOntologyCondition(ScopedSharedAidpFileNameCondition):
-    field_name: str = Field(min_length=1, max_length=63)
-    field_type: Literal["string", "number", "date"]
-
-
 class ScopedSharedAidpMetadataFilter(RunSpecModel):
     enabled: bool = False
     match: Literal["all", "any"] = "all"
-    conditions: list[ScopedSharedAidpOntologyCondition | ScopedSharedAidpFileNameCondition] = Field(
+    conditions: list[AidpOntologyCondition | AidpFileNameCondition] = Field(
         default_factory=list, max_length=20
     )
 

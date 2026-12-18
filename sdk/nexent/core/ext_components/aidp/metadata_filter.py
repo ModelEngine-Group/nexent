@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 
 FILE_NAME_METADATA_FIELD = "original_file_name"
@@ -20,13 +20,61 @@ FILE_NAME_METADATA_FIELD = "original_file_name"
 FILTER_VALUE_MAX_LENGTH = 256
 FILTER_CONDITIONS_MAX = 20
 
-# Stored/UI operator key -> AIDP wire spelling.
-OPERATOR_MAP = {
-    "contains": "contains",
-    "is": "is",
-    "starts_with": "start with",
-    "ends_with": "end with",
+STRING_OPERATORS = {
+    "contains": "contains", "not_contains": "not contains", "is": "is", "is_not": "is not",
+    "starts_with": "start with", "ends_with": "end with", "in": "in", "not_in": "not in",
 }
+FIELD_OPERATORS = {
+    "string": STRING_OPERATORS,
+    "number": {op: op for op in ("=", "!=", ">", "<", ">=", "<=")},
+    "date": {"before": "before", "after": "after"},
+}
+EMPTY_OPERATORS = {"empty": "empty", "not_empty": "not empty"}
+
+
+def _text(value: Any) -> str:
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= FILTER_VALUE_MAX_LENGTH:
+        raise ValueError("Expected a 1-256 character value")
+    return value.strip()
+
+
+def _normalize_condition(item: Any) -> Dict[str, Any]:
+    if not isinstance(item, dict) or item.keys() - {"field_name", "field_type", "operator", "value"}:
+        raise ValueError("Expected a flat metadata condition")
+    kind = item.get("field_type", "string")
+    condition = {}
+    if "field_name" in item or "field_type" in item:
+        name = item.get("field_name")
+        if (not isinstance(name, str) or not name.strip() or name != name.strip() or len(name) > 63
+                or name in {FILE_NAME_METADATA_FIELD, "uploader", "source", "upload_time", "last_update_time"}
+                or item.get("field_type") not in ("string", "number", "date")):
+            raise ValueError("Invalid ontology field")
+        condition["field_name"] = name
+
+    op = item.get("operator")
+    raw = item.get("value")
+    if not isinstance(op, str):
+        raise ValueError("Expected a comparison operator")
+    if op in EMPTY_OPERATORS:
+        if raw is not None:
+            raise ValueError("Empty checks do not take a value")
+        return {**condition, "operator": EMPTY_OPERATORS[op]}
+    if op not in FIELD_OPERATORS[kind]:
+        raise ValueError("Unsupported operator for metadata field type")
+    condition["operator"] = FIELD_OPERATORS[kind][op]
+    if op in ("in", "not_in"):
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("Expected a non-empty list of strings")
+        return {**condition, "value": [_text(v) for v in raw]}
+    text = _text(raw)
+    if kind == "number":
+        decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+        if not re.fullmatch(decimal, text) or not math.isfinite(float(text)):
+            raise ValueError("Expected a finite number")
+        return {**condition, "value": int(text) if re.fullmatch(r"-?[0-9]+", text) else float(text)}
+    if kind == "date" and date.fromisoformat(text).isoformat() != text:
+        raise ValueError("Expected YYYY-MM-DD")
+    return {**condition, "value": text}
 
 
 def normalize_metadata_filter(value: Any) -> Dict[str, Any]:
@@ -48,35 +96,9 @@ def normalize_metadata_filter(value: Any) -> Dict[str, Any]:
     conditions = value.get("conditions")
     if not isinstance(conditions, list) or not 1 <= len(conditions) <= FILTER_CONDITIONS_MAX:
         raise ValueError("metadata_filter requires 1-20 conditions when enabled")
-    normalized: List[Dict[str, Any]] = []
-    for item in conditions:
-        if not isinstance(item, dict):
-            raise ValueError("metadata_filter conditions entries must be objects")
-        operator = OPERATOR_MAP.get(str(item.get("operator") or "").strip())
-        raw_value = item.get("value")
-        text = "" if raw_value is None else str(raw_value).strip()
-        if operator is None or not 1 <= len(text) <= FILTER_VALUE_MAX_LENGTH:
-            raise ValueError(
-                "metadata_filter conditions require a known operator and a "
-                "1-256 character value"
-            )
-        condition = {"operator": operator, "value": text}
-        if "field_name" in item or "field_type" in item:
-            name, kind = item.get("field_name"), item.get("field_type")
-            if (not isinstance(name, str) or not name.strip() or len(name) > 63
-                    or name == FILE_NAME_METADATA_FIELD or kind not in ("string", "number", "date")):
-                raise ValueError("Invalid ontology field")
-            if kind != "string" and operator != "is":
-                raise ValueError("Number and date fields require equality")
-            if kind == "number":
-                decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-                if not re.fullmatch(decimal, text) or not math.isfinite(float(text)):
-                    raise ValueError("Expected a finite number")
-                condition["value"] = int(text) if re.fullmatch(r"-?[0-9]+", text) else float(text)
-            if kind == "date" and date.fromisoformat(text).isoformat() != text:
-                raise ValueError("Expected YYYY-MM-DD")
-            condition["field_name"] = name
-        normalized.append(condition)
+    if value.keys() - {"enabled", "match", "conditions"}:
+        raise ValueError("Unsupported metadata filter keys")
+    normalized = [_normalize_condition(item) for item in conditions]
     return {"enabled": True, "match": match, "conditions": normalized}
 
 
@@ -92,7 +114,7 @@ def build_metadata_condition(
             {
                 "name": condition.get("field_name", FILE_NAME_METADATA_FIELD),
                 "comparison_operator": condition["operator"],
-                "value": condition["value"],
+                **({"value": condition["value"]} if "value" in condition else {}),
             }
             for condition in metadata_filter["conditions"]
         ],

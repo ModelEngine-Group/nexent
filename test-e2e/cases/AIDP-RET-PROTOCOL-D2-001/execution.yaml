@@ -5,7 +5,7 @@ implementations:
     file: test.py
     selector: AIDP-RET-PROTOCOL-D2-001
 acceptance_bindings:
-  AC-01: [test_wire_channels_and_sources, test_wire_retry_errors_and_no_invalid_http, test_model_trace_graph_and_legacy_fallback]
+  AC-01: [test_wire_channels_and_sources, test_wire_retry_errors_and_no_invalid_http, test_model_trace_graph_and_legacy_fallback, test_metadata_and_trace_share_one_search]
 preparation:
   families: []
   anchors: false

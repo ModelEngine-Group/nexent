@@ -210,8 +210,8 @@ def test_named_conditions_round_trip_through_signed_options_and_fusion_payload()
     conditions = [
         {"operator": "contains", "value": "west"},
         {"field_name": "area", "field_type": "string", "operator": "contains", "value": "west"},
-        {"field_name": "告警次数", "field_type": "number", "operator": "is", "value": "0"},
-        {"field_name": "day", "field_type": "date", "operator": "is", "value": "2026-12-18"},
+        {"field_name": "告警次数", "field_type": "number", "operator": "=", "value": "0"},
+        {"field_name": "day", "field_type": "date", "operator": "after", "value": "2026-12-18"},
     ]
     value = AidpMetadataFilterRequest(enabled=True, match="any", conditions=conditions * 2).model_dump()
     assert value["conditions"] == conditions
@@ -221,7 +221,69 @@ def test_named_conditions_round_trip_through_signed_options_and_fusion_payload()
         "conditions": [
             {"name": "original_file_name", "comparison_operator": "contains", "value": "west"},
             {"name": "area", "comparison_operator": "contains", "value": "west"},
-            {"name": "告警次数", "comparison_operator": "is", "value": 0},
-            {"name": "day", "comparison_operator": "is", "value": "2026-12-18"},
+            {"name": "告警次数", "comparison_operator": "=", "value": 0},
+            {"name": "day", "comparison_operator": "after", "value": "2026-12-18"},
         ],
     }
+
+
+@pytest.mark.parametrize(("kind", "op", "value", "wire_op", "wire_value"), [
+    ("string", "not_contains", "B", "not contains", "B"),
+    ("string", "is_not", "a", "is not", "a"),
+    ("string", "starts_with", "a", "start with", "a"),
+    ("string", "ends_with", "B", "end with", "B"),
+    ("string", "in", ["A", " B "], "in", ["A", "B"]),
+    ("string", "not_in", ["A"], "not in", ["A"]),
+    ("date", "before", "2026-12-02", "before", "2026-12-02"),
+    *[("number", op, "-3.5", op, -3.5) for op in ("=", "!=", "<", "<=", ">", ">=")],
+    *[(kind, op, None, op.replace("_", " "), None)
+      for kind in ("string", "number", "date") for op in ("empty", "not_empty")],
+])
+def test_metadata_operator_wire_contract(kind, op, value, wire_op, wire_value):
+    from contracts.agentos import ScopedSharedAidpMetadataFilter
+    from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
+
+    condition = {"field_name": "字段", "field_type": kind, "operator": op}
+    expected = {"name": "字段", "comparison_operator": wire_op}
+    if value is not None:
+        condition["value"] = value
+        expected["value"] = wire_value
+    request = AidpMetadataFilterRequest(enabled=True, conditions=[condition, condition])
+    signed = ScopedSharedAidpMetadataFilter.model_validate(request.model_dump())
+    assert build_metadata_condition(normalize_metadata_filter(signed.model_dump())) == {
+        "logical_operator": "and", "conditions": [expected],
+    }
+
+
+@pytest.mark.parametrize(("kind", "op", "value"), [
+    ("string", "in", []), ("string", "not_in", ["a", " "]), ("string", "in", "a,b"),
+    ("string", "is", None), ("string", "empty", "x"), ("string", "is", ["x"]),
+    ("number", "is", "3"), ("number", "in", ["1"]), ("number", "=", "abc"),
+    ("number", "=", "1e500"), ("number", "≥", "2"), ("date", "=", "2026-02-01"),
+    ("date", "after", "2026-02-29"), ("date", "before", "1796054400000"),
+])
+def test_invalid_filter_values_rejected_before_search(kind, op, value):
+    from nexent.core.ext_components.aidp.metadata_filter import normalize_metadata_filter
+
+    item = {"field_name": "field", "field_type": kind, "operator": op, "value": value}
+    request = {"enabled": True, "conditions": [item]}
+    with pytest.raises(ValidationError):
+        AidpMetadataFilterRequest.model_validate(request)
+    with pytest.raises(ValueError):
+        normalize_metadata_filter(request)
+
+
+def test_unknown_groups_and_fixed_fields_cannot_bypass_filter_contract():
+    from nexent.core.ext_components.aidp.metadata_filter import normalize_metadata_filter
+
+    filename = {"operator": "contains", "value": "a"}
+    for extra in [
+        {"condition_groups": [filename], "conditions": [filename]},
+        {"conditions": [{**filename, "conditions": [filename]}]},
+        {"conditions": [{**filename, "field_type": "string", "field_name": "uploader"}]},
+    ]:
+        request = {"enabled": True, **extra}
+        with pytest.raises(ValidationError):
+            AidpMetadataFilterRequest.model_validate(request)
+        with pytest.raises(ValueError):
+            normalize_metadata_filter(request)

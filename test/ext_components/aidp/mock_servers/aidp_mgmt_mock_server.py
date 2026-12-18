@@ -73,7 +73,7 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import quote
@@ -1995,6 +1995,7 @@ class GraphSearchConfig(BaseModel):
     graph_top_k: Optional[int] = Field(None, ge=1, le=100)
     graph_score_threshold: float = Field(0.0, ge=0.0, le=1.0)
     graph_reranking_enable: bool = True
+    with_logic_chain: bool = False
 
 
 class FusionRerankParam(BaseModel):
@@ -4102,7 +4103,8 @@ def _metadata_value(chunk: Dict[str, Any], field: str) -> str:
     Real AIDP stores ``original_file_name`` with the file identity; the static
     chunk fixtures only carry a title, so the title is the local equivalent.
     """
-    value = str(chunk.get("metadata", {}).get(field, ""))
+    raw = chunk.get("metadata", {}).get(field)
+    value = "" if raw is None else str(raw)
     if not value and field in ("original_file_name", "file_name"):
         value = str(chunk.get("title") or "")
     return value
@@ -4143,42 +4145,65 @@ def _chunks_for_kb(kds_id: str) -> List[Dict[str, Any]]:
     return synthetic
 
 
+def _matches_comparison(text: str, op: str, value: Any) -> bool:
+    if op in ("empty", "not empty"):
+        return (text == "") == (op == "empty")
+    if not text:
+        return False
+    if op in ("=", "!=", ">", ">=", "<", "<="):
+        try:
+            a, b = float(text), float(value)
+        except (ValueError, TypeError):
+            return False
+        return {"=": a == b, "!=": a != b, ">": a > b, ">=": a >= b, "<": a < b, "<=": a <= b}[op]
+    if op in ("before", "after"):
+        def seconds(raw: str) -> float:
+            try:
+                return float(raw)
+            except ValueError:
+                zone = timezone(timedelta(hours=8))
+                return datetime.fromisoformat(raw).replace(tzinfo=zone).timestamp()
+
+        return (seconds(text) < seconds(value)) == (op == "before")
+    if op in ("in", "not in"):
+        return (text in value) == (op == "in")
+    if op in ("contains", "not contains"):
+        return (value in text) == (op == "contains")
+    if op in ("is", "is not"):
+        return (text == value) == (op == "is")
+    if op == "start with":
+        return text.startswith(value)
+    if op == "end with":
+        return text.endswith(value)
+    return False
+
+
 def _match_metadata(chunk: Dict[str, Any], condition: Optional[MetadataCondition]) -> bool:
     if not condition or not condition.conditions:
         return True
-    results = []
-    for c in condition.conditions:
-        field = c.get("name", "")
-        op = c.get("comparison_operator", "contains")
-        val = c.get("value", "")
-        cv = _metadata_value(chunk, field)
-        lowered_cv = cv.lower()
-        lowered_val = str(val).lower()
-        if op == "contains":
-            results.append(lowered_val in lowered_cv)
-        elif op in ("equals", "is", "="):
-            if type(val) in (int, float):
-                try:
-                    results.append(float(cv) == val)
-                except ValueError:
-                    results.append(False)
-            else:
-                results.append(lowered_cv == lowered_val)
-        elif op in ("not_equals", "is not"):
-            results.append(lowered_cv != lowered_val)
-        elif op == "start with":
-            results.append(lowered_cv.startswith(lowered_val))
-        elif op == "end with":
-            results.append(lowered_cv.endswith(lowered_val))
-        elif op == "not contains":
-            results.append(lowered_val not in lowered_cv)
-        elif op == "empty":
-            results.append(cv in ("", "None"))
-        elif op == "not_empty":
-            results.append(cv not in ("", "None"))
-        else:
-            results.append(False)
-    return all(results) if condition.logical_operator == "and" else any(results)
+    combine = all if condition.logical_operator == "and" else any
+    return combine(
+        _matches_comparison(_metadata_value(chunk, item["name"]), item["comparison_operator"], item.get("value"))
+        for item in condition.conditions
+    )
+
+
+def _mock_trace_graph(hits: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Build fixture edges only from graph hits that survived the filter."""
+    nodes, edges = [], []
+    for hit in hits:
+        if "graph_search" not in hit["retrieval_source"]["methods"]:
+            continue
+        entity, chunk = f"entity:{hit['id']}", f"original_text:{hit['id']}"
+        nodes.extend([
+            {"graph_id": entity, "label": "entity", "text": hit["title"], "score": hit["score"]},
+            {"graph_id": chunk, "label": "chunk", "score": hit["score"]},
+        ])
+        edges.append({
+            "graph_id": f"{entity}__text_conclude__{chunk}", "relation": "text_conclude",
+            "source": entity, "target": chunk, "weight": hit["score"],
+        })
+    return {"nodes": nodes, "edges": edges} if edges else None
 
 
 def _fusion_image_url(file_url: Any) -> str:
@@ -4372,7 +4397,10 @@ def fusion_search(
                 (request.metadata_condition.model_dump(exclude_none=True)
                  if request.metadata_condition is not None else None),
                 request.search_method, len(payload))
-    return JSONResponse(content={"result": payload, "total_return_count": len(payload)})
+    response = {"result": payload, "total_return_count": len(payload)}
+    if graph and graph.with_logic_chain:
+        response["trace_graph"] = _mock_trace_graph(payload)
+    return JSONResponse(content=response)
 
 # =============================================================================
 # Triple management and filtered edge reads

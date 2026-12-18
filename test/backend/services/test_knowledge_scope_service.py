@@ -576,8 +576,16 @@ def test_scope_checks_common_metadata_after_acl_once_per_ontology(mocker):
     assert fields.call_count == 2
     tool = resolved.tool_params.agents["root-agent"].tools["aidp_search"]
     assert tool["metadata_filter"]["conditions"] == [condition]
-    fields.return_value = {"value": [{"field_name": "area", "field_type": "number"}]}
-    with pytest.raises(ValidationError, match="Metadata fields changed"):
+    scope.aidp.metadata_filter.match = "any"
+    for unavailable in [[], [{"field_name": "area", "field_type": "number"}]]:
+        fields.side_effect = [
+            {"value": [{"field_name": "area", "field_type": "string"}]}, {"value": unavailable},
+        ]
+        with pytest.raises(ValidationError, match="Metadata fields changed"):
+            resolve()
+    fields.side_effect = None
+    catalog.accessible_rows[2].update(bind_lib_type="none", bind_lib_id=0)
+    with pytest.raises(ValidationError, match="no bound ontology"):
         resolve()
     scope.aidp.metadata_filter = type(scope.aidp.metadata_filter)(
         enabled=True, conditions=[{"operator": "contains", "value": "west"}]

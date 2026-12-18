@@ -169,3 +169,41 @@ def test_model_trace_graph_and_legacy_fallback(provider, method):
                 assert trace["edge_fields"] == ["source", "relation", "target", "weight"]
                 assert trace["edges"] == [["E1", "deployed_on", "E2", 0.8], ["E1", "text_conclude", "C1", 1]]
                 assert set(trace["relation_definitions"]) == {"text_conclude"}
+
+
+@pytest.mark.case_id(CASE_ID)
+@pytest.mark.stage("D2")
+@pytest.mark.parametrize("method", ["graph_search", "vector_search|full_text_search|graph_search"])
+def test_metadata_and_trace_share_one_search(provider, method):
+    url, state = provider
+    tool = AidpSearchTool(
+        server_url=url, api_key="fixture-token", tenant_id="fixture", kds_list=["kb"],
+        search_method=method, metadata_filter={"enabled": True, "match": "all", "conditions": [
+            {"operator": "ends_with", "value": ".pdf"},
+            {"field_name": "dept", "field_type": "string", "operator": "is", "value": "B"},
+        ]},
+    )
+    tool.set_allowed_kds(["kb"])
+    tool.observer = MessageObserver()
+    graph = {
+        "nodes": [{"graph_id": "entity:a", "label": "entity", "text": "A"},
+                  {"graph_id": "original_text:x", "label": "chunk"}],
+        "edges": [{"source": "entity:a", "relation": "text_conclude", "target": "original_text:x", "weight": 1}],
+    }
+    with httpx.Client() as client:
+        tool._http_client = client
+        state["body"]["trace_graph"] = graph
+        hit = json.loads(tool.forward("fixture question"))
+        assert hit["results"] and hit["trace_graph"]["edges"]
+        state["body"] = {"result": [], "total_return_count": 0, "trace_graph": None}
+        empty = json.loads(tool.forward("another question"))
+        assert empty["results"] == [] and "trace_graph" not in empty
+    assert len(state["requests"]) == 2
+    for _, _, payload in state["requests"]:
+        assert payload["search_method"] == method
+        assert payload["graph_search_config"]["with_logic_chain"] is True
+        assert "with_logic_chain" not in payload
+        assert payload["metadata_condition"] == {"logical_operator": "and", "conditions": [
+            {"name": "original_file_name", "comparison_operator": "end with", "value": ".pdf"},
+            {"name": "dept", "comparison_operator": "is", "value": "B"},
+        ]}

@@ -40,7 +40,10 @@ import {
   withAidpMetadataFilter,
 } from "@/types/knowledgeScope";
 import { useCommonMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
-import { AdvancedMetadataFilter } from "./advanced-metadata-filter";
+import {
+  AdvancedMetadataFilter,
+  isValidFilterCondition,
+} from "./advanced-metadata-filter";
 import { ResourceCard } from "@/features/workbench";
 import { KnowledgeSelectionList } from "@/components/resource-picker/KnowledgeSelectionList";
 import { ResourceTagFilterControl } from "@/components/resource-picker/ResourceTagFilterControl";
@@ -541,7 +544,7 @@ export const ConversationKnowledgeScopeModal: FC<
               selectedIds,
               defaultSelectedIds
             ),
-      graphSearchEnabled ? undefined : draftFilter
+      draftFilter
     );
     const preview = scopePreview(
       nextScope,
@@ -921,13 +924,6 @@ export const ConversationKnowledgeScopeModal: FC<
   );
   const drawerSelection = source ? getSourceSelection(source) : null;
   const draftFilter = draft.aidp.metadata_filter;
-  const aidpCapabilities = capabilities?.sources.aidp;
-  const graphSearchEnabled = Boolean(
-    requireEnabledSource
-      ? aidpCapabilities?.graph_search_enabled
-      : (aidpCapabilities?.workbench_graph_search_enabled ??
-          aidpCapabilities?.graph_search_enabled)
-  );
   const filterSearchTargets = aidpKnowledgeBases
     .filter((kb) => draft.aidp.kds_ids.includes(String(kb.id)))
     .map((kb) => ({
@@ -935,8 +931,7 @@ export const ConversationKnowledgeScopeModal: FC<
       name: kb.display_name || kb.name,
       domain: kb.ontologyDomainId,
     }));
-  const filterEnabled =
-    source === "aidp" && !graphSearchEnabled && !!draftFilter?.enabled;
+  const filterEnabled = source === "aidp" && !!draftFilter?.enabled;
   const metadata = useCommonMetadataFields(
     open && filterEnabled
       ? filterSearchTargets.map((target) => target.domain)
@@ -957,26 +952,20 @@ export const ConversationKnowledgeScopeModal: FC<
     (!filterSearchTargets.length ||
       missingField ||
       !draftFilter.conditions.length ||
+      draftFilter.conditions.length > 20 ||
+      "condition_groups" in draftFilter ||
       draftFilter.conditions.some(
-        (condition) =>
-          !condition.value.trim() ||
-          (condition.field_type === "number" &&
-            !Number.isFinite(Number(condition.value)))
+        (condition) => !isValidFilterCondition(condition)
       ))
   );
   const filterContent =
     source === "aidp" ? (
       <AdvancedMetadataFilter
-        value={
-          graphSearchEnabled
-            ? EMPTY_AIDP_METADATA_FILTER
-            : (draftFilter ?? EMPTY_AIDP_METADATA_FILTER)
-        }
+        value={draftFilter ?? EMPTY_AIDP_METADATA_FILTER}
         targets={filterSearchTargets}
         metadata={metadata}
         missingField={!!missingField}
-        graphSearchEnabled={graphSearchEnabled}
-        disabled={disabled || saving || graphSearchEnabled}
+        disabled={disabled || saving}
         onChange={(nextFilter) =>
           setDraft((current) => ({
             ...current,

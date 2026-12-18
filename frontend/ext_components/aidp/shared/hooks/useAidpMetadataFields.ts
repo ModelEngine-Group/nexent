@@ -22,6 +22,14 @@ export function useAidpMetadataFields(
   });
 }
 
+const builtInFields = new Set([
+  "original_file_name",
+  "uploader",
+  "source",
+  "upload_time",
+  "last_update_time",
+]);
+
 /** A single FusionSearch condition must mean the same thing for every selected KB. */
 export function useCommonMetadataFields(bindings: (string | undefined)[]) {
   const scope = useAidpQueryScope();
@@ -45,7 +53,7 @@ export function useCommonMetadataFields(bindings: (string | undefined)[]) {
     : (results[0]?.data?.value ?? []).filter(
         (field) =>
           field.field_name &&
-          field.field_name !== "original_file_name" &&
+          !builtInFields.has(field.field_name) &&
           ["string", "number", "date"].includes(field.field_type) &&
           results.every((result) =>
             result.data?.value.some(
