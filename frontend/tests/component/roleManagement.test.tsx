@@ -147,6 +147,19 @@ const CATALOG: PermissionPage[] = [
     ],
   },
   {
+    key: "kb",
+    name_zh: "知识库配置",
+    name_en: "Knowledge Base",
+    route: "/knowledges",
+    fixed: false,
+    resources: [
+      resource("kb", "知识库", "Knowledge Base", [
+        point("kb", "view"),
+        point("kb", "create", ["kb:view", "model:use"]),
+      ]),
+    ],
+  },
+  {
     key: "memory",
     name_zh: "记忆配置",
     name_en: "Memory",
@@ -314,6 +327,50 @@ describe("role draft rules", () => {
       index
     );
     expect([...fourth.draft.permissions]).toEqual([]);
+  });
+
+  it("full_scope widens scope without forcing the edit action", () => {
+    const catalogWithScope: PermissionPage[] = CATALOG.map((page) =>
+      page.key === "kb"
+        ? {
+            ...page,
+            resources: page.resources.map((resource) => ({
+              ...resource,
+              points: [
+                ...resource.points,
+                point("kb", "full_scope", ["kb:view"]),
+              ],
+            })),
+          }
+        : page
+    );
+    const scopedIndex = buildCatalogIndex(catalogWithScope);
+    const { draft, added } = toggleDraftPermission(
+      createEmptyDraft(),
+      "kb:full_scope",
+      true,
+      scopedIndex
+    );
+    expect([...draft.permissions].sort()).toEqual(["kb:full_scope", "kb:view"]);
+    expect(added).toContain("kb:view");
+    expect(draft.permissions.has("kb:edit")).toBe(false);
+  });
+
+  it("does not open the model menu when a cross-resource dependency is pulled in", () => {
+    const { draft, added } = toggleDraftPermission(
+      createEmptyDraft(),
+      "kb:create",
+      true,
+      index
+    );
+    expect(added).toContain("model:use");
+    expect([...draft.permissions].sort()).toEqual([
+      "kb:create",
+      "kb:view",
+      "model:use",
+    ]);
+    // Only the knowledge page opens; model:use is a capability only.
+    expect([...draft.menus]).toEqual(["/knowledges"]);
   });
 
   it("does not open a menu for a use-only point", () => {

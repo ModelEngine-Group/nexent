@@ -15,22 +15,22 @@ export interface RoleDraftResult {
 }
 
 /**
- * Menus follow the permission points that open a page (model:use is a
- * capability only). Dependencies added by a selection get their own menus,
- * and a page loses its menu once no selected point can open it. The preview
- * can independently hide a page or any of its tabs.
+ * Menus follow only the points the administrator explicitly picked.
+ * Auto-added dependencies (model:use, cross-resource view) are capabilities,
+ * not navigation grants, so they never open a menu. A page loses its menu
+ * once no selected point can open it. The preview can independently hide a
+ * page or any of its tabs.
  */
 function openMenusFor(
   menus: Set<string>,
-  added: string[],
-  before: Set<string>,
+  requested: string[],
   index: CatalogIndex
 ): Set<string> {
   const next = new Set(menus);
-  added.forEach((item) => {
+  requested.forEach((item) => {
     if (item.endsWith(":use")) return;
     const pageDef = index.pageByResourceKey.get(pointResource(item));
-    if (pageDef && !pageDef.fixed && !pageHasMenuPoint(pageDef, before)) {
+    if (pageDef && !pageDef.fixed) {
       next.add(pageDef.route);
     }
   });
@@ -86,7 +86,7 @@ export function toggleDraftPermission(
     draft: {
       ...draft,
       permissions: next,
-      menus: openMenusFor(draft.menus, added, before, index),
+      menus: openMenusFor(draft.menus, [code], index),
     },
     added,
   };
@@ -114,7 +114,7 @@ export function setDraftPermissions(
     draft: {
       ...draft,
       permissions: next,
-      menus: openMenusFor(draft.menus, added, before, index),
+      menus: openMenusFor(draft.menus, codes, index),
     },
     added,
   };
