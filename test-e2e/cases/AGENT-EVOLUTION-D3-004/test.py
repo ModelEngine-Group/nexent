@@ -81,12 +81,18 @@ def _edit_prompt(text):
 def _publish_and_restore(engine):
     from management.services.agent.versions import rollback_version_impl
 
-    def candidates():
-        return validated_candidates(USER,TENANT,42,1,[[prompt(FIRST)],[prompt(SECOND)],[prompt("wrong")]],
-                                    ASSETS, selected=1)
+    def candidates(*, selected=1):
+        return validated_candidates(
+            USER, TENANT, 42, 1, [[prompt(FIRST)], [prompt(SECOND)], [prompt("wrong")]],
+            ASSETS, selected=selected, siblings=selected == 0,
+        )
 
-    _, (first, second, third) = candidates()
+    main_id, (first, second, third) = candidates()
     rejected(human, third, "approve")
+    rejected(human, first, "approve")
+    main = views.get_task(main_id, USER, TENANT)
+    assert main["display_candidate_id"] == main["selected_candidate_id"] == second[0]
+    assert main["approved_candidate_id"] is None and not views.get_candidate(first[0], USER, TENANT)["actions"]
     assert human(second, "approve")["status"] == "APPROVED"
     with get_db_session() as s:
         s.add(ToolInstance(tool_instance_id=44,tool_id=92,agent_id=42,tenant_id=TENANT,version_no=0,
@@ -113,12 +119,12 @@ def _publish_and_restore(engine):
     asyncio.run(restore_version(engine,USER,TENANT,42,1))
     assert version()["prompt"] == BASE and in_flight["prompt"] == SECOND
 
-    task_id, (first, second, third) = candidates()
+    task_id, (first, second, third) = candidates(selected=0)
     rejected(human,third,"approve")
     rejected(human,first,"approve",target={**first[1]["target"],"base_version":2})
     human(first,"approve")
     detail = views.get_task(task_id, USER,TENANT)
-    assert detail["selected_candidate_id"] == second[0] and detail["approved_candidate_id"] == first[0]
+    assert detail["display_candidate_id"] == detail["selected_candidate_id"] == detail["approved_candidate_id"] == first[0]
     rejected(human,second,"approve")
     rejected(human,second,"publish")
     actual = human(first,"publish")["release"]["agent_version_no"]
@@ -126,7 +132,7 @@ def _publish_and_restore(engine):
     assert version(actual)["evolution_source"] == dict(task_id=task_id,candidate_id=first[0])
     asyncio.run(restore_version(engine,USER,TENANT,42,1))
     assert views.get_task(task_id, USER,TENANT)["release"]["agent_version_no"] == actual
-    _, (incomplete, _, _) = candidates()
+    _, (_, incomplete, _) = candidates()
     with get_db_session() as s:
         s.execute(update(EvolutionCandidate).where(EvolutionCandidate.candidate_id==incomplete[0]).values(validation={}))
     rejected(human,incomplete,"approve")

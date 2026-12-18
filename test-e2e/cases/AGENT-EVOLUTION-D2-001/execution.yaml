@@ -19,6 +19,8 @@ acceptance_bindings:
   - test_evolution_contract_budget_freeze_retry
   AC-022:
   - test_evolution_contract_history_cancel
+  AC-044:
+  - test_evolution_contract_cancel_usage
   AC-023:
   - test_evolution_contract_scope
   AC-001:

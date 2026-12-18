@@ -6,7 +6,8 @@ import asyncio
 import json
 import sys
 from copy import deepcopy
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -24,6 +25,7 @@ from management.api.evolution import tasks
 from management.db.evolution.models import EvolutionAttempt, EvolutionCandidate, EvolutionTask
 from management.services.agent import authorization
 from management.services.evolution import context, execution, material, runner, views
+from management.services.evolution.execution import execute_phase
 
 pytestmark = [pytest.mark.case_id("AGENT-EVOLUTION-D2-001"), pytest.mark.stage("D2")]
 ROOT = "/api/evolution/tasks"
@@ -288,6 +290,50 @@ def test_evolution_contract_history_cancel(runtime):
     assert history[1]["status"] == "completed"
 
 
+def test_evolution_contract_cancel_usage(runtime, monkeypatch):
+    r = runtime
+
+    def cancel():
+        assert r.request(f"{ROOT}/{task_id}/cancel", body={})["status"] == "CANCELLED"
+
+    def check(expected):
+        task = r.drain()
+        cancel()
+        for record in (task, r.get(task_id)):
+            assert record["status"] == "CANCELLED" and record["candidate_count"] == 0
+            attempt, = record["attempts"]
+            assert record["consumed_runs"] == attempt["run_count"] == expected
+
+    task_id = r.start(max_agent_runs=10)
+    cancel()
+    check(0)
+    assert not r.reports
+
+    # Simulate a completed phase racing with the cancellation transaction.
+    task_id = r.start(max_agent_runs=10)
+    r.on_phase = cancel
+    check(2)
+    assert [phase for phase, *_ in r.reports] == ["BASELINE"]
+
+    # Use the real phase loop to interrupt the first dispatched call.
+    task_id = r.start(max_agent_runs=10)
+    calls = []
+
+    async def cancel_during_call(client, payload, *args):
+        calls.append(payload)
+        cancel()
+        return SimpleNamespace(answer="done")
+
+    monkeypatch.setattr(execution, "execute_phase", execute_phase)
+    monkeypatch.setattr(execution, "_phase_snapshot", AsyncMock(return_value=MagicMock()))
+    monkeypatch.setattr(execution, "_agentos_client", MagicMock())
+    monkeypatch.setattr(execution, "_open_report", lambda *args: (77, {1: 41, 2: 42}))
+    monkeypatch.setattr(execution, "runs", MagicMock())
+    monkeypatch.setattr(execution, "_run_case", cancel_during_call)
+    check(1)
+    assert len(calls) == 1
+
+
 def test_evolution_contract_scope(runtime):
     r = runtime
     auto = r.preview()
@@ -333,9 +379,6 @@ def test_evolution_contract_scope(runtime):
 
 
 def test_evolution_contract_trace(runtime, monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
     from management.services.evolution import attribution
     from management.services.agent.preparation import evaluation_snapshot
 

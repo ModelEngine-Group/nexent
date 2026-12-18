@@ -313,6 +313,8 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
     except BaseException as exc:
         exc.agent_runs = agent_runs
         exc.report_ref = report
+        exc.attempt_id = attempt_id
+        exc.phase = phase
         runs.update_agent_evaluation_status(
             report, tenant_id, EvalRunStatus.FAILED, updated_by=user_id,
             error_message="runtime_mismatch" if is_runtime_mismatch(exc) else type(exc).__name__,

@@ -1,0 +1,16 @@
+schema_version: '1.0'
+change:
+  change_id: MGMT-EVOLUTION-CURRENT-20261218
+  change_type: test-fix
+  title: Verify approval of the current candidate and rejection of historical versions
+  description: Exercise the independent C1 release with C1 selected in its own task and verify that C2 selection prevents historical C1 approval.
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-EVOLUTION-D3-004]
+    retired: []

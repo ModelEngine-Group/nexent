@@ -1,7 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import asyncio
+from contextlib import nullcontext
 from types import SimpleNamespace as Row
 
+import pytest
+
+from management.services.evolution import execution, runner
 from management.services.evolution.runner import Experiment, budget, summarize, review, choose_parent
 
 
@@ -64,6 +68,55 @@ def test_parent_survives_failed_sibling_and_recommendation_loss():
     ]
     assert choose_parent(rows, 3) == ("b", "ok")
     assert choose_parent(rows, None) == ("b", "b")
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "late_report", "failure", "success"])
+def test_inflight_phase_accounts_once_and_preserves_cancellation(monkeypatch, outcome):
+    task = Row(kind="offline", status="RUNNING", consumed_runs=5, stop_reason=None)
+    attempt = Row(attempt_id=7, phase="BASELINE", run_count=2, report_refs={"BASELINE": 12},
+                  result=None, decision={})
+    monkeypatch.setattr(runner.db, "locked", lambda *_: nullcontext((None, task)))
+    monkeypatch.setattr(runner.db, "history", lambda *_: [(attempt, None)])
+    cancelled = outcome in {"cancelled", "late_report"}
+
+    async def evaluate(**kwargs):
+        if cancelled:
+            task.status, task.stop_reason = "CANCELLED", "cancelled"
+        if outcome in {"failure", "cancelled"}:
+            error = ValueError("cancelled" if cancelled else "invalid_report")
+            error.agent_runs, error.report_ref = 1, 13
+            error.attempt_id, error.phase = kwargs["attempt_id"], kwargs["phase"]
+            raise error
+        return dict(agent_runs=1, report_ref=13, status="VALID")
+
+    monkeypatch.setattr(execution, "execute_phase", evaluate)
+    job = Experiment(1, 7, {}, "user", "tenant")
+    if outcome == "success":
+        assert asyncio.run(job.execute("TARGET_EVAL"))["status"] == "VALID"
+        assert task.status == "RUNNING"
+    else:
+        with pytest.raises(ValueError, match="cancelled" if cancelled else "invalid_report") as caught:
+            asyncio.run(job.execute("TARGET_EVAL"))
+        for _ in range(2):
+            runner.on_error(1, "user", "tenant", caught.value)
+        assert task.status == ("CANCELLED" if cancelled else "FAILED")
+        assert task.stop_reason == ("cancelled" if cancelled else "invalid_report")
+        assert attempt.result == (None if cancelled else "INCONCLUSIVE")
+    assert (task.consumed_runs, attempt.run_count) == (6, 3)
+    assert attempt.report_refs == {"BASELINE": 12, "TARGET_EVAL": 13}
+
+
+@pytest.mark.parametrize("attempt_id,phase", [(6, "BASELINE"), (7, "TARGET_EVAL")])
+def test_cancelled_task_ignores_unrelated_phase_receipts(monkeypatch, attempt_id, phase):
+    task = Row(kind="offline", status="CANCELLED", consumed_runs=2)
+    attempt = Row(attempt_id=7, phase="BASELINE", run_count=2, report_refs={})
+    monkeypatch.setattr(runner.db, "locked", lambda *_: nullcontext((None, task)))
+    monkeypatch.setattr(runner.db, "history", lambda *_: [(attempt, None)])
+    error = ValueError("cancelled")
+    error.attempt_id, error.phase = attempt_id, phase
+    error.report_ref, error.agent_runs = 23, 1
+    runner.on_error(1, "user", "tenant", error)
+    assert (task.consumed_runs, attempt.run_count, attempt.report_refs) == (2, 2, {})
 
 
 def test_full_budget_includes_prefix_union():

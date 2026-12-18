@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: MGMT-EVOLUTION-CANCEL-20261218
+  change_type: bugfix
+  bug_id: MGMT-EVOLUTION-CANCEL-20261218
+  title: Preserve offline evaluation usage on cancellation
+  description: Keep the task cancelled while accounting for work dispatched before cancellation.
+  observed_behavior: Cancelling an in-flight baseline leaves both task and attempt at zero executions.
+  expected_behavior: Each phase records actual executions once, without scheduling more work or treating cancellation as failure.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: The cancellation case checked the terminal status but omitted usage and the in-flight report.
+  feature_contract_changed: false
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-EVOLUTION-D3-002]
+    modified: [AGENT-EVOLUTION-D2-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Existing budget tests did not exercise cancellation between dispatch and accounting.
+    behaviors:
+    - Check cancellation before and during execution, late completion and duplicate accounting.
+    - Retain normal success, retry and failure accounting.
+    test_selectors:
+    - test/backend/services/test_evolution_runner.py
+  notes: >-
+    nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md AC-044 and TASK-020.
+    EV-R01 uses actual runs. D2 verifies task and attempt totals through the API and PostgreSQL.
+    D3-002 checks adjacent promotion and parent selection. No new Case or deployment is needed.

@@ -18,4 +18,5 @@ notes: >
 acceptance_bindings:
   AC-009: [test_evolution_publication]
   AC-010: [test_evolution_publication]
+  AC-049: [test_evolution_publication]
   AC-021: [test_evolution_publication]

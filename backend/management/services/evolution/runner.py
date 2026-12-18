@@ -105,18 +105,42 @@ def finish(task, user, reason):
     db.touch(task, user, status=state, stop_reason=reason)
 
 
+def _record_phase_usage(task, attempt, user, report_ref, count):
+    """Account for a phase once under the task lock, including a late cancellation."""
+    if attempt.report_refs.get(attempt.phase) == report_ref:
+        return
+    db.touch(task, user, consumed_runs=task.consumed_runs + count)
+    db.touch(
+        attempt,
+        user,
+        report_refs={**attempt.report_refs, attempt.phase: report_ref},
+        run_count=attempt.run_count + count,
+    )
+
+
 def on_error(task_id, user, tenant, exc):
     from management.services.evolution.execution import is_runtime_mismatch
 
     reason = str(exc) if isinstance(exc, ValueError) and str(exc).isidentifier() else "execution_failed"
     if is_runtime_mismatch(exc):
         reason = "runtime_mismatch"
-    logger.error("Evolution task %s failed (%s, %s)", task_id, type(exc).__name__, reason)
     with db.locked(task_id, tenant) as (session, task):
+        count = getattr(exc, "agent_runs", 0)
+        if task.status == "CANCELLED":
+            # Only the interrupted phase may finish accounting. Never reopen a cancelled task.
+            ref = getattr(exc, "report_ref", None)
+            if task.kind == "offline" and ref is not None:
+                rows = db.history(session, task)
+                if rows:
+                    attempt, _ = rows[-1]
+                    if (attempt.attempt_id == getattr(exc, "attempt_id", None)
+                            and attempt.phase == getattr(exc, "phase", None)):
+                        _record_phase_usage(task, attempt, user, ref, count)
+            return
         if task.status not in ("RUNNING", "QUEUED"):
             return
+        logger.error("Evolution task %s failed (%s, %s)", task_id, type(exc).__name__, reason)
         rows = db.history(session, task)
-        count = getattr(exc, "agent_runs", 0)
         db.touch(task, user, status="FAILED", stop_reason=reason, consumed_runs=task.consumed_runs + count)
         if rows:
             a, c = rows[-1]
@@ -323,14 +347,14 @@ class Experiment:
             **kwargs,
         )
         with self.lock() as (session, task):
-            a, _ = self.current(session, task)
-            db.touch(task, self.user, consumed_runs=task.consumed_runs + report["agent_runs"])
-            db.touch(
-                a,
-                self.user,
-                report_refs={**a.report_refs, phase: report["report_ref"]},
-                run_count=a.run_count + report["agent_runs"],
-            )
+            a, _ = db.history(session, task)[-1]
+            cancelled = task.status == "CANCELLED"
+            if (task.status != "RUNNING" and not cancelled) or a.attempt_id != self.aid or a.phase != phase:
+                raise ValueError("cancelled")
+            _record_phase_usage(task, a, self.user, report["report_ref"], report["agent_runs"])
+        # Commit the dispatched calls before stopping the worker.
+        if cancelled:
+            raise ValueError("cancelled")
         if report["status"] != "VALID":
             ineffective = any(str(r.get("reason")).startswith("missing_effect:") for r in report["cases"])
             raise ValueError("candidate_not_effective" if ineffective else "invalid_report")
