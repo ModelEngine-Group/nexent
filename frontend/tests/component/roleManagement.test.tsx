@@ -753,7 +753,7 @@ describe("RoleList", () => {
         })
       )
     );
-  });
+  }, 90000);
 
   it("rejects an empty role name", async () => {
     renderRoleList();

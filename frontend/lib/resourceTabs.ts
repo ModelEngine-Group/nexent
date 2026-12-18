@@ -31,15 +31,17 @@ export function getManagementTabs(can: Can, context: ManagementContext) {
       label: "tenantResources.tabs.users",
       visible: can("user:view"),
     },
-    {
-      key: "groups",
-      label: "tenantResources.tabs.groups",
-      visible: can("group:view"),
-    },
+    // Identity administration reads best as people -> roles -> organization:
+    // roles define what users can do, groups organize them afterwards.
     {
       key: "roles",
       label: "tenantResources.tabs.roles",
       visible: tenantAdmin || isSpeedMode,
+    },
+    {
+      key: "groups",
+      label: "tenantResources.tabs.groups",
+      visible: can("group:view"),
     },
     {
       key: "models",
