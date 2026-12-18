@@ -294,6 +294,7 @@ class RunInput(RunSpecModel):
     history: list[RunHistoryMessage | RunAttachmentHistory] = Field(default_factory=list)
     attachment_refs: list[RunAttachment] = Field(default_factory=list)
     user_query: str | None = None
+    source_turn_time: AwareDatetime | None = None
 
     @property
     def trace_query(self) -> str:
@@ -304,6 +305,8 @@ class RunInput(RunSpecModel):
         data = handler(self)
         if self.user_query is None:
             data.pop("user_query", None)
+        if self.source_turn_time is None:
+            data.pop("source_turn_time", None)
         return data
 
 
@@ -928,6 +931,7 @@ class AgentMemoryStore(RunSpecModel):
     conversation_id: PositiveInt | None = None
     content: str = Field(min_length=1, max_length=65536)
     idempotency_key: str = Field(min_length=1, max_length=128)
+    source_turn_time: AwareDatetime | None = None
     embedding: list[FiniteFloat] | None = Field(default=None, min_length=1, max_length=8192)
 
 

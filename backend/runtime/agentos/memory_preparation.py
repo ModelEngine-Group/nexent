@@ -79,8 +79,9 @@ def _retrieval_pipeline() -> RetrievalPipeline:
 
 def _trace_result(item):
     record_id = getattr(item, "memory_id", None) or getattr(item, "external_id", None) or getattr(item, "id", "")
-    return {"id": str(record_id),
-            "score": item.score, "content": memory_text(item.content)}
+    metadata = getattr(item, "metadata", None) or {}
+    return {"id": str(record_id), "score": item.score, "content": memory_text(item.content),
+            "source_turn_time": metadata.get("source_turn_time")}
 
 def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict]) -> list[MemorySearchResult]:
     threshold = request.threshold if request.threshold is not None else MemoryRetrievalPolicy.DEFAULT_THRESHOLD
@@ -100,7 +101,10 @@ def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict
         results = [
             MemorySearchResult(
                 memory_id=memory_id, content=records[memory_id]["content"], score=score, layer=MemoryLayer.AGENT,
-                metadata={**metadata, **{k: records[memory_id][k] for k in ("status", "memory_type", "concept_tags")}},
+                metadata={**metadata, **{
+                    key: records[memory_id].get(key)
+                    for key in ("status", "memory_type", "concept_tags", "source_turn_time")
+                }},
             )
             for memory_id, (score, metadata) in candidates.items() if memory_id in records
         ]

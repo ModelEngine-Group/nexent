@@ -125,7 +125,10 @@ class AgentMemoryStoreService:
             else await self.embed_text(payload.content, model, actor, deadline)
         )
         index_name = model.get_index_name()
-        memory_id, event = await control("memory-write-record", partial(write_agent_memory, agent_version_no=payload.agent_version_no), *scope, payload.content, index_name, store_deadline=deadline)
+        memory_id, event = await control("memory-write-record", partial(
+            write_agent_memory, agent_version_no=payload.agent_version_no,
+            source_turn_time=payload.source_turn_time.isoformat() if payload.source_turn_time else None,
+        ), *scope, payload.content, index_name, store_deadline=deadline)
         indexed = False
         # Leave time to return the committed SQL receipt before the outer deadline.
         index_deadline = deadline - 0.05

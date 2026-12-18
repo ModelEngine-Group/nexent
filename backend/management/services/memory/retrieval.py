@@ -325,8 +325,8 @@ class MemoryRetrievalService:
                 source="internal",
                 is_external=False,
                 metadata={**metadata, **{
-                    key: records[memory_id][key]
-                    for key in ("status", "memory_type", "concept_tags")
+                    key: records[memory_id].get(key)
+                    for key in ("status", "memory_type", "concept_tags", "source_turn_time")
                 }},
             )
             for memory_id, (score, metadata) in candidates.items()

@@ -116,7 +116,7 @@ def _require_automatic_memory(session, tenant_id, user_id, agent_id, agent_versi
 
 def write_agent_memory(
     tenant_id: str, user_id: str, agent_id: int, conversation_id: int | None, key: str, content: str, index_name: str,
-    *, deadline: float | None = None, agent_version_no: int | None = None,
+    *, deadline: float | None = None, agent_version_no: int | None = None, source_turn_time: str | None = None,
 ) -> tuple[int, str]:
     with get_db_session() as session:
         _lock(session, tenant_id, key)
@@ -130,6 +130,7 @@ def write_agent_memory(
             if row.content == content:
                 return row.memory_id, "UNCHANGED"
             row.content = content
+            row.source_turn_time = source_turn_time
             row.es_index_name = index_name
             row.updated_by = user_id
             return row.memory_id, "UPDATE"
@@ -141,7 +142,7 @@ def write_agent_memory(
             conversation_id=str(conversation_id) if conversation_id is not None else None,
             idempotency_key=key, content=content, es_index_name=index_name, layer="agent", memory_type="short_term",
             status="active", delete_flag="N", created_by=user_id, updated_by=user_id, concept_tags=[],
-            create_time=memory_database_time(),
+            create_time=memory_database_time(), source_turn_time=source_turn_time,
         )
         session.add(row)
         session.flush()

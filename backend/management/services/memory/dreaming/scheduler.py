@@ -97,7 +97,8 @@ async def execute_dreaming(
             agent_id=agent_id,
             run_id=int(job.job_id),
             trigger_source=trigger_source,
-            lane="evaluation",
+            batch_limit=1,
+            lane="dreaming",
             owner="config",
         )
         logger.info(

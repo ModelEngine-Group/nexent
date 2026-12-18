@@ -603,6 +603,7 @@ def _record_to_dict(record: MemoryRecord) -> Dict[str, Any]:
         "memory_type": record.memory_type,
         "status": record.status,
         "content": record.content,
+        "source_turn_time": getattr(record, "source_turn_time", None),
         "concept_tags": list(record.concept_tags or []),
         "es_index_name": record.es_index_name,
         "create_time": _isoformat_or_none(record.create_time),

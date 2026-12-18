@@ -352,6 +352,19 @@ def update_audit(run_id: int, values: Dict[str, Any]) -> bool:
         for key, value in values.items():
             if key in allowed:
                 setattr(row, key, value)
+        if values.get("enqueue_continuation"):
+            queued = session.query(MemoryDreamingAudit.run_id).filter(
+                MemoryDreamingAudit.tenant_id == row.tenant_id,
+                MemoryDreamingAudit.user_id == row.user_id,
+                MemoryDreamingAudit.agent_id == row.agent_id,
+                MemoryDreamingAudit.status == "queued",
+                MemoryDreamingAudit.delete_flag == "N",
+            ).first()
+            if queued is None:
+                session.add(MemoryDreamingAudit(
+                    tenant_id=row.tenant_id, user_id=row.user_id, agent_id=row.agent_id,
+                    trigger_source=row.trigger_source, status="queued",
+                ))
         session.commit()
         return True
 
@@ -462,11 +475,20 @@ def claim_queued(owner_id: str, lease_seconds: float) -> Optional[Dict[str, Any]
     """
     sql = text("""
         WITH candidate AS (
-            SELECT run_id
-            FROM nexent.memory_dreaming_audit_t
-            WHERE status = 'queued'
-              AND delete_flag = 'N'
-            ORDER BY started_at ASC
+            SELECT queued.run_id
+            FROM nexent.memory_dreaming_audit_t AS queued
+            WHERE queued.status = 'queued'
+              AND queued.delete_flag = 'N'
+              AND NOT EXISTS (
+                  SELECT 1 FROM nexent.memory_dreaming_audit_t AS owned
+                  WHERE owned.tenant_id = queued.tenant_id
+                    AND owned.user_id = queued.user_id
+                    AND owned.agent_id = queued.agent_id
+                    AND owned.delete_flag = 'N'
+                    AND owned.lock_owner IS NOT NULL
+                    AND owned.lock_until > now()
+              )
+            ORDER BY queued.started_at ASC
             LIMIT 1
             FOR UPDATE SKIP LOCKED
         )

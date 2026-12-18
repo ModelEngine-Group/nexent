@@ -27,7 +27,7 @@ def memory_policy(monkeypatch):
     monkeypatch.setattr(dreaming.memory_record_db, "apply_dreaming_phase", MagicMock())
 
 
-@pytest.mark.parametrize("first_run_ends", ["token_budget", "timeout", "fallback"])
+@pytest.mark.parametrize("first_run_ends", ["token_budget", "timeout", "fallback", "queue_slice"])
 def test_partial_publication_carries_evidence_and_reconsiders_it_without_new_hits(
     monkeypatch, first_run_ends,
 ):
@@ -61,7 +61,7 @@ def test_partial_publication_carries_evidence_and_reconsiders_it_without_new_hit
     runner = dreaming.MemoryDreamingService(record_service=MagicMock(), summarizer=summarize)
     monkeypatch.setattr(runner, "_eligible_source_records", MagicMock(side_effect=[records, records[1:]]))
     monkeypatch.setattr(runner, "_run_light", MagicMock(return_value={}))
-    if first_run_ends != "token_budget":
+    if first_run_ends in {"timeout", "fallback"}:
         build = dreaming.build_user_memory_summary
 
         def interrupt_second_batch(**kwargs):
@@ -74,7 +74,11 @@ def test_partial_publication_carries_evidence_and_reconsiders_it_without_new_hit
         monkeypatch.setattr(dreaming, "build_user_memory_summary", interrupt_second_batch)
 
     first = runner.run(tenant_id="t", user_id="u", agent_id="1", run_id=1,
-                       min_score=0, min_recall_count=0, min_unique_queries=0)
+                       min_score=0, min_recall_count=0, min_unique_queries=0,
+                       batch_limit=1 if first_run_ends == "queue_slice" else None)
+    assert dreaming.memory_dreaming_db.finish_audit.call_args.kwargs.get("enqueue_continuation", False) == (
+        first_run_ends == "queue_slice"
+    )
     assert first["version"]["evidence_ids"] == ["7"]
     assert first["decisions"][1]["reason"] == "processing_deferred"
     second = runner.run(tenant_id="t", user_id="u", agent_id="1", run_id=2)
@@ -84,12 +88,10 @@ def test_partial_publication_carries_evidence_and_reconsiders_it_without_new_hit
     assert "quiet workspaces" in summarize.call_args.args[0].prior_markdown
 
 
-def test_expired_budget_leaves_candidates_deferred_without_publishing(monkeypatch):
+def test_model_timeout_leaves_candidates_deferred_without_publishing(monkeypatch):
     now = datetime(2026, 12, 17, 12)
-    monotonic_times = iter([0.0, dreaming.DREAMING_RUN_BUDGET_SECONDS])
-    monkeypatch.setattr(dreaming, "monotonic", lambda: next(monotonic_times))
     monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: None)
-    summarize = MagicMock()
+    summarize = MagicMock(side_effect=TimeoutError)
     runner = dreaming.MemoryDreamingService(record_service=MagicMock(), summarizer=summarize)
     monkeypatch.setattr(runner, "_run_light", MagicMock(return_value={}))
     monkeypatch.setattr(runner, "_eligible_source_records", lambda *_: [
@@ -103,4 +105,5 @@ def test_expired_budget_leaves_candidates_deferred_without_publishing(monkeypatc
     assert result["reason"] == "processing_deferred"
     assert result["decisions"][0]["reason"] == "processing_deferred"
     assert result["version"] is None
-    summarize.assert_not_called()
+    summarize.assert_called_once()
+    assert "enqueue_continuation" not in dreaming.memory_dreaming_db.finish_audit.call_args.kwargs

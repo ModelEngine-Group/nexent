@@ -95,6 +95,7 @@ def read_prompt_memory_hits(
         records = session.scalars(query).all()
         return {record.memory_id: {
             "content": record.content,
+            "source_turn_time": record.source_turn_time,
             "status": record.status,
             "memory_type": record.memory_type,
             "concept_tags": record.concept_tags or [],

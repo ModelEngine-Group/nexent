@@ -15,6 +15,7 @@ class DreamingCandidate(BaseModel):
     agent_id: str
     conversation_id: Optional[str] = None
     content: str
+    source_turn_time: Optional[str] = None
     source_created_at: Optional[datetime] = None
     source_updated_at: Optional[datetime] = None
     recall_count: int = 0

@@ -341,6 +341,9 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
                 pass
             else:
                 user_turn["memory_turn_time"] = local_time.isoformat(timespec="seconds")
+                snapshot = snapshot.model_copy(update={
+                    "input": snapshot.input.model_copy(update={"source_turn_time": local_time}),
+                })
         if payload.metrics_started_ns is not None:
             user_turn["metrics_started_ns"] = payload.metrics_started_ns
         initial_title = (DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE) if created else None

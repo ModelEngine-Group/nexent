@@ -5,6 +5,7 @@ import asyncio
 import logging
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from contracts.agentos import AgentMemoryStore, AgentMemoryStored, ChatInvocation, ChatMessage, ChatOptions
 from contracts.constants.environment import MEMORY_WRITE_TIMEOUT_SECONDS
@@ -46,13 +47,16 @@ class RuntimeMemoryExtractionModel:
         return content if isinstance(content, str) else ""
 
 
-def build_memory_service_for_fa_extraction(*, agent_version_no: int) -> MemoryService:
+def build_memory_service_for_fa_extraction(*, agent_version_no: int, source_turn_time: str | None = None) -> MemoryService:
+    original_turn = datetime.fromisoformat(source_turn_time) if source_turn_time else None
+
     async def store(payload):
         actor = ServicePrincipal(payload["user_id"], payload["tenant_id"])
         request = AgentMemoryStore(
             agent_id=int(payload["agent_id"]), agent_version_no=agent_version_no,
             conversation_id=int(payload["conversation_id"]), content=payload["content"],
             idempotency_key=payload["idempotency_key"], embedding=payload.get("embedding"),
+            source_turn_time=original_turn,
         )
         deadline = memory_write_deadline()
         receipt = await get_memory_store_service().store(request, actor, deadline=deadline)
@@ -96,7 +100,7 @@ async def _extract_answer(job, source, span):
     extractor = FaMemoryExtractor(
         tenant_id=source.tenant_id, user_id=source.user_id, agent_id=str(job.agent_id),
         conversation_id=str(source.conversation_id), memory_service=build_memory_service_for_fa_extraction(
-            agent_version_no=source.agent_version_no,
+            agent_version_no=source.agent_version_no, source_turn_time=source.turn_time,
         ),
     )
     if items is None:

@@ -52,6 +52,7 @@ def build_candidate(record: Dict[str, Any], total_retrieval_score: float) -> Dre
         ),
         content=str(record.get("content") or ""),
         source_created_at=record.get("create_time"),
+        source_turn_time=record.get("source_turn_time"),
         source_updated_at=record.get("update_time"),
         recall_count=int(record.get("recall_count") or 0),
         daily_count=int(record.get("daily_count") or 0),

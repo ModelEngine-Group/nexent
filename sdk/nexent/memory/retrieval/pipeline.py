@@ -267,6 +267,7 @@ class RetrievalPipeline:
                 "user_id": record.user_id,
                 "agent_id": record.agent_id,
                 "conversation_id": record.conversation_id,
+                "source_turn_time": record.metadata.get("source_turn_time"),
             },
         )
 

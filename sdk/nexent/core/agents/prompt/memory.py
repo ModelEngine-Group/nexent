@@ -32,7 +32,6 @@ def compose_memory_prompt(
     values = dict(values)
     if operation == "memory_extraction":
         values.setdefault("turn_time", "unknown")
-        values.setdefault("resolved_dates", "none")
     return AuxiliaryPrompt(
         system=template["system"],
         user=template["user"].format(**values),

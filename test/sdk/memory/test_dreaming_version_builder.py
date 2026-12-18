@@ -31,7 +31,7 @@ def test_ac060_retries_validation_then_accepts():
     assert result.summarization_attempts == 2
 
 
-def test_ac061_invalid_markup_missing_literal_and_timeout_error_use_fallback():
+def test_ac061_invalid_markup_and_missing_literal_use_fallback():
     for output in (
         DreamingSummarizationOutput(markdown="## Contact Details\n\n```x```"),
         DreamingSummarizationOutput(markdown="## Contact Details\n\n- omitted"),
@@ -41,10 +41,32 @@ def test_ac061_invalid_markup_missing_literal_and_timeout_error_use_fallback():
         assert result.summarization_status == "mechanical_fallback"
         assert result.summarization_audit[0]["outcome"] == "rejected"
 
-    result = build_user_memory_summary(parent_units=[], new_units=[_unit("n", "value", new=True)], max_chars=80,
-                                    summarizer=lambda _: (_ for _ in ()).throw(TimeoutError()), max_attempts=1)
-    assert result.summarization_status == "mechanical_fallback"
-    assert result.summarization_audit[0]["outcome"] == "model_error"
+def test_model_timeout_is_deferred_without_retries_or_fallback():
+    def summarize(_request):
+        raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        build_user_memory_summary(
+            parent_units=[], new_units=[_unit("n", "value", new=True)], summarizer=summarize,
+        )
+
+
+def test_dreaming_receives_source_time_beside_verbatim_short_term_text():
+    content = "The user will listen to ‘Tomorrow’ on a trip to the zoo tomorrow."
+    unit = _unit("n", content, new=True)
+    unit.source_turn_time = "2026-12-01T16:20:00+08:00"
+
+    def summarize(request):
+        assert request.units[0].content == content
+        assert "Source turn time: 2026-12-01T16:20:00+08:00\n\n" + content in request.new_evidence_markdown
+        return DreamingSummarizationOutput(
+            markdown="## Zoo trip\n\n- The user plans to visit the zoo on 2026-12-02 and listen to ‘Tomorrow’."
+        )
+
+    result = build_user_memory_summary(parent_units=[], new_units=[unit], summarizer=summarize)
+    assert result.summarization_status == "summarized"
+    assert content in result.raw_content
+    assert "‘Tomorrow’" in result.markdown
 
 
 def test_ac062_no_new_evidence_skips_model_and_preserves_active_content():

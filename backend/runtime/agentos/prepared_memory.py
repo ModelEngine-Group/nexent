@@ -15,7 +15,7 @@ from runtime.agentos.memory_delivery import notify_memory_stored
 logger = logging.getLogger(__name__)
 
 
-def materialize_memory(resource, actor: ServicePrincipal, conversation_id: int | None):
+def materialize_memory(resource, actor: ServicePrincipal, conversation_id: int | None, *, source_turn_time=None):
     bindings = [tool for tool in resource.tools if tool.tool_id == STORE_MEMORY_TOOL]
     items = resource.evaluation_options.context_items if resource.evaluation_options else None
     context_types = {item.get("type") for item in items or []}
@@ -39,7 +39,7 @@ def materialize_memory(resource, actor: ServicePrincipal, conversation_id: int |
         receipt = await get_memory_store_service().store(AgentMemoryStore(
             agent_id=resource.agent_id, agent_version_no=resource.version_no,
             conversation_id=conversation_id, content=payload["content"],
-            idempotency_key=payload["idempotency_key"],
+            idempotency_key=payload["idempotency_key"], source_turn_time=source_turn_time,
         ), actor, deadline=deadline)
         try:
             async with asyncio.timeout(max(0.001, remaining_time(deadline) - 0.01)):

@@ -6,7 +6,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from itertools import islice
-from time import monotonic
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -14,7 +13,6 @@ from contracts.constants.environment import (
     DREAMING_BATCH_EVIDENCE_TOKENS,
     DREAMING_LONG_TERM_LENGTH_TOLERANCE_PERCENT,
     DREAMING_LONG_TERM_MAX_CHARS,
-    DREAMING_RUN_BUDGET_SECONDS,
     DREAMING_RUN_EVIDENCE_TOKENS,
     DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
     DREAMING_SUMMARIZATION_MAX_ATTEMPTS,
@@ -64,7 +62,8 @@ def _trace_candidate(candidate):
 
 
 def _trace_unit(unit):
-    return {"id": unit.unit_id, "content": memory_text(unit.content)}
+    return {"id": unit.unit_id, "content": memory_text(unit.content),
+            "source_turn_time": unit.source_turn_time}
 
 
 def _trace_stats(row):
@@ -90,6 +89,7 @@ class DreamingPublication:
     version: dict | None
     published_ids: set[int]
     pending_ids: set[int]
+    needs_continuation: bool = False
 
 
 def _evidence_batches(units):
@@ -208,7 +208,7 @@ class MemoryDreamingService:
         config_snapshot: Optional[Dict[str, Any]] = None,
         *,
         pending_ids: frozenset[int] | set[int] = frozenset(),
-        deadline: float | None = None,
+        batch_limit: int | None = None,
     ) -> DreamingPublication | None:
         active = memory_long_term_db.get_active(tenant_id, "user", user_id)
         parent_units = []
@@ -247,10 +247,12 @@ class MemoryDreamingService:
         raw_inputs = []
         attempts = 0
         summarizer = self.summarizer or self._tenant_summarizer(tenant_id, user_id)
-        for batch, tokens in _evidence_batches(new_units):
-            if (deadline is not None and monotonic() >= deadline) or (
-                run_tokens and run_tokens + tokens > DREAMING_RUN_EVIDENCE_TOKENS
-            ):
+        needs_continuation = False
+        for index, (batch, tokens) in enumerate(_evidence_batches(new_units)):
+            if batch_limit is not None and index >= batch_limit:
+                needs_continuation = bool(processed)
+                break
+            if run_tokens and run_tokens + tokens > DREAMING_RUN_EVIDENCE_TOKENS:
                 break
             run_tokens += tokens
             try:
@@ -271,7 +273,6 @@ class MemoryDreamingService:
                         summarizer=summarizer,
                         prior_source=(active or {}).get("source", "none") if result is None else "dreaming",
                         max_attempts=effective_summarization_max_attempts,
-                        deadline=deadline,
                         run_id=run_id,
                         agent_id=agent_id,
                         backoff_base_seconds=DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
@@ -362,7 +363,7 @@ class MemoryDreamingService:
             })
         if version is None:
             raise DreamingConflictError("active version changed during Dreaming")
-        return DreamingPublication(version, processed, remaining)
+        return DreamingPublication(version, processed, remaining, needs_continuation)
 
     @staticmethod
     def _tenant_summarizer(tenant_id: str, user_id: str):
@@ -390,6 +391,7 @@ class MemoryDreamingService:
         min_unique_queries: int = MIN_UNIQUE_QUERIES,
         run_id: Optional[int] = None,
         trigger_source: str = "manual",
+        batch_limit: int | None = None,
     ) -> Dict[str, Any]:
         if not tenant_id or not user_id or not agent_id:
             raise DreamingRunError("tenant_id, user_id and agent_id are required")
@@ -425,7 +427,6 @@ class MemoryDreamingService:
             try:
                 if not dreaming_allowed(tenant_id, user_id):
                     raise DreamingDisabledError
-                deadline = monotonic() + DREAMING_RUN_BUDGET_SECONDS
                 with memory_span("memory.dreaming.evidence_window") as evidence_span:
                     prior_boundary, pending_ids = memory_dreaming_db.read_evidence_checkpoint(tenant_id, user_id, agent_id)
                     through = memory_dreaming_db.read_evidence_cutoff(tenant_id, user_id)
@@ -567,7 +568,7 @@ class MemoryDreamingService:
                         decision.reason = "eligible"
                 publication = self._build_version(
                     tenant_id, user_id, agent_id, run_id, decisions, config_snapshot,
-                    pending_ids=pending_ids, deadline=deadline,
+                    pending_ids=pending_ids, batch_limit=batch_limit,
                 ) if any(decision.promote for decision in decisions) else None
                 version = publication.version if publication else None
                 published_ids = publication.published_ids if publication else set()
@@ -640,6 +641,7 @@ class MemoryDreamingService:
                     promoted_count=promoted_count,
                     deferred_count=len(results) - promoted_count,
                     decisions=results,
+                    **({"enqueue_continuation": True} if publication and publication.needs_continuation else {}),
                     published_version_id=(
                         version.get("version_id") if version is not None else None
                     ),
