@@ -130,13 +130,16 @@ def materialize_skill_tools(
             path.write_bytes(contents)
 
     if draft:
-        name = skill_path_segment(draft["name"])
+        name = skill_path_segment(draft.name)
         if name in configs:
             raise ValueError("Duplicate evaluation skill name")
         guide = evaluation_probe.install_skill(tenant)
         root = stage / skill_path_segment(tenant) / name
         root.mkdir(parents=True, mode=0o700)
-        (root / "SKILL.md").write_bytes(guide["SKILL.md"])
+        for relative_path, contents in guide.items():
+            path = root / relative_path
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path.write_bytes(contents)
         configs[name] = {}
         bindings = [binding for binding in resource.tools if binding.tool_id in set(EvaluationSkillTool)]
     metadata = {"agent_id": resource.agent_id, "version_no": resource.version_no, "tenant_id": tenant}

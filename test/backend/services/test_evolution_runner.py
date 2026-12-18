@@ -26,7 +26,7 @@ def test_concurrent_proposals_share_jiuwen_loop(monkeypatch):
     monkeypatch.setattr(thread_management, "config_thread_manager", manager)
     loops, ready = {}, asyncio.Event()
 
-    async def propose(snapshot, parent, changes, tenant, generating, *, user):
+    async def propose(snapshot, parent, changes, tenant, generating, *, user, record):
         loops[user] = asyncio.get_running_loop()
         if len(loops) == 2:
             ready.set()
@@ -147,3 +147,22 @@ def test_trace_baseline_is_never_the_first_candidate_report():
     rows = [(Row(result="ACCEPTED", phase="FULL_EVAL", decision={"baseline_ref": "raw", "result_ref": "better"}),
              Row(candidate_id=11))]
     assert choose_parent(rows, 11) == ("raw", "better")
+
+
+def test_continuous_parent_uses_only_accepted_results_across_generators():
+    from management.services.evolution.decisions import apply_edit
+
+    first = dict(component="prompt", field_path="duty", value="old")
+    other = dict(component="skill_description", skill_id=1, binding_id=2, field_path="description", value="fees")
+    _, changes = apply_edit([], first, "round one")
+    rows = [(Row(phase="BASELINE", result="ACCEPTED", decision=dict(result_ref="original")), None)]
+    for i, generator, result in [(1, "jiuwen_editor", "ACCEPTED"), (2, "nexent_field", "REJECTED"),
+                                  (3, "nexent_field", "ACCEPTED"), (4, "jiuwen_editor", "FAILED")]:
+        rows.append((Row(phase="VALIDATING", result=result, decision=dict(generator=generator, result_ref=str(i))),
+                     Row(candidate_id=i)))
+        if i == 2:
+            assert choose_parent(rows, 1) == ("original", "1")
+    _, inherited = apply_edit(changes, other, "round three")
+    assert choose_parent(rows, 3) == ("original", "3")
+    delta, remaining = apply_edit(inherited, first, "old")
+    assert delta["before"] == "round one" and [v["after"] for v in remaining] == ["round three"]

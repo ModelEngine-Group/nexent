@@ -54,3 +54,15 @@ def test_unselected_failed_history_has_no_default():
     task.selected_candidate_id = None
     assert select_candidate(task, [version(9, "REJECTED")]) is None
     assert candidate_actions(record("FAILED"), version(8), None, True, False) == []
+
+
+def test_manual_draft_hides_previous_pass_until_conclusive_rejection():
+    task = record()
+    previous, latest = version(8), version(9, "DRAFT")
+    for task.status in ("COMPLETED", "FAILED"):
+        assert select_candidate(task, [previous, latest]) is latest
+    latest.status = "REJECTED"
+    task.status = "COMPLETED"
+    assert select_candidate(task, [previous, latest]) is previous
+    task.stop_reason = "review_rejected"
+    assert select_candidate(task, [previous, latest]) is None

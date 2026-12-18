@@ -6,7 +6,9 @@ case:
   feature_id: MGMT-AGENT-EVOLUTION
   requirement_ids:
   - MGMT-AGENT-EVOLUTION-V29
+  - MGMT-AGENT-ONLINE-V34
   business_rule_ids:
+  - EV-R17
   - EV-R04
   - EV-R09
   title: 单角色优化产生受控差异，完整回归与初始保护决定唯一父本
@@ -29,7 +31,7 @@ case:
   steps:
   - order: 1
     action: 发起诊断，将包含两个有效问题的分析交给单角色优化器。检查假设引用、选中的问题和实际文件差异。
-    expected: 两个问题各有假设，提交的目标集合不含满分对照。仅一个业务字段有实际差异，候选可加载并经 Runtime 执行。
+    expected: 两个问题各有假设，提交的目标集合不含满分对照。记录实际调用的规划器和编辑器，只有一个业务字段有实际差异，候选可加载并经 Runtime 执行。
   - order: 2
     action: 分别令可观察验收行为缺失、生成越界文件或无变化，再就同一父本更换反馈重试。
     expected: 缺验收行为显示诊断失败，越界差异不能进入复评，空改动不重测。新尝试使用独立产物目录，不误用旧待验证候选。
@@ -134,3 +136,8 @@ case:
     - 6
     forbidden_side_effects:
     - 6
+  - id: AC-060
+    description: 逐题规划选定 Prompt 或正文后仅调用一次 Jiuwen 编辑器，记录规划来源、生成器及问题引用。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]

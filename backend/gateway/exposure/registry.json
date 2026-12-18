@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-777-rows",
+  "revision": "generated-778-rows",
   "routes": [
     {
       "method": "GET",
@@ -2792,6 +2792,17 @@
       "target": "management",
       "source": "backend/management/api/evolution/tasks.py",
       "route_id": "route-f409035a61bd68f4",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/evolution/online-requests",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/tasks.py",
+      "route_id": "route-06898ed129a6c504",
       "credential_kinds": [
         "session"
       ]

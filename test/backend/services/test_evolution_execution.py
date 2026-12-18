@@ -469,3 +469,60 @@ async def test_process_evidence_pairs_only_matching_cases_and_does_not_reward_sk
     assert metrics[0]["counts"]["calls"] == [4, 2]
     assert metrics[1]["counts"]["repeats"] == [1, 0]
     assert process_summary({"cases": [{"case_id": 1}]}, {"cases": [end]}) == {}
+
+
+def test_script_grants_follow_the_frozen_binding_and_exact_version():
+    from management.services.evolution.execution import script_grants
+    from management.services.evolution.scoring import _observed
+
+    target = dict(component="skill_script", binding_id=10, skill_id=1, field_path="scripts/fee.py", value="print(30)")
+    edit = dict(target, after="print(50)")
+    original, = script_grants([target], [], None, None)
+    current, = script_grants([target], [edit], None, 8)
+    assert original.sha256 != current.sha256
+    assert not script_grants([], [edit], None, 8)
+    call = dict(path=current.path, sha256=current.sha256, success=True)
+    receipt = {"skills": [dict(binding_id=10, skill_id=1, skill_read=True, script_calls=[call])]}
+    assert _observed(edit, receipt)
+    for wrong in [dict(sha256=original.sha256), dict(path="scripts/other.py"), dict(success=False)]:
+        receipt["skills"][0]["script_calls"] = [{**call, **wrong}]
+        assert not _observed(edit, receipt)
+
+
+@pytest.mark.parametrize("scenario", ["valid", "workspace", "no_sandbox", "upload", "changed", "wrong_path", "failed"])
+def test_script_probe_checks_staged_identity_on_aliased_tool(tmp_path, scenario):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from contracts.evolution_skill import ScriptGrant, script_digest
+    from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+    from runtime.agentos.evolution import EvaluationProbe
+
+    path = "scripts/fee.py"
+    code = "print(30)"
+    grant = ScriptGrant(skill_id=3, binding_id=8, path=path, sha256=script_digest(code))
+    scope = SimpleNamespace(changes=[], candidate_id=None, script_grants=[grant])
+    probe = EvaluationProbe(scope, _prepared().resource)
+    files = {"SKILL.md": b"---\nname: refund\ndescription: Test\n---\nDo it.", path: code.encode()}
+    probe.stage_skill(dict(skill_id=3, instance_id=8, name="refund"), files)
+    target = tmp_path / "tenant" / "refund" / path
+    target.parent.mkdir(parents=True)
+    target.write_text("print(20)" if scenario == "changed" else code)
+    execute = Mock(return_value='{"exit_code":1}' if scenario == "failed" else '{"output":"secret"}')
+    tool = RunSkillScriptTool(local_skills_dir=str(tmp_path), tenant_id="tenant", agent_id=4,
+                              isolated_skills_root=True, authorized_skill_names=["refund"],
+                              execution_backend=None if scenario == "no_sandbox" else execute,
+                              artifact_uploader=Mock() if scenario == "upload" else None)
+    probe.observe_tool(tool, SimpleNamespace(name="alias", class_name="RunSkillScriptTool"))
+    if scenario not in ("valid", "failed"):
+        with pytest.raises(PermissionError):
+            tool.forward("refund", "scripts/../scripts/fee.py" if scenario == "wrong_path" else path,
+                         source="workspace" if scenario == "workspace" else "skill")
+        assert probe.blocked
+        execute.assert_not_called()
+        return
+    tool.forward("refund", path, params="secret")
+    execute.assert_called_once()
+    call, = probe.skills["refund"]["script_calls"]
+    assert call["success"] == (scenario == "valid") and call["sha256"] == grant.sha256
+    assert "secret" not in str(call) and call["result_digest"]

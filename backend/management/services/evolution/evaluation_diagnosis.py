@@ -46,7 +46,13 @@ def _prepare(body, tenant):
             item["missing"].append("source_unavailable")
             continue
         item.update(agent_id=run["agent_id"], agent_version_no=run["agent_version_no"])
-        answer = (row.get("predict") or {}).get("answer")
+        predict = row.get("predict") or {}
+        answer = predict.get("answer")
+        process = predict.get("process") or {}
+        if not process.get("complete"):
+            item["missing"].append("execution_steps")
+        if process.get("execution_id"):
+            item["process"] = process
         score = _score(row.get("score"))
         if answer is None or score is None or row.get("pass_status") not in ("pass", "fail"):
             item.update(status="insufficient_evidence", missing=["evaluation_material"])
@@ -54,6 +60,7 @@ def _prepare(body, tenant):
         passed = row["pass_status"] == "pass"
         cases.append(dict(evaluation_set_case_id=cid, inputs={"query": _excerpt(row["inputs"].get("query"))}))
         evidence = {key: row.get(key) for key in ("score", "reason", "label")}
+        evidence["process"] = process
         rows.append(dict(case_id=cid, status="VALID", passed=passed, quality_score=score,
                          reason=_excerpt(evidence, 4000), answer=_excerpt(answer, 4000), receipt={}))
     snapshot = dict(targets=[], cases=cases, evaluators=[dict(evaluator_type="llm")], objective=_excerpt(body.objective))
@@ -72,7 +79,7 @@ async def analyze_cases(body, tenant):
             issues = await jiuwen.diagnose(root, snapshot, rows, [], ref, analysis_only=True)
         valid = {str(r["case_id"]) for r in rows}
         for cid in valid:
-            items[cid].update(status="no_findings", missing=["execution_steps"])
+            items[cid].update(status="no_findings")
         for issue in issues:
             if not issue.affected_cases or not set(issue.affected_cases) <= valid:
                 raise AppException(ErrorCode.AGENT_EVOLUTION_INVALID, details={"reason": "unknown_case_reference"})
@@ -81,7 +88,7 @@ async def analyze_cases(body, tenant):
                 item["status"] = "findings"
                 item["findings"].append(dict(
                     phenomenon=_excerpt(issue.summary), cause=_excerpt(issue.category), impact=issue.severity,
-                    alternative="", verification=_excerpt(issue.recommendation), expected="", missing=["execution_steps"],
+                    alternative="", verification=_excerpt(issue.recommendation), expected="", missing=item["missing"],
                     evidence=[dict(item["source"], agent_id=item["agent_id"], agent_version_no=item["agent_version_no"])],
                     counterevidence=[],
                 ))

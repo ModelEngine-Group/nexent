@@ -3,6 +3,7 @@
 
 from types import SimpleNamespace
 
+from contracts.evolution_skill import check_script, script_digest
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AgentDraftEditError, AgentNotFoundError, AppException, ForbiddenError
 from infrastructure.skill_execution import capture_skill_files
@@ -55,6 +56,7 @@ def tool_targets(binding, tool):
                     source,
                     component="tool_parameter_description",
                     field_path=f"inputs.{key}.description",
+                    type=definition.get("type"),
                     value=value,
                 )
     params = binding.get("params")
@@ -77,7 +79,39 @@ def publishable_skill(binding):
     return not binding.get("uses_shared_tool_config")
 
 
-def root_targets(agent, bindings, resource, user, tenant, unavailable=None):
+def script_sandbox_available(resource):
+    from contracts.constants import environment
+    from infrastructure.sandbox_deployment import default_sandbox_policy
+
+    if not environment.NEXENT_SANDBOX_ENABLED:
+        return False
+    policy = resource.get("sandbox_policy") or default_sandbox_policy() or {}
+    if environment.NEXENT_SANDBOX_PROVIDER == "kubernetes":
+        return (policy.get("level", "docker") in {"docker", "kubernetes"}
+                and environment.NEXENT_SANDBOX_NETWORK_DISABLED and policy.get("network_disabled", True) is True)
+    return policy.get("level") == "docker" and policy.get("network_disabled", True) is True
+
+
+def _script_targets(source, files, resource, unavailable):
+    from hashlib import sha256
+
+    if not script_sandbox_available(resource):
+        unavailable["skill_script"] = "script_sandbox_required"
+        return
+    for path, data in files.items():
+        if not path.startswith("scripts/") or not path.endswith(".py"):
+            continue
+        try:
+            text = data.decode("utf8")
+            check_script(path, text)
+        except ValueError:
+            unavailable["skill_script"] = "invalid_script"
+            continue
+        yield dict(source, component="skill_script", field_path=path, value=text, sha256=script_digest(text),
+                   asset_digest=digest({k: sha256(v).hexdigest() for k, v in files.items()}))
+
+
+def root_targets(agent, bindings, resource, user, tenant, unavailable=None, *, scripts=False):
     if agent.get("prompt"):
         yield dict(
             component="prompt", field_path="agent_info.prompt", name=agent["name"], value=agent["prompt"]
@@ -114,6 +148,8 @@ def root_targets(agent, bindings, resource, user, tenant, unavailable=None):
             source, component="skill_description", field_path="description", value=fields["description"]
         )
         yield dict(source, component="skill_content", field_path="content", value=body.strip())
+        if scripts:
+            yield from _script_targets(source, files, resource, unavailable)
 
 
 def load_evaluation(request, tenant):
@@ -204,7 +240,8 @@ async def resolve(request, user, tenant):
         )
         settings.update(frozen)
         resource = frozen["prepared"]["resource"]
-        targets = list(root_targets(agent, tools, resource, user, tenant, settings.setdefault("unavailable", {})))
+        targets = list(root_targets(agent, tools, resource, user, tenant, settings.setdefault("unavailable", {}),
+                                    scripts=request.allow_skill_script or "skill_script" in (request.components or [])))
         if any(row["enabled"] for row in tools):
             settings["unavailable"].update(
                 tool_description="tool_description_unverifiable",
@@ -259,7 +296,7 @@ async def trace_plan(request, agent, tools, user, tenant):
                 fail("unknown_evidence")
             evidence[key] = {k: node.get(k) for k in (
                 "trajectory_id", "node_id", "trace_id", "span_id", "conversation_id", "agent_id", "agent_version_no", "name",
-                "business_status", "recovered_by", "dispatched", "skill_id", "skill_name", "kind",
+                "business_status", "recovered_by", "dispatched", "skill_id", "skill_name", "script_skill_id", "script_skill_name", "kind", "input", "output",
             )}
     run = EvaluationAgentRun(agent_id=request.agent_id, version_no=request.agent_version_no, query="")
     prepared = await prepare_evaluation_snapshot(run, user, tenant)
@@ -267,7 +304,8 @@ async def trace_plan(request, agent, tools, user, tenant):
         fail("agent_version_unavailable")
     payload = prepared.model_dump(mode="json")
     unavailable = {}
-    fields = list(root_targets(agent, tools, payload["resource"], user, tenant, unavailable))
+    fields = list(root_targets(agent, tools, payload["resource"], user, tenant, unavailable,
+                               scripts=request.allow_skill_script or "skill_script" in (request.components or [])))
     observed = [n for n in evidence.values() if str(n["agent_id"]) == str(request.agent_id)]
     bindings = {}
     for field in fields:
@@ -279,6 +317,33 @@ async def trace_plan(request, agent, tools, user, tenant):
     def supported(field):
         if field["component"] == "prompt":
             return True
+        if field["component"] == "skill_script":
+            for n in observed:
+                if str(n["agent_version_no"]) != str(request.agent_version_no) or not n["dispatched"]:
+                    continue
+                args = n.get("input") or {}
+                if not isinstance(args, dict):
+                    continue
+                args = args.get("kwargs", args)
+                if (not isinstance(args, dict) or args.get("source", "skill") != "skill"
+                        or args.get("script_path") != field["field_path"]
+                        or args.get("skill_name", n["script_skill_name"]) != field["name"]
+                        or len(bindings[field["skill_id"]]) != 1):
+                    continue
+                if n["script_skill_id"] is not None:
+                    if (str(n["script_skill_id"]) == str(field["skill_id"])
+                            and n["script_skill_name"] == field["name"]):
+                        return True
+                elif n["name"] == "run_skill_script":
+                    # Older archives only stamped guide reads. Never infer a binding from the name alone.
+                    ids = {str(step.get("skill_id")) for step in steps.values()
+                           if step.get("trajectory_id") == n["trajectory_id"] and step.get("trace_id") == n["trace_id"]
+                           and str(step.get("agent_id")) == str(request.agent_id)
+                           and str(step.get("agent_version_no")) == str(request.agent_version_no)
+                           and step.get("skill_name") == field["name"] and step.get("status") == "success"}
+                    if ids == {str(field["skill_id"])}:
+                        return True
+            return False
         if field.get("skill_id"):
             return len(bindings[field["skill_id"]]) == 1 and any(str(n["skill_id"]) == str(field["skill_id"]) and n["skill_name"] == field["name"]
                        for n in observed)

@@ -146,6 +146,7 @@ async def _run_agent_to_final_answer(
     version_no: int,
     history: list[dict[str, Any]] | None = None,
     conversation_id: int | None = None,
+    process: dict | None = None,
 ) -> tuple[str, list[dict]]:
     """Run agent once; return (final_answer_text, [all_observer_events])."""
     from management.services.agent.runtime_client import forward_evaluation_case
@@ -158,6 +159,8 @@ async def _run_agent_to_final_answer(
         user_id,
         tenant_id,
     )
+    if process is not None:
+        process.update(process_summary(result.execution_id, result.events))
     return result.answer, result.events
 
 
@@ -212,6 +215,41 @@ def _compute_case_average_score(score: Any) -> float:
     return sum(vals) / len(vals) if vals else 0.0
 
 
+def process_summary(execution_id, events):
+    """Keep only facts from this attempt, without prompts, arguments or result bodies."""
+    from hashlib import sha256
+
+    steps, previous = [], {}
+    calls = 0
+    for event in events or ():
+        if event.get("type") != "tool" or not event.get("tool_name"):
+            continue
+        calls += 1
+        if len(steps) >= 100:
+            continue
+        name = str(event["tool_name"])[:128]
+        step = {"order": calls, "name": name}
+        for key, field in (("arguments", "parameters_changed"), ("result", "result_changed")):
+            value = event.get(key)
+            if value is not None:
+                digest = sha256(json.dumps(value, sort_keys=True).encode()).digest()
+                if (name, key) in previous:
+                    step[field] = digest != previous[name, key]
+                previous[name, key] = digest
+        if isinstance(event.get("is_error"), bool):
+            step["success"] = not event["is_error"]
+        steps.append(step)
+    return dict(execution_id=execution_id, tool_calls=calls, steps=steps,
+                complete=bool(execution_id and events) and len(steps) == calls)
+
+
+def aggregate_results(results):
+    valid = [(score, status) for score, status in results if score is not None]
+    return (mean(score for score, _ in valid) if valid else None,
+            sum(status == EvalPassStatus.PASS for _, status in valid),
+            sum(status == EvalPassStatus.FAIL for _, status in valid))
+
+
 def _execute_single_case(
     tenant_id: str,
     user_id: str,
@@ -224,7 +262,7 @@ def _execute_single_case(
     judge_system_prompt: str,
     context_window: int = 4096,
     history: list[dict[str, Any]] | None = None,
-) -> tuple[float, str, list[dict] | None]:
+) -> tuple[float | None, str, str | None]:
     """Run a single evaluation case end-to-end and persist the result.
 
     Pipeline
@@ -243,13 +281,7 @@ def _execute_single_case(
        column type is JSONB – ``json.dumps(score)`` before would store a
        JSON *string* inside JSONB and break every ``isinstance(score, dict)``
        downstream;  that bug is explicitly documented here to prevent regressions.
-    5. Return ``(average_score, answer_text, events)`` — the average is
-       consumed by the run-iteration wrapper for multi-turn session history
-       and final overall score.
-
-    Logging strategy: DEBUG logs only for per-case success (INFO-level would
-    blow up at 1000+ case runs) and a full exception trace with structured
-    context on any failure.  No logs sit inside per-evaluator loops.
+    5. Return the valid average, answer and recorded per-case verdict.
     """
     case_id = case["agent_evaluation_case_id"]
     # Mark the row RUNNING BEFORE the call so a concurrent worker sweep never
@@ -265,6 +297,7 @@ def _execute_single_case(
     label = case.get("label") or {}
     expected_answer = label.get("answer", "") or ""
 
+    process = {}
     try:
         # _evaluate_query is async so each case thread owns a private event
         # loop.  This avoids blocking the whole worker pool on one long agent
@@ -283,12 +316,18 @@ def _execute_single_case(
                 context_window=context_window,
                 history=history if history else None,
                 expected=expected_answer,
+                process=process,
                 conversation_id=_evaluation_conversation_id(
                     run["agent_evaluation_id"], case_id
                 ),
             )
         )
-        predict = {"answer": answer_text}
+        from math import isfinite
+
+        values = list(score.values()) if isinstance(score, dict) else [score]
+        if not values or not all(type(v) in (int, float) and isfinite(v) for v in values):
+            raise ValueError("unscorable_result")
+        predict = {"answer": answer_text, "process": process}
         # Threshold map: build from the per-run evaluator cache (delegated to
         # ``_build_evaluator_thresholds`` so the same map can be reused by the
         # analysis-report path).
@@ -321,7 +360,7 @@ def _execute_single_case(
             len(thresholds),
             len(answer_text or ""),
         )
-        return avg, answer_text, events
+        return avg, answer_text, pass_status
 
     except Exception as exc:
         # Structured error log so we can group by tenant / run / case in
@@ -349,11 +388,11 @@ def _execute_single_case(
             agent_evaluation_case_id=case_id,
             tenant_id=tenant_id,
             status=EvalCaseStatus.FAILED,
-            pass_status=EvalPassStatus.FAIL,
+            predict={"process": process},
             error_message=friendly_msg,
             updated_by=user_id,
         )
-        return 0.0, "", []
+        return None, "", None
 
 
 def _setup_no_set_and_execute(
@@ -570,7 +609,7 @@ def execute_agent_evaluation_run(
         all_cases = _load_all_evaluation_cases(agent_evaluation_id, tenant_id)
         sessions = _group_cases_by_session(all_cases)
 
-        scores: list[float] = []
+        results = []
         done_count = 0
 
         for sid, session_cases in sorted(sessions.items()):
@@ -585,7 +624,7 @@ def execute_agent_evaluation_run(
             session_cases.sort(key=lambda c: c.get("turn_order", 0))
             history: list[dict[str, Any]] = []
             for c in session_cases:
-                case_score, answer_text, _events = _execute_single_case(
+                case_score, answer_text, verdict = _execute_single_case(
                     tenant_id=tenant_id,
                     user_id=user_id,
                     agent_id=agent_id,
@@ -598,7 +637,7 @@ def execute_agent_evaluation_run(
                     context_window=context_window,
                     history=history if history else None,
                 )
-                scores.append(case_score)
+                results.append((case_score, verdict))
                 # Build conversation history for subsequent turns in this session
                 inputs = c.get("inputs") or {}
                 query = inputs.get("query", "")
@@ -614,13 +653,7 @@ def execute_agent_evaluation_run(
                     expected_status=EvalRunStatus.RUNNING,
                 )
 
-        overall = float(mean(scores)) if scores else 0.0
-        # pass_count here is a best-effort aggregate of per-case pass decisions
-        # already written to the DB in _execute_single_case (which already uses
-        # per-evaluator pass_threshold).  Using the per-case score average with
-        # DEFAULT_PASS_THRESHOLD is consistent with run-level UI display while
-        # not double-counting evaluators.
-        pass_count = sum(1 for s in scores if s >= DEFAULT_PASS_THRESHOLD)
+        overall, pass_count, fail_count = aggregate_results(results)
         update_agent_evaluation_status(
             agent_evaluation_id=agent_evaluation_id,
             tenant_id=tenant_id,
@@ -629,7 +662,7 @@ def execute_agent_evaluation_run(
             score_overall=overall,
             progress_done=done_count,
             pass_count=pass_count,
-            fail_count=len(scores) - pass_count,
+            fail_count=fail_count,
             expected_status=EvalRunStatus.RUNNING,
         )
     except Exception as exc:
@@ -677,6 +710,7 @@ async def _evaluate_query(
     expected: str = "",
     conversation_id: int | None = None,
     agent_result: EvaluationAgentResult | None = None,
+    process: dict | None = None,
 ) -> tuple[str, list[dict] | None, dict, dict]:
     """Run agent + score with evaluators. Returns (answer, events, scores, reasons)."""
     if not evaluators:
@@ -693,6 +727,7 @@ async def _evaluate_query(
             version_no=agent_version_no,
             history=history,
             conversation_id=conversation_id,
+            **({"process": process} if process is not None else {}),
         )
     else:
         answer_text, events = agent_result.answer, agent_result.events
@@ -709,6 +744,8 @@ async def _evaluate_query(
             len(query or ""),
             len(events or []),
         )
+        if process is not None:
+            raise ValueError("empty_agent_answer")
         score = {ev["name"]: 0.0 for ev in evaluators.values() if ev.get("name")}
         reason = {ev["name"]: _EMPTY_ANSWER_REASON for ev in evaluators.values() if ev.get("name")}
         return answer_text, events, score, reason

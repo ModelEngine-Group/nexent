@@ -11,6 +11,7 @@ from sqlalchemy import select
 from backend.http.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
 from infrastructure.rdb.account_record import UserAccount, UserTenant
+from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
@@ -27,6 +28,7 @@ def test_diagnosis_access(monkeypatch):
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(attribution.router, prefix="/api")
+    app.include_router(tasks.router, prefix="/api")
     monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", True)
     monkeypatch.setattr(tasks, "get_current_user_info", lambda name, req: (name, tenant, "en"))
     reads = []
@@ -35,6 +37,7 @@ def test_diagnosis_access(monkeypatch):
     def archive(record, *, include_nodes):
         assert include_nodes
         reads.append(record["executions"])
+        record.update(agent_name="test", core="jiuwen", business_status="completed")
         record["segments"] = [dict(complete=True, trajectory_id=t) for t in record["executions"]]
         return [dict(root=True, kind="agent", name="root", dispatched=False, executor=False, rejection=None,
                      duration_ms=13, input="private question", output="private answer", business_status="completed")]
@@ -43,6 +46,7 @@ def test_diagnosis_access(monkeypatch):
     monkeypatch.setattr(trace_agent, "_ask", lambda *args: calls.append(args))
     with context_database(monkeypatch) as engine, TestClient(app) as client:
         EvolutionTask.__table__.create(engine)
+        ConversationRunAdmission.__table__.create(engine, checkfirst=True)
         run, tid = uuid4().hex, str(uuid4())
         with get_db_session() as session:
             session.add(UserAccount(user_id="owner", user_email="owner@example.test", user_roles=["USER"]))
@@ -83,3 +87,30 @@ def test_diagnosis_access(monkeypatch):
             assert session.scalar(select(EvolutionTask)) is None
             assert session.get(ConversationMessage, 2).message_content == "private answer"
             assert session.query(ConversationMessage).count() == 2
+
+        from management.services.evolution import runner
+
+        queue = []
+        monkeypatch.setattr(runner, "dispatch", lambda *args: queue.append(args))
+        reads.clear()
+        request = dict(source=reply, request_id="owner-1", objective="Improve the answer", action="suggest")
+
+        def manual(who="owner", **changes):
+            return client.post("/api/evolution/online-requests", headers={"Authorization": who},
+                               json={**request, **changes})
+
+        assert manual("ops").status_code == 404
+        assert manual(source=dict(reply, feedback_revision=5)).status_code == 409
+        assert manual(action="publish").status_code == 422
+        assert manual(objective="  ").status_code == 422
+        assert not reads and not queue
+        first = manual()
+        assert first.status_code == 202, first.text
+        assert manual().json() == first.json()
+        assert manual(action="draft_skill").status_code == 409
+        second = manual(request_id="owner-2", action="draft_skill", objective="Create a reusable guide")
+        assert second.status_code == 202 and second.json()["task_id"] != first.json()["task_id"]
+        assert len(queue) == 2 and not calls
+        with get_db_session() as session:
+            assert session.query(EvolutionTask).count() == 2
+            assert session.get(EvolutionTask, first.json()["task_id"]).trigger == "manual"

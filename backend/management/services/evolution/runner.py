@@ -414,17 +414,23 @@ class Experiment:
                 db.touch(a, self.user, phase="GENERATING", target_ids=ids)
                 return True
 
+        def record(**facts):
+            # Persist at invocation time so a failed generation leaves its actual provenance.
+            with self.lock() as (session, task):
+                attempt, _ = self.current(session, task)
+                db.touch(attempt, self.user, decision={**(attempt.decision or {}), **facts})
+
         # Evaluation workers have separate loops. Jiuwen's shared callbacks and HTTP clients
         # must stay on the SDK-owned loop, even for concurrent runs of the same model.
         if parent is None:
             from management.services.evolution.jiuwen import trace_proposal
 
             proposal = get_execution_loop(config_thread_manager).run(
-                lambda: trace_proposal(self.snapshot, self.user, self.tenant)
+                lambda: trace_proposal(self.snapshot, self.user, self.tenant, record=record)
             )
         else:
             proposal = get_execution_loop(config_thread_manager).run(
-                lambda: propose(self.snapshot, parent, changes, self.tenant, generating, user=self.user)
+                lambda: propose(self.snapshot, parent, changes, self.tenant, generating, user=self.user, record=record)
             )
         if proposal is None:
             return False
@@ -433,6 +439,7 @@ class Experiment:
         ref = material.put(self.tenant, "analysis", issue) if issue else None
         with self.lock() as (session, task):
             a, _ = self.current(session, task)
+            proposal = {**(a.decision or {}), **proposal}
             if "target" not in proposal:
                 db.touch(
                     a, self.user, result="NO_CHANGE", decision=proposal, issue_ref=ref, end_time=db.utcnow()

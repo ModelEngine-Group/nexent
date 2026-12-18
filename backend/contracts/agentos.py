@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
 
+from contracts.evolution_skill import ScriptGrant, SkillDraft
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
 
@@ -909,7 +910,8 @@ class EvolutionScope(RunSpecModel):
     expected_runtime_build: str
     asset_digest: str
     changes: list[dict[str, JsonValue]] = Field(default_factory=list)
-    new_skill: dict[str, str] | None = None
+    new_skill: SkillDraft | None = None
+    script_grants: list[ScriptGrant] = Field(default_factory=list)
     attachment_digests: dict[str, str] = Field(default_factory=dict)
     workbench_run_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
 
@@ -933,10 +935,13 @@ class EvaluationAgentResult(BaseModel):
     answer: str
     events: list[dict[str, JsonValue]]
     receipt: dict[str, JsonValue] | None = None
+    execution_id: str | None = None
 
     @model_serializer(mode="wrap")
     def serialize_receipt(self, handler):
         value = handler(self)
+        if self.execution_id is None:
+            value.pop("execution_id", None)
         if self.receipt is None:
             value.pop("receipt", None)
         return value

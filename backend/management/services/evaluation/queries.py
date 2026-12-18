@@ -118,6 +118,8 @@ def get_evaluation_stats_impl(
     pass_count = 0
     fail_count = 0
     for cs in case_scores:
+        if cs.get("status") == "FAILED":
+            continue
         if cs["pass_status"] == EvalPassStatus.PASS:
             pass_count += 1
         elif cs["pass_status"] == EvalPassStatus.FAIL:
@@ -173,6 +175,7 @@ def get_evaluation_stats_impl(
     return {
         "per_evaluator": per_evaluator,
         "histogram": histogram,
+        "execution_failed_count": sum(cs.get("status") == "FAILED" for cs in case_scores),
         "pass_count": pass_count,
         "fail_count": fail_count,
         "total": total,

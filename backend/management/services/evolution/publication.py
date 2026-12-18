@@ -16,6 +16,7 @@ from management.db.agent.version import (
 )
 from management.db.conversation.repository import get_conversation
 from management.db.evaluation.runs import get_agent_evaluation
+from management.services.evolution.preflight import digest
 from management.db.evolution.repository import bound_tools, published_source
 from management.db.models import SkillInstance, ToolInstance
 from management.db.skill.repository import get_skill_by_id
@@ -161,7 +162,12 @@ def skill_copy(changes, candidate_id, user, tenant):
     """Derive one resource per binding, preserving the other field and its bundled files."""
     first = changes[0]
     if first["component"] == "new_skill":
-        return {k: first["after"][k] for k in ("name", "description", "content")}, {}
+        from contracts.evolution_skill import SkillDraft
+
+        draft = SkillDraft.model_validate(first["after"])
+        return draft.model_dump(exclude_none=True, exclude={"files"}), {
+            path: code.encode() for path, code in (draft.files or {}).items()
+        }
     source = get_skill_by_id(first["skill_id"], tenant)
     if not source or not _can_edit_skill(source, user):
         fail("skill_edit_required", ErrorCode.COMMON_FORBIDDEN)
@@ -173,7 +179,18 @@ def skill_copy(changes, candidate_id, user, tenant):
     data = {k: source[k] for k in ("config_schemas", "config_values", "tool_ids", "tags") if k in source}
     data.update(name=derived_skill_name(name, candidate_id, first["binding_id"]),
                 description=fields["description"], content=content.strip())
+    from hashlib import sha256
+
+    source_digest = digest({k: sha256(v).hexdigest() for k, v in files.items()})
+    files = files.copy()
     for change in changes:
+        if change["component"] == "skill_script":
+            path = change["field_path"]
+            if (change["skill_id"] != source["skill_id"] or change["name"] != name or fields["name"] != name
+                    or change["asset_digest"] != source_digest or files.get(path) != change["before"].encode()):
+                conflict("skill_binding_changed")
+            files[path] = validate_value(change, change["after"]).encode()
+            continue
         key = "description" if change["component"] == "skill_description" else "content"
         if (change["skill_id"] != source["skill_id"] or change["name"] != name or fields["name"] != name
                 or data[key] != change["before"]):
@@ -252,7 +269,7 @@ async def publish(session, task, candidate, changes: list[dict], user: str, tena
     workbench = target["kind"] == "workbench_mount"
     by_skill = defaultdict(list)
     for change in changes:
-        if change["component"] in {"new_skill", "skill_description", "skill_content"}:
+        if change["component"] in {"new_skill", "skill_description", "skill_content", "skill_script"}:
             by_skill[change.get("binding_id")].append(change)
 
     if workbench:
@@ -276,6 +293,14 @@ async def publish(session, task, candidate, changes: list[dict], user: str, tena
     # Keep successfully created skills if the existing target writer cannot bind them.
     try:
         with session.begin_nested():
+            for key, (data, files) in copies.items():
+                if any(d["component"] == "skill_script" or (d["component"] == "new_skill" and files)
+                       for d in by_skill[key]):
+                    written_files = capture_skill_files(tenant, data["name"])
+                    guide = SkillLoader.parse(written_files.pop("SKILL.md").decode("utf-8-sig"))
+                    if (files != written_files or guide["name"] != data["name"]
+                            or guide["description"] != data["description"] or guide["content"].strip() != data["content"].strip()):
+                        conflict("skill_binding_changed")
             if workbench:
                 from management.services.conversation.service import update_conversation_workbench_config_service
 
@@ -286,7 +311,7 @@ async def publish(session, task, candidate, changes: list[dict], user: str, tena
                 written = {"workbench_version": result["workbench_config_version"]}
             else:
                 written = _bind_agent(session, draft, changes, bindings, created, candidate.release_note, user, tenant)
-    except (AppException, WorkbenchConfigVersionConflict, SQLAlchemyError, ValueError) as exc:
+    except (AppException, WorkbenchConfigVersionConflict, SQLAlchemyError, ValueError, OSError) as exc:
         if not created:
             raise
         logger.warning("Evolution candidate %s failed to bind (%s)", candidate.candidate_id, type(exc).__name__)

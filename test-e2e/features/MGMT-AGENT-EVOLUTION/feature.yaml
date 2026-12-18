@@ -6,7 +6,7 @@ feature:
   feature_id: MGMT-AGENT-EVOLUTION
   name: 单智能体离线自演进与在线技能建议
   status: planned
-  description: 智能体评估 / 离线任务用已审核的评测集迭代改进。可观测中心支持单条或多条回复经审核导入后配置离线任务。仅自动触发新的在线分析，历史手动任务仍可查看和处理。
+  description: 智能体评估 / 离线任务用已审核的评测集迭代改进。可观测中心支持单条或多条回复经审核导入后配置离线任务。自动调查和本人单次授权共用诊断，支持技能建议和整版审核。
   business_rules:
   - rule_id: EV-R01
     description: 自动预检后冻结版本、评测集与评分配置。以实际执行预算保留完整回归。任务行和详情共用产物版本，按实际采用路径追溯当前整版、来源候选与六类字段的前后值、实际生效证据、复评与退化，区分推荐与人工晋升，逐例对比跳转智能体评估。取消不停止用户会话。
@@ -21,7 +21,7 @@ feature:
   - rule_id: EV-R06
     description: 仅选择服务端给出的当前获选整版，历史只读，确认晋升只批准整版，保留推荐，发布另行确认。只写入获批的累计变更，保护独立草稿，保留旧技能资源。正式版本回退归版本管理，临时挂载恢复归工作台。
   - rule_id: EV-R07
-    description: 在线分析仅由接纳时和分析时均有同周期授权的实际运行自动触发。合并恢复片段，复用同一待处理建议。保留历史手动在线任务的查看与处理。旧手动接口对已登录的合法旧请求统一返回 422 和 manual_online_retired，不读取轨迹、不创建任务。
+    description: 自动分析要求同周期授权。本人确认的单次请求独立于开关，按请求号去重并接手同来源排队分析。调查拒绝、反馈和主动反思，失效建议不作为最新结果。保留历史手动在线任务的查看与处理。旧手动接口对已登录的合法旧请求统一返回 422 和 manual_online_retired，不读取轨迹、不创建任务。
   - rule_id: EV-R08
     description: 消息、轨迹、候选、技能、工作台和发布权限按当前用户及租户判断。用户共享 Agent 不等于共享证据或修改权限。
   - rule_id: EV-R09
@@ -36,6 +36,10 @@ feature:
     description: 仅用户启动只读分析，跨版本分组并保留单项失败。临时报告独立于历史摘要、评测集与演进任务。
   - rule_id: EV-R15
     description: 只凭获准的轨迹和所选问题即可生成首轮草稿。试跑使用同一输入且不评分。首次验证冻结独立对照与评分条件，重用原候选及有效原版结果。
+  - rule_id: EV-R16
+    description: 普通评估仅保存本次执行的脱敏过程，逐题结论决定通过计数，执行异常不计均分，失联题不复用历史执行。
+  - rule_id: EV-R17
+    description: 两种规划入口按本轮选定的唯一对象分派，保留实际调用与父链。已有脚本须独立授权，新建脚本须明确确认，只允许按文件摘要在隔离环境验证，按整包交付。
   required_test_stages:
   - D2
   - D3
@@ -47,5 +51,6 @@ feature:
     - MGMT-AGENT-EVOLUTION-V29
     - MGMT-AGENT-ATTRIBUTION-V34
     - MGMT-AGENT-TRACE-RSI-V34
+    - MGMT-AGENT-ONLINE-V34
     spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
     notes: 新增能力。传统单元测试验证独立规则，跨接口、真实执行、浏览器和隔离边界由 D2 至 D5 分别举证。

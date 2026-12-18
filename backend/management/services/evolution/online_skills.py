@@ -6,13 +6,15 @@ import json
 
 from contracts.agent import NL2ModelControlsRequest, NL2SkillRunRequest
 from contracts.agentos import ChatMessage, ChatOptions
+from contracts.evolution_skill import SkillDraft
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_skill_rows
 from infrastructure.skill_execution import capture_skill_files
 from management.clients.model import invoke_chat_messages, invoke_chat_prompt
 from management.db.skill.repository import get_skill_by_id
-from management.services.evolution.context import publishable_skill
+from management.services.evolution import trace_agent
+from management.services.evolution.context import publishable_skill, require_edit
 from management.services.evolution.decisions import apply_edit
 from management.services.model.creator_snapshot import prepare_creator_model
 from management.services.model.text import remove_think_blocks
@@ -29,7 +31,7 @@ def attribution(reply, bindings):
     """Directory listings, failed reads and names alone are not evidence of a skill binding."""
     observed = {(int(n["skill_id"]), n["skill_name"]) for n in reply["nodes"]
                 if n.get("skill_id") and n.get("skill_name") and n["status"] == "success"}
-    if len(observed) != 1 or not (reply.get("comment") or _failures(reply)):
+    if len(observed) != 1 or not (reply.get("comment") or reply.get("objective") or _failures(reply)):
         return None
     matches = [b for b in bindings if (b["skill_id"], b["name"]) in observed]
     return matches[0] if len(matches) == 1 else None
@@ -37,10 +39,6 @@ def attribution(reply, bindings):
 
 def _failures(reply):
     return [n for n in reply["nodes"] if n["dispatched"] and n["status"] == "error"]
-
-
-def purpose_for(reply):
-    return "skill_content" if reply.get("opinion_flag") == "N" or _failures(reply) else "new_skill"
 
 
 def _bound_skill(reply):
@@ -53,6 +51,7 @@ def _bound_skill(reply):
         rows = read_workbench_skill_rows(aid, version, ServicePrincipal(user, tenant), mounts)
         bindings = rows.values()
     else:
+        require_edit(aid, tenant, user)
         bindings = read_bound_skills(aid, version, tenant)
     binding = attribution(reply, bindings)
     if not binding or (reply["workbench_version"] is None and not publishable_skill(binding)):
@@ -113,7 +112,7 @@ async def generate_body(reply, target, model):
 
     name, body = target["name"], target["value"]
     llm = _OptimizerModel(model, reply["user_id"], reply["tenant_id"])
-    correction = reply.get("comment")
+    correction = reply.get("objective") or reply.get("comment")
     excerpt = correction or json.dumps(_failures(reply), ensure_ascii=False)
     signal = EvolutionSignal(signal_type="user_intent" if correction else "execution_failure",
                              section="Troubleshooting", excerpt=excerpt, skill_name=name)
@@ -170,18 +169,36 @@ async def _judge(reply, model, instruction, facts):
 
 async def propose(reply):
     """An unsupported signal is a normal outcome, never an instruction to edit production."""
-    tools = _tools(reply)
-    if not tools or not reply.get("question") or not reply.get("answer"):
-        return None, None, "missing_evidence"
+    from contracts.errors.exceptions import AppException
+
     user, tenant = reply["user_id"], reply["tenant_id"]
+    objective = reply.get("objective") or ""
+    report = await trace_agent.analyze_trace(reply, user, tenant, objective, "auto", online=True)
+    reply["diagnosis"] = report
+    if report["status"] == "insufficient_evidence":
+        return None, None, "missing_evidence"
+    findings = report["findings"]
+    tools = _tools(reply)
     facts = {"question": reply["question"], "answer": reply["answer"], "tools": tools,
-             "feedback": reply.get("comment")}
-    if purpose_for(reply) == "skill_content":
-        if not reply.get("comment") and not _failures(reply):
-            return None, None, "missing_correction"
-        target = await run_blocking("online-skill", _bound_skill, reply, owner="management", lane="control-io")
-        if not target:
-            return None, None, "unclear_skill"
+             "feedback": reply.get("comment"), "objective": objective, "findings": findings}
+    if findings:
+        issue = findings[0]
+        offline = dict(kind="offline", title=issue["phenomenon"], summary=issue["cause"],
+                       requirements=issue["verification"], findings=findings)
+        if report.get("direction") != "skill_content" or len(findings) != 1:
+            return offline, None, "offline_review"
+        if not objective and not reply.get("comment") and not _failures(reply):
+            return offline, None, "missing_correction"
+        try:
+            target = await run_blocking("online-skill", _bound_skill, reply, owner="management", lane="control-io")
+        except AppException:
+            target = None
+        if not target or not any(
+            str(node.get("skill_id")) == str(target["skill_id"]) and node["status"] == "success"
+            and any(ref["trajectory_id"] == node["trajectory_id"] and ref["node_id"] == node["node_id"]
+                    for ref in issue["evidence"]) for node in reply["nodes"]
+        ):
+            return offline, None, "unclear_skill"
         model = await run_blocking("online-model", _model, tenant, owner="management", lane="control-io")
         delta = await generate_body(reply, target, model)
         if not delta:
@@ -190,17 +207,22 @@ async def propose(reply):
             reply, model,
             'Return {"supported":true,"summary":"step and correction"} only if a concrete user correction or '
             'business tool failure implicates this guide and the proposed addition is standalone, supported, '
-            'non-duplicative and compatible. A rating, vague complaint or service error alone is insufficient. '
+            'non-duplicative, free of private values, and compatible. A rating, vague complaint or service error alone is insufficient. '
             'Otherwise return {"supported":false}.',
             {**facts, "guide": local_content_value(target["value"], redact_json_strings=True),
              "skill": target["name"], "addition": delta["after"][len(delta["before"]):]},
         )
         if verdict.get("supported") is not True:
-            return None, None, "unsupported_experience"
+            return offline, None, "unsupported_experience"
         return {"kind": "skill_content", "title": target["name"], "summary": verdict["summary"]}, delta, None
 
-    if reply["business_status"] != "completed":
-        return None, None, "missing_evidence"
+    if report.get("direction") != "new_skill" or (not tools and not reply.get("action")) or reply["business_status"] != "completed":
+        return None, None, "no_new_skill"
+    return await _new_plan(reply, facts)
+
+
+async def _new_plan(reply, facts):
+    user, tenant = reply["user_id"], reply["tenant_id"]
     visible = await run_blocking("online-skill-list", _visible, tenant, user, lane="control-io", owner="management")
     model = await run_blocking("online-model", _model, tenant, owner="management", lane="control-io")
     plan = await _judge(
@@ -227,23 +249,40 @@ async def propose(reply):
 
 async def new_draft(suggestion, user, tenant):
     brief = {k: suggestion[k] for k in ("proposed_name", "summary", "steps", "requirements") if k in suggestion}
+    scripted = suggestion.get("include_script", False)
+    instruction = (
+        'Create SKILL.md and exactly one standalone scripts/main.py. Document applicability, exclusions, '
+        'inputs, output, examples and <use_script path="scripts/main.py" />. Use argparse --data for a JSON '
+        'string, json.loads and print the result. No stdin, shell, system or network imports. No other files.'
+        if scripted else "Create one standalone SKILL.md only, without auxiliary files."
+    )
     request = NL2SkillRunRequest(
-        query="Create one standalone SKILL.md only, without auxiliary files.\n" + json.dumps(brief, ensure_ascii=False),
+        query=instruction + "\n" + json.dumps(brief, ensure_ascii=False),
         persist_history=False,
     )
     snapshot = await run_blocking("online-nl2skill", prepare_nl2skill_snapshot, request, user, tenant, "zh",
                                   lane="control-io", owner="management")
-    metadata, chunks = {}, []
+    metadata, chunks, files = {}, [], {}
     async for frame in create_nl2skill_stream(snapshot, user, tenant):
         event = json.loads(frame.removeprefix("data: "))
         if event["type"] == "skill_metadata":
             metadata = {"name": event["name"], "description": event["description"]}
+            if scripted and event.get("tags"):
+                metadata["tags"] = event["tags"]
+        elif event["type"] == "file_content" and scripted:
+            files.setdefault(event["path"], []).append(event["content"])
+        elif event["type"] == "done":
+            break
         elif event["type"] == "skill_body":
             chunks.append(event["content"])
         elif event["type"] in ("error", "file_content"):
             raise ValueError("nl2skill_draft_failed")
+    else:
+        raise ValueError("nl2skill_draft_incomplete")
+    if scripted:
+        metadata["files"] = {path: "".join(parts) for path, parts in files.items()}
     body = "".join(chunks).strip()
     if not metadata or not body:
         raise ValueError("nl2skill_draft_incomplete")
     return {"component": "new_skill", "field_path": "SKILL.md", "before": None,
-            "after": {**metadata, "content": body}}
+            "after": SkillDraft(**metadata, content=body).model_dump(exclude_none=True)}

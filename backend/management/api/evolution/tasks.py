@@ -4,10 +4,11 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from pydantic import Field, PositiveInt
+from pydantic import Field, PositiveInt, StrictBool, model_validator
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
+from contracts.evolution_skill import SkillDraft
 from contracts.reply_trace import ReplySource, StrictBody
 from management.services.evolution import context, mutations, runner, views
 from management.services.evolution.preflight import StartInput, TaskCase, TaskInput, TraceInput, TraceStart, TrialInput
@@ -28,6 +29,31 @@ class SingleReply(StrictBody):
     sources: list[ReplySource] = Field(min_length=1)
 
 
+class DraftOptions(StrictBody):
+    include_script: StrictBool = False
+
+
+class OnlineRequest(DraftOptions):
+    model_config = {"str_strip_whitespace": True}
+    source: ReplySource
+    request_id: str = Field(min_length=1, max_length=128)
+    objective: str = Field(min_length=1, max_length=2000)
+    action: Literal["suggest", "draft_skill"]
+
+    @model_validator(mode="after")
+    def check_confirmation(self):
+        if self.include_script and self.action != "draft_skill":
+            raise ValueError("draft_confirmation_required")
+        return self
+
+
+@router.post("/online-requests", status_code=202)
+def online_request(body: OnlineRequest, caller: Identity):
+    from management.services.evolution.online import request_once
+
+    return request_once(body.source.model_dump(), body.model_dump(exclude={"source"}), *caller)
+
+
 class Retry(StrictBody):
     attempt_id: PositiveInt
 
@@ -38,7 +64,7 @@ class CandidateInput(StrictBody):
 
 class Revision(CandidateInput):
     model_config = {"strict": True}
-    value: str | int | float | dict[str, str] = Field(union_mode="smart")
+    value: str | int | float | SkillDraft = Field(union_mode="smart")
 
 
 class Destination(CandidateInput):
@@ -127,8 +153,8 @@ async def retry(task_id: PositiveInt, body: Retry, caller: Identity):
 
 
 @router.post("/tasks/{task_id}/draft", status_code=202)
-async def draft(task_id: PositiveInt, caller: Identity):
-    return await mutations.task_action(task_id, "draft", *caller)
+async def draft(task_id: PositiveInt, caller: Identity, body: DraftOptions | None = None):
+    return await mutations.task_action(task_id, "draft", *caller, include_script=bool(body and body.include_script))
 
 
 @router.post("/tasks/{task_id}/dismiss")
@@ -143,7 +169,7 @@ def candidate(candidate_id: PositiveInt, caller: Identity):
 
 @router.post("/candidates/{candidate_id}/revisions")
 async def revise(candidate_id: PositiveInt, body: Revision, caller: Identity):
-    return await mutations.mutate(candidate_id, "revise", body.model_dump(), *caller)
+    return await mutations.mutate(candidate_id, "revise", body.model_dump(exclude_none=True), *caller)
 
 
 @router.post("/candidates/{candidate_id}/trial")

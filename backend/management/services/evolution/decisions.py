@@ -3,6 +3,7 @@
 
 from math import isfinite
 
+from contracts.evolution_skill import check_script
 from management.services.evolution.preflight import digest
 
 MARGIN = 0.05
@@ -19,6 +20,8 @@ def validate_value(target, value):
             raise ValueError("invalid_preset")
     elif not isinstance(value, str) or not value.strip():
         raise ValueError("empty_replacement")
+    elif target["component"] == "skill_script":
+        check_script(target["field_path"], value)
     elif target["component"] == "skill_content" and value.lstrip().startswith("---"):
         from nexent.skills.skill_loader import SkillLoader
 
@@ -34,6 +37,8 @@ def apply_edit(parent, target, value):
     validate_value(target, value)
     current = {field_key(row): row for row in parent}
     key = field_key(target)
+    if key in current and target.get("skill_id") != current[key].get("skill_id"):
+        raise ValueError("skill_binding_changed")
     before = current.get(key, {}).get("after", target["value"])
     if before == value:
         raise ValueError("no_change")

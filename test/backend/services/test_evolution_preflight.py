@@ -44,7 +44,7 @@ def test_minimum_budget_and_automatic_exclusions():
     assert not result["can_start"] and "budget_insufficient" in result["reasons"]
     result, snapshot = freeze(max_agent_runs=7)
     assert result["can_start"] and result["resolved_components"] == ["prompt"]
-    assert len(result["component_options"]) == 6
+    assert len(result["component_options"]) == 7
     assert snapshot["targets"][0]["value"] == "sum" and len(snapshot["targets"]) == 1
     assert result["config_digest"] != freeze(max_agent_runs=7, allow_tool_config=True)[0]["config_digest"]
     assert freeze(allow_tool_config=True)[1]["resolved_components"] == ["prompt", "tool_config"]
@@ -205,3 +205,31 @@ def test_automatic_rule_needs_a_unique_name_and_process_checks_must_use_events(m
     assert process_only(prefix + "len(events)")
     assert not process_only(prefix + "len(events) and actual == expected")
     assert not process_only(prefix + "1")
+
+
+def test_script_scope_requires_independent_consent():
+    target = dict(component="skill_script", field_path="scripts/fee.py", binding_id=9, skill_id=8,
+                  name="fee", value="print(30)")
+    cases = [dict(evaluation_set_case_id=i, inputs={"query": str(i)}) for i in (1, 2)]
+    disabled, snapshot = compile_plan(TaskInput(**config(allow_tool_config=True)), cases, [target], {})
+    assert not snapshot["targets"] and "print(30)" not in str(disabled)
+    enabled, snapshot = compile_plan(TaskInput(**config(allow_skill_script=True)), cases, [target], {})
+    assert snapshot["targets"] == [target] and "print(30)" not in str(enabled)
+    assert enabled["config_digest"] != disabled["config_digest"]
+    with pytest.raises(ValidationError):
+        TaskInput(**config(scope_mode="custom", components=["prompt"], allow_skill_script=False))
+
+
+def test_default_sandbox_policy_and_explicit_restrictions(monkeypatch):
+    from contracts.constants import environment
+    from management.services.evolution.context import script_sandbox_available
+
+    monkeypatch.setattr(environment, "NEXENT_SANDBOX_ENABLED", True)
+    monkeypatch.setattr(environment, "NEXENT_SANDBOX_PROVIDER", "docker")
+    monkeypatch.setattr(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "docker")
+    monkeypatch.setattr(environment, "NEXENT_SANDBOX_NETWORK_DISABLED", True)
+    assert script_sandbox_available({"sandbox_policy": None})
+    assert not script_sandbox_available({"sandbox_policy": {"level": "local"}})
+    assert not script_sandbox_available({"sandbox_policy": {"level": "docker", "network_disabled": False}})
+    monkeypatch.setattr(environment, "NEXENT_SANDBOX_ENABLED", False)
+    assert not script_sandbox_available({"sandbox_policy": {"level": "docker"}})

@@ -99,6 +99,10 @@ function SkillEditor({
   const [form] = Form.useForm<SkillFormData>();
   const [tabs, setTabs] = useState<SkillFileContent[]>([
     { path: "SKILL.md", content: initial.content },
+    ...Object.entries(initial.files ?? {}).map(([path, content]) => ({
+      path,
+      content,
+    })),
   ]);
   const [active, setActive] = useState("SKILL.md");
   const e = useEvolutionText();
@@ -121,10 +125,21 @@ function SkillEditor({
         <Button
           type="primary"
           loading={pending}
-          disabled={!tabs[0]?.content.trim()}
+          disabled={tabs.some((tab) => !tab.content.trim())}
           onClick={async () => {
             const data = await form.validateFields().catch(() => null);
-            if (data) save(skillDraftValue(data, tabs));
+            if (data)
+              save({
+                ...skillDraftValue(data, tabs),
+                ...(initial.files && {
+                  tags: data.tags ?? initial.tags,
+                  files: Object.fromEntries(
+                    tabs
+                      .filter((tab) => tab.path !== "SKILL.md")
+                      .map((tab) => [tab.path, tab.content])
+                  ),
+                }),
+              });
           }}
         >
           {e("save")}

@@ -4,6 +4,7 @@ import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
 import { getAuthHeaders } from "@/lib/auth";
 import type {
   TrialInput,
+  OnlineRequest,
   TrialResult,
   CandidateInput,
   DiagnosisRequest,
@@ -68,9 +69,17 @@ export const evolutionService = {
     request<Preview>(routes.preview, params, signal),
   start: (params: StartValues & { config_digest: string }) =>
     request<{ task_id: number }>(routes.tasks(), params),
-  taskAction: (id: number, action: TaskAction, attempt_id?: number) =>
+  requestOnce: (params: OnlineRequest) =>
+    request<{ task_id: number }>(routes.onlineRequests, params),
+  taskAction: (
+    id: number,
+    action: TaskAction,
+    attempt_id?: number,
+    includeScript?: boolean
+  ) =>
     request<{ task_id?: number; status?: string }>(routes.task(id, action), {
       attempt_id,
+      ...(action === "draft" && includeScript && { include_script: true }),
     }),
   candidate: (id: number) => request<EvolutionCandidate>(routes.candidate(id)),
   trial: (c: EvolutionCandidate, input: TrialInput) =>

@@ -35,3 +35,20 @@ def test_only_complete_validated_candidate_is_approvable():
     row.result = "REJECTED"
     with pytest.raises(AppException):
         check_approval(row, c, {"agent_id": 9})
+
+
+def test_scripted_revision_reopens_complete_bundle_without_expanding_permission():
+    text = dict(name="fee", description="Fee", content="Calculate fee")
+    path = "scripts/main.py"
+    script = "import argparse, json\np=argparse.ArgumentParser()\np.add_argument('--data')\nprint(json.loads(p.parse_args().data))"
+    bundle = dict(text, content='<use_script path="scripts/main.py" /> Run with --data', files={path: script})
+    plain = dict(component="new_skill", before=None, after=text)
+    with pytest.raises(AppException):
+        revise_content(plain, [plain], bundle)
+    delta = dict(plain, after=bundle)
+    for bad in (text, dict(bundle, content="no file"), dict(bundle, files={"../test.py": script})):
+        with pytest.raises(AppException):
+            revise_content(delta, [delta], bad)
+    new = dict(bundle, files={path: script + "\nprint(3)"})
+    change, updated = revise_content(delta, [delta], new)
+    assert change["before"] == bundle and updated == [dict(delta, after=new)]

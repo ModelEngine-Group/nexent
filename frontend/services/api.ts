@@ -63,6 +63,7 @@ export const API_ENDPOINTS = {
         (query.size ? "?" + query.toString() : "")
       );
     },
+    onlineRequests: API_BASE_URL + "/evolution/online-requests",
     preview: API_BASE_URL + "/evolution/tasks/preview",
     task: (id: number, action?: string) =>
       API_BASE_URL + "/evolution/tasks/" + id + (action ? "/" + action : ""),
@@ -168,7 +169,12 @@ export const API_ENDPOINTS = {
     rename: `${API_BASE_URL}/conversation/rename`,
     branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
-    historyPage: (id: number, turnLimit: number, cursor?: string, newerCursor?: string) => {
+    historyPage: (
+      id: number,
+      turnLimit: number,
+      cursor?: string,
+      newerCursor?: string
+    ) => {
       const query = new URLSearchParams({ turn_limit: String(turnLimit) });
       if (cursor) query.set("cursor", cursor);
       if (newerCursor) query.set("newer_cursor", newerCursor);

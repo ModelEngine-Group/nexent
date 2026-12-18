@@ -146,8 +146,10 @@ async def test_evolution_algorithm_native(monkeypatch, skill):
             ],
         }
         seen = []
+        calls = []
         result = await asyncio.wait_for(
-            jiuwen.propose(snapshot, parent, [], TENANT, lambda ids: seen.extend(ids) or True, user=USER),
+            jiuwen.propose(snapshot, parent, [], TENANT, lambda ids: seen.extend(ids) or True, user=USER,
+                           record=lambda **facts: calls.append(facts)),
             65,
         )
         edits = [r for r in state.requests if "Current Declared File Contents" in str(r["messages"])]
@@ -155,10 +157,12 @@ async def test_evolution_algorithm_native(monkeypatch, skill):
         planning = [r for r in state.requests if "Member Action Planner" in str(r["messages"][0])]
         assert not edits[-1].get("tools") and len(edits) == 3
         assert planning and len(planning) <= 3 and not planning[-1].get("tools")
+        assert [item.get("generator") for item in calls] == [None, "jiuwen_editor"]
+        assert calls[0]["planner"] == "jiuwen_rsi"
         assert result["hypothesis_id"] and result["issue_id"]
         assert seen == [1]
         assert result["target"] == (SKILL if skill else DUTY) and result["value"].strip() == POLICY
-        assert result["diagnosis_category"] == "control" and result["source"] == "member_optimizer"
+        assert result["diagnosis_category"] == "control" and result["source"] == "member_planner"
         assert any("editable_fields" in str(req["messages"]) for req in state.requests)
 
 

@@ -16,3 +16,5 @@ acceptance_bindings:
   - test_diagnosis_access
   AC-053:
   - test_diagnosis_access
+  AC-047:
+  - test_diagnosis_access

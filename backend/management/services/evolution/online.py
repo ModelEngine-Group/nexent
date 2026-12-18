@@ -11,53 +11,74 @@ from management.services.conversation.reply_trace import load_reply_trace
 from management.services.evolution import runner
 from management.services.evolution.access import ACTIVE, authorized
 from management.services.evolution.context import conflict
-from management.services.evolution.online_skills import new_draft, propose, purpose_for
+from management.services.evolution.online_skills import new_draft, propose
 from nexent.core.concurrency import run_blocking
 from nexent.monitor.local_content import local_content_value
 
 
-def _pending(session, existing, source, purpose):
-    original = existing.snapshot["source"]
-    if original["reply_revision"] != source["reply_revision"]:
-        return False
-    if existing.status in ACTIVE:
-        return True
-    if (existing.suggestion or {}).get("kind") != purpose:
-        return False
-    if existing.status == "WAITING_CONFIRMATION":
-        return True
-    if existing.status == "COMPLETED":
-        return any(c and c.status in {"DRAFT", "VALIDATED", "APPROVED"} for _, c in db.history(session, existing))
-    return False
+def should_investigate(reply):
+    return bool(reply.get("comment") or reply.get("opinion_flag") or any(
+        n.get("dispatched") or n.get("rejection") or n.get("skill_id")
+        or n.get("business_status") in {"error", "failed"} for n in reply["nodes"]
+    ))
 
 
-def _reserve(reply):
+def _reserve(reply, request=None):
     source, tenant, owner = reply["source"], reply["tenant_id"], reply["user_id"]
     with get_db_session() as session:
-        resolve_source(session, source, owner, tenant, actor_roles(session, owner, tenant), lock=True)
-        if reply["epoch"] is None or admitted_epoch(session, source, owner, tenant) != reply["epoch"]:
+        actor_roles(session, owner, tenant)
+        resolve_source(session, source, owner, tenant, [], lock=True)
+        epoch = admitted_epoch(session, source, owner, tenant)
+        if not request and (reply["epoch"] is None or epoch != reply["epoch"]):
             conflict("epoch_changed")
         t = EvolutionTask
         existing = session.scalars(db.active(t, tenant).where(
-            t.kind == "online", t.conversation_id == source["conversation_id"],
+            t.kind == "online", t.created_by == owner, t.conversation_id == source["conversation_id"],
             t.assistant_message_id == source["assistant_message_id"],
         ).order_by(t.task_id.desc()))
-        purpose = purpose_for(reply)
+        queued = None
         for task in existing:
-            # Notifications can repeat even after a terminal decision.
-            if task.snapshot["source"] == source or _pending(session, task, source, purpose):
+            prior = task.snapshot
+            if request and prior.get("request_id") == request["request_id"]:
+                if prior["source"] != source or any(prior.get(k) != v for k, v in request.items()):
+                    conflict("online_request_changed")
                 return task.task_id, task.trigger, False
+            if task.source_epoch != epoch or epoch is None:
+                continue
+            if not request:
+                if prior["source"] == source or (task.trigger == "auto" and task.status in ACTIVE
+                        and prior["source"]["reply_revision"] == source["reply_revision"]):
+                    return task.task_id, task.trigger, False
+            elif prior["source"] == source and task.trigger == "auto" and task.status == "QUEUED":
+                queued = task
 
+        if queued:
+            queued = session.scalar(db.active(t, tenant).where(
+                t.task_id == queued.task_id, t.status == "QUEUED", t.trigger == "auto"
+            ).with_for_update(skip_locked=True).execution_options(populate_existing=True))
+            if queued is not None:
+                db.touch(queued, owner, trigger="manual", objective=request["objective"],
+                         snapshot={**queued.snapshot, **request})
+                return queued.task_id, "manual", False
+        trigger = "manual" if request else "auto"
         task = db.create(
-            session, t, owner, tenant, kind="online", trigger="auto", status="QUEUED",
+            session, t, owner, tenant, kind="online", trigger=trigger, status="QUEUED", objective=(request or {}).get("objective"),
             title=reply["agent_name"][:100], agent_id=reply["agent_id"], base_version=reply["agent_version_no"],
             conversation_id=source["conversation_id"], assistant_message_id=source["assistant_message_id"],
-            source_run_id=reply["run_id"], source_epoch=reply["epoch"], max_rounds=1, batch_size=1,
+            source_run_id=reply["run_id"], source_epoch=epoch, max_rounds=1, batch_size=1,
             snapshot={"source": source, "agent_name": reply["agent_name"], "core": reply["core"],
                       "workbench_version": reply["workbench_version"], "owner_user_id": owner,
-                      "requested_by": owner, "execution_ids": reply["executions"]},
+                      "requested_by": owner, "execution_ids": reply["executions"], **(request or {})},
         )
         return task.task_id, task.trigger, True
+
+
+def request_once(source, request, user, tenant):
+    reply = load_reply_trace(source, user, tenant, owner_only=True)
+    task_id, _, fresh = _reserve(reply, request)
+    if fresh:
+        runner.dispatch(_run, task_id, user, tenant, reply)
+    return {"task_id": task_id}
 
 
 async def analyze_automatic(source: dict, user_id: str, tenant_id: str):
@@ -66,6 +87,8 @@ async def analyze_automatic(source: dict, user_id: str, tenant_id: str):
             "online-read-trace", load_reply_trace, source, user_id, tenant_id, automatic=True,
             lane="control-io", owner="management",
         )
+        if not should_investigate(reply):
+            return None
         task_id, trigger, fresh = await run_blocking(
             "online-reserve", _reserve, reply, lane="control-io", owner="management",
         )
@@ -80,6 +103,11 @@ async def analyze_automatic(source: dict, user_id: str, tenant_id: str):
 
 def _eligible(session, task, reply):
     if task.trigger != "auto":
+        if task.snapshot.get("request_id"):
+            if task.created_by != reply["user_id"] or task.snapshot["source"] != reply["source"]:
+                return False
+            actor_roles(session, task.created_by, task.tenant_id)
+            resolve_source(session, reply["source"], task.created_by, task.tenant_id, [])
         return True
     current = admitted_feedback(session, task.snapshot["source"], task.created_by, task.tenant_id)
     if not current or current["epoch"] != task.source_epoch:
@@ -100,6 +128,7 @@ async def _run(task_id, reply, user, tenant):
             db.touch(task, user, status="CANCELLED", stop_reason="epoch_changed")
             return
         suggestion = task.suggestion
+        request = task.snapshot
         runner.add_attempt(session, task, db.history(session, task), user,
                            "GENERATING" if draft else "DIAGNOSING", None, target_ids=[])
         db.touch(task, user, status="RUNNING")
@@ -111,11 +140,15 @@ async def _run(task_id, reply, user, tenant):
         else:
             # Read the capture as its owner. Analyze and derive resources only as the requester.
             evidence = dict(reply, owner_user_id=reply["user_id"], user_id=user)
+            evidence.update(objective=request.get("objective"), action=request.get("action"))
             suggestion, delta, reason = await propose(evidence)
+            if suggestion and suggestion["kind"] == "new_skill" and request.get("action") == "draft_skill":
+                suggestion["include_script"] = request.get("include_script", False)
+                delta = await new_draft(suggestion, user, tenant)
             if suggestion:
                 suggestion.update(reply_revision=reply["source"]["reply_revision"], evidence_refs=[
                     {"trajectory_id": n["trajectory_id"], "span_id": n["span_id"], "name": n["name"]}
-                    for n in reply["nodes"] if n["kind"] == "tool" or n.get("skill_id")
+                    for n in reply["nodes"] if n["kind"] == "tool" or n.get("skill_id") or n.get("rejection")
                 ])
 
         with db.locked(task_id, tenant) as (session, task):
@@ -130,9 +163,12 @@ async def _run(task_id, reply, user, tenant):
                 # A feedback event reused this in-flight task. Only its latest revision may be saved.
                 continue
             decision = {"reason": reason}
+            if not draft and evidence.get("diagnosis"):
+                report = evidence["diagnosis"]
+                decision.update(model_calls=report["model_calls"], findings=report["findings"], missing=report["missing"])
             status = "NO_IMPROVEMENT"
             if suggestion:
-                status = "WAITING_CONFIRMATION"
+                status = "WAITING_CONFIRMATION" if suggestion["kind"] == "new_skill" else "COMPLETED"
                 task.title = suggestion["title"][:100]
                 decision.update(component=suggestion["kind"], rationale=suggestion["summary"],
                                 evidence=suggestion["evidence_refs"])
@@ -146,7 +182,7 @@ async def _run(task_id, reply, user, tenant):
             return
 
 
-async def handle(task_id: int, action: str, user: str, tenant: str) -> None:
+async def handle(task_id: int, action: str, user: str, tenant: str, *, include_script=False) -> None:
     with db.locked(task_id, tenant) as (session, task):
         authorized(task, user)
         if task.kind != "online":
@@ -167,7 +203,13 @@ async def handle(task_id: int, action: str, user: str, tenant: str) -> None:
             conflict("task_state_changed")
         snapshot = task.snapshot
         automatic = task.trigger == "auto"
-        if not confirmation:
-            reply = load_reply_trace(snapshot["source"], snapshot["requested_by"], tenant, automatic=automatic)
+        if confirmation:
+            if automatic or snapshot.get("request_id"):
+                resolve_source(session, snapshot["source"], user, tenant, [])
+            if action == "draft":
+                task.suggestion = {**task.suggestion, "include_script": include_script}
+        else:
+            options = {"owner_only": True} if snapshot.get("request_id") else {"automatic": automatic}
+            reply = load_reply_trace(snapshot["source"], snapshot["requested_by"], tenant, **options)
         db.touch(task, user, status="QUEUED", stop_reason=None)
     runner.dispatch(_run, task_id, user, tenant, None if confirmation else reply)

@@ -4,6 +4,7 @@ export type ComponentId =
   | "prompt"
   | "skill_description"
   | "skill_content"
+  | "skill_script"
   | "tool_description"
   | "tool_parameter_description"
   | "tool_config";
@@ -82,7 +83,11 @@ export interface TaskTraceReview {
   missing: TaskTracePreview["missing"];
 }
 export type EvolutionScope =
-  | { scope_mode: "auto"; allow_tool_config: boolean }
+  | {
+      scope_mode: "auto";
+      allow_tool_config: boolean;
+      allow_skill_script?: boolean;
+    }
   | { scope_mode: "custom"; components: ComponentId[] };
 export interface EvaluationParams {
   evaluation_set_id: number;
@@ -113,6 +118,7 @@ export interface StartValues extends Partial<EvaluationParams> {
   scope_mode?: "auto" | "custom";
   components?: ComponentId[];
   allow_tool_config?: boolean;
+  allow_skill_script?: boolean;
 }
 export interface ScopeOption {
   component: ComponentId;
@@ -121,10 +127,12 @@ export interface ScopeOption {
   reason?: string;
   targets?: {
     binding_id: number;
-    tool_id: number;
+    tool_id?: number;
+    name?: string;
+    skill_id?: number;
     field_path: string;
-    value: number | string;
-    type: string;
+    value?: number | string;
+    type?: string;
     min?: number;
     max?: number;
   }[];
@@ -172,7 +180,16 @@ export interface Release {
   published_at?: string;
   published_by?: string;
 }
+export interface OnlineRequest {
+  source: Source;
+  request_id: string;
+  objective: string;
+  action: "suggest" | "draft_skill";
+  include_script: boolean;
+}
 export interface SkillValue {
+  tags?: string[];
+  files?: Record<string, string>;
   name: string;
   description: string;
   content: string;
@@ -205,6 +222,8 @@ export interface EvolutionAttempt {
   reason?: string;
   report_ref?: string;
   report_evaluation_id?: number;
+  planner?: "nexent_trace" | "jiuwen_rsi";
+  generator?: "jiuwen_editor" | "nexent_field";
   diagnosis_category?: string;
   gaps?: { issue_id: string; reason: string }[];
   recommended_action?: string;
@@ -246,6 +265,7 @@ export interface ExecutionEvidence {
     field_path: string;
     observed: boolean;
     skill_read?: boolean;
+    script_calls?: { path: string; sha256: string; success: boolean }[];
     called?: boolean;
     values?: (number | boolean)[];
   }[];
@@ -307,6 +327,7 @@ export interface TaskRow {
   scope_mode?: "auto" | "custom";
   resolved_components?: ComponentId[];
   allow_tool_config?: boolean;
+  allow_skill_script?: boolean;
   source_summary?: Partial<Source> & {
     evaluation_set_id?: number;
     origin?: string;
@@ -316,6 +337,8 @@ export interface TaskRow {
     workbench_version?: number;
   };
   suggestion?: {
+    kind?: string;
+    findings?: DiagnosisFinding[];
     title?: string;
     summary?: string;
     requirements?: string | string[];
@@ -470,6 +493,16 @@ export interface DiagnosisReport {
     status: "findings" | "no_findings" | "insufficient_evidence" | "failed";
     model_calls?: number;
     statistics?: Record<string, number | null>;
+    process?: {
+      execution_id: string;
+      steps: {
+        order: number;
+        name: string;
+        success?: boolean;
+        parameters_changed?: boolean;
+        result_changed?: boolean;
+      }[];
+    };
     findings: DiagnosisFinding[];
     missing: string[];
     segments: {

@@ -59,6 +59,8 @@ def project_execution(requests, trajectory_id, *, complete, archived_bodies=Fals
             "tool_name": node["name"] if tool else None,
             "skill_id": attrs.get("nexent.skill.id") if tool else None,
             "skill_name": attrs.get("nexent.skill.name") if tool else None,
+            "script_skill_id": attrs.get("nexent.script_skill.id") if tool else None,
+            "script_skill_name": attrs.get("nexent.script_skill.name") if tool else None,
             "workbench_version": attrs.get("nexent.workbench_version"),
             "truncated": truncated,
         }
@@ -164,7 +166,7 @@ def load_execution(source, user_id, tenant_id):
     return record
 
 
-def load_reply_trace(source: dict, user_id: str, tenant_id: str, *, automatic=False) -> dict:
+def load_reply_trace(source: dict, user_id: str, tenant_id: str, *, automatic=False, owner_only=False) -> dict:
     source = ReplySource.model_validate(source).model_dump()
     with get_db_session() as session:
         roles = actor_roles(session, user_id, tenant_id)
@@ -174,12 +176,15 @@ def load_reply_trace(source: dict, user_id: str, tenant_id: str, *, automatic=Fa
             if epoch is None:
                 raise AppException(ErrorCode.AGENT_EVOLUTION_CONFLICT, "Consent no longer active",
                                    {"reason": "epoch_changed"})
+        elif owner_only:
+            # A one-off request never inherits a staff member's broader read privileges.
+            roles = []
         elif not has_any_role(roles, {"OPS", "SU"}) or not environment.TRAJECTORY_READ_ENABLED:
             raise AppException(ErrorCode.COMMON_FORBIDDEN, "Trajectory access required",
                                {"reason": "trajectory_forbidden"})
         reply = resolve_source(session, source, user_id, tenant_id, roles)
     reply["nodes"] = read_segments(reply, include_nodes=True)
-    if automatic:
+    if automatic or owner_only:
         for node in reply["nodes"]:
             node.pop("_agent_config", None)
     reply["epoch"] = epoch

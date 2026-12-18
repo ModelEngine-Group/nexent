@@ -1,0 +1,47 @@
+schema_version: '1.0'
+change:
+  change_id: MGMT-AGENT-ONLINE-V34
+  requirement_id: MGMT-AGENT-ONLINE-V34
+  change_type: requirement
+  title: 本人在线请求、逐题评估与整版审核
+  description: TASK-015、030、017、029、026、031～035。统一离线分派，支持说明字段、已有脚本和带脚本新建技能。
+  feature_contract_changed: true
+  affected_features:
+    existing:
+    - CHAT-TRAJECTORY
+    modified:
+    - MGMT-AGENT-EVOLUTION
+    added: []
+    retired: []
+  affected_cases:
+    existing:
+    - AGENT-EVOLUTION-D3-004
+    - AGENT-EVOLUTION-D4-001
+    - AGENT-EVOLUTION-D5-001
+    added: []
+    modified:
+    - AGENT-EVOLUTION-D2-001
+    - AGENT-EVOLUTION-D2-003
+    - AGENT-EVOLUTION-D3-002
+    - AGENT-EVOLUTION-D3-003
+    - AGENT-EVOLUTION-D4-002
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 旧用例仅验证自动授权、目的预判及均分。
+    behaviors:
+    - 本人授权、同周期合并、证据路由、过期结果和逐题判定。
+    - AC-055～060，按选定对象分派，按真实绑定验证文件权限与执行，整包交付。AC-061 的真实多轮验收单独取证。
+    test_selectors:
+    - test/backend/services/test_evolution_jiuwen.py
+    - test/backend/services/test_evolution_runner.py
+    - test/backend/services/test_evolution_execution.py
+    - test/backend/services/test_evolution_decisions.py
+    - test/backend/services/test_evolution_publication.py
+    - test/backend/services/test_evolution_mutations.py
+    - test/backend/services/test_evolution_preflight.py
+    - test/backend/services/test_online_evolution.py
+    - test/backend/services/test_agent_evaluation_service.py
+    - test/backend/services/test_evolution_access.py
+    - frontend/tests/component/evolutionInteractions.test.tsx
+  notes: 复用评估责任域和原有授权测试。D2 真实路由与隔离数据库，D3 受控模型和真实技能，D4 会话响应，D5 双内核独立验证另行取证。

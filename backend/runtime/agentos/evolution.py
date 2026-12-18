@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from contracts.constants import environment
+from contracts.evolution_skill import check_script, script_digest
 from infrastructure.skill_execution import derived_skill_name
 from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
 from nexent.skills.skill_loader import SkillLoader
@@ -119,6 +120,7 @@ def overlay_skill(row, files, changes, *, candidate_id=None):
     meta = yaml.safe_load(SkillLoader._fix_yaml_frontmatter(frontmatter))
     if parsed["name"] != row["name"]:
         raise ValueError("skill_name_changed")
+    files = files.copy()
     for change in edits:
         if change["skill_id"] != row["skill_id"]:
             raise ValueError("skill_binding_changed")
@@ -126,6 +128,12 @@ def overlay_skill(row, files, changes, *, candidate_id=None):
             meta["description"] = change["after"]
         elif change["component"] == "skill_content" and change["field_path"] == "content":
             body = change["after"]
+        elif change["component"] == "skill_script":
+            path = change["field_path"]
+            if files.get(path) != change["before"].encode():
+                raise ValueError("skill_script_changed")
+            check_script(path, change["after"])
+            files[path] = change["after"].encode()
         else:
             raise ValueError("unknown_skill_change")
     if candidate_id is not None:
@@ -160,6 +168,7 @@ class EvaluationProbe:
         self.resource = resource
         self.language = "zh"
         self.guides = {}
+        self.script_files = {}
         self.names = {}
         self.tools = {}
         self.skills = {}
@@ -195,7 +204,7 @@ class EvaluationProbe:
         from infrastructure.skill_execution import skill_path_segment
         from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 
-        draft = self.scope.new_skill
+        draft = self.scope.new_skill.model_dump(exclude_none=True)
         name = skill_path_segment(draft["name"])
         record = {"name": name, "description": draft["description"]}
         resource = self.resource
@@ -220,12 +229,26 @@ class EvaluationProbe:
                 catalog.append(item.model_dump(mode="json"))
         header = yaml.safe_dump(record, allow_unicode=True, sort_keys=False)
         text = f"---\n{header}---\n{draft['content']}"
-        return self.stage_skill(dict(record, instance_id=None, skill_id=None), {"SKILL.md": text.encode()})
+        files = {path: code.encode() for path, code in draft.get("files", {}).items()}
+        return self.stage_skill(dict(record, instance_id=None, skill_id=None), {"SKILL.md": text.encode(), **files})
 
     def stage_skill(self, row, files):
         files = overlay_skill(row, files, self.scope.changes, candidate_id=self.scope.candidate_id)
         guide = SkillLoader.parse(files["SKILL.md"].decode("utf-8-sig"))
         name = guide["name"]
+        if name in self.skills:
+            raise ValueError("duplicate_skill")
+        for grant in self.scope.script_grants:
+            if grant.candidate_id is not None:
+                if row["skill_id"] is not None or grant.candidate_id != self.scope.candidate_id:
+                    continue
+            elif (grant.binding_id, grant.skill_id) != (row.get("instance_id"), row["skill_id"]):
+                continue
+            code = files[grant.path].decode("utf8")
+            check_script(grant.path, code, new=grant.candidate_id is not None)
+            if grant.sha256 != script_digest(code):
+                raise ValueError("skill_script_changed")
+            self.script_files[name, grant.path] = grant
         self.names[row["name"]] = name
         self.guides[name] = guide["content"].strip()
         self.skills[name] = {
@@ -290,6 +313,36 @@ class EvaluationProbe:
                 if text and (name in cards or text in system):
                     evidence["parameter_digests"][key] = digest(text)
 
+    def _script(self, tool, forward, args, kwargs):
+        """Check the actual staged file, never a caller-provided workspace path."""
+        try:
+            arguments = signature(forward).bind(*args, **kwargs)
+            arguments.apply_defaults()
+            data = arguments.arguments
+            name, path = data["skill_name"], data["script_path"]
+            grant = self.script_files.get((name, path))
+            if (not grant or data.get("source", "skill") != "skill" or tool.execution_backend is None
+                    or not tool.isolated_skills_root or tool.artifact_uploader is not None):
+                raise ValueError("script_not_authorized")
+            base = Path(tool.local_skills_dir) / tool.tenant_id / name
+            actual = base / path
+            if (actual.resolve(strict=True) != actual.absolute() or not actual.is_file()
+                    or hashlib.sha256(actual.read_bytes()).hexdigest() != grant.sha256):
+                raise ValueError("skill_script_changed")
+        except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
+            self.blocked = True
+            raise PermissionError("Script outside replay scope") from exc
+        call = dict(path=path, sha256=grant.sha256, success=False, arguments_digest=digest(data.get("params")))
+        self.skills[name].setdefault("script_calls", []).append(call)
+        result = forward(*args, **kwargs)
+        call["result_digest"] = digest(result)
+        payload = tool._parse_result_payload(result) or {}
+        call["success"] = bool(result) and not str(result).startswith((
+            "[SkillNotFoundError]", "[SkillScriptNotFoundError]", "[FileNotFoundError]", "[TimeoutError]",
+            "[UnexpectedError]",
+        )) and not payload.get("error") and payload.get("success") is not False and not payload.get("exit_code")
+        return result
+
     def observe_tool(self, tool, config):
         name = config.name
         if name not in self.tools and config.class_name not in {
@@ -300,7 +353,9 @@ class EvaluationProbe:
 
         @wraps(forward)
         def observed(*args, **kwargs):
-            if config.class_name in {"RunSkillScriptTool", "UploadToS3Tool"}:
+            if config.class_name == "RunSkillScriptTool":
+                return self._script(tool, forward, args, kwargs)
+            if config.class_name == "UploadToS3Tool":
                 self.blocked = True
                 raise PermissionError("A replay cannot execute a script or publish artifacts")
             result = forward(*args, **kwargs)

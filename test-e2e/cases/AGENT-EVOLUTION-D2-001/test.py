@@ -76,7 +76,7 @@ class Runtime:
         return dict(core="smolagents", runtime_build="test", model_ref={"model_id": 4},
                     prepared={"resource": resource, "input_budget": 4096}, attachments={}, asset_digest="frozen")
 
-    async def proposal(self, snapshot, parent, changes, tenant, generating, *, user):
+    async def proposal(self, snapshot, parent, changes, tenant, generating, *, user, record):
         if all(row["passed"] for row in parent["cases"]):
             return {"reason": "no_issue"}
         ids = [next(row["case_id"] for row in reversed(parent["cases"]) if not row["passed"])]
@@ -340,7 +340,9 @@ def test_evolution_contract_scope(runtime):
     assert set(auto["resolved_components"]) == FIELDS - {"tool_config"}
     assert auto["config_digest"] == r.preview(allow_tool_config=False)["config_digest"]
     allowed = r.preview(allow_tool_config=True)
-    assert len(allowed["component_options"]) == 6 and set(allowed["resolved_components"]) == FIELDS
+    script, = [item for item in allowed["component_options"] if item["component"] == "skill_script"]
+    assert not script["available"] and script["target_count"] == 0
+    assert len(allowed["component_options"]) == 7 and set(allowed["resolved_components"]) == FIELDS
     config, = [field for field in allowed["component_options"] if field["component"] == "tool_config"]
     assert config["available"] and config["target_count"] == 1
     target, = config["targets"]

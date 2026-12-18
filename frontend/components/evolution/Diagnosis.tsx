@@ -265,6 +265,27 @@ export function DiagnosisResults({
               </Typography.Text>
             ))}
           </Flex>
+          {item.process && (
+            <Flex vertical gap={4}>
+              <Typography.Text copyable>
+                {item.process.execution_id}
+              </Typography.Text>
+              {item.process.steps.map((step) => (
+                <Space key={step.order}>
+                  <span>
+                    {step.order}. {step.name}
+                  </span>
+                  {step.success === false && (
+                    <Tag color="error">{label("failed")}</Tag>
+                  )}
+                  {step.parameters_changed && (
+                    <Tag>{label("parametersChanged")}</Tag>
+                  )}
+                  {step.result_changed && <Tag>{label("resultChanged")}</Tag>}
+                </Space>
+              ))}
+            </Flex>
+          )}
           {item.segments?.map((s) => (
             <div key={s.trajectory_id}>
               #{s.agent_id ?? "?"} · v{s.agent_version_no ?? "?"} ·{" "}

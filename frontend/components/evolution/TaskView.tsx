@@ -6,6 +6,7 @@ import {
   App,
   Button,
   Card,
+  Checkbox,
   Collapse,
   Flex,
   Space,
@@ -77,15 +78,17 @@ export function TaskBadge({ task }: { task: TaskRow }) {
 export function TaskButtons({ task }: { task: TaskRow }) {
   const { modal } = App.useApp();
   const e = useEvolutionText();
-  const mutation = useEvolutionMutation((action: TaskAction) =>
-    evolutionService.taskAction(
-      task.task_id,
-      action,
-      action === "retry"
-        ? ((task as EvolutionTask).attempts?.at(-1)?.attempt_id ??
-            task.latest_attempt_id)
-        : undefined
-    )
+  const mutation = useEvolutionMutation(
+    ({ action, script }: { action: TaskAction; script: boolean }) =>
+      evolutionService.taskAction(
+        task.task_id,
+        action,
+        action === "retry"
+          ? ((task as EvolutionTask).attempts?.at(-1)?.attempt_id ??
+              task.latest_attempt_id)
+          : undefined,
+        script
+      )
   );
   const labels = {
     draft: e("toDraft"),
@@ -99,18 +102,32 @@ export function TaskButtons({ task }: { task: TaskRow }) {
         <Button
           key={a}
           type={a === "draft" ? "primary" : "default"}
-          loading={mutation.isPending && mutation.variables === a}
+          loading={mutation.isPending && mutation.variables?.action === a}
           disabled={mutation.isPending}
-          onClick={() =>
+          onClick={() => {
+            let script = false;
             modal.confirm({
               centered: true,
               title: labels[a],
-              content: task.suggestion?.summary || task.title,
+              content: (
+                <Flex vertical gap={8}>
+                  {task.suggestion?.summary || task.title}
+                  {a === "draft" && (
+                    <Checkbox
+                      onChange={(ev) => {
+                        script = ev.target.checked;
+                      }}
+                    >
+                      {e("includeScript")}
+                    </Checkbox>
+                  )}
+                </Flex>
+              ),
               okText: e("confirm"),
               cancelText: e("cancel"),
-              onOk: () => mutation.mutate(a),
-            })
-          }
+              onOk: () => mutation.mutate({ action: a, script }),
+            });
+          }}
         >
           {labels[a]}
         </Button>
@@ -204,6 +221,7 @@ function TaskDetail({
         : undefined
   );
   const [start, setStart] = useState(false);
+  const [offline, setOffline] = useState(false);
   const latest = t.attempts.at(-1);
   const c = current.error ? undefined : current.data;
   const a =
@@ -311,6 +329,70 @@ function TaskDetail({
                 <strong>{t.suggestion.title}</strong>
                 <Readable value={t.suggestion.summary} />
                 <Readable value={t.suggestion.requirements} />
+                {t.suggestion.kind === "offline" &&
+                  t.suggestion.findings?.length &&
+                  access.observe &&
+                  source?.conversation_id &&
+                  source.assistant_message_id &&
+                  source.reply_revision && (
+                    <>
+                      <Button onClick={() => setOffline(true)}>
+                        {e("offlineContinue")}
+                      </Button>
+                      {offline && (
+                        <StartTask
+                          onClose={() => setOffline(false)}
+                          seed={{
+                            title: t.title,
+                            objective: t.objective,
+                            agent_id: t.agent_id,
+                            agent_version_no: t.agent_version_no,
+                            trace_sources: [
+                              {
+                                conversation_id: source.conversation_id,
+                                assistant_message_id:
+                                  source.assistant_message_id,
+                                reply_revision: source.reply_revision,
+                                feedback_revision:
+                                  source.feedback_revision ?? 0,
+                              },
+                            ],
+                            issues: t.suggestion.findings.map(
+                              ({
+                                cause,
+                                expected,
+                                verification,
+                                evidence,
+                                counterevidence,
+                              }) => {
+                                const refs = (items: typeof evidence) =>
+                                  items.map(
+                                    ({
+                                      trajectory_id,
+                                      node_id,
+                                      span_id,
+                                      trace_id,
+                                    }) => ({
+                                      trajectory_id,
+                                      node_id,
+                                      span_id,
+                                      trace_id,
+                                    })
+                                  );
+                                return {
+                                  cause,
+                                  expected,
+                                  verification,
+                                  evidence: refs(evidence),
+                                  counterevidence: refs(counterevidence),
+                                };
+                              }
+                            ),
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
               </>
             )}
             {t.scope_mode && (
@@ -486,6 +568,13 @@ function TaskDetail({
               <span>
                 {r.field_path} {r.rationale} {r.expected_behavior}
               </span>
+              {(r.planner || r.generator) && (
+                <Space wrap>
+                  {r.planner && <Tag>{e(r.planner)}</Tag>}
+                  {r.generator && <Tag>{e(r.generator)}</Tag>}
+                  {r.binding_id && <Tag>#{r.binding_id}</Tag>}
+                </Space>
+              )}
               <DiagnosticGaps gaps={r.gaps} />
               <Readable value={r.evidence} />
               {r.candidate_id && <HistoryDelta id={r.candidate_id} task={t} />}

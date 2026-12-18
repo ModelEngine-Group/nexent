@@ -62,7 +62,7 @@ def presentation(task, candidates, can_edit, stale):
 
 def attempt_view(a, candidate, can_edit):
     decision = a.decision or {}
-    fields = ["operation", "discarded", "review_rejected", "reason", "diagnosis_category", "component", "field_path", "binding_id", "tool_id", "skill_id"]
+    fields = ["planner", "generator", "model_calls", "missing", "operation", "discarded", "review_rejected", "reason", "diagnosis_category", "component", "field_path", "binding_id", "tool_id", "skill_id"]
     if can_edit:
         fields.extend(
             [
@@ -123,6 +123,8 @@ def task_view(session, task, user, *, detail=False):
         for k, v in (task.suggestion or {}).items()
         if k in {"title", "summary", "requirements", "kind", "proposed_name"}
     }
+    if detail and suggestion.get("kind") == "offline":
+        suggestion["findings"] = task.suggestion["findings"]
     result = dict(
         task_id=task.task_id,
         title=task.title,

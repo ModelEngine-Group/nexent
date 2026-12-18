@@ -15,6 +15,9 @@ import {
   App,
   Button,
   Card,
+  Checkbox,
+  Modal,
+  Radio,
   Flex,
   Input,
   Switch,
@@ -31,6 +34,7 @@ import {
   FilePlus2,
   Activity,
   ScanSearch,
+  Sparkles,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -39,7 +43,7 @@ import { Button as IconButton } from "@/components/ui/button";
 import { conversationService } from "@/services/conversationService";
 import { evolutionService } from "@/services/evolutionService";
 import type { ApiMessage, ApiConversationDetail } from "@/types/conversation";
-import type { TaskRow, Source } from "@/types/evolution";
+import type { TaskRow, Source, OnlineRequest } from "@/types/evolution";
 import { ConversationDetailContext } from "@/lib/conversationDetails";
 import {
   feedbackPayload,
@@ -278,7 +282,8 @@ function replySuggestion(tasks: TaskRow[], source: Source) {
   );
   if (
     latest &&
-    latest.status !== "NO_IMPROVEMENT" &&
+    (latest.trigger === "manual" ||
+      !["NO_IMPROVEMENT", "FAILED"].includes(latest.status)) &&
     latest.status !== "CANCELLED"
   )
     return latest;
@@ -291,6 +296,92 @@ function replySuggestion(tasks: TaskRow[], source: Source) {
     related.find(
       (task) => task.candidate_status === "DRAFT" && task.display_candidate_id
     )
+  );
+}
+
+function RequestDialog({
+  source,
+  reply,
+  close,
+  initial,
+}: {
+  source: Source;
+  reply?: ApiMessage;
+  close: () => void;
+  initial: string;
+}) {
+  const e = useEvolutionText();
+  const [objective, setObjective] = useState(initial);
+  const [action, setAction] = useState<OnlineRequest["action"]>("suggest");
+  const [script, setScript] = useState(false);
+  const [id, setId] = useState(() => crypto.randomUUID());
+  const submit = useEvolutionMutation(evolutionService.requestOnce, close);
+  const text =
+    typeof reply?.message === "string"
+      ? reply.message
+      : reply?.message
+          .filter((m) => m.type === "answer" || m.type === "final_answer")
+          .map((m) => m.content)
+          .join("");
+  return (
+    <Modal
+      open
+      title={e("requestOnce")}
+      onCancel={close}
+      okText={e("confirmOnce")}
+      cancelText={e("cancel")}
+      confirmLoading={submit.isPending}
+      okButtonProps={{ disabled: !objective.trim() }}
+      onOk={() =>
+        submit.mutate({
+          source,
+          objective: objective.trim(),
+          request_id: id,
+          action,
+          include_script: action === "draft_skill" && script,
+        })
+      }
+    >
+      <Flex vertical gap={12}>
+        <Typography.Text type="secondary">{e("onceHint")}</Typography.Text>
+        <Typography.Paragraph ellipsis={{ rows: 3, expandable: true }}>
+          #{source.assistant_message_id} · {text}
+        </Typography.Paragraph>
+        <Input.TextArea
+          autoFocus
+          value={objective}
+          placeholder={e("requestGoal")}
+          maxLength={2000}
+          autoSize={{ minRows: 3, maxRows: 7 }}
+          onChange={(event) => {
+            setObjective(event.target.value);
+            setId(crypto.randomUUID());
+          }}
+        />
+        <Radio.Group
+          value={action}
+          onChange={(event) => {
+            setAction(event.target.value);
+            setId(crypto.randomUUID());
+          }}
+          options={[
+            { value: "suggest", label: e("suggestFirst") },
+            { value: "draft_skill", label: e("confirmedDraft") },
+          ]}
+        />
+        {action === "draft_skill" && (
+          <Checkbox
+            checked={script}
+            onChange={(event) => {
+              setScript(event.target.checked);
+              setId(crypto.randomUUID());
+            }}
+          >
+            {e("includeScript")}
+          </Checkbox>
+        )}
+      </Flex>
+    </Modal>
   );
 }
 
@@ -333,6 +424,7 @@ export function Feedback({
   const [editing, edit] = useState(false);
   const [comment, setComment] = useState(reply?.comment || "");
   const [review, showReview] = useState(false);
+  const [request, showRequest] = useState(false);
   const [artifact, showArtifact] = useState<number>();
   const current = useContext(Current);
   const t = source && replySuggestion(tasks, source);
@@ -374,8 +466,34 @@ export function Feedback({
       },
     });
   };
+  const messages = current?.detail?.message ?? [];
+  const index = messages.findIndex(
+    (m) => m.message_id === source?.assistant_message_id
+  );
+  const next = index < 0 ? undefined : messages[index + 1];
+  const goal =
+    next?.role === "user" &&
+    typeof next.message === "string" &&
+    /(?:发起演进|改进上[一条个]+回复|将上.*保存为技能|improve (?:this|the last) (?:reply|response))/i.test(
+      next.message
+    )
+      ? next.message.slice(0, 2000)
+      : "";
   const controls = (
     <>
+      {reply?.source_run_id && source && (
+        <Tooltip title={e("requestOnce")}>
+          <IconButton
+            aria-label={e("requestOnce")}
+            variant="ghost"
+            size="icon"
+            className="size-9"
+            onClick={() => showRequest(true)}
+          >
+            <Sparkles />
+          </IconButton>
+        </Tooltip>
+      )}
       {(["Y", "N"] as const).map((key) => {
         const label = e(key === "Y" ? "like" : "dislike");
         return (
@@ -462,6 +580,28 @@ export function Feedback({
   return (
     <>
       {renderBar(controls, conversion)}
+      {goal && !t && (
+        <Button type="link" onClick={() => showRequest(true)}>
+          {e("confirmGoal")}
+        </Button>
+      )}
+      {request && source && reply && (
+        <RequestDialog
+          key={[
+            source.assistant_message_id,
+            source.reply_revision,
+            source.feedback_revision,
+          ].join(":")}
+          source={source}
+          reply={
+            messages[index]?.reply_revision === source.reply_revision
+              ? messages[index]
+              : undefined
+          }
+          initial={goal}
+          close={() => showRequest(false)}
+        />
+      )}
       {reply && (t || (opinion && (editing || reply.comment))) && (
         <Flex vertical gap={8} className="ml-2 mt-7">
           {editing && opinion ? (
@@ -496,7 +636,13 @@ export function Feedback({
             <Card
               key={t.task_id}
               size="small"
-              title={e(previousCandidate ? "previousCandidate" : "suggestion")}
+              title={e(
+                previousCandidate
+                  ? "previousCandidate"
+                  : t.trigger === "manual"
+                    ? "requestResult"
+                    : "suggestion"
+              )}
               extra={<TaskBadge task={t} />}
             >
               <Flex vertical gap={8}>

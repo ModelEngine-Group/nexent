@@ -5,9 +5,11 @@ case:
   case_id: AGENT-EVOLUTION-D2-003
   feature_id: MGMT-AGENT-EVOLUTION
   requirement_ids:
+  - MGMT-AGENT-ONLINE-V34
   - MGMT-AGENT-ATTRIBUTION-V34
   business_rule_ids:
   - EV-R12
+  - EV-R07
   title: 诊断接口验证来源权限与修订
   type: API-IT
   priority: P0
@@ -18,6 +20,7 @@ case:
     acceptance_criteria:
     - AC-027
     - AC-053
+    - AC-047
   execution:
     profiles:
     - name: mock
@@ -34,8 +37,12 @@ case:
   - order: 1
     action: 提交授权回复、独立执行、错误修订、越权与非法深查请求，比较调用和库记录
     expected: 授权计数成功，越权、修订冲突及跨执行深查分别拒绝，回复和任务数量不变
+  - order: 2
+    action: 关闭自动开关，分别提交本人、他人、过期和重复请求，并用新请求号确认起草
+    expected: 仅两个不同授权产生两个任务，重复返回原编号，越权和错误修订不读取归档
   expected_results:
   - 授权计数成功，越权、修订冲突及跨执行深查分别拒绝，回复和任务数量不变
+  - 仅两个不同授权产生两个任务，重复返回原编号，越权和错误修订不读取归档
   forbidden_side_effects:
   - 拒绝时不得调用模型或返回来源内容
   cleanup:
@@ -63,3 +70,8 @@ case:
     - 1
     forbidden_side_effects:
     - 1
+  - id: AC-047
+    description: 本人确认单次请求独立于自动开关，按请求编号去重
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]

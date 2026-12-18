@@ -124,6 +124,11 @@ async def prepare_validation(task, candidate, body: dict, user, tenant):
         )
     except ValueError:
         fail("execution_unavailable")
+    if new_skill and edit["after"].get("files"):
+        from management.services.evolution.context import script_sandbox_available
+
+        if not script_sandbox_available(assets["prepared"]["resource"]):
+            fail("script_sandbox_required")
     if not new_skill:
         resource = assets["prepared"]["resource"]
         if isinstance(request.target, Workbench):

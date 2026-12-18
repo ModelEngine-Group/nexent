@@ -55,6 +55,10 @@ export function ScopePicker({
         : selected.filter((item) => item !== id),
     });
   const custom = value.scope_mode === "custom";
+  const scripts = option("skill_script");
+  const allowScripts = custom
+    ? selected.includes("skill_script")
+    : !!value.allow_skill_script;
   const preset = option("tool_config");
   const allowPreset = custom
     ? selected.includes("tool_config")
@@ -74,6 +78,7 @@ export function ScopePicker({
               scope_mode: mode === "auto" ? "auto" : "custom",
               components: [],
               allow_tool_config: false,
+              allow_skill_script: false,
             })
           }
         />
@@ -123,6 +128,34 @@ export function ScopePicker({
                   </div>
                 );
               })}
+              {group === "skill" && (
+                <Flex vertical gap={4} className="col-span-2 col-start-2 mt-3">
+                  <Checkbox
+                    checked={allowScripts}
+                    onChange={(ev) =>
+                      custom
+                        ? toggle("skill_script", ev.target.checked)
+                        : change({ allow_skill_script: ev.target.checked })
+                    }
+                  >
+                    {e("allowScripts")}
+                  </Checkbox>
+                  <Typography.Text type="secondary">
+                    {e("scriptHint")}
+                  </Typography.Text>
+                  {allowScripts && scripts?.reason && (
+                    <Typography.Text type="warning">
+                      {e(scripts.reason)}
+                    </Typography.Text>
+                  )}
+                  {allowScripts &&
+                    scripts?.targets?.map((item) => (
+                      <span key={item.binding_id + item.field_path}>
+                        {item.name} #{item.binding_id} · {item.field_path}
+                      </span>
+                    ))}
+                </Flex>
+              )}
               {group === "tool" && (
                 <Flex vertical gap={4} className="col-span-2 col-start-2 mt-3">
                   <Checkbox
@@ -195,7 +228,22 @@ export function StartTask({
     max_agent_runs: 100,
     ...seed,
   });
-  const change = (patch: StartValues) => set((v) => ({ ...v, ...patch }));
+  const change = (patch: StartValues) =>
+    set((v) => {
+      const changed =
+        ("agent_id" in patch && patch.agent_id !== v.agent_id) ||
+        ("agent_version_no" in patch &&
+          patch.agent_version_no !== v.agent_version_no);
+      return {
+        ...v,
+        ...patch,
+        ...(changed && {
+          allow_skill_script: false,
+          allow_tool_config: false,
+          components: [],
+        }),
+      };
+    });
   const [settled, settle] = useState(value);
   useEffect(() => {
     const id = setTimeout(() => settle(value), 300);

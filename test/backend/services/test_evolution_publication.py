@@ -91,6 +91,19 @@ def test_derives_one_new_skill_from_two_fields_preserving_scripts_and_binding(mo
     assert data["config_schemas"] == source["config_schemas"] and data["tool_ids"] == [2]
     assert extras == {"scripts/test.py": b"test"}
     assert files["SKILL.md"].endswith(b"old")
+    from hashlib import sha256
+    from management.services.evolution.preflight import digest
+
+    files["notes.txt"] = b"keep"
+    script = dict(component="skill_script", field_path="scripts/test.py", name="refund",
+                  binding_id=7, skill_id=5, before="test", after="print(20)",
+                  asset_digest=digest({k: sha256(v).hexdigest() for k, v in files.items()}))
+    revised, bundle = release.skill_copy(changes + [script], 51, "u", "t")
+    assert revised == data and bundle == {"scripts/test.py": b"print(20)", "notes.txt": b"keep"}
+    assert files["scripts/test.py"] == b"test"
+    files["notes.txt"] = b"drift"
+    with pytest.raises(AppException):
+        release.skill_copy(changes + [script], 51, "u", "t")
     changes[0]["before"] = "another revision"
     with pytest.raises(AppException):
         release.skill_copy(changes, 51, "u", "t")

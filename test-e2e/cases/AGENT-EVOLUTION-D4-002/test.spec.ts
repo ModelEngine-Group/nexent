@@ -367,6 +367,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
         next_cursor: null,
       });
     }
+    if (path === "/evolution/online-requests") return send({task_id:992}, 202);
     if (path === "/evolution/tasks/from-trace")
       return send({ code: "160601", details: { reason: "manual_online_retired" } }, 422);
     if (path === "/evolution/tasks") {
@@ -682,6 +683,13 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     expect(enabled).toBeFalsy();
     await chat();
     const toggle = page.getByRole("switch", { name: "在线演进" });
+    await expect(toggle).not.toBeChecked();
+    await button("发起演进", firstBar).click();
+    await expect(dialog()).toContainText("Answer 101");
+    await dialog().getByRole("textbox").fill("按币种分别计算小计");
+    await button("确认本次请求", dialog()).click();
+    await expect.poll(()=>writes("/online-requests").length).toBe(1);
+    expect(writes("/online-requests")[0].body).toMatchObject({source:reply(101),objective:"按币种分别计算小计",action:"suggest",include_script:false});
     await expect(toggle).not.toBeChecked();
     await toggle.click();
     await expect(toggle).toBeChecked();

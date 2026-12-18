@@ -15,6 +15,7 @@ Component = Literal[
     "prompt",
     "skill_description",
     "skill_content",
+    "skill_script",
     "tool_description",
     "tool_parameter_description",
     "tool_config",
@@ -23,6 +24,7 @@ UNAVAILABLE = {
     "prompt": "prompt_unavailable",
     "skill_description": "no_bound_skill",
     "skill_content": "no_bound_skill",
+    "skill_script": "no_skill_script",
     "tool_description": "no_bound_tool",
     "tool_parameter_description": "no_bound_tool",
     "tool_config": "no_tunable_parameter",
@@ -40,6 +42,7 @@ class CommonInput(BaseModel):
     )
     scope_mode: Literal["auto", "custom"] = "auto"
     allow_tool_config: bool = False
+    allow_skill_script: bool = False
     components: list[Component] | None = Field(default=None, min_length=1)
     objective: str | None = None
     max_rounds: PositiveInt = 3
@@ -51,14 +54,14 @@ class CommonInput(BaseModel):
         if self.scope_mode == "auto":
             if "components" in self.model_fields_set:
                 raise ValueError("automatic_scope_conflict")
-        elif not self.components or "allow_tool_config" in self.model_fields_set:
+        elif not self.components or {"allow_tool_config", "allow_skill_script"} & self.model_fields_set:
             raise ValueError("custom_scope_conflict")
         if self.components and len(set(self.components)) != len(self.components):
             raise ValueError("duplicate_selection")
         return self
 
     def normalized(self):
-        fields = self.model_dump(mode="json", exclude={"allow_tool_config" if self.components else "components"})
+        fields = self.model_dump(mode="json", exclude={"allow_tool_config", "allow_skill_script"} if self.components else {"components"})
         return {key: sorted(value) if isinstance(value, list) and key not in ("trace_sources", "issues", "cases")
                 else value for key, value in fields.items()}
 
@@ -218,6 +221,8 @@ def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, rea
     requested = set(request.components or UNAVAILABLE)
     if request.scope_mode == "auto" and not request.allow_tool_config:
         requested.remove("tool_config")
+    if request.scope_mode == "auto" and not request.allow_skill_script:
+        requested.remove("skill_script")
     options, resolved = [], []
     targets = sorted(targets, key=lambda x: (x["component"], x.get("binding_id", 0), x["field_path"]))
     for name, unavailable in UNAVAILABLE.items():
@@ -226,6 +231,8 @@ def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, rea
         option = dict(component=name, available=bool(matches), target_count=len(matches), reason=reason)
         if name == "tool_config":
             option["targets"] = matches
+        if name == "skill_script" and name in requested:
+            option["targets"] = [{k: t[k] for k in ("binding_id", "skill_id", "name", "field_path")} for t in matches]
         options.append(option)
         if name in requested:
             if matches:
@@ -261,7 +268,8 @@ def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, rea
         baseline_runs=n,
         min_agent_runs=2 * n + 1 if n else 0,
         validation_missing=execution.get("validation_missing", ["target_and_control", "evaluator_required"] if trace else []),
-        editable_targets=snapshot["targets"] if trace else [],
+        editable_targets=[{k: v for k, v in field.items() if k not in {"value", "asset_digest", "sha256"}}
+                          for field in snapshot["targets"]] if trace else [],
         matched_rule=execution.get("matched_rule"),
         run_estimate=run_estimate,
         token_budget=limit * run_estimate if limit else None,

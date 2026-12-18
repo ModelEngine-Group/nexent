@@ -167,13 +167,9 @@ async def test_authority_and_actual_skill_read_are_checked_before_planning(monke
 
 
 def test_registered_metadata_is_generated_as_a_typed_value():
-    from management.services.evolution.jiuwen import use_field_planner, field_context
+    from management.services.evolution.jiuwen import field_context
 
     prompt, guide, summary, tool, param, preset = fields()
-    assert not use_field_planner([prompt, guide])
-    for target in [summary, tool, param, preset]:
-        assert use_field_planner([target])
-        assert use_field_planner([prompt, target])
     snapshot = {"objective": "Help users find sorting", "diagnosis_fields": [guide, summary]}
     evidence = field_context(summary, snapshot, [])
     assert evidence["objective"] == snapshot["objective"]
@@ -337,7 +333,7 @@ async def test_trace_single_field_without_scores(monkeypatch, index):
 
     async def edit(**kwargs):
         import json
-        return json.dumps(value)
+        return json.dumps({"value": value} if index in (2, 3, 4) else value)
 
     monkeypatch.setattr(native, "create_action_execution_agent", create)
     monkeypatch.setattr(jiuwen, "model_config", lambda *args: "config")
@@ -346,3 +342,122 @@ async def test_trace_single_field_without_scores(monkeypatch, index):
                     issues=[dict(cause="order", expected="reconcile", verification="compare")], evidence=[])
     result = await jiuwen.trace_proposal(snapshot, "user", "tenant")
     assert result["target"] == field and result["value"] == value and result["operation"] == "trace_first"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", ['"plain"', '{"field":{"value":"a"}}', '{"value":1}', '{"value":" "}',
+                                      '{"value":"a","other":1}', '{"value":null}'])
+async def test_description_requires_single_value(monkeypatch, response):
+    from types import SimpleNamespace
+    from management.services.evolution.jiuwen import generate_field
+
+    async def edit(**kwargs):
+        return response
+
+    monkeypatch.setattr("management.clients.model.invoke_chat_prompt", edit)
+    for field in fields()[2:5]:
+        with pytest.raises(ValueError, match="invalid_replacement"):
+            await generate_field(field, [], {"model_ref": {"model_id": 3}},
+                                 SimpleNamespace(description="clarify", rationale="reason"), "expected", "u", "t")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["jiuwen_rsi", "nexent_trace"])
+@pytest.mark.parametrize("index", range(7))
+async def test_dispatch_by_actual_planned_action(monkeypatch, tmp_path, index, source):
+    from types import SimpleNamespace as Row
+    from unittest.mock import AsyncMock, Mock
+    from management.services.evolution import jiuwen
+
+    options = fields() + [dict(component="skill_script", name="sort", binding_id=3, skill_id=9,
+                               field_path="scripts/main.py", value="print(1)")]
+    options[1]["skill_id"] = 9
+    selected = options[index]
+    snapshot = dict(diagnosis_fields=options, model_ref={"model_id": 3}, evidence=[],
+                    issues=[dict(cause="order", expected="sort", verification="check")])
+    monkeypatch.setattr(jiuwen, "model_config", lambda *a: "ref")
+    for n, scope in enumerate([options, options[::-1], [selected]]):
+        root = tmp_path / str(n)
+        files = write_bundle(root / "index", scope, [], context=options)
+        path = next(k for k, v in files.items() if v is selected)
+        action = Row(role="agent", action_group=jiuwen.group(selected), operation="modify",
+                     target_path=path.removesuffix("/SKILL.md"), description="sort", rationale="why")
+        planner = AsyncMock(return_value=[action])
+        monkeypatch.setattr(jiuwen, "plan_field", planner)
+        choose = AsyncMock(return_value=str(scope.index(selected)))
+        monkeypatch.setattr("management.clients.model.invoke_chat_prompt", choose)
+        call = Mock()
+        field = AsyncMock(return_value=(selected, "new", "why"))
+        async def script_edit(*args):
+            args[-1]()
+            return selected, "print(2)", "why"
+        script = AsyncMock(side_effect=script_edit)
+        editor = AsyncMock(return_value={"status": "succeeded"})
+        monkeypatch.setattr(jiuwen, "generate_field", field)
+        monkeypatch.setattr(jiuwen, "edit_script", script)
+        monkeypatch.setattr(jiuwen, "single_field_executor", lambda *a, **kw: Row(execute_action=editor))
+        monkeypatch.setattr(jiuwen, "import_edit", lambda *a: (selected, "new"))
+        snap = dict(snapshot, targets=scope)
+        if source == "jiuwen_rsi":
+            hyp = dict(required_behavior="sort", lever_policy={"recommended_lever": "control"})
+            await jiuwen.optimize(root, None, None, None, None, hyp, snap, [], "ref", "u", "t", record=call)
+        else:
+            await jiuwen.trace_proposal(snap, "u", "t", record=call)
+        assert planner.await_count == (source == "jiuwen_rsi")
+        assert choose.await_count == (source == "nexent_trace" and len(scope) > 1)
+        assert (editor.await_count, script.await_count, field.await_count) == (index < 2, index == 6, 2 <= index <= 5)
+        assert call.call_args.kwargs["generator"] == ("nexent_field" if 2 <= index <= 5 else "jiuwen_editor")
+        assert call.call_args.kwargs["component"] == selected["component"]
+
+
+def test_planner_refuses_unregistered_or_ambiguous_targets():
+    from types import SimpleNamespace as Row
+    from management.services.evolution.jiuwen import resolve_action
+
+    guide = dict(fields()[1], skill_id=2)
+    script = dict(guide, component="skill_script", field_path="scripts/main.py")
+    files = {"skills/sort/SKILL.md": guide, "skills/sort/scripts/main.py": script}
+    action = Row(role="agent", operation="modify", action_group="skill", target_path="skills/sort")
+    assert resolve_action([], files, [guide, script]) is None
+    assert resolve_action([action], files, [guide, script]) == guide
+    for actions, scope in (([action] * 2, [guide]), ([action], [guide, guide]),
+                           ([action], [dict(guide, skill_id=3)]), ([action], [script])):
+        with pytest.raises(ValueError, match="invalid_plan"):
+            resolve_action(actions, files, scope)
+    for bad in (dict(role="other"), dict(operation="create"), dict(action_group="prompt"),
+                dict(target_path="skills/sort/scripts"), dict(target_path="../scripts/main.py")):
+        with pytest.raises(ValueError, match="invalid_plan"):
+            resolve_action([Row(**{**vars(action), **bad})], files, [guide, script])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [False, True])
+async def test_native_script_action_uses_parent_and_only_imports_authorized_file(monkeypatch, tmp_path, extra):
+    from openjiuwen.rsi.harness_rsi.member_optimizer.action_executor import MemberActionExecutorAgent
+    from management.services.evolution.jiuwen import edit_script
+
+    guide = dict(fields()[1], skill_id=2)
+    script = dict(guide, component="skill_script", field_path="scripts/main.py", value="print(1)")
+    called = []
+
+    async def execute(self, work, action, *args):
+        assert action.action_type == "modify_skill"
+        assert action.target_path == "skills/sort/scripts/main.py"
+        path = work / action.target_path
+        assert path.read_text() == "print(2)"
+        body = path.parents[1] / "SKILL.md"
+        assert "parent body" in body.read_text()
+        path.write_text("print(3)")
+        if extra:
+            body.write_text("unauthorized")
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(MemberActionExecutorAgent, "execute_action", execute)
+    edit = edit_script(tmp_path, script, [dict(script, after="print(2)"), dict(guide, after="parent body")],
+                       {"diagnosis_fields": [guide, script]}, "config", "edit", "behavior", lambda: called.append(1))
+    if extra:
+        with pytest.raises(ValueError, match="multiple_fields_changed"):
+            await edit
+    else:
+        assert await edit == (script, "print(3)", "edit")
+    assert called == [1] and script["value"] == "print(1)"

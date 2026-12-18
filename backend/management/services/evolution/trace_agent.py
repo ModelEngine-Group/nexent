@@ -50,6 +50,7 @@ class Finding(StrictBody):
 
 
 class Conclusion(StrictBody):
+    direction: Literal["skill_content", "new_skill", "offline", "none"] = "none"
     status: Literal["findings", "no_findings", "insufficient_evidence"]
     missing: list[str] = []
     findings: list[Finding] = []
@@ -62,7 +63,13 @@ def _creator(tenant):
 async def _ask(user, tenant, facts):
     model = await run_blocking("trace-creator", _creator, tenant, lane="control-io", owner="management")
     text = await invoke_chat_prompt(
-        model_id=model, tenant_id=tenant, user_id=user, system_prompt=PROMPT,
+        model_id=model, tenant_id=tenant, user_id=user, system_prompt=PROMPT + (
+            " Investigate missing work, unjustified retries, answer support and reusable successful practices. "
+            "The objective is a future request, not proof of earlier failure. Also return direction: "
+            "skill_content only for a compatible correction implicating a successful guide read in evidence, "
+            "offline for other findings, new_skill only for a successful reusable workflow without findings, "
+            "or none. Never suggest duplicating a faulty script." if facts.get("online") else ""
+        ),
         user_prompt=json.dumps(facts, ensure_ascii=False),
     )
     return json.loads(remove_think_blocks(text).strip().removeprefix("```json").removeprefix("```").removesuffix("```"))
@@ -120,13 +127,13 @@ def _statistics(nodes, complete):
     }
 
 
-async def analyze_trace(record, user, tenant, objective, mode, *, usage=None):
+async def analyze_trace(record, user, tenant, objective, mode, *, usage=None, online=False):
     nodes = record["nodes"]
     complete = all(s["complete"] for s in record["segments"])
     statistics = _statistics(nodes, complete)
     report = dict(method="trace_agent", statistics=statistics, segments=record["segments"], model_calls=0,
                   missing=[] if complete else ["incomplete_capture"], findings=[])
-    if STATISTICS.fullmatch(objective) and re.search("次|多少|耗时|时长|count|calls?|time|duration|latency", objective, re.I):
+    if not online and STATISTICS.fullmatch(objective) and re.search("次|多少|耗时|时长|count|calls?|time|duration|latency", objective, re.I):
         return dict(report, status="no_findings" if complete else "insufficient_evidence")
     eligible = [n for n in nodes if n["kind"] != "phase" or n["rejection"] or n["business_status"] == "failed"]
     ledger = {f"E{i}": n for i, n in enumerate(eligible, 1)}
@@ -139,6 +146,8 @@ async def analyze_trace(record, user, tenant, objective, mode, *, usage=None):
             "agent_version_no", "skill_name", "same_target", "parameters_changed", "result_changed", "truncated", "duration_ms",
         ) if n.get(k) is not None} for key, n in ledger.items()},
     }
+    if online:
+        facts.update(online=True, requested_action=record.get("action"))
     ids = {(n["trajectory_id"], n["node_id"]): key for key, n in ledger.items()}
     for key, n in ledger.items():
         if n.get("recovered_by"):
@@ -180,6 +189,8 @@ async def analyze_trace(record, user, tenant, objective, mode, *, usage=None):
     if conclusion.status == "insufficient_evidence" and not conclusion.missing:
         raise ValueError("missing_evidence_required")
     report["missing"].extend(conclusion.missing)
+    if online:
+        report["direction"] = conclusion.direction
     status = conclusion.status
     if status == "no_findings" and not complete:
         status = "insufficient_evidence"

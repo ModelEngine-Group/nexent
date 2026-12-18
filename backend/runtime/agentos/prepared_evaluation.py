@@ -454,6 +454,8 @@ def prepare_run_snapshot(
             if sandbox_config is not None and sandbox_config.level is SandboxLevel.KUBERNETES:
                 bind_runtime_sandbox(sandbox_config, execution_run_id=workspace_run_id)
             sandbox_enabled = sandbox_config is not None and sandbox_config.level is not SandboxLevel.LOCAL
+            if probe and probe.scope.script_grants and (not sandbox_enabled or not sandbox_config.network_disabled):
+                raise ValueError("script_sandbox_required")
             if len(aliases) != len(bindings):
                 raise ValueError("Duplicate evaluation model binding")
             used_aliases = set()
@@ -615,6 +617,8 @@ async def execute_prepared_evaluation(
             result = await collect_observer_output(info, agent_run, runtime_thread_manager)
             if payload.evolution_scope is not None:
                 result.receipt = info.observer._evaluation_probe.receipt(execution_id, result.events)
+            else:
+                result.execution_id = execution_id
             status = info.attempt_outcome or "completed"
             return result
         except asyncio.CancelledError:

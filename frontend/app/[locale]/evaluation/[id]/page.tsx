@@ -643,6 +643,7 @@ export default function EvaluationDetailPage() {
   const histogram = stats?.histogram || [];
   const passCount = stats?.pass_count ?? 0;
   const failCount = stats?.fail_count ?? 0;
+  const executionFailed = stats?.execution_failed_count ?? 0;
   const totalCases = stats?.total || run?.progress_total || caseTotal || 0;
   const currentCaseTotalQueryKey = getCaseTotalQueryKey(
     caseTab,
@@ -1292,6 +1293,20 @@ export default function EvaluationDetailPage() {
                     </Button>
                   </Tooltip>
                 )}
+                {access.center && !seed && run.status === "COMPLETED" && (
+                  <Button onClick={() => setLaunch(true)}>
+                    {t("evolution.startFromSet")}
+                  </Button>
+                )}
+                {launch && !seed && (
+                  <StartTask
+                    seed={{
+                      agent_id: run.agent_id,
+                      agent_version_no: run.agent_version_no,
+                    }}
+                    onClose={() => setLaunch(false)}
+                  />
+                )}
                 {launch && seed && (
                   <StartTask seed={seed} onClose={() => setLaunch(false)} />
                 )}
@@ -1301,16 +1316,19 @@ export default function EvaluationDetailPage() {
         </Flex>
       </Flex>
 
+      {executionFailed > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("evolution.executionFailedCount", {
+            count: executionFailed,
+          })}
+        />
+      )}
       {/* ── Score hero + meta ── */}
       <Flex gap={24} align="stretch" className="mb-8">
         {(() => {
-          // Align hero colour with the same per-case pass criterion used by the
-          // backend (i.e. the evaluator pass_thresholds), not the hard-coded 0.5.
-          // If we have no cases yet, fall back to score_overall >= 0.5.
-          const overallPass =
-            totalCases > 0
-              ? passCount >= Math.ceil(totalCases / 2)
-              : Number(run.score_overall ?? 0) >= 0.5;
+          const overallPass = passCount > 0 && passCount >= failCount;
           return (
             <div
               style={{
@@ -1984,11 +2002,7 @@ export default function EvaluationDetailPage() {
                     (c) => c.agent_evaluation_case_id
                   ),
                   getCheckboxProps: (row) => ({
-                    disabled:
-                      !row.evaluation_set_case_id ||
-                      (row.pass_status
-                        ? row.pass_status !== "fail"
-                        : caseTab !== "fail"),
+                    disabled: !row.evaluation_set_case_id,
                   }),
                   onChange: (_, rows) =>
                     setPriority(

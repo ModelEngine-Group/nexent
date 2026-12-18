@@ -5,6 +5,7 @@ case:
   case_id: AGENT-EVOLUTION-D3-003
   feature_id: MGMT-AGENT-EVOLUTION
   requirement_ids:
+  - MGMT-AGENT-ONLINE-V34
   - MGMT-AGENT-EVOLUTION-V29
   business_rule_ids:
   - EV-R05
@@ -60,7 +61,7 @@ case:
   - 恢复本次专属 Agent 版本和工作台挂载，再删除本次创建的技能副本、文件和临时任务，核对源文件摘要不变。
   - 按用例创建清单反向回收专属资源。核对运行中任务和临时工作区均无残留，未选业务对象与初始记录一致。
   integration_boundary:
-  - 真实 Trace → Management 归因 → OpenJiuwen 正文经验或 Nexent NL2Skill 草稿 → 目标环境装配、Runtime 读取与评测 → 现有技能和版本管理
+  - 真实 Trace → 统一 Trace Agent 调查与证据验证 → Management 归因 → OpenJiuwen 正文经验或 Nexent NL2Skill 草稿 → 目标环境装配、Runtime 读取与评测 → 现有技能和版本管理
   observations:
   - 记录模型所见的技能目录与摘要、所选绑定、正文实际读取节点与内容摘要、候选及阶段执行 ID、入库 ID 和前后版本的执行证据。
   acceptance:

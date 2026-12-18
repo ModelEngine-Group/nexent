@@ -17,7 +17,7 @@ def require_write(task, user):
         raise AppException(ErrorCode.COMMON_FORBIDDEN)
 
 
-async def task_action(task_id, action, user, tenant, attempt_id=None):
+async def task_action(task_id, action, user, tenant, attempt_id=None, *, include_script=False):
     with db.locked(task_id, tenant) as (session, task):
         require_write(task, user)
         online = task.kind == "online"
@@ -33,7 +33,7 @@ async def task_action(task_id, action, user, tenant, attempt_id=None):
     if online:
         from management.services.evolution.online import handle
 
-        await handle(task_id, action, user, tenant)
+        await handle(task_id, action, user, tenant, include_script=include_script)
         row = views.get_task(task_id, user, tenant)
         return dict(task_id=task_id, status=row["status"], stop_reason=row["stop_reason"])
     runner.dispatch(runner.run_offline, task_id, user, tenant)
@@ -42,11 +42,13 @@ async def task_action(task_id, action, user, tenant, attempt_id=None):
 
 def revise_content(delta, changes, value):
     if delta["component"] == "new_skill":
-        if (
-            not isinstance(value, dict)
-            or set(value) != {"name", "description", "content"}
-            or any(not isinstance(v, str) or not v.strip() for v in value.values())
-        ):
+        from contracts.evolution_skill import SkillDraft
+
+        try:
+            value = SkillDraft.model_validate(value).model_dump(exclude_none=True)
+        except ValueError:
+            fail("invalid_skill")
+        if bool(value.get("files")) != bool(delta["after"].get("files")):
             fail("invalid_skill")
         if value == delta["after"]:
             fail("no_change")
@@ -239,7 +241,9 @@ async def trial(candidate_id, body, user, tenant):
         if digest(changes) != body.content_digest:
             conflict("candidate_changed")
         args = (task.task_id, current.attempt_id, candidate_id, task.agent_id, task.base_version, changes,
-                body, user, tenant, task.snapshot.get("resource_digest"))
+                body, user, tenant, task.snapshot.get("resource_digest"),
+                material.read(tenant, task.snapshot["asset_ref"])["targets"] if "skill_script" in
+                task.snapshot.get("resolved_components", []) else [])
     try:
         return await trial_pair(*args)
     except ValueError as exc:

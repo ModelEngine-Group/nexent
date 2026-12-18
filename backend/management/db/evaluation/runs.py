@@ -561,6 +561,7 @@ def get_evaluation_case_scores(
         )
         result = [
             {
+                "status": row.status,
                 "pass_status": row.pass_status,
                 "score": row.score,
                 "reason": row.reason,

@@ -166,18 +166,50 @@ def test_legacy_manual_retry_uses_original_private_task_and_source(monkeypatch):
     assert queue == [(online._run, 11, "ops", "team", reply)]
 
 
-def test_source_feedback_update_can_change_purpose_without_duplicate_suggestions():
+def test_explicit_request_takes_only_matching_queued_automatic_analysis(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import MagicMock
+
     from management.services.evolution import online
 
-    original = _reply()["source"]
-    latest = {**original, "feedback_revision": 2}
-    pending = SimpleNamespace(snapshot={"source": original}, status="WAITING_CONFIRMATION",
-                              suggestion={"kind": "new_skill"})
-    assert online._pending(None, pending, latest, "new_skill")
-    assert not online._pending(None, pending, latest, "skill_content")
-    pending.status = "RUNNING"
-    assert online._pending(None, pending, latest, "skill_content")
-    assert not online._pending(None, pending, {**latest, "reply_revision": 2}, "skill_content")
+    reply = _reply(agent_name="Agent", run_id="r1", epoch=None, core="jiuwen", executions=["first"])
+    source = reply["source"]
+    queued = SimpleNamespace(task_id=1, snapshot={"source": source}, status="QUEUED", trigger="auto",
+                             source_epoch=3, created_by="owner")
+    rows = [queued]
+    session = MagicMock()
+    session.scalars.side_effect = lambda *_: iter(rows)
+    session.scalar.return_value = queued
+    monkeypatch.setattr(online, "get_db_session", lambda: nullcontext(session))
+    monkeypatch.setattr(online, "actor_roles", lambda *a: ["OPS"])
+    monkeypatch.setattr(online, "resolve_source", lambda *a, **kw: reply)
+    monkeypatch.setattr(online, "admitted_epoch", lambda *a: 3)
+    monkeypatch.setattr(online.db, "touch", lambda row, user, **fields: vars(row).update(fields))
+
+    def create(session, cls, owner, tenant, **fields):
+        rows.append(cls(task_id=len(rows) + 1, created_by=owner, tenant_id=tenant, **fields))
+        return rows[-1]
+
+    monkeypatch.setattr(online.db, "create", create)
+    request = dict(request_id="r1", action="draft_skill", objective="Summarize totals")
+    assert online._reserve(reply, request) == (1, "manual", False)
+    assert queued.snapshot["action"] == "draft_skill" and queued.trigger == "manual"
+    queued.status = "COMPLETED"
+    assert online._reserve(reply, request) == (1, "manual", False)
+    with pytest.raises(AppException):
+        online._reserve(reply, dict(request, action="suggest"))
+    assert online._reserve(reply, dict(request, request_id="r2", objective="Group dates")) == (2, "manual", True)
+    assert queued.snapshot["objective"] == request["objective"]
+
+
+def test_reflection_includes_rejections_and_feedback_without_tools():
+    from management.services.evolution.online import should_investigate
+
+    text = _reply(nodes=[], comment=None, opinion_flag=None)
+    assert not should_investigate(text)
+    assert should_investigate(dict(text, comment="missing details"))
+    assert should_investigate(dict(text, nodes=[{"rejection": {"reason": "arguments_required"}}]))
+    assert should_investigate(_reply(comment=None, opinion_flag=None))
 
 
 def test_wakeups_require_business_source_and_consent(monkeypatch):
@@ -284,7 +316,7 @@ def test_no_duplicate_new_skill_for_equivalent_workflow(monkeypatch, decision, v
     monkeypatch.setattr(skills, "_model", lambda tenant: SimpleNamespace(model_id=7))
     monkeypatch.setattr(skills, "_judge", judge)
     signal = _reply(comment=None, opinion_flag="Y")
-    assert asyncio.run(skills.propose(signal)) == (None, None, reason)
+    assert asyncio.run(skills._new_plan(signal, {})) == (None, None, reason)
 
 
 @pytest.mark.parametrize("reopened", [False, True])
@@ -323,3 +355,33 @@ def test_feedback_during_generation_replaces_only_the_same_admitted_reply(monkey
     else:
         assert events == [None, "Use currency groups"]
         assert task.status == "NO_IMPROVEMENT" and task.snapshot["source"]["feedback_revision"] == 2
+
+
+@pytest.mark.parametrize("mode", ["ok", "unfinished", "bad_path", "missing_ref", "forbidden", "text"])
+def test_script_draft_preserves_chunks_only_on_complete_authorized_package(monkeypatch, mode):
+    from management.services.evolution import online_skills as skills
+
+    path = "scripts/../fee.py" if mode == "bad_path" else "scripts/fee.py"
+    body = "Calculate" if mode == "missing_ref" else 'Pass --data JSON <use_script path="scripts/fee.py" />'
+    script = 'import argparse, json\np = argparse.ArgumentParser()\np.add_argument("--data")\nprint(json.loads(p.parse_args().data))\n'
+    if mode == "forbidden":
+        script = "import subprocess\n" + script
+
+    async def events(*args):
+        for item in [dict(type="skill_metadata", name="fee", description="Fee", tags=["finance"]),
+                     dict(type="skill_body", content=body),
+                     dict(type="file_content", path=path, content=script[:6]),
+                     dict(type="file_content", path=path, content=script[6:])]:
+            yield "data: " + json.dumps(item)
+        if mode != "unfinished":
+            yield 'data: {"type":"done"}'
+
+    monkeypatch.setattr(skills, "prepare_nl2skill_snapshot", lambda *args: {})
+    monkeypatch.setattr(skills, "create_nl2skill_stream", events)
+    request = dict(include_script=mode != "text", summary="Fee")
+    if mode == "ok":
+        delta = asyncio.run(skills.new_draft(request, "owner", "team"))
+        assert delta["after"]["files"] == {path: script} and delta["after"]["tags"] == ["finance"]
+    else:
+        with pytest.raises(ValueError):
+            asyncio.run(skills.new_draft(request, "owner", "team"))

@@ -198,9 +198,16 @@ async def _trace(monkeypatch, snapshot, *, positive=False):
     assert len(nodes) == 1 and nodes[0]["skill_id"] == "9", nodes
     assert ORIGINAL in nodes[0]["output"]
     return dict(user_id=USER, tenant_id=TENANT, agent_id=42, agent_version_no=7, workbench_version=None,
-                source={"reply_revision": 1}, question=snapshot["cases"][0]["inputs"]["query"],
+                source={"reply_revision": 1}, segments=[dict(complete=True, trajectory_id=trajectory)], question=snapshot["cases"][0]["inputs"]["query"],
                 answer=report["cases"][0]["answer"], business_status="completed", nodes=nodes,
                 opinion_flag="Y" if positive else "N", comment=None if positive else RULE)
+
+
+def _diagnosis():
+    return dict(status="findings", direction="skill_content", findings=[
+        dict(phenomenon="total", impact="wrong result", cause="missing step", alternative="service failed",
+             expected="apply refunds", verification="compare receipts", evidence=["E1"])
+    ])
 
 
 async def test_evolution_skill_correction(monkeypatch, tmp_path):
@@ -209,6 +216,7 @@ async def test_evolution_skill_correction(monkeypatch, tmp_path):
         original = source.read_bytes()
         snapshot = await freeze(SAMPLES)
         reply = await _trace(monkeypatch, snapshot)
+        state.answer = lambda request: (json.dumps(_diagnosis()), [])
         assert (await online_skills.propose(dict(reply, comment=None)))[2] == "missing_correction"
         target = online_skills._bound_skill(reply)
         assert target["binding_id"] == 8
@@ -222,6 +230,8 @@ async def test_evolution_skill_correction(monkeypatch, tmp_path):
             assert await online_skills.generate_body(reply, target, binding) is None, patch
 
         def correction(request):
+            if "Investigate the user request" in str(request["messages"]):
+                return json.dumps(_diagnosis()), []
             if "supported" in str(request["messages"][0]) and "standalone" in str(request["messages"][0]):
                 return json.dumps(dict(supported=True, summary=RULE)), []
             return json.dumps([dict(target="body", action="append", content=RULE)]), []
@@ -259,6 +269,8 @@ PLAN = dict(reusable=True, equivalent=False, title="Monthly report", proposed_na
 
 
 def _creator(request):
+    if "Investigate the user request" in str(request["messages"]):
+        return json.dumps(dict(status="no_findings", direction="new_skill")), []
     if "existing_skills" in str(request["messages"]):
         return json.dumps(PLAN), []
     metadata = dict(name=PLAN["proposed_name"], description=PLAN["summary"], tags=["reports"])

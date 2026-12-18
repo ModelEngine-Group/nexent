@@ -138,7 +138,10 @@ it("selects only concrete fields and never grants presets through another field"
   fireEvent.click(checkbox("authorize"));
   expect(checkbox("authorize")).toBeChecked();
   fireEvent.click(screen.getByText("custom"));
-  expect(screen.getAllByRole("checkbox")).toHaveLength(6);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(7);
+  expect(checkbox("allowScripts")).not.toBeChecked();
+  fireEvent.click(checkbox("allowScripts"));
+  expect(checkbox("allowScripts")).toBeChecked();
   expect(screen.queryByRole("checkbox", { name: /group\./ })).toBeNull();
   expect(checkbox("tool_config")).not.toBeChecked();
   for (const id of [

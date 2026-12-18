@@ -2615,3 +2615,21 @@ async def test_evolution_requires_each_frozen_assertion_and_scores_the_same_answ
     assert row["status"] == "VALID" and row["quality_score"] == 0
     assert [m["evidence_ref"] for m in row["scores"]] == ["run", "run"]
     assert row["passed"] is False and row["required_passed"] is False
+
+
+def test_process_summary_is_bounded_and_excludes_tool_content():
+    from management.services.evaluation.execution import process_summary
+
+    events = [{"type": "tool", "tool_name": "lookup", "arguments": {"key": "private"}, "result": "private"}] * 150
+    process = process_summary("run-id", events)
+    assert process["execution_id"] == "run-id" and process["tool_calls"] == 150
+    assert len(process["steps"]) <= 100 and not process["complete"]
+    assert "private" not in str(process)
+    assert not process_summary("run-id", [])["complete"]
+
+
+def test_execution_errors_do_not_dilute_zero_or_reclassify_multi_metric_failures():
+    from management.services.evaluation.execution import aggregate_results
+
+    assert aggregate_results([(0, "fail"), (0.9, "fail"), (None, None), (0.6, "pass")]) == (0.5, 1, 2)
+    assert aggregate_results([(None, None)]) == (None, 0, 0)

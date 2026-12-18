@@ -8,6 +8,7 @@ from time import monotonic
 from types import SimpleNamespace
 from uuid import uuid4
 
+from contracts.evolution_skill import ScriptGrant, script_digest
 from contracts.agentos import (
     ANALYSIS_TOOL_BINDING_PREFIX, KNOWLEDGE_TOOL_BINDING_PREFIX, EvaluationAgentRun, EvaluationAnalysisTool,
     EvaluationFileTool, EvaluationSkillTool, EvolutionScope, PreparedEvaluationRun,
@@ -284,6 +285,7 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
                     task_id=task_id, attempt_id=attempt_id, candidate_id=candidate_id, phase=phase,
                     case_id=case_id, expected_core=snapshot["core"], expected_runtime_build=snapshot["runtime_build"],
                     asset_digest=snapshot["asset_digest"], changes=changes, new_skill=new_skill,
+                    script_grants=script_grants(snapshot.get("targets", []), changes, new_skill, candidate_id),
                     workbench_run_id=uuid4().hex if snapshot.get("workbench") else None,
                 )
                 payload = baseline.model_copy(update={
@@ -331,6 +333,22 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
     return {"report_ref": report, "cases": rows, "agent_runs": agent_runs, "status": status}
 
 
+def script_grants(targets, changes, draft, candidate_id):
+    """Derive grants from the frozen scope, including baseline runs with no edits."""
+    grants = []
+    for target in targets:
+        if target["component"] != "skill_script":
+            continue
+        identity = {k: target[k] for k in ("binding_id", "skill_id")}
+        path = target["field_path"]
+        text = next((d["after"] for d in changes if d["component"] == "skill_script"
+                     and d["field_path"] == path and all(d[k] == v for k, v in identity.items())), target["value"])
+        grants.append(ScriptGrant(**identity, path=path, sha256=script_digest(text)))
+    for path, text in ((draft or {}).get("files") or {}).items():
+        grants.append(ScriptGrant(candidate_id=candidate_id, path=path, sha256=script_digest(text)))
+    return grants
+
+
 def verified_receipt(result, scope):
     receipt = result.receipt
     if not receipt or any(receipt.get(key) != value for key, value in {
@@ -354,7 +372,7 @@ def _history(inputs, answer):
             SimpleNamespace(role="assistant", content=answer, minio_files=[])]
 
 
-async def trial_pair(task_id, attempt_id, candidate_id, agent_id, version, changes, body, user, tenant, expected):
+async def trial_pair(task_id, attempt_id, candidate_id, agent_id, version, changes, body, user, tenant, expected, targets=()):
     """Reuse the signed evaluation route, without opening or scoring an evaluation."""
     from nexent.monitor.local_content import local_content_value
 
@@ -372,7 +390,8 @@ async def trial_pair(task_id, attempt_id, candidate_id, agent_id, version, chang
         scope = EvolutionScope(task_id=task_id, attempt_id=attempt_id, candidate_id=cid, phase="TRIAL",
                                case_id=len(turns), expected_core=frozen["core"],
                                expected_runtime_build=frozen["runtime_build"], asset_digest=frozen["asset_digest"],
-                               attachment_digests=frozen["attachments"], changes=edits)
+                               attachment_digests=frozen["attachments"], changes=edits,
+                               script_grants=script_grants(targets, edits, None, cid))
         payload = prepared.model_copy(update=dict(input=inputs, conversation_id=-uuid4().int, evolution_scope=scope))
         started = monotonic()
         run = await _run_case(_agentos_client(), payload, None, user, tenant)
@@ -380,5 +399,6 @@ async def trial_pair(task_id, attempt_id, candidate_id, agent_id, version, chang
         tools = [event["tool_name"] for event in run.events if event.get("type") == "tool" and event.get("tool_name")]
         results[name] = dict(answer=local_content_value(receipt["root_answer"], redact_json_strings=True),
                              execution_id=receipt["execution_id"], duration_ms=round((monotonic() - started) * 1000),
-                             model_calls=len(receipt["requests"]), tools=tools, agent_runs=1)
+                             model_calls=len(receipt["requests"]), tools=tools, agent_runs=1,
+                             script_calls=[call for s in receipt["skills"] for call in s.get("script_calls", [])])
     return results

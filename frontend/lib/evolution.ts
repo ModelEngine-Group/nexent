@@ -24,9 +24,15 @@ export const groupComponents = (group: keyof typeof SCOPE_GROUPS) =>
 export function componentScope(
   mode: "auto" | "custom",
   components: ComponentId[],
-  config: boolean
+  config: boolean,
+  scripts = false
 ): EvolutionScope | null {
-  if (mode === "auto") return { scope_mode: "auto", allow_tool_config: config };
+  if (mode === "auto")
+    return {
+      scope_mode: "auto",
+      allow_tool_config: config,
+      ...(scripts && { allow_skill_script: true }),
+    };
   return components.length
     ? { scope_mode: "custom", components: [...new Set(components)] }
     : null;
@@ -82,12 +88,18 @@ export function formRequest(values: StartValues) {
     scope_mode = "auto",
     components = [],
     allow_tool_config = false,
+    allow_skill_script = false,
     title,
     primary_evaluator_id,
     required_evaluator_ids = [],
     ...rest
   } = values;
-  const scope = componentScope(scope_mode, components, allow_tool_config);
+  const scope = componentScope(
+    scope_mode,
+    components,
+    allow_tool_config,
+    allow_skill_script
+  );
   if (
     !scope ||
     !title?.trim() ||

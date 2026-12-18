@@ -98,6 +98,13 @@ async def assess_case(snapshot, case, receipt, events, history, user_id, tenant_
     }
 
 
+def _ran_script(skill, path, text):
+    from contracts.evolution_skill import script_digest
+
+    return any(call.get("path") == path and call.get("sha256") == script_digest(text)
+               and call.get("success") is True for call in skill.get("script_calls", []))
+
+
 def _observed(change, receipt):
     component, value = change["component"], change["after"]
     if component == "prompt":
@@ -106,6 +113,8 @@ def _observed(change, receipt):
         for skill in receipt.get("skills", []):
             if skill["binding_id"] != change["binding_id"] or skill["skill_id"] != change["skill_id"]:
                 continue
+            if component == "skill_script":
+                return _ran_script(skill, change["field_path"], value)
             if component == "skill_description":
                 return skill.get("description_digest") == _text_digest(value) and skill["skill_read"]
             return skill["skill_read"] and skill.get("content_digest") == _text_digest(value.strip())
@@ -181,8 +190,12 @@ def _effect(change, receipt):
     if component.startswith("skill_") or component == "new_skill":
         guide = _guide(receipt, change)
         effect["skill_read"] = bool(guide and guide.get("skill_read"))
+        if guide and guide.get("script_calls"):
+            effect["script_calls"] = guide["script_calls"]
         if component == "new_skill":
-            return dict(effect, observed=effect["skill_read"])
+            return dict(effect, observed=effect["skill_read"] and all(
+                _ran_script(guide, path, text) for path, text in change["after"].get("files", {}).items()
+            ))
     if component.startswith("tool_"):
         calls = [call for tool in receipt.get("tools", [])
                  if tool["binding_id"] == change["binding_id"] and tool["tool_id"] == change["tool_id"]
@@ -218,7 +231,11 @@ def check_joint_skill(rows, skill, groups):
             not guide["skill_read"] or guide.get("content_digest") != _text_digest(skill["content"].strip())
         ):
             row.update(status="INCONCLUSIVE", passed=False, quality_score=None, reason="missing_skill_read")
-        elif case_id in negatives and guide["skill_read"]:
+        elif case_id in positives | variants and any(
+            not _ran_script(guide, path, text) for path, text in skill.get("files", {}).items()
+        ):
+            _missing(row, "skill_script")
+        elif case_id in negatives and (guide["skill_read"] or guide.get("script_calls")):
             row.update(passed=False, reason="unexpected_skill_read")
         elif case_id in variants and row["answer"] in positive_outputs:
             row.update(passed=False, reason="unchanged_variant_answer")

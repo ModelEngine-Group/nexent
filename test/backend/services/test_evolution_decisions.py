@@ -86,3 +86,15 @@ def test_failed_sibling_does_not_become_parent():
     assert set(result.values()) == {1, 4, 5}
     assert set(change_origins(3, lineage, [prompt, tool]).values()) == {1, 3}
     assert set(change_origins(5, lineage, [prompt, skill]).values()) == {1, 4}
+
+
+def test_script_edit_preserves_whitespace_and_rejects_invalid_files():
+    from management.services.evolution.decisions import apply_edit
+
+    target = dict(component="skill_script", binding_id=10, skill_id=1, field_path="scripts/fee.py", value="print(30)\n")
+    delta, changes = apply_edit([], target, "print(50)\n")
+    assert delta["after"].endswith("\n")
+    assert apply_edit(changes, target, target["value"])[1] == []
+    for code in ["import sys", "print(", "import subprocess"]:
+        with pytest.raises(ValueError):
+            apply_edit([], target, code)

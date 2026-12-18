@@ -145,6 +145,16 @@ export function CaseEvidence({ rows }: { rows: ExecutionEvidence[] }) {
                 {effect.binding_id && "#" + effect.binding_id} ·{" "}
                 {effect.field_path}
               </span>
+              {effect.script_calls?.map((call, index) => (
+                <Tag
+                  key={index}
+                  color={call.success ? "success" : "error"}
+                  title={call.sha256}
+                >
+                  {call.path} · {e(call.success ? "scriptRan" : "scriptFailed")}{" "}
+                  · {call.sha256.slice(0, 12)}
+                </Tag>
+              ))}
               {effect.skill_read != null && (
                 <Tag>{e(effect.skill_read ? "skillRead" : "skillNotRead")}</Tag>
               )}
@@ -336,6 +346,12 @@ function VersionValue({
         <strong>{value.name}</strong>
         <span>{value.description}</span>
         <Readable value={value.content} />
+        {Object.entries(value.files ?? {}).map(([path, code]) => (
+          <div key={path}>
+            <strong>{path}</strong>
+            <pre className="overflow-auto whitespace-pre">{code}</pre>
+          </div>
+        ))}
       </Flex>
     );
   const text = String(value);

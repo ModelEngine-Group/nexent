@@ -116,11 +116,12 @@ def observe_skill_usage(
     trigger_kind: SkillTriggerKind,
 ) -> None:
     """Best-effort convenience entry point used by all Skill integrations."""
-    if skill_id and trigger_kind == "guide_read":
+    if skill_id and trigger_kind in ("guide_read", "script_started"):
         from opentelemetry import trace
 
+        prefix = "nexent.local.nexent.skill" if trigger_kind == "guide_read" else "nexent.local.nexent.script_skill"
         trace.get_current_span().set_attributes({
-            "nexent.local.nexent.skill.id": str(skill_id),
-            "nexent.local.nexent.skill.name": skill_name,
+            f"{prefix}.id": str(skill_id),
+            f"{prefix}.name": skill_name,
         })
     SkillUsageObservation.for_skill(skill_id, skill_name, trigger_kind).trigger()
