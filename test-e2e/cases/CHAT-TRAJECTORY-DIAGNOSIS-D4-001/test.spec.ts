@@ -279,8 +279,10 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await button("返回可观测中心").click();
   });
   await contract.assertion(contract.expectedIds("assertions")[0], async () => {
-    await expect(checkbox("独立执行 3")).toBeChecked();
-    await expect(page.getByText(/已选 2 条/)).toBeVisible();
+    await expect(checkbox("独立执行 3")).not.toBeChecked();
+    await expect(button("诊断归因")).toBeDisabled();
+    await checkbox("独立执行 3").check();
+    await expect(page.getByText(/已选 1 条/)).toBeVisible();
     expect(filters.at(-1)?.searchParams.get("page")).toBe("2");
     await toggle("成功");
     await expect(button("诊断归因")).toBeDisabled();

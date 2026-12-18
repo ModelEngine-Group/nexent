@@ -61,6 +61,25 @@ export const evolutionService = {
     }
     throw new Error("case_unavailable");
   },
+  diagnosisHistory: (page: number, signal: AbortSignal) =>
+    request<{
+      total: number;
+      items: {
+        history_id: number;
+        create_time: string;
+        summary: Record<string, number>;
+      }[];
+    }>(
+      routes.diagnosisHistory + "?limit=10&offset=" + (page - 1) * 10,
+      undefined,
+      signal
+    ),
+  diagnosisDetail: (id: number, signal: AbortSignal) =>
+    request<{ request: DiagnosisRequest; report: DiagnosisReport }>(
+      routes.diagnosisHistory + "/" + id,
+      undefined,
+      signal
+    ),
   analyze: (params: DiagnosisRequest, signal?: AbortSignal) =>
     request<DiagnosisReport>(routes.analyze, params, signal),
   tasks: (params: TaskFilters) => request<TaskList>(routes.tasks(params)),

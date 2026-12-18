@@ -40,6 +40,23 @@ function useInvestigation(scope: string) {
       previous.scope === scope ? { ...previous, ...patch } : previous
     );
   }
+  async function openHistory(id: number) {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    edit({ loading: true, error: false });
+    try {
+      const saved = await evolutionService.diagnosisDetail(id, request.signal);
+      if (!request.signal.aborted)
+        set({
+          ...initial(scope),
+          ...saved.request,
+          report: { ...saved.report, history_id: id },
+        });
+    } catch {
+      if (!request.signal.aborted) edit({ error: true, loading: false });
+    }
+  }
   async function start() {
     pending.current?.abort();
     const request = new AbortController();
@@ -64,7 +81,7 @@ function useInvestigation(scope: string) {
       if (!request.signal.aborted) edit({ error: true, loading: false });
     }
   }
-  return { ...state, select, edit, start };
+  return { ...state, select, edit, start, openHistory };
 }
 
 const Investigation = createContext<ReturnType<typeof useInvestigation> | null>(

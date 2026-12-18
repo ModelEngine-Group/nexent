@@ -181,7 +181,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
     scrollLeft:
       panel.current?.querySelector(".ant-table-content")?.scrollLeft ?? 0,
   });
-  const selection = useReplySelection(request, records.data, saved, remember);
+  const selection = useReplySelection(request, records.data, remember);
   const toggleExpand = (row: TrajectoryRecord) => {
     const id = recordKey(row);
     setExpanded(

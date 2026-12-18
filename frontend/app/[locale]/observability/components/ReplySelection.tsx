@@ -179,12 +179,10 @@ function selectable(row: TrajectoryRecord): TraceSelection[] {
 export function useReplySelection(
   params: RecordsRequest,
   page: RecordsPage | undefined,
-  saved: TrajectoryListState | undefined,
   remember: (chosen: TrajectoryListState["chosen"]) => TrajectoryListState
 ) {
-  const [chosen, choose] = useState<TrajectoryListState["chosen"]>(
-    saved?.chosen ?? []
-  );
+  // A return trip restores the table position, never a submitted batch.
+  const [chosen, choose] = useState<TrajectoryListState["chosen"]>([]);
   const { t } = useTranslation();
   const filtered = [
     params.opinion,
@@ -203,11 +201,16 @@ export function useReplySelection(
   const count = page?.matched_reply_count ?? 0;
   const total = count + (page?.independent_execution_count ?? 0);
   const selected = new Set(chosen.map((r) => sourceKey(r.source)));
+  function reference(row: TraceSelection) {
+    const record = page?.items.find(r => String(r.conversation_id) === String(row.source.conversation_id));
+    return {source: row.source, title: record?.conversation_title || record?.root_agent_name || undefined,
+      startedAt: row.started_at};
+  }
   const toggle = (rows: TraceSelection[], checked: boolean) =>
     choose((prev) =>
       mergeSelection(
         prev,
-        rows.map(({ source }) => ({ source })),
+        rows.map(reference),
         checked
       )
     );
@@ -273,7 +276,7 @@ export function useReplySelection(
         choose((prev) =>
           mergeSelection(
             prev,
-            rows.map(({ source }) => ({ source })),
+            rows.map(reference),
             true
           )
         );

@@ -16,7 +16,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
 from management.api.evolution import attribution, tasks
-from management.db.evolution.models import EvolutionTask
+from management.db.evolution.models import DiagnosisHistory, EvolutionTask
 from management.services.conversation import reply_trace
 from management.services.evolution import trace_agent
 
@@ -46,6 +46,7 @@ def test_diagnosis_access(monkeypatch):
     monkeypatch.setattr(trace_agent, "_ask", lambda *args: calls.append(args))
     with context_database(monkeypatch) as engine, TestClient(app) as client:
         EvolutionTask.__table__.create(engine)
+        DiagnosisHistory.__table__.create(engine)
         ConversationRunAdmission.__table__.create(engine, checkfirst=True)
         run, tid = uuid4().hex, str(uuid4())
         with get_db_session() as session:
@@ -87,6 +88,21 @@ def test_diagnosis_access(monkeypatch):
             assert session.scalar(select(EvolutionTask)) is None
             assert session.get(ConversationMessage, 2).message_content == "private answer"
             assert session.query(ConversationMessage).count() == 2
+
+        history = "/api/attribution/history"
+        mine = {"Authorization": "ops"}
+        other = {"Authorization": "owner"}
+        page = client.get(history, headers=mine).json()
+        assert page["total"] == 2 and "private" not in str(page)
+        assert client.get(history, headers=other).json()["total"] == 0
+        path = f"{history}/{answer.json()['history_id']}"
+        assert client.get(path, headers=other).status_code == 404
+        assert client.get(path, headers=mine).json()["report"]["items"] == answer.json()["items"]
+        assert client.get(path, headers=mine).headers["Cache-Control"] == "no-store"
+        assert reads == [[tid], [tid], [tid]] and not calls
+        monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)
+        assert client.get(path, headers=mine).status_code == 403
+        monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", True)
 
         from management.services.evolution import runner
 

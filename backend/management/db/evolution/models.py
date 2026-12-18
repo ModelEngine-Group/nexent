@@ -7,6 +7,19 @@ from sqlalchemy.dialects.postgresql import JSONB
 from management.db.base import SCHEMA, TableBase
 
 
+class DiagnosisHistory(TableBase):
+    __tablename__ = "diagnosis_history_t"
+    __table_args__ = (
+        Index("ix_diagnosis_history_owner", "tenant_id", "created_by", "history_id"),
+        {"schema": SCHEMA},
+    )
+
+    history_id = Column(Integer, primary_key=True, comment="One explicitly submitted diagnosis")
+    tenant_id = Column(String(100), nullable=False, comment="Tenant at submission")
+    summary = Column(JSONB, nullable=False, comment="Counts only, for the private history list")
+    snapshot = Column(JSONB, nullable=False, comment="Request and report, without archive bodies")
+
+
 class EvolutionTask(TableBase):
     __tablename__ = "evolution_task_t"
     __table_args__ = (

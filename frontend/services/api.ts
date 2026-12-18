@@ -52,6 +52,7 @@ export const API_ENDPOINTS = {
   },
   evolution: {
     analyze: API_BASE_URL + "/attribution/analyze",
+    diagnosisHistory: API_BASE_URL + "/attribution/history",
     tasks: (params?: object) => {
       const query = new URLSearchParams();
       Object.entries(params || {}).forEach(([key, value]) => {

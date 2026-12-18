@@ -166,7 +166,7 @@ export interface TrajectoryListState {
   sorting: Pick<RecordsRequest, "sort_by" | "sort_order">;
   directoryLabels: Partial<Record<DirectoryField, string>>;
   search: string;
-  chosen: { source: TraceSource }[];
+  chosen: { source: TraceSource; title?: string; startedAt?: string | null }[];
   scrollTop: number;
   scrollLeft: number;
 }

@@ -91,7 +91,7 @@ def _missing():
 def resolve_source(session, source, user_id, tenant_id, roles, *, lock=False) -> dict:
     """No matching by timestamp, message position or text, including pre-migration replies."""
     m, q, c, e = ConversationMessage, aliased(ConversationMessage), ConversationRecord, TrajectoryExecution
-    stmt = select(m, q.message_content, q.minio_files, c.workbench_config_version, c.workbench_config).join(
+    stmt = select(m, q.message_content, q.minio_files, c.workbench_config_version, c.workbench_config, c.conversation_title).join(
         c, c.conversation_id == m.conversation_id,
     ).join(q, q.message_id == m.source_user_message_id).join(
         UserTenant, UserTenant.user_id == c.created_by,
@@ -110,7 +110,7 @@ def resolve_source(session, source, user_id, tenant_id, roles, *, lock=False) ->
     row = session.execute(stmt).first()
     if not row:
         raise _missing()
-    reply, question, files, wb_version, wb_config = row
+    reply, question, files, wb_version, wb_config, title = row
     version = source_for(reply)
     if version != source:
         raise AppException(ErrorCode.AGENT_EVOLUTION_CONFLICT, "Reply or feedback changed",
@@ -126,7 +126,7 @@ def resolve_source(session, source, user_id, tenant_id, roles, *, lock=False) ->
     first = segments[0]
     return {
         "source": version, "run_id": reply.source_run_id, "tenant_id": tenant_id, "user_id": reply.created_by,
-        "question": question, "answer": reply.message_content, "comment": reply.opinion_comment,
+        "conversation_title": title, "question": question, "answer": reply.message_content, "comment": reply.opinion_comment,
         "opinion_flag": reply.opinion_flag, "agent_id": first.agent_id, "agent_version_no": first.agent_version_no,
         "message_index": reply.message_index, "minio_files": json.loads(files) if isinstance(files, str) else files,
         "executions": [str(s.trajectory_id) for s in segments], "started_at": first.started_at,
@@ -137,16 +137,19 @@ def resolve_source(session, source, user_id, tenant_id, roles, *, lock=False) ->
 def resolve_execution(session, source, tenant_id):
     """Load exactly the indexed capture, including runs without a reply."""
     e, c = TrajectoryExecution, ConversationRecord
-    row = session.scalar(select(e).join(c, c.conversation_id == e.conversation_id).join(
+    record = session.execute(select(e, c.conversation_title).join(c, c.conversation_id == e.conversation_id).join(
         UserTenant, UserTenant.user_id == c.created_by,
     ).join(UserAccount, UserAccount.user_id == c.created_by).where(
         e.trajectory_id == source["trajectory_id"], e.conversation_id == source["conversation_id"],
         e.delete_flag == "N", e.created_by == c.created_by, c.delete_flag == "N",
         UserTenant.tenant_id == tenant_id, UserTenant.delete_flag == "N", UserAccount.delete_flag == "N",
-    ))
-    if not row or row.status in {"expired", "not_captured"}:
+    )).first()
+    if not record:
+        raise _missing()
+    row, title = record
+    if row.status in {"expired", "not_captured"}:
         raise _missing()
     return {
-        "source": source, "tenant_id": tenant_id, "user_id": row.created_by, "agent_id": row.agent_id,
+        "source": source, "conversation_title": title, "tenant_id": tenant_id, "user_id": row.created_by, "agent_id": row.agent_id,
         "agent_version_no": row.agent_version_no, "executions": [str(row.trajectory_id)],
     }

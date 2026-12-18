@@ -476,6 +476,7 @@ export interface DiagnosisFinding {
   counterevidence: StepReference[];
 }
 export interface DiagnosisReport {
+  history_id?: number;
   method: "trace_agent" | "jiuwen_rsi";
   counts: Record<string, number>;
   model_calls?: number;
@@ -490,6 +491,7 @@ export interface DiagnosisReport {
   }[];
   items: {
     source: DiagnosisSource;
+    title?: string;
     status: "findings" | "no_findings" | "insufficient_evidence" | "failed";
     model_calls?: number;
     statistics?: Record<string, number | null>;

@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Authorize each source and assemble an ephemeral, version-scoped investigation."""
+"""Authorize each source and assemble a version-scoped investigation."""
 
 import logging
 from collections import Counter
@@ -52,6 +52,37 @@ class Analysis(StrictBody):
             raise ValueError("Deep analysis requires a single execution")
         self.sources = list({s.model_dump_json(): s for s in self.sources}.values())
         return self
+
+
+def authorize_history(snapshot, user, tenant):
+    """Recheck the original sources without rereading archive bodies or invoking a model."""
+    from contracts.constants import environment
+    from contracts.roles import has_any_role
+    from infrastructure.rdb.client import get_db_session
+    from management.db.conversation.trace_source import actor_roles, resolve_execution, resolve_source
+    from management.db.evaluation.runs import get_agent_evaluation, get_agent_evaluation_case
+
+    sources = Analysis.model_validate(snapshot["request"]).sources
+    items = snapshot["report"]["items"]
+    if isinstance(sources[0], Evaluation):
+        get_agent_evaluation(sources[0].agent_evaluation_id, tenant)
+        for source, item in zip(sources, items, strict=True):
+            if "source_unavailable" not in item["missing"]:
+                case = get_agent_evaluation_case(source.agent_evaluation_case_id, tenant)
+                if case["agent_evaluation_id"] != source.agent_evaluation_id:
+                    raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND)
+        return
+    with get_db_session() as session:
+        roles = actor_roles(session, user, tenant)
+        if not environment.TRAJECTORY_READ_ENABLED or not has_any_role(roles, {"OPS", "SU"}):
+            raise AppException(ErrorCode.COMMON_FORBIDDEN)
+        for source, item in zip(sources, items, strict=True):
+            if "source_unavailable" in item["missing"] and not item.get("segments"):
+                continue
+            if isinstance(source, Execution):
+                resolve_execution(session, source.model_dump(mode="json"), tenant)
+            else:
+                resolve_source(session, source.model_dump(), user, tenant, roles)
 
 
 async def _load(source, user, tenant):
@@ -113,6 +144,7 @@ async def analyze(body, user, tenant):
             if body.mode == "deep" and len(record["segments"]) != 1:
                 raise AppException(ErrorCode.AGENT_EVOLUTION_INVALID, details={"reason": "single_execution_required"})
             item["segments"] = record["segments"]
+            item["title"] = record.get("conversation_title") or record.get("agent_name")
             item.update(await analyze_trace(record, user, tenant, body.objective.strip(), body.mode, usage=item))
         except AppException:
             if len(body.sources) == 1:

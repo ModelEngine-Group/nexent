@@ -12,6 +12,8 @@ import {
   Drawer,
   Flex,
   Input,
+  Pagination,
+  Spin,
   Space,
   Tag,
   Typography,
@@ -22,7 +24,7 @@ import {
   useEvolutionText,
 } from "@/hooks/evolution/useEvolution";
 import { useDiagnosis } from "@/hooks/evolution/diagnosis";
-import { TracePicker, sourceName } from "./TracePicker";
+import { sourceName } from "./TracePicker";
 import type {
   StartValues,
   DiagnosisSource,
@@ -95,16 +97,77 @@ export function Step(props: { reference: StepReference; close: () => void }) {
   );
 }
 
+function DiagnosisHistory({ open }: { open: (id: number) => void }) {
+  const t = useEvolutionText();
+  const { scope } = useEvolutionAccess();
+  const [page, setPage] = useState(1);
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["diagnosisHistory", ...scope, page],
+    queryFn: ({ signal }) => evolutionService.diagnosisHistory(page, signal),
+    retry: false,
+    gcTime: 0,
+  });
+  if (isError)
+    return <Alert type="warning" message={t("diagnosis.unavailable")} />;
+  if (isLoading || !data) return <Spin />;
+  if (!data.items.length)
+    return (
+      <Typography.Text type="secondary">
+        {t("diagnosis.noHistory")}
+      </Typography.Text>
+    );
+  return (
+    <Flex vertical gap="small">
+      {data.items.map(({ history_id, create_time, summary }) => (
+        <button
+          type="button"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--color-border)] p-3 text-left hover:border-[var(--color-brand)]"
+          key={history_id}
+          onClick={() => open(history_id)}
+        >
+          <strong>{new Date(create_time).toLocaleString()}</strong>
+          {Object.entries(summary)
+            .filter(([, value]) => value > 0)
+            .map(([key, value]) => (
+              <Tag key={key}>
+                {t("diagnosis." + key)} {value}
+              </Tag>
+            ))}
+          {!summary.findings &&
+            !summary.failed &&
+            !summary.insufficient_evidence && (
+              <Tag>{t("diagnosis.no_findings")}</Tag>
+            )}
+          <span className="ms-auto text-[var(--color-brand)]">
+            {t("diagnosis.viewReport")}
+          </span>
+        </button>
+      ))}
+      <Pagination
+        size="small"
+        hideOnSinglePage
+        current={page}
+        onChange={setPage}
+        pageSize={10}
+        showSizeChanger={false}
+        total={data.total}
+      />
+    </Flex>
+  );
+}
+
 export function DiagnosisResults({
   report,
   selected,
   onSelect,
   onLocate,
+  titles,
 }: {
   report: DiagnosisReport;
   selected: string[];
   onSelect: (ids: string[]) => void;
   onLocate: (ref: StepReference) => void;
+  titles?: Map<string, string>;
 }) {
   const t = useEvolutionText();
   const access = useEvolutionAccess();
@@ -129,16 +192,13 @@ export function DiagnosisResults({
   return (
     <Flex vertical gap="middle">
       <Flex wrap gap="small">
-        {Object.entries(report.counts).map(([k, v]) => (
-          <Tag key={k}>
-            {label(k)} {v}
-          </Tag>
-        ))}
-        {report.model_calls != null && (
-          <Tag>
-            {label("investigationCalls")} {report.model_calls}
-          </Tag>
-        )}
+        {Object.entries(report.counts)
+          .filter(([, v]) => v > 0)
+          .map(([k, v]) => (
+            <Tag key={k}>
+              {label(k)} {v}
+            </Tag>
+          ))}
         <Tag color="blue">
           {label("selected")} {selected.length}
         </Tag>
@@ -239,7 +299,15 @@ export function DiagnosisResults({
       {report.items.map((item, i) => (
         <Card size="small" key={i}>
           <Flex gap="small" wrap>
-            <Typography.Text strong>{sourceName(item.source)}</Typography.Text>
+            <Typography.Text strong>
+              {titles?.get(sourceName(item.source)) ||
+                item.title ||
+                ("agent_evaluation_id" in item.source
+                  ? label("caseLabel")
+                  : label("session")) +
+                  " " +
+                  (i + 1)}
+            </Typography.Text>
             <Tag
               color={
                 item.status === "failed"
@@ -265,46 +333,63 @@ export function DiagnosisResults({
               </Typography.Text>
             ))}
           </Flex>
-          {item.process && (
-            <Flex vertical gap={4}>
-              <Typography.Text copyable>
-                {item.process.execution_id}
-              </Typography.Text>
-              {item.process.steps.map((step) => (
-                <Space key={step.order}>
-                  <span>
-                    {step.order}. {step.name}
-                  </span>
-                  {step.success === false && (
-                    <Tag color="error">{label("failed")}</Tag>
-                  )}
-                  {step.parameters_changed && (
-                    <Tag>{label("parametersChanged")}</Tag>
-                  )}
-                  {step.result_changed && <Tag>{label("resultChanged")}</Tag>}
-                </Space>
-              ))}
-            </Flex>
-          )}
-          {item.segments?.map((s) => (
-            <div key={s.trajectory_id}>
-              #{s.agent_id ?? "?"} · v{s.agent_version_no ?? "?"} ·{" "}
-              {s.trajectory_id} ·{" "}
-              {label(s.complete ? "complete" : "incomplete_capture")}
+          {item.findings.map((issue) => (
+            <div key={issue.id} className="mt-2">
+              <Typography.Text strong>{issue.phenomenon}</Typography.Text>
+              <div>{issue.cause}</div>
+              {issue.verification && (
+                <Typography.Text type="secondary">
+                  {label("verification")} · {issue.verification}
+                </Typography.Text>
+              )}
             </div>
           ))}
-          {item.statistics && (
-            <Flex className="mt-2" wrap gap="small">
-              {Object.entries(item.statistics).map(([k, v]) => (
-                <Tag key={k}>
-                  {label(k)} {v ?? "?"}
+          <details className="mt-2">
+            <summary className="cursor-pointer text-[var(--color-text-secondary)]">
+              {label("details")}
+            </summary>
+            <div>{sourceName(item.source)}</div>
+            {item.process && (
+              <Flex vertical gap={4}>
+                <Typography.Text copyable>
+                  {item.process.execution_id}
+                </Typography.Text>
+                {item.process.steps.map((step) => (
+                  <Space key={step.order}>
+                    <span>
+                      {step.order}. {step.name}
+                    </span>
+                    {step.success === false && (
+                      <Tag color="error">{label("failed")}</Tag>
+                    )}
+                    {step.parameters_changed && (
+                      <Tag>{label("parametersChanged")}</Tag>
+                    )}
+                    {step.result_changed && <Tag>{label("resultChanged")}</Tag>}
+                  </Space>
+                ))}
+              </Flex>
+            )}
+            {item.segments?.map((s) => (
+              <div key={s.trajectory_id}>
+                #{s.agent_id ?? "?"} · v{s.agent_version_no ?? "?"} ·{" "}
+                {s.trajectory_id} ·{" "}
+                {label(s.complete ? "complete" : "incomplete_capture")}
+              </div>
+            ))}
+            {item.statistics && (
+              <Flex className="mt-2" wrap gap="small">
+                {Object.entries(item.statistics).map(([k, v]) => (
+                  <Tag key={k}>
+                    {label(k)} {v ?? "?"}
+                  </Tag>
+                ))}
+                <Tag>
+                  {label("investigationCalls")} {item.model_calls}
                 </Tag>
-              ))}
-              <Tag>
-                {label("investigationCalls")} {item.model_calls}
-              </Tag>
-            </Flex>
-          )}
+              </Flex>
+            )}
+          </details>
         </Card>
       ))}
     </Flex>
@@ -364,15 +449,74 @@ export function Diagnosis() {
   const access = useEvolutionAccess();
   const t = useEvolutionText();
   const [step, setStep] = useState<StepReference>();
+  const [history, setHistory] = useState(false);
   const evaluation = state.sources.some((s) => "agent_evaluation_id" in s);
+  const names = new Map(
+    state.origin?.chosen.map((entry) => [sourceName(entry.source), entry])
+  );
+  const titles = new Map(
+    state.sources.map((source, i) => {
+      const key = sourceName(source);
+      const entry = names.get(key);
+      const item = state.report?.items[i];
+      const title =
+        item?.title ||
+        entry?.title ||
+        t(
+          "diagnosis." +
+            ("agent_evaluation_id" in source ? "caseLabel" : "session")
+        );
+      const kind =
+        "trajectory_id" in source
+          ? "executions"
+          : "assistant_message_id" in source
+            ? "replies"
+            : "cases";
+      return [
+        key,
+        [
+          title,
+          t("diagnosis." + kind) + " " + (i + 1),
+          entry?.startedAt && new Date(entry.startedAt).toLocaleString(),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ];
+    })
+  );
+  function open(id: number) {
+    setStep(undefined);
+    launch(undefined);
+    setHistory(false);
+    void state.openHistory(id);
+  }
   return (
     <Flex vertical gap="middle">
-      {state.origin && access.observe && (
-        <div>
+      <Flex justify="space-between" gap="small" wrap>
+        {access.observe && (
           <Button onClick={() => router.push("/observability")}>
-            {t("returnList")}
+            {state.origin ? t("returnList") : t("diagnosis.chooseTraces")}
           </Button>
-        </div>
+        )}
+        {!!state.sources.length && (
+          <Button disabled={state.loading} onClick={() => setHistory(true)}>
+            {t("diagnosis.history")}
+          </Button>
+        )}
+      </Flex>
+      <Drawer
+        open={history}
+        destroyOnHidden
+        onClose={() => setHistory(false)}
+        title={t("diagnosis.history")}
+        width={540}
+      >
+        {history && <DiagnosisHistory open={open} />}
+      </Drawer>
+      {!state.sources.length && (
+        <Card title={t("diagnosis.history")}>
+          <DiagnosisHistory open={open} />
+        </Card>
       )}
       <Card
         title={t("diagnosis.sources") + " (" + state.sources.length + ")"}
@@ -391,21 +535,15 @@ export function Diagnosis() {
         }
       >
         <Flex vertical gap="middle">
-          {access.observe && !evaluation && (
-            <TracePicker
-              sources={state.sources}
-              select={(sources) => state.select(sources, state.origin)}
-              loading={state.loading}
-            />
-          )}
           {!state.sources.length && (
             <Typography.Text type="secondary">
               {t("diagnosis.hint")}
             </Typography.Text>
           )}
-          <Flex wrap gap="small">
+          <Flex className="max-h-48 overflow-y-auto" vertical gap="small">
             {state.sources.map((source, i) => (
               <Tag
+                className="!flex !items-center !justify-between !whitespace-normal !p-2"
                 key={sourceName(source)}
                 closable
                 onClose={() =>
@@ -415,18 +553,20 @@ export function Diagnosis() {
                   )
                 }
               >
-                {sourceName(source)}
+                {titles.get(sourceName(source))}
               </Tag>
             ))}
           </Flex>
-          <Input.TextArea
-            value={state.objective}
-            disabled={state.loading}
-            onChange={(e) => state.edit({ objective: e.target.value })}
-            maxLength={2000}
-            rows={2}
-            placeholder={t("diagnosis.objective")}
-          />
+          {!!state.sources.length && (
+            <Input.TextArea
+              value={state.objective}
+              disabled={state.loading}
+              onChange={(e) => state.edit({ objective: e.target.value })}
+              maxLength={2000}
+              rows={2}
+              placeholder={t("diagnosis.objective")}
+            />
+          )}
           <Flex align="center" gap="middle" wrap>
             <Button
               type="primary"
@@ -437,9 +577,9 @@ export function Diagnosis() {
                 void state.start();
               }}
             >
-              {t("diagnosis.start")}
+              {t(state.report ? "diagnosis.again" : "diagnosis.start")}
             </Button>
-            {!evaluation && (
+            {!!state.sources.length && !evaluation && (
               <Checkbox
                 disabled={state.sources.length !== 1 || state.loading}
                 checked={state.deep}
@@ -460,6 +600,7 @@ export function Diagnosis() {
       {state.report && (
         <DiagnosisResults
           report={state.report}
+          titles={titles}
           selected={state.selected}
           onSelect={(selected) => state.edit({ selected })}
           onLocate={setStep}

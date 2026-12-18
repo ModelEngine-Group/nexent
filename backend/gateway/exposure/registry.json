@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-778-rows",
+  "revision": "generated-780-rows",
   "routes": [
     {
       "method": "GET",
@@ -1846,6 +1846,28 @@
       "target": "management",
       "source": "backend/management/api/evolution/attribution.py",
       "route_id": "route-dfcddfcbc2c39a6d",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/attribution/history",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/attribution.py",
+      "route_id": "route-fcbe3d7e9a65bb4d",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/attribution/history/{history_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/attribution.py",
+      "route_id": "route-8804fb1dfca322c4",
       "credential_kinds": [
         "session"
       ]
