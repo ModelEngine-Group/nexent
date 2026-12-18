@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from ops.api import monitoring as monitoring_api
 from ops.api.monitoring import authenticate, ops_router
 from ops.monitoring import latency
 from permissions import rbac
@@ -26,8 +27,12 @@ def _day_key(day):
 def _matches(row, query):
     if "bool" in query:
         clauses = query["bool"]
+        should = sum(_matches(row, term) for term in clauses.get("should", []))
         return (all(_matches(row, term) for term in clauses.get("filter", []))
-                and not any(_matches(row, term) for term in clauses.get("must_not", [])))
+                and not any(_matches(row, term) for term in clauses.get("must_not", []))
+                and should >= clauses.get("minimum_should_match", 0))
+    if "match_none" in query:
+        return False
     kind, spec = next(iter(query.items()))
     if kind == "exists":
         return row.get(spec["field"]) is not None
@@ -59,11 +64,13 @@ class FactSearch:
             values = {"days": {"buckets": [{"key": day} for day in days]}}
         else:
             sources = aggregations["samples"]["composite"]["sources"]
-            field = sources[1]["latency"]["terms"]["field"]
-            counts = Counter((_day_key(row["statistic_date"]), row[field]) for row in rows)
+            dimensions = {name: list(spec.values())[0]["field"]
+                          for source in sources for name, spec in source.items()}
+            counts = Counter(tuple(_day_key(row[field]) if name == "day" else row.get(field)
+                                   for name, field in dimensions.items()) for row in rows)
             values = {"samples": {"buckets": [
-                {"key": {"day": day, "latency": ms}, "doc_count": count}
-                for (day, ms), count in sorted(counts.items())
+                {"key": dict(zip(dimensions, keys)), "doc_count": count}
+                for keys, count in sorted(counts.items())
             ]}}
         return {"aggregations": values, "timed_out": False, "_shards": {"failed": 0}}
 
@@ -126,3 +133,27 @@ def test_tenant_and_filter_rejections_do_not_read_facts(client):
     assert http.get(ENDPOINT, params={**params, "tenant_id": "b"}).status_code == 403
     assert http.get(ENDPOINT, params={**params, "agent_id": 2}).status_code == 422
     assert facts.reads == 0
+
+
+def test_model_list_percentiles_are_opt_in_and_page_scoped(client, monkeypatch):
+    http, facts = client
+    monkeypatch.setattr(monitoring_api, "_read", lambda *args: ([], [], [], {}))
+    monkeypatch.setattr(monitoring_api, "_items", lambda *args: [
+        {"tenant_id": "a", "model_id": 1}, {"tenant_id": "a", "model_id": 2},
+    ])
+    url = "/api/ops/v1/monitoring/models"
+    params = {**DATES, "page_size": 1}
+    assert http.get(url, params=params).json()["data"]["items"] == [{"tenant_id": "a", "model_id": 1}]
+    assert facts.reads == 0
+    params["latency_metric"] = "model_duration"
+    first = http.get(url, params=params)
+    assert first.status_code == 200
+    assert first.json()["data"]["items"][0]["latency_percentiles"] == {
+        "sample_count": 3, "p50_ms": 10, "p95_ms": 91, "p99_ms": 98.2,
+    }
+    assert http.get(url, params={**params, "page": 2}).json()["data"]["items"][0]["latency_percentiles"] == {
+        "sample_count": 0, "p50_ms": None, "p95_ms": None, "p99_ms": None,
+    }
+    assert http.get(url, params={**params, "latency_metric": "agent_duration"}).status_code == 422
+    assert http.get(url, params={**params, "tenant_id": "b"}).status_code == 403
+    assert facts.reads == 2

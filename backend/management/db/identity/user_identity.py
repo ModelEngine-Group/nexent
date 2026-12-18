@@ -6,7 +6,8 @@ from typing import Dict, Iterable, Optional
 from sqlalchemy import select
 
 from infrastructure.rdb.client import get_db_session
-from management.db.models import AgentInfo, AgentRepository, UserOAuthAccount, UserTenant
+from management.db.agent.models import AgentInfo, AgentRepository
+from management.db.identity.models import UserOAuthAccount, UserTenant
 
 
 def get_cas_identities(user_ids: Iterable[str]) -> Dict[str, Dict[str, str]]:

@@ -6,6 +6,8 @@ from collections.abc import Iterable
 from infrastructure.monitoring.contracts import stable_key
 from infrastructure.monitoring.facts import ModelFact, SkillFact
 from ops.monitoring.contracts import MonitoringKind
+from ops.monitoring.token_usage import COUNTERS as USAGE_COUNTERS
+from ops.monitoring.token_usage import PROJECTION, collect_token_usage
 
 
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
@@ -21,10 +23,12 @@ COUNTERS = ("request_count", "error_count", "error_eligible_count") + tuple(
 ) + tuple(f"{field}_{suffix}" for field in TOKEN_FIELDS for suffix in ("sum", "known_count"))
 
 
-def accumulate_model(documents: Iterable[dict]) -> Iterable[tuple[str, dict]]:
+def accumulate_model(documents: Iterable[dict], *, usage_rows: dict | None = None) -> Iterable[tuple[str, dict]]:
     """Accumulate model facts without rounding integer sums or counting absent usage."""
     groups: dict[str, dict] = {}
     for fact in documents:
+        if usage_rows is not None:
+            collect_token_usage(usage_rows, fact)
         dimensions = {field: fact.get(field) for field in DIMENSIONS if field in fact}
         dimensions["has_agent_run"] = bool(fact.get("agent_run_id"))
         key = stable_key(*(dimensions.get(field) for field in DIMENSIONS))
@@ -67,14 +71,24 @@ def summarize(rows: Iterable[dict]) -> dict:
     return result
 
 
+def accumulate_model_views(documents: Iterable[dict]) -> Iterable[tuple[str, dict]]:
+    """Derive both daily views from the same pass over the confirmed snapshot."""
+    usage_rows = {}
+    yield from accumulate_model(documents, usage_rows=usage_rows)
+    yield from usage_rows.items()
+
+
 MODEL_MONITORING = MonitoringKind(
     fact_model=ModelFact,
-    aggregate=accumulate_model,
+    aggregate=accumulate_model_views,
+    projection_kinds=(PROJECTION,),
     fact_fields={"model_id": "integer", "model_type": "keyword", "error_category": "keyword",
+                 **dict.fromkeys(("initiator_source", "initiator_user_id", "initiator_source_id"), "keyword"),
                  "trace_id": "keyword", "span_id": "keyword",
                  **dict.fromkeys((*TOKEN_FIELDS, "ttft_ms"), "long"), "generation_rate": "double"},
     daily_fields={"model_id": "integer", "model_type": "keyword", "has_agent_run": "boolean",
-                  **dict.fromkeys(COUNTERS, "long"), "generation_rate_sum": "double"},
+                  **dict.fromkeys(("initiator_source", "initiator_user_id", "initiator_source_id"), "keyword"),
+                  **dict.fromkeys(COUNTERS + USAGE_COUNTERS, "long"), "generation_rate_sum": "double"},
 )
 
 

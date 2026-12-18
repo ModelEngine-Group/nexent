@@ -13,8 +13,11 @@ feature:
       current average sample policy for each of the five measurements and use the recorded Ops statistic date.
   - rule_id: OPS-LATENCY-PERCENTILES-RULE-DISPLAY
     description: The overview defaults to Agent execution latency. The selected measurement shows its range percentiles,
-      sample count and daily values with gaps. Resource views preserve tenant and dates and use the local resource
-      filters.
+      sample count and daily values with gaps. The Agent, model and MCP overview lists display P50, P95 and P99 in
+      two columns for Agent execution and first-answer latency, or model request latency and time to first token. Each percentile
+      column immediately follows the average for the same measurement. MCP retains one percentile column. A selected
+      resource shows scoped percentile cards and a trend. A selected MCP service
+      can be narrowed to a specific tool.
   - rule_id: OPS-LATENCY-PERCENTILES-RULE-LOAD
     description: Compare exact results and query cost with retained fact samples under representative short and
       long read ranges before confirming release coverage.

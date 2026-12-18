@@ -1,0 +1,50 @@
+schema_version: '1.0'
+stage: D4
+module: OPS-PLATFORM
+case:
+  case_id: OPS-TOKEN-ATTRIBUTION-D4-001
+  feature_id: OPS-TOKEN-ATTRIBUTION
+  requirement_ids:
+  - OPS-TOKEN-ATTRIBUTION-20261215
+  business_rule_ids:
+  - OPS-TOKEN-ATTRIBUTION-RULE-03
+  title: View all authorized users in the dashboard Token usage panel
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: View all authorized users in the dashboard Token usage panel
+  preconditions:
+  - Use two isolated tenant fixtures at the declared boundary.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: Open the overview, select a tenant and change dates, retry an unavailable user list, then set a user group and switch to the Agent tab to set a different resource group before returning.
+    expected: One Token usage panel is spaced below the other metrics. It prompts for a tenant at global scope,
+      then displays user usage with a notice for partial reporting. Reporting counts and rate appear in the user detail.
+  expected_results:
+  - The single Token usage panel supports pagination, username search, group scope and retry.
+    The search field and button align with the user group filter. Long names truncate within the username column. On wide screens extra space is shared between columns. Token and request counts align right. The detail displays reporting counts and rate,
+    refreshes on a date change and closes on a tenant switch. User and resource group selections are independent across tab changes and reset on tenant change.
+  forbidden_side_effects:
+  - Do not show a second usage panel or carry a user's detail into another tenant.
+  acceptance:
+  - id: AC-01
+    description: The overview shows one spaced Token usage panel. It prompts for a tenant, then displays user rows
+      with a partial-reporting notice, truncates long names within their column, preserves proportional widths on wide screens, aligns numeric values right, and supports pagination,
+      username search with an aligned search field and button, group scope and retry. The detail shows the reporting counts and rate, refreshes
+      with dates and closes on tenant change.
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  actor: Operations administrator
+  journey:
+  - Open the dashboard, find an authorized user, then change dates and switch tenants.
+  final_business_result:
+  - The operator can find any authorized user and review their usage across date ranges.
+  failure_evidence:
+  - Browser trace and scoped request/response assertions.

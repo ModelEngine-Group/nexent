@@ -182,8 +182,12 @@ def test_publication_reduces_real_facts_and_updates_pointer_only_after_es(writer
     writer.store.publish.side_effect = lambda *a: events.append("pointer")
     writer.publish("t", "model")
     assert events == ["es", "pointer"]
-    assert len(writes) == 1
+    assert len(writes) == 2
     document = writes[0]["document"]
+    usage = writes[1]["document"]
+    assert usage["fact_kind"] == "model_usage"
+    assert usage["usage_request_count"] == 1
+    assert usage["publish_id"] == document["publish_id"]
     assert document["request_count"] == 1 and document["input_tokens_sum"] == 3
     assert document["tenant_id"] == "t" and document["fact_kind"] == "model"
     args = writer.store.publish.call_args.args
@@ -283,7 +287,7 @@ def test_cleanup_only_deletes_snapshot_ids_excluding_current_publication(writer,
                                            "must_not": [{"term": {"publish_id": "current"}}]}}]
     assert query["minimum_should_match"] == 1
     assert {"term": {"tenant_id": "t"}} in query["filter"]
-    assert {"term": {"fact_kind": "model"}} in query["filter"]
+    assert {"terms": {"fact_kind": ["model", "model_usage"]}} in query["filter"]
     assert {"exists": {"field": "publish_id"}} in query["filter"]
     snapshot.return_value.__exit__.assert_called_once()
 

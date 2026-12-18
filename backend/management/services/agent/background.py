@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from contracts.agent import AgentRequest
+from contracts.monitoring_usage import PreparedTokenOrigin
 from contracts.agentos import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal
@@ -139,6 +140,9 @@ async def dispatch_background(payload: BackgroundRun, actor: ServicePrincipal) -
         )
         if snapshot is None:
             return await _legacy_background(client, payload, actor)
+        snapshot = snapshot.model_copy(update={"token_origin": PreparedTokenOrigin(
+            source="scheduled_task", source_id=str(record["task_id"]) if record.get("task_id") is not None else None,
+        )})
         pending = await _io("background-record-projection", runs.update_run, record["run_id"], {
             "projection_message_index": source.message_index + 1,
             "projection_memory_agent_id": snapshot.resource.agent_id if snapshot.memory_enabled else None,

@@ -207,6 +207,8 @@ class AgentRunMetadata:
     monitoring_root_run_id: Optional[str] = None
     monitoring_mcp_servers: Optional[List[Dict[str, Any]]] = None
     monitoring_parent_run_id: Optional[str] = None
+    monitoring_initiator_source: Optional[str] = None
+    monitoring_initiator_source_id: Optional[str] = None
 
     def metadata(self) -> Dict[str, Any]:
         """Return compact metadata for OpenInference/Langfuse attributes."""

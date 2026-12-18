@@ -27,10 +27,17 @@ case:
   - order: 2
     action: Request a different tenant as OPS and submit a mismatched resource filter.
     expected: The HTTP contract rejects the first request with 403 and the second with 422.
+  - order: 3
+    action: Read model list pages with and without the optional percentile metric, then try an unsupported metric
+      and a different tenant.
+    expected: Only opted-in pages include row-scoped exact percentiles, including an empty sample result.
+      Authorization and metric validation still apply.
   expected_results:
   - The response returns exact range percentiles and ordered daily points with null percentiles on an empty date.
     Each metric uses its own eligibility policy and the selection excludes the other tenant.
   - The HTTP contract rejects the first request with 403 and the second with 422.
+  - Each opted-in page includes exact values scoped to its rows. The regular list response remains compatible,
+    while invalid metrics and tenants are rejected.
   forbidden_side_effects:
   - The read must not expose another tenant's latency or alter monitoring data.
   acceptance:
@@ -51,6 +58,11 @@ case:
     - 2
     forbidden_side_effects:
     - 1
+  - id: AC-03
+    description: Only an opted-in list page reads its own authorized resources and returns their percentile values.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]
   contract:
     protocol: HTTP
     method: GET

@@ -31,9 +31,11 @@ change:
     test_selectors:
     - test/backend/ops/test_latency_percentiles.py
     - frontend/tests/component/monitoringOverview.test.tsx
+    - frontend/tests/component/monitoringLatencyColumns.test.tsx
     behaviors:
     - Exercise exact range and daily percentiles, null and zero, filters and incomplete searches.
     - Verify MCP resource query serialization and Retry affordance.
+    - Pair each average with its matching percentile column in Agent and model lists. Join percentile values by tenant and resource identity even when query ordering differs.
     reason: Existing Ops UT verifies sample eligibility and averages. D2 covers the API and D4 covers the browser;
       no additional D1 boundary is needed.
   notes: D5 is blocked on representative retained data and engineering verification of release targets. The three

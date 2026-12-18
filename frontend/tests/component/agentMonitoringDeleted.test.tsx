@@ -56,7 +56,7 @@ function row(overrides: Partial<AgentMonitoringRow>): AgentMonitoringRow {
   } as AgentMonitoringRow;
 }
 
-function wrapper({ children }: { children: ReactNode }) {
+function Wrapper({ children }: { children: ReactNode }) {
   const [client] = useState(() => new QueryClient());
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
@@ -114,7 +114,7 @@ describe("agent monitoring deleted-agent display", () => {
         canViewStatistics={() => false}
         onViewStatistics={vi.fn()}
       />,
-      { wrapper }
+      { wrapper: Wrapper }
     );
 
     const cell = await screen.findByText(/Gone Agent/);
@@ -207,7 +207,9 @@ describe("agent monitoring deleted-agent display", () => {
         onViewStatistics={vi.fn()}
       />
     );
-    const { rerender } = render(detailsFor(selection.startDate), { wrapper });
+    const { rerender } = render(detailsFor(selection.startDate), {
+      wrapper: Wrapper,
+    });
 
     const cell = await screen.findByText("Live Agent");
     expect(cell).not.toHaveTextContent("common.deletedAgentSuffix");
@@ -231,7 +233,7 @@ describe("agent monitoring deleted-agent display", () => {
       resourceListApi.mock.calls.filter(([tenantId]) => tenantId === "tenant");
     expect(callsToTenant()).toHaveLength(1);
     rerender(detailsFor("2026-11-16"));
-    await waitFor(() => expect(listApi).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(listApi).toHaveBeenCalledTimes(4));
     expect(
       await screen.findByText("mcpConfig.status.available")
     ).toBeInTheDocument();

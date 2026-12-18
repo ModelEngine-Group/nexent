@@ -7,5 +7,6 @@ implementations:
 acceptance_bindings:
   AC-01: [test_range_and_daily_contract]
   AC-02: [test_tenant_and_filter_rejections_do_not_read_facts]
+  AC-03: [test_model_list_percentiles_are_opt_in_and_page_scoped]
 preparation:
   families: []

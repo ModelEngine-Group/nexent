@@ -65,3 +65,54 @@ def test_partial_aggregation_raises_and_keeps_latest_snapshot_id(mocker):
     with pytest.raises(RuntimeError, match="Incomplete monitoring aggregation"):
         point.aggregate({}, {}, "1s")
     assert point.id == "new"
+
+
+def test_page_percentiles_merge_pages_and_keep_tenant_and_resource_separate(mocker):
+    def bucket(tenant, resource, value, count):
+        return {"key": {"tenant": tenant, "resource": resource, "latency": value}, "doc_count": count}
+
+    first = bucket("a", 7, 0, 3)
+    point = mocker.Mock()
+    point.aggregate.side_effect = [
+        {"samples": {"buckets": [first], "after_key": first["key"]}},
+        {"samples": {"buckets": [bucket("a", 7, 100, 1), bucket("b", 7, 99, 2)]}},
+    ]
+    mocked_snapshot = mocker.patch.object(latency, "snapshot", return_value=nullcontext(point))
+    rows = [{"tenant_id": "a", "model_id": 7}, {"tenant_id": "b", "model_id": 7},
+            {"tenant_id": "b", "model_id": 8}]
+    result = latency.read_page_latency(
+        SimpleNamespace(es=None), metric="model_duration", tenant=None,
+        start=date(2026, 12, 1), end=date(2026, 12, 4), rows=rows,
+    )
+    assert result[0]["latency_percentiles"] == {"sample_count": 4, "p50_ms": 0, "p95_ms": 85, "p99_ms": 97}
+    assert result[1]["latency_percentiles"]["p95_ms"] == 99
+    assert result[2]["latency_percentiles"]["sample_count"] == 0
+    assert all("latency_percentiles" not in row for row in rows)
+    scope = point.aggregate.call_args.args[0]["bool"]["filter"][0]["bool"]["filter"][-1]
+    assert scope["bool"]["should"] == [
+        {"bool": {"filter": [{"term": {"tenant_id": "a"}}, {"terms": {"model_id": [7]}}]}},
+        {"bool": {"filter": [{"term": {"tenant_id": "b"}}, {"terms": {"model_id": [7, 8]}}]}},
+    ]
+    mocked_snapshot.assert_called_once()
+
+
+def test_mcp_builtin_bucket_excludes_other_unidentified_services(mocker):
+    point = mocker.Mock()
+    point.aggregate.return_value = {"samples": {"buckets": [
+        {"key": {"tenant": "a", "resource": None, "latency": 60}, "doc_count": 3},
+        {"key": {"tenant": "a", "resource": 9, "latency": 120}, "doc_count": 1},
+    ]}}
+    mocker.patch.object(latency, "snapshot", return_value=nullcontext(point))
+    base = {"tenant_id": "a", "mcp_server_id": None}
+    rows = [{**base, "mcp_server_name": "outer-apis", "mcp_server_type": "builtin"},
+            {**base, "mcp_server_name": "legacy", "mcp_server_type": "unknown"},
+            {**base, "mcp_server_id": 9}]
+    result = latency.read_page_latency(SimpleNamespace(es=None), metric="mcp_duration", tenant="a",
+                                       start=date(2026, 12, 1), end=date(2026, 12, 1), rows=rows)
+    assert [row["latency_percentiles"]["p95_ms"] for row in result] == [60, None, 120]
+    query, aggregations, _ = point.aggregate.call_args.args
+    assert aggregations["samples"]["composite"]["sources"][1] == {
+        "resource": {"terms": {"field": "mcp_server_id", "missing_bucket": True}}
+    }
+    just_builtin = query["bool"]["filter"][0]["bool"]["filter"][-1]["bool"]["should"][-1]["bool"]
+    assert just_builtin["must_not"] == [{"exists": {"field": "mcp_server_id"}}]

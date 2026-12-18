@@ -1,5 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { Alert, Button, Empty, Select, Spin } from "antd";
+import { Alert, Button, Select, Spin } from "antd";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -41,7 +41,6 @@ export function LatencyPercentiles({
   failed,
   hasRange,
   onRetry,
-  onDrilldown,
 }: {
   metric: LatencyMetric;
   metrics: readonly LatencyMetric[];
@@ -51,7 +50,6 @@ export function LatencyPercentiles({
   failed: boolean;
   hasRange: boolean;
   onRetry: () => void;
-  onDrilldown?: () => void;
 }) {
   const { t, i18n } = useTranslation("common");
   const titleId = useId();
@@ -187,60 +185,22 @@ export function LatencyPercentiles({
               </ResponsiveContainer>
             </div>
           ) : (
-            <div
-              className={styles.chartState}
-              style={{ minHeight: chartHeight }}
-            >
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={emptyText}
-              />
-            </div>
-          )}
-          {observedDates.length > 0 && observedDates.length < rows.length && (
-            <p className={latencyStyles.note}>
-              {t("ops.monitoring.latency.available", {
-                start: observedDates[0].statistic_date,
-                end: observedDates[observedDates.length - 1].statistic_date,
-                count: observedDates.length,
-              })}
+            <p className={latencyStyles.note} role="status">
+              {emptyText}
             </p>
           )}
-          {rows.length > 0 && (
-            <details className={latencyStyles.daily}>
-              <summary>{t("ops.monitoring.latency.daily")}</summary>
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">{t("ops.monitoring.date")}</th>
-                    {series.map(({ name }) => (
-                      <th scope="col" key={name}>
-                        {name}
-                      </th>
-                    ))}
-                    <th scope="col">{t("ops.monitoring.latency.samples")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((day) => (
-                    <tr key={day.statistic_date}>
-                      <th scope="row">{day.statistic_date}</th>
-                      {series.map(({ key }) => (
-                        <td key={key}>{formatMs(day[key])}</td>
-                      ))}
-                      <td>{sampleCount(day)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </details>
-          )}
+          {showChart &&
+            observedDates.length > 0 &&
+            observedDates.length < rows.length && (
+              <p className={latencyStyles.note}>
+                {t("ops.monitoring.latency.available", {
+                  start: observedDates[0].statistic_date,
+                  end: observedDates[observedDates.length - 1].statistic_date,
+                  count: observedDates.length,
+                })}
+              </p>
+            )}
         </>
-      )}
-      {onDrilldown && (
-        <Button type="link" onClick={onDrilldown}>
-          {t("ops.monitoring.latency.drilldown")}
-        </Button>
       )}
     </section>
   );

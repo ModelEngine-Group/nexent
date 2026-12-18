@@ -79,6 +79,7 @@ COPY \
     backend/management/db/identity/role_permission.py \
     backend/management/db/identity/roles.py \
     backend/management/db/identity/token.py \
+    backend/management/db/identity/user_identity.py \
     backend/management/db/identity/user_tenant.py \
     /opt/backend/management/db/identity/
 COPY \
@@ -98,6 +99,7 @@ COPY \
 COPY \
     backend/management/services/permission/identity/__init__.py \
     backend/management/services/permission/identity/credentials.py \
+    backend/management/services/permission/identity/display.py \
     backend/management/services/permission/identity/northbound.py \
     backend/management/services/permission/identity/session.py \
     backend/management/services/permission/identity/signatures.py \

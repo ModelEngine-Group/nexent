@@ -20,6 +20,7 @@ from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunR
 from contracts.constants.environment import (
     NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
 )
+from contracts.turn_metrics import PENDING_TURN_METRICS
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import (
     ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running, stop_requested, track_execution,
@@ -210,11 +211,14 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
         if not await _control_io("agentos-prepared-running", mark_running, identity, versions):
             status = "stopped"
             return status
+        origin = getattr(payload, "token_origin", None)
         metadata = AgentRunMetadata(
             user_id=actor.user_id, tenant_id=actor.tenant_id, conversation_id=identity.conversation_id,
             agent_id=payload.resource.agent_id, query=payload.input.trace_query, language=payload.language,
             is_debug=False, memory_enabled=bool(payload.memory_enabled), history_count=len(payload.input.history),
             minio_files_count=len(payload.input.attachment_refs), extra_metadata={"agentos_run_id": identity.run_id},
+            monitoring_initiator_source=origin.source if origin is not None else None,
+            monitoring_initiator_source_id=origin.source_id if origin is not None else None,
         )
         checkpoint = payload.historical_context.history_summary if payload.historical_context is not None else None
         history = ExecutionHistory(read_conversation_result=partial(
@@ -271,8 +275,16 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
         try:
             if metrics is not None:
                 index += 1
+                turn_metrics = metrics.finish()
+                timing = getattr(info, "run_timing", None)
+                started = timing.execution_started_at if timing is not None else None
+                if status == "completed" and started is not None:
+                    turn_metrics["ops_compaction_scope"] = {
+                        "agent_id": payload.resource.agent_id,
+                        "execution_started_at": started.isoformat(),
+                    }
                 await _append_event(journal, index, "agentos_observer", {
-                    "type": "turn_metrics_pending", "content": metrics.finish(),
+                    "type": PENDING_TURN_METRICS, "content": turn_metrics,
                 })
             for fact_index, (record, original_summary, original_view) in facts.items():
                 update = {}

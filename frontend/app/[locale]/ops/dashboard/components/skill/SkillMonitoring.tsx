@@ -216,6 +216,8 @@ export function SkillMonitoring({
           </h2>
           {details.isError && readError}
           <Table<SkillMonitoringRow>
+            tableLayout="fixed"
+            scroll={{ x: singleSkill ? 554 : 682 }}
             columns={[
               {
                 title: (
@@ -232,16 +234,30 @@ export function SkillMonitoring({
                   </span>
                 ),
                 key: "name",
-                render: (_, row) => name(row),
+                width: 280,
+                ellipsis: { showTitle: false },
+                render: (_, row) => {
+                  const displayName = name(row);
+                  return (
+                    <span className={styles.displayName} title={displayName}>
+                      {displayName}
+                    </span>
+                  );
+                },
               },
               {
                 title: t("common.source"),
                 key: "source",
+                width: 124,
+                ellipsis: true,
                 render: (_, row) => sourceLabel(row.source),
               },
               {
                 title: t("ops.monitoring.skill.usageColumn"),
                 key: "usage",
+                width: 150,
+                align: "right",
+                ellipsis: { showTitle: false },
                 sorter: true,
                 sortDirections: ["ascend", "descend"],
                 sortOrder:
@@ -258,6 +274,7 @@ export function SkillMonitoring({
                     {
                       title: t("common.actions"),
                       key: "actions",
+                      width: 128,
                       render: (_: unknown, row: SkillMonitoringRow) =>
                         row.tenant_id ? (
                           <Button type="link" onClick={() => onView(row)}>

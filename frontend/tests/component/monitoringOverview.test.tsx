@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MonitoringOverview } from "@/app/ops/dashboard/components/overview/MonitoringOverview";
+import { TokenUsageUsersPanel } from "@/app/ops/dashboard/components/overview/TokenUsageUsersPanel";
 import { countOverviewResources } from "@/app/ops/dashboard/components/overview/overviewCounts";
 import { LatencyPercentiles } from "@/app/ops/dashboard/components/shared/LatencyPercentiles";
 import { fetchWithAuth } from "@/lib/auth";
@@ -95,6 +96,97 @@ describe("Overview current resources", () => {
     });
     expect(await card.findByText("ops.loadError")).toBeVisible();
     expect(card.queryByText("0")).not.toBeInTheDocument();
+  });
+});
+
+describe("Overview user Token usage", () => {
+  const fetch = vi.mocked(fetchWithAuth);
+  const viewer = { id: "operator", tenant: "a" };
+  const scope = {
+    tenantId: "a",
+    resourceGroup: "",
+    startDate: "2026-11-17",
+    endDate: "2026-11-23",
+  };
+
+  beforeEach(() => fetch.mockReset());
+
+  it("shows the user Token usage title and waits for tenant selection", () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TokenUsageUsersPanel
+          scope={null}
+          hasTenant={false}
+          loadingScope={false}
+          viewer={viewer}
+          groupSelect={null}
+        />
+      </QueryClientProvider>
+    );
+
+    const panel = screen.getByRole("region", {
+      name: "ops.monitoring.tokenUsage.title",
+    });
+    expect(within(panel).getByText("ops.monitoring.tokenUsage.tenantRequired"))
+      .toBeVisible();
+    expect(within(panel).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("retries the user list and distinguishes missing usage from a known zero", async () => {
+    fetch.mockRejectedValueOnce(new Error("User list unavailable"));
+    const missing = {
+      user_id: "one",
+      username: "No reported usage",
+      total_tokens: null,
+      input_tokens: null,
+      output_tokens: null,
+      request_count: null,
+      eligible_request_count: 0,
+      reported_request_count: 0,
+      reporting_coverage: null,
+    };
+    fetch.mockResolvedValueOnce(
+      Response.json({
+        data: {
+          items: [
+            missing,
+            {
+              ...missing,
+              user_id: "two",
+              username: "Known zero",
+              total_tokens: "0",
+              input_tokens: "0",
+              output_tokens: "0",
+              request_count: 0,
+            },
+          ],
+          total: 2,
+        },
+      })
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <TokenUsageUsersPanel
+          scope={scope}
+          hasTenant
+          loadingScope={false}
+          viewer={viewer}
+          groupSelect={null}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("ops.loadError");
+    fireEvent.click(screen.getByRole("button", { name: "common.refresh" }));
+    const missingRow = await screen.findByRole("row", { name: /No reported usage/ });
+    expect(within(missingRow).getAllByText("—", { exact: true })).toHaveLength(4);
+    const zeroRow = screen.getByRole("row", { name: /Known zero/ });
+    expect(within(zeroRow).getAllByText("0", { exact: true })).toHaveLength(4);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -256,6 +348,44 @@ describe("Latency percentile monitoring", () => {
       resource_group: "ungrouped",
     });
     expect(options?.signal).toBe(signal);
+  });
+
+  it.each([
+    [false, "ops.monitoring.latency.noFacts"],
+    [true, "ops.monitoring.latency.noSamples"],
+  ])("keeps the empty state compact with retained facts=%s", (hasFacts, message) => {
+    const empty = { sample_count: 0, p50_ms: null, p95_ms: null, p99_ms: null };
+    render(
+      <LatencyPercentiles
+        metric="agent_duration"
+        metrics={["agent_duration"]}
+        onChange={vi.fn()}
+        payload={{
+          data: {
+            summary: empty,
+            days: [
+              { statistic_date: "2026-12-13", has_facts: hasFacts, ...empty },
+              { statistic_date: "2026-12-14", has_facts: false, ...empty },
+            ],
+          },
+        }}
+        failed={false}
+        loading={false}
+        hasRange
+        onRetry={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(message);
+    expect(
+      screen.queryByText("ops.monitoring.latency.available")
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "ops.monitoring.latency.daily" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("ops.monitoring.latency.daily")
+    ).not.toBeInTheDocument();
   });
 
   it("shows the unavailable state and lets the operator retry it", () => {
