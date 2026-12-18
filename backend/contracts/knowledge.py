@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass, field
+from datetime import date
+from enum import Enum
 from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
-from enum import Enum
+
 
 if TYPE_CHECKING:
     from contracts.tool import ToolParamsRequest
@@ -70,6 +74,8 @@ AIDP_FILTER_VALUE_MAX_LENGTH = 256
 class AidpFileNameCondition(BaseModel):
     """One conversation-scoped file-name condition for AIDP retrieval."""
 
+    model_config = {"extra": "forbid"}
+
     operator: AidpMetadataFilterOperator = "contains"
     value: Annotated[
         str,
@@ -81,6 +87,27 @@ class AidpFileNameCondition(BaseModel):
     ]
 
 
+class AidpOntologyCondition(AidpFileNameCondition):
+    """A named ontology field, checked against the authorized KBs at resolution."""
+
+    field_name: str = Field(min_length=1, max_length=63)
+    field_type: Literal["string", "number", "date"]
+
+    @model_validator(mode="after")
+    def validate_field(self):
+        if not self.field_name.strip() or self.field_name == "original_file_name":
+            raise ValueError("Invalid ontology field name")
+        if self.field_type != "string" and self.operator != "is":
+            raise ValueError("Number and date fields require equality")
+        if self.field_type == "number":
+            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+            if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
+                raise ValueError("Expected a finite number")
+        if self.field_type == "date" and date.fromisoformat(self.value).isoformat() != self.value:
+            raise ValueError("Expected YYYY-MM-DD")
+        return self
+
+
 AIDP_FILTER_CONDITIONS_MAX = 20
 AidpMetadataFilterMatch = Literal["all", "any"]
 
@@ -88,13 +115,13 @@ AidpMetadataFilterMatch = Literal["all", "any"]
 class AidpMetadataFilterRequest(BaseModel):
     """Conversation-scoped advanced filter inside the effective AIDP range.
 
-    The UI exposes one or more file-name conditions with a single match policy
+    The UI exposes file-name and ontology conditions with a single match policy
     (all/any).
     """
 
     enabled: bool = False
     match: AidpMetadataFilterMatch = "all"
-    conditions: List[AidpFileNameCondition] = Field(
+    conditions: List[AidpOntologyCondition | AidpFileNameCondition] = Field(
         default_factory=list, max_length=AIDP_FILTER_CONDITIONS_MAX
     )
 
@@ -103,7 +130,7 @@ class AidpMetadataFilterRequest(BaseModel):
         unique = []
         seen = set()
         for condition in self.conditions:
-            key = (condition.operator, condition.value)
+            key = tuple(condition.model_dump().items())
             if key in seen:
                 continue
             seen.add(key)
@@ -111,7 +138,7 @@ class AidpMetadataFilterRequest(BaseModel):
         if self.enabled:
             if not unique:
                 raise ValueError(
-                    "enabled AIDP metadata filter requires a file-name condition"
+                    "enabled AIDP metadata filter requires a condition"
                 )
             self.conditions = unique
         else:

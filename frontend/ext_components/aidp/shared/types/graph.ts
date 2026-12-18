@@ -142,3 +142,19 @@ export interface AidpGraphTripleQueryResult {
   has_more?: boolean;
   source?: string;
 }
+
+export interface AidpGraphNode {
+  id: string;
+  name: string;
+  type: string;
+  properties: Record<string, unknown>;
+}
+
+/** One directed graph edge; `id` is stable within one response. */
+export interface AidpGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  relation: string;
+  properties: Record<string, unknown>;
+}

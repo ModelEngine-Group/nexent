@@ -4,10 +4,22 @@
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    JsonValue,
+    PositiveInt,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
+
 
 NAMESPACE = "/internal/agentos/"
 AGENTOS_PREPARATION_STOP = "agentos preparation stop"
@@ -442,10 +454,15 @@ class ScopedSharedAidpFileNameCondition(RunSpecModel):
     value: str = Field(min_length=1, max_length=256)
 
 
+class ScopedSharedAidpOntologyCondition(ScopedSharedAidpFileNameCondition):
+    field_name: str = Field(min_length=1, max_length=63)
+    field_type: Literal["string", "number", "date"]
+
+
 class ScopedSharedAidpMetadataFilter(RunSpecModel):
     enabled: bool = False
     match: Literal["all", "any"] = "all"
-    conditions: list[ScopedSharedAidpFileNameCondition] = Field(
+    conditions: list[ScopedSharedAidpOntologyCondition | ScopedSharedAidpFileNameCondition] = Field(
         default_factory=list, max_length=20
     )
 

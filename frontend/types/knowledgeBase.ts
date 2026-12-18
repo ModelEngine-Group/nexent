@@ -12,6 +12,7 @@ import type { TagAssignmentValue } from "@/types/tagManagement";
 
 // Knowledge base basic type
 export interface KnowledgeBase {
+  ontologyDomainId?: string;
   tags?: string[];
   id: string; // Internal index_name
   knowledge_id?: number | string; // Stable local knowledge base business ID

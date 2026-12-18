@@ -2,6 +2,10 @@
 
 "use client";
 
+import {
+  collectTrace,
+  type RetrievalTrace,
+} from "@/ext_components/aidp/pages/knowledge-graph/utils/traceGraph";
 import type { SkillDraftMetadata } from "@/lib/skillDraftMetadata";
 import i18next from "i18next";
 import { recordNl2AgentState } from "./nl2agent-state-history";
@@ -2322,6 +2326,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     };
     const invocationSlots = new Map<string, InvocationSlot>();
     const contentParts: any[] = [];
+    const traces = new Map<string, RetrievalTrace>();
     const streamTokenCounts = new Map<string, StepTokenCount>();
     let turnMetrics: TurnMetrics | undefined;
     let terminalOutcome: string | undefined;
@@ -2938,7 +2943,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         metadata: {
           custom: {
             ...(nl2a ? { nl2a } : {}),
-            ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
+            ...(workflowStates.length
+              ? { nl2agentStates: workflowStates }
+              : {}),
+            ...(traces.size
+              ? { aidpTraceGraphs: Array.from(traces.values()) }
+              : {}),
             stepTokenCounts: [...streamTokenCounts.values()],
             ...(turnMetrics ? { turnMetrics } : {}),
           },
@@ -3109,6 +3119,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
           // Attach execution logs to their originating tool call. Ignore
           // uncorrelated logs so internal data is never rendered as chat text.
+          if (chunk.type === "aidp_trace_graph") {
+            collectTrace(traces, chunk);
+            yield buildStreamResult(contentParts);
+            continue;
+          }
           if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);
@@ -3594,6 +3609,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           } else if (chunk.type === "plan_step_update") {
             const update = parsePlanStepUpdate(chunk.content);
             if (update) planRegistry.updateStep(update.stepId, update.status);
+          } else if (chunk.type === "aidp_trace_graph") {
+            collectTrace(traces, chunk);
+            yield buildStreamResult(contentParts);
           } else if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);
@@ -3753,7 +3771,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 type: "text",
                 text: error?.text ?? chunk.content,
                 ...(error?.reference && { errorReference: error.reference }),
-                ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                ...((chunk.type === "warning" ||
+                  chunk.type === "max_steps_reached") && {
                   isWarning: true,
                 }),
                 ...(chunk.type === "error" && {

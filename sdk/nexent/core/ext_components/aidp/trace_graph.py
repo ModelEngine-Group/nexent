@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Compact, model-facing representation of the FusionSearch retrieval graph."""
 
+import json
 import math
 from collections import defaultdict
 from typing import Any
@@ -93,3 +94,20 @@ def compact_trace_graph(graph: Any) -> dict | None:
         "edges": edges,
         "relation_definitions": definitions,
     }
+
+
+def emit_trace_graph(observer, graph: dict | None, results: list[dict], query: str) -> None:
+    """Persist one graph per retrieval, independently of truncated execution logs."""
+    if not observer or not graph:
+        return
+    from ...utils.observer import ProcessType
+
+    observer.add_message(
+        "",
+        ProcessType.AIDP_TRACE_GRAPH,
+        json.dumps({
+            "trace_graph": graph,
+            "query": query,
+            "citation_keys": [result["index"] for result in results if result.get("index")],
+        }, ensure_ascii=False),
+    )

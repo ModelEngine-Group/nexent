@@ -26,7 +26,7 @@ from ..ext_components.aidp.retrieval_config import (
     build_payload,
     validate_config,
 )
-from ..ext_components.aidp.trace_graph import compact_trace_graph
+from ..ext_components.aidp.trace_graph import compact_trace_graph, emit_trace_graph
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.tools_common_message import (
     SearchResultTextMessage,
@@ -339,11 +339,13 @@ class IndependentAidpSearchTool(Tool):
             )
         self._emit_running_prompt(normalized_query)
         response = self._execute_request(normalized_query, search_kds_list)
+        trace_graph = compact_trace_graph(response.trace_graph)
         model_results = []
         if response.records:
             ui_results, model_results, image_urls = self._process_records(response.records)
             self.record_ops += len(model_results)
             self._emit_results(ui_results, image_urls)
+        emit_trace_graph(self.observer, trace_graph, model_results, query.strip())
         return build_knowledge_search_response(
             model_results,
             search_kds_list,
@@ -351,5 +353,5 @@ class IndependentAidpSearchTool(Tool):
             scope.unavailable_scope,
             scope.fallback_to_all,
             scope.scope_was_specified,
-            trace_graph=compact_trace_graph(response.trace_graph),
+            trace_graph=trace_graph,
         )

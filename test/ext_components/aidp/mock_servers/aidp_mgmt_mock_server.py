@@ -4157,7 +4157,13 @@ def _match_metadata(chunk: Dict[str, Any], condition: Optional[MetadataCondition
         if op == "contains":
             results.append(lowered_val in lowered_cv)
         elif op in ("equals", "is", "="):
-            results.append(lowered_cv == lowered_val)
+            if type(val) in (int, float):
+                try:
+                    results.append(float(cv) == val)
+                except ValueError:
+                    results.append(False)
+            else:
+                results.append(lowered_cv == lowered_val)
         elif op in ("not_equals", "is not"):
             results.append(lowered_cv != lowered_val)
         elif op == "start with":
@@ -4207,7 +4213,7 @@ def _retrieval_chunks_for_kb(kb_id: str) -> List[Dict[str, Any]]:
             "score": 0.8,
             "title": chunk.get("file_name", ""),
             "text": chunk.get("chunk_text", ""),
-            "metadata": chunk.get("metadata", {}),
+            "metadata": {**(chunk.get("metadata_json") or {}), **(chunk.get("metadata") or {})},
             "chunk_type": chunk_type,
             "file_url": file_url,
             "pages": chunk.get("page_ids", []),

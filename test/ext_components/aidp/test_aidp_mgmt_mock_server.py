@@ -1506,3 +1506,24 @@ def test_graph_disabled_kb_returns_a_business_error_not_a_fake_empty_graph(
 
     assert response["success"] is False
     assert response["error_code"] == 40402
+
+
+def test_fusion_filters_user_metadata_and_filename_before_recall(mock_aidp_server):
+    server = mock_aidp_server
+    server._DOCUMENT_CHUNKS_BY_KB[_CHUNK_KB] = [
+        {"chunk_id": index, "file_name": filename, "chunk_text": "UPS",
+         "metadata_json": {"area": "west", "count": count, "day": "2026-12-18"}}
+        for index, filename, count in [(1, "UPS", 1), (2, "other", 0), (3, "UPS", 0.0)]
+    ]
+    response = _fusion(
+        server, kds_list=[_CHUNK_KB], query="UPS", search_method="vector_search",
+        hybrid_search_config=_hybrid(), topk=10,
+        metadata_condition={"logical_operator": "and", "conditions": [
+            {"name": key, "comparison_operator": "is", "value": value}
+            for key, value in [
+                ("original_file_name", "UPS"), ("area", "west"), ("count", 0), ("day", "2026-12-18"),
+            ]
+        ]},
+    )
+    assert response.status_code == 200, response.text
+    assert [item["id"] for item in response.json()["result"]] == [3]

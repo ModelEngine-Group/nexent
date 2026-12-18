@@ -39,6 +39,7 @@ import {
   normalizeAidpMetadataFilter,
   withAidpMetadataFilter,
 } from "@/types/knowledgeScope";
+import { useCommonMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { AdvancedMetadataFilter } from "./advanced-metadata-filter";
 import { ResourceCard } from "@/features/workbench";
 import { KnowledgeSelectionList } from "@/components/resource-picker/KnowledgeSelectionList";
@@ -466,12 +467,13 @@ export const ConversationKnowledgeScopeModal: FC<
   const updateSelectedValues = (source: "local" | "aidp", values: string[]) => {
     setSelectionTouched(true);
     setRestoreDefaultClicked(false);
-    setDraft((current) =>
-      withAidpMetadataFilter(
-        scopeForSource(source, "override", values),
-        current.aidp.metadata_filter
-      )
-    );
+    setDraft((current) => {
+      const next = scopeForSource(source, "override", values);
+      if (source === "aidp" && current.aidp.metadata_filter) {
+        next.aidp.metadata_filter = current.aidp.metadata_filter;
+      }
+      return next;
+    });
   };
 
   const toggleKnowledgeBase = (source: "local" | "aidp", id: string) => {
@@ -516,14 +518,7 @@ export const ConversationKnowledgeScopeModal: FC<
 
   const handleConfirm = async () => {
     if (!configuredSource || loading || saving || resourceError) return;
-    const draftFilter = draft.aidp.metadata_filter;
-    if (
-      configuredSource === "aidp" &&
-      !graphSearchEnabled &&
-      draftFilter?.enabled &&
-      (draftFilter.conditions.length === 0 ||
-        draftFilter.conditions.some((condition) => !condition.value.trim()))
-    ) {
+    if (filterIncomplete) {
       message.warning(t("chat.knowledgeScope.advancedFilterNeedsValue"));
       return;
     }
@@ -546,7 +541,7 @@ export const ConversationKnowledgeScopeModal: FC<
               selectedIds,
               defaultSelectedIds
             ),
-      draftFilter
+      graphSearchEnabled ? undefined : draftFilter
     );
     const preview = scopePreview(
       nextScope,
@@ -928,37 +923,63 @@ export const ConversationKnowledgeScopeModal: FC<
   const draftFilter = draft.aidp.metadata_filter;
   const aidpCapabilities = capabilities?.sources.aidp;
   const graphSearchEnabled = Boolean(aidpCapabilities?.graph_search_enabled);
-  const filterAvailable = source === "aidp" && !graphSearchEnabled;
+  const filterSearchTargets = aidpKnowledgeBases
+    .filter((kb) => draft.aidp.kds_ids.includes(String(kb.id)))
+    .map((kb) => ({
+      id: String(kb.id),
+      name: kb.display_name || kb.name,
+      domain: kb.ontologyDomainId,
+    }));
+  const filterEnabled =
+    source === "aidp" && !graphSearchEnabled && !!draftFilter?.enabled;
+  const metadata = useCommonMetadataFields(
+    open && filterEnabled
+      ? filterSearchTargets.map((target) => target.domain)
+      : []
+  );
+  const missingField = draftFilter?.conditions.some(
+    (condition) =>
+      condition.field_name !== undefined &&
+      !metadata.fields.some(
+        (field) =>
+          field.field_name === condition.field_name &&
+          field.field_type === condition.field_type
+      )
+  );
   const filterIncomplete = Boolean(
-    filterAvailable &&
-    draftFilter?.enabled &&
-    (draftFilter.conditions.length === 0 ||
-      draftFilter.conditions.some((condition) => !condition.value.trim()))
+    filterEnabled &&
+    draftFilter &&
+    (!filterSearchTargets.length ||
+      missingField ||
+      !draftFilter.conditions.length ||
+      draftFilter.conditions.some(
+        (condition) =>
+          !condition.value.trim() ||
+          (condition.field_type === "number" &&
+            !Number.isFinite(Number(condition.value)))
+      ))
   );
-  const aidpLabelById = new Map(
-    aidpOptions.map((option) => [String(option.value), String(option.label)])
-  );
-  const filterSearchTargets = Array.from(
-    new Set(
-      (draft.aidp.mode === "override"
-        ? draft.aidp.kds_ids
-        : (aidpCapabilities?.default_knowledge_ids ?? [])
-      ).map(String)
-    )
-  ).map((id) => ({ id, name: aidpLabelById.get(id) ?? id }));
-  const filterContent = filterAvailable ? (
-    <AdvancedMetadataFilter
-      value={draftFilter ?? EMPTY_AIDP_METADATA_FILTER}
-      targets={filterSearchTargets}
-      disabled={disabled || saving}
-      onChange={(nextFilter) =>
-        setDraft((current) => ({
-          ...current,
-          aidp: { ...current.aidp, metadata_filter: nextFilter },
-        }))
-      }
-    />
-  ) : undefined;
+  const filterContent =
+    source === "aidp" ? (
+      <AdvancedMetadataFilter
+        value={
+          graphSearchEnabled
+            ? EMPTY_AIDP_METADATA_FILTER
+            : (draftFilter ?? EMPTY_AIDP_METADATA_FILTER)
+        }
+        targets={filterSearchTargets}
+        metadata={metadata}
+        missingField={!!missingField}
+        graphSearchEnabled={graphSearchEnabled}
+        disabled={disabled || saving || graphSearchEnabled}
+        onChange={(nextFilter) =>
+          setDraft((current) => ({
+            ...current,
+            aidp: { ...current.aidp, metadata_filter: nextFilter },
+          }))
+        }
+      />
+    ) : undefined;
   const scopeDrawer = (
     <WorkbenchResourceDrawer
       open={open}

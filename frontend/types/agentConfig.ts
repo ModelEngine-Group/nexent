@@ -321,6 +321,8 @@ export interface ToolParamConstraints {
 }
 
 export interface AidpKnowledgeBaseItem {
+  bind_lib_type?: string | null;
+  bind_lib_id?: number | string | null;
   kds_id: string;
   kds_name: string;
   description?: string;
@@ -336,7 +338,11 @@ export interface AidpKnowledgeBaseItem {
   created_by?: string;
   /** Lifecycle status; non-ACTIVE rows are still rendered but flagged. */
   resource_status?:
-    "ACTIVE" | "CREATING" | "DELETE_PENDING" | "ORPHANED" | "UNAVAILABLE";
+    | "ACTIVE"
+    | "CREATING"
+    | "DELETE_PENDING"
+    | "ORPHANED"
+    | "UNAVAILABLE";
   /** ISO-8601 creation timestamp from AIDP (normalized from ``create_time``). */
   created_at?: string;
   /** ISO-8601 last-modified timestamp from AIDP (normalized from ``update_time``). */

@@ -2747,6 +2747,9 @@ const SubAgentGroupRenderer: FC<{
 const SearchResultsButton: FC = () => {
   const { t } = useTranslation();
   const { messageId, sources, images } = useMessageSources();
+  const hasTrace = useAuiState((s) =>
+    Boolean(s.message.metadata?.custom?.aidpTraceGraphs)
+  );
   const total = sources.length + images.length;
 
   const { toggle, selection, isOpen } = useSourcesPanel();
@@ -2767,7 +2770,7 @@ const SearchResultsButton: FC = () => {
     });
   }, [messageId, groupId, sources, images, toggle]);
 
-  if (total === 0) return null;
+  if (total === 0 && !hasTrace) return null;
 
   return (
     <div className="pt-3 pb-2">
@@ -2780,7 +2783,7 @@ const SearchResultsButton: FC = () => {
       >
         <span className="inline-flex items-center gap-1 text-muted-foreground">
           <FileTextIcon className="size-3.5" aria-hidden />
-          {t("chat.thread.searchResults")}
+          {t(total ? "chat.thread.searchResults" : "chat.sources.traceGraph")}
         </span>
         <span className="text-foreground">
           {sources.length > 0

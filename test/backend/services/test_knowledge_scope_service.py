@@ -540,3 +540,48 @@ def test_runtime_scope_clears_aidp_list_when_catalog_is_unavailable(mocker):
         "KNOWLEDGE_SCOPE_SOURCE_UNAVAILABLE", "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE",
     }
     assert tree[0]["tools"][0]["params"][0]["default"] == ["configured"]
+
+
+def test_scope_checks_common_metadata_after_acl_once_per_ontology(mocker):
+    mocker.patch("management.services.knowledge_base.scope._walk_agent_tree", return_value=_agent_tree())
+    catalog = SimpleNamespace(
+        accessible_id_set={"a", "b", "c"},
+        accessible_rows=[
+            {"kb_id": kb, "bind_lib_type": "ontology", "bind_lib_id": domain}
+            for kb, domain in [("a", 1), ("b", 1), ("c", 2)]
+        ],
+        name_to_id={},
+    )
+    mocker.patch("management.services.knowledge_base.scope._resolve_aidp_access_snapshot", return_value=catalog)
+    fields = mocker.patch(
+        "ext_components.aidp.services.aidp_ontology_metadata_service.list_ontology_metadata_fields_impl",
+        return_value={"value": [{"field_name": "area", "field_type": "string"}]},
+    )
+    condition = {"field_name": "area", "field_type": "string", "operator": "is", "value": "west"}
+    scope = ConversationKnowledgeScopeRequest.model_validate({
+        "local": {"mode": "disabled"},
+        "aidp": {
+            "mode": "override", "kds_ids": ["a", "b", "c", "denied"],
+            "metadata_filter": {"enabled": True, "conditions": [condition]},
+        },
+    })
+
+    def resolve():
+        return resolve_knowledge_scope(
+            scope=scope, agent_id=7, tenant_id="tenant", user_id="user", version_no=3, is_debug=False,
+        )
+
+    resolved = resolve()
+    assert resolved.aidp_kds_ids == ["a", "b", "c"]
+    assert fields.call_count == 2
+    tool = resolved.tool_params.agents["root-agent"].tools["aidp_search"]
+    assert tool["metadata_filter"]["conditions"] == [condition]
+    fields.return_value = {"value": [{"field_name": "area", "field_type": "number"}]}
+    with pytest.raises(ValidationError, match="Metadata fields changed"):
+        resolve()
+    scope.aidp.metadata_filter = type(scope.aidp.metadata_filter)(
+        enabled=True, conditions=[{"operator": "contains", "value": "west"}]
+    )
+    fields.reset_mock()
+    resolve()
+    fields.assert_not_called()

@@ -3,6 +3,11 @@
 "use client";
 
 import {
+  collectTrace,
+  readTraceHistory,
+  type RetrievalTrace,
+} from "@/ext_components/aidp/pages/knowledge-graph/utils/traceGraph";
+import {
   formatNl2AgentActionSummary,
   isCoverageRefreshAction,
 } from "../ui/nl2agent-action-summary";
@@ -535,6 +540,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       );
 
       // Restore legacy step metadata from saved token_count units.
+      const traces = new Map<string, RetrievalTrace>();
       const stepTokenCounts: StepTokenCount[] = [];
 
       // Populate conversationSourcesRegistry for historical assistant messages
@@ -1230,6 +1236,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             continue;
           }
 
+          if (part.type === "aidp_trace_graph") {
+            collectTrace(traces, part);
+            continue;
+          }
+
           if (part.type === "execution_logs") {
             flushReasoning(part.invocation_id);
             attachExecutionLogsToTool(content, part);
@@ -1498,10 +1509,14 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         });
       }
 
+      readTraceHistory(traces, content);
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (
-        (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
+        (traces.size ||
+          historicalCardAction ||
+          historicalNl2a ||
+          historicalWorkflowStates.length > 0 ||
           (msg.role === "assistant" && msg.status === "streaming")) &&
         content.length === 0
       ) {
@@ -1533,11 +1548,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       const metadata = {
         ...(timing ? { timing } : {}),
         custom: {
+          ...(traces.size
+            ? { aidpTraceGraphs: Array.from(traces.values()) }
+            : {}),
           ...(historicalCardAction
             ? { nl2agentCardAction: historicalCardAction }
             : {}),
           ...(historicalNl2a ? { nl2a: historicalNl2a } : {}),
-          ...(historicalWorkflowStates.length ? { nl2agentStates: historicalWorkflowStates } : {}),
+          ...(historicalWorkflowStates.length
+            ? { nl2agentStates: historicalWorkflowStates }
+            : {}),
           // Empty saved usage must not fall back to another turn's live counters.
           stepTokenCounts,
           ...(turnMetrics ? { turnMetrics } : {}),

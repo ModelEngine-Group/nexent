@@ -2,6 +2,7 @@
 
 "use client";
 
+import { SourceTraceGraphs } from "./source-trace-graphs";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import {
   memo,
@@ -239,6 +240,14 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
           <XIcon className="size-4" />
         </Button>
       </header>
+
+      {messageId && (
+        <SourceTraceGraphs
+          key={messageId}
+          messageId={messageId}
+          selectedCitationKey={selectedCitationKey}
+        />
+      )}
 
       {images.length > 0 && (
         <div

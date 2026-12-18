@@ -40,7 +40,7 @@ from .retrieval_config import (
     build_payload,
     validate_config,
 )
-from .trace_graph import compact_trace_graph
+from .trace_graph import compact_trace_graph, emit_trace_graph
 
 
 logger = logging.getLogger("aidp_search_tool")
@@ -692,7 +692,7 @@ class AidpSearchTool(Tool):
             if "graph_search" in active_channels(self.search_method):
                 # Graph retrieval does not consume metadata_condition. The
                 # conversation filter is ignored for graph-enabled methods so
-                # the retrieval still runs; the assistant UI hides the filter
+                # the retrieval still runs; the assistant UI disables the filter
                 # entry for these Agents.
                 logger.info(
                     "AIDP metadata filter ignored because graph retrieval is enabled"
@@ -705,11 +705,13 @@ class AidpSearchTool(Tool):
         self._emit_running_prompt(query)
 
         response = self._execute_request(query, search_kds_list, metadata_condition)
+        trace_graph = compact_trace_graph(response.trace_graph)
         model_results = []
         if response.records:
             ui_results, model_results, images_url = self._process_records(response.records)
             self.record_ops += len(model_results)
             self._emit_results(ui_results, images_url)
+        emit_trace_graph(self.observer, trace_graph, model_results, query.strip())
         return self._build_scope_response(
             model_results,
             search_kds_list,
@@ -717,5 +719,5 @@ class AidpSearchTool(Tool):
             scope.unavailable_scope,
             scope.fallback_to_all,
             scope.scope_was_specified,
-            trace_graph=compact_trace_graph(response.trace_graph),
+            trace_graph=trace_graph,
         )

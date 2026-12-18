@@ -152,10 +152,17 @@ def test_model_trace_graph_and_legacy_fallback(provider, method):
                 messages = [json.loads(m) for m in tool.observer.get_cached_message()]
                 chunks = json.loads(next(m["content"] for m in messages if m["type"] == "search_content"))
                 assert len(chunks) == 6 and all("trace_graph" not in c for c in chunks)
+                events = [json.loads(m["content"]) for m in messages if m["type"] == "aidp_trace_graph"]
                 if raw is not graph:
+                    assert not events
                     assert set(response) == {"notice", "results"}
                     continue
                 trace = response["trace_graph"]
+                assert events == [{
+                    "trace_graph": trace,
+                    "query": "fixture question",
+                    "citation_keys": [item["index"] for item in response["results"]],
+                }]
                 assert "edge_fields" in trace["description"] and trace["description"].isascii()
                 assert trace["nodes"]["E1"] == {"label": "entity", "text": "Database", "score": 0}
                 assert trace["nodes"]["C1"] == {"label": "chunk", "score": 1}

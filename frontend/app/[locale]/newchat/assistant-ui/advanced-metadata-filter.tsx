@@ -5,13 +5,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Input, Radio, Select, Switch, Tooltip } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
-import { Info, Search, X } from "lucide-react";
+import { CircleHelp, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
+import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import type { AidpDocumentItem } from "@/ext_components/aidp/shared/types/management";
 import type {
-  AidpFileNameCondition,
+  AidpFilterCondition,
   AidpMetadataFilter,
   AidpMetadataFilterMatch,
   AidpMetadataFilterOperator,
@@ -58,13 +59,18 @@ interface FileSearchResult {
 interface AdvancedMetadataFilterProps {
   value: AidpMetadataFilter;
   targets: FileSearchTarget[];
+  graphSearchEnabled: boolean;
+  missingField: boolean;
+  metadata: {
+    fields: AidpOntologyMetadataField[];
+    loading: boolean;
+    failed: boolean;
+  };
   disabled?: boolean;
   onChange: (value: AidpMetadataFilter) => void;
 }
 
 const MAX_CONDITIONS = 20;
-let conditionKeySeed = 0;
-const nextConditionKey = () => `condition-${conditionKeySeed++}`;
 const SEARCH_PAGE_SIZE = 20;
 const SEARCH_CONCURRENCY = 3;
 const SEARCH_TIMEOUT_MS = 8000;
@@ -74,19 +80,21 @@ function searchableFileName(item: AidpDocumentItem): string {
   return (item.original_file_name || item.file_name).trim();
 }
 
-function FileConditionRow({
+function FilterConditionRow({
   condition,
+  fields,
   targets,
   disabled,
   canRemove,
   onChange,
   onRemove,
 }: {
-  condition: AidpFileNameCondition;
+  condition: AidpFilterCondition;
+  fields: AidpOntologyMetadataField[];
   targets: FileSearchTarget[];
   disabled: boolean;
   canRemove: boolean;
-  onChange: (condition: AidpFileNameCondition) => void;
+  onChange: (condition: AidpFilterCondition) => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
@@ -104,7 +112,7 @@ function FileConditionRow({
 
   useEffect(() => () => abortSearches(), []);
 
-  const updateCondition = (next: AidpFileNameCondition) => {
+  const updateCondition = (next: AidpFilterCondition) => {
     setResults(null);
     onChange(next);
   };
@@ -194,47 +202,97 @@ function FileConditionRow({
     onChange({ operator: condition.operator, value: name });
   };
 
+  const isFilename = !condition.field_name;
+  const isText = isFilename || condition.field_type === "string";
   const visibleResults = results ? results.slice(0, SEARCH_DISPLAY_LIMIT) : [];
 
   return (
     <div className="flex items-start gap-2">
       <Select
+        className="w-[28%] shrink-0"
+        aria-label={t("chat.knowledgeScope.filterField")}
+        value={condition.field_name ?? ""}
+        options={[
+          { value: "", label: t("chat.knowledgeScope.filterFilename") },
+          ...fields.map((field) => ({
+            value: field.field_name,
+            label: field.field_name,
+          })),
+        ]}
+        disabled={disabled}
+        onChange={(name) => {
+          abortSearches();
+          const field = fields.find((item) => item.field_name === name);
+          updateCondition(
+            field
+              ? {
+                  field_name: field.field_name,
+                  field_type: field.field_type,
+                  operator: field.field_type === "string" ? "contains" : "is",
+                  value: "",
+                }
+              : { operator: "contains", value: "" }
+          );
+        }}
+      />
+      <Select
         className="w-24 shrink-0"
         value={condition.operator}
         disabled={disabled}
-        options={OPERATOR_OPTIONS.map((option) => ({
+        options={OPERATOR_OPTIONS.filter(
+          (option) => isText || option.value === "is"
+        ).map((option) => ({
           value: option.value,
           label: t(option.labelKey, option.defaultLabel),
         }))}
         onChange={(nextOperator) =>
-          updateCondition({ operator: nextOperator, value: condition.value })
+          updateCondition({ ...condition, operator: nextOperator })
         }
       />
       <div className="min-w-0 flex-1">
-        <Input
-          value={condition.value}
-          disabled={disabled}
-          allowClear
-          maxLength={256}
-          placeholder={t("chat.knowledgeScope.filterFileNamePlaceholder")}
-          onChange={(event) =>
-            updateCondition({
-              operator: condition.operator,
-              value: event.target.value,
-            })
-          }
-          onPressEnter={(event) => {
-            event.preventDefault();
-            runSearch();
-          }}
-          suffix={
-            <Search
-              className="size-3.5 cursor-pointer text-muted-foreground"
-              aria-label={t("chat.knowledgeScope.filterSearchAction")}
-              onClick={runSearch}
-            />
-          }
-        />
+        {!isFilename ? (
+          <Input
+            type={isText ? "text" : condition.field_type}
+            step={condition.field_type === "number" ? "any" : undefined}
+            aria-label={condition.field_name}
+            value={condition.value}
+            disabled={disabled}
+            maxLength={256}
+            placeholder={t(
+              condition.field_type === "number"
+                ? "chat.knowledgeScope.filterNumber"
+                : "chat.knowledgeScope.filterValue"
+            )}
+            onChange={(event) =>
+              updateCondition({ ...condition, value: event.target.value })
+            }
+          />
+        ) : (
+          <Input
+            value={condition.value}
+            disabled={disabled}
+            allowClear
+            maxLength={256}
+            placeholder={t("chat.knowledgeScope.filterFileNamePlaceholder")}
+            onChange={(event) =>
+              updateCondition({
+                operator: condition.operator,
+                value: event.target.value,
+              })
+            }
+            onPressEnter={(event) => {
+              event.preventDefault();
+              runSearch();
+            }}
+            suffix={
+              <Search
+                className="size-3.5 cursor-pointer text-muted-foreground"
+                aria-label={t("chat.knowledgeScope.filterSearchAction")}
+                onClick={runSearch}
+              />
+            }
+          />
+        )}
         {searching ? (
           <div className="mt-2 text-xs text-muted-foreground">
             {t("chat.knowledgeScope.filterSearching")}
@@ -301,6 +359,9 @@ function FileConditionRow({
 export function AdvancedMetadataFilter({
   value,
   targets,
+  metadata,
+  missingField,
+  graphSearchEnabled,
   disabled = false,
   onChange,
 }: AdvancedMetadataFilterProps) {
@@ -311,21 +372,19 @@ export function AdvancedMetadataFilter({
     value.conditions.length > 0
       ? value.conditions
       : [{ operator: "contains" as AidpMetadataFilterOperator, value: "" }];
-  const conditionKeysRef = useRef<string[]>([]);
-  if (conditionKeysRef.current.length !== conditions.length) {
-    conditionKeysRef.current = conditions.map(
-      (_, index) => conditionKeysRef.current[index] ?? nextConditionKey()
-    );
-  }
+  const [conditionKeys, setConditionKeys] = useState(() =>
+    Array.from({ length: MAX_CONDITIONS }, (_, index) => index)
+  );
+  const targetKey = JSON.stringify(targets.map((target) => target.id));
 
   const commit = (
     nextMatch: AidpMetadataFilterMatch,
-    nextConditions: AidpFileNameCondition[]
+    nextConditions: AidpFilterCondition[]
   ) => {
     onChange({ enabled: true, match: nextMatch, conditions: nextConditions });
   };
 
-  const updateCondition = (index: number, condition: AidpFileNameCondition) => {
+  const updateCondition = (index: number, condition: AidpFilterCondition) => {
     commit(
       match,
       conditions.map((item, itemIndex) =>
@@ -335,7 +394,11 @@ export function AdvancedMetadataFilter({
   };
 
   const removeCondition = (index: number) => {
-    conditionKeysRef.current.splice(index, 1);
+    setConditionKeys((keys) => [
+      ...keys.slice(0, index),
+      ...keys.slice(index + 1),
+      keys[index],
+    ]);
     commit(
       match,
       conditions.filter((_, itemIndex) => itemIndex !== index)
@@ -344,24 +407,29 @@ export function AdvancedMetadataFilter({
 
   const addCondition = () => {
     if (conditions.length >= MAX_CONDITIONS) return;
-    conditionKeysRef.current.push(nextConditionKey());
     commit(match, [...conditions, { operator: "contains", value: "" }]);
   };
 
   return (
     <div className="border-t border-border px-1 pb-1 pt-3">
       <div className="flex items-center gap-2">
-        <span className="text-[14px] font-medium">
+        <span
+          className={
+            disabled ? "text-sm text-muted-foreground" : "text-sm font-medium"
+          }
+        >
           {t("chat.knowledgeScope.advancedFilter")}
         </span>
         <Tooltip title={t("chat.knowledgeScope.advancedFilterHint")}>
-          <Info
+          <CircleHelp
+            tabIndex={0}
             className="size-3.5 text-muted-foreground"
             aria-label={t("chat.knowledgeScope.advancedFilterHint")}
           />
         </Tooltip>
         <Switch
           size="small"
+          aria-label={t("chat.knowledgeScope.advancedFilter")}
           checked={enabled}
           disabled={disabled}
           onChange={(checked) =>
@@ -374,20 +442,40 @@ export function AdvancedMetadataFilter({
         />
         {!enabled ? (
           <span className="ml-auto text-xs text-muted-foreground">
-            {t("chat.knowledgeScope.advancedFilterOffHint")}
+            {t(
+              graphSearchEnabled
+                ? "chat.knowledgeScope.filterGraphDisabled"
+                : "chat.knowledgeScope.advancedFilterOffHint"
+            )}
           </span>
         ) : null}
       </div>
       {enabled ? (
-        <div className="mt-2 space-y-2">
+        <div className="mt-2 max-h-[32vh] space-y-2 overflow-y-auto pr-1">
           <p className="text-xs text-muted-foreground">
             {t("chat.knowledgeScope.advancedFilterOnHint")}
           </p>
+          {metadata.loading ? (
+            <p className="text-xs text-muted-foreground">
+              {t("chat.knowledgeScope.filterLoading")}
+            </p>
+          ) : metadata.failed || missingField || !targets.length ? (
+            <p role="alert" className="text-xs text-amber-700">
+              {t(
+                !targets.length
+                  ? "chat.knowledgeScope.filterSearchNoTargets"
+                  : metadata.failed
+                    ? "chat.knowledgeScope.filterLoadFailed"
+                    : "chat.knowledgeScope.filterStale"
+              )}
+            </p>
+          ) : null}
           <div className="space-y-2">
             {conditions.map((condition, index) => (
-              <FileConditionRow
-                key={conditionKeysRef.current[index]}
+              <FilterConditionRow
+                key={targetKey + conditionKeys[index]}
                 condition={condition}
+                fields={metadata.fields}
                 targets={targets}
                 disabled={disabled}
                 canRemove={conditions.length > 1}

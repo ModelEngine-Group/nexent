@@ -186,3 +186,42 @@ def test_metadata_filter_rejects_unknown_operator():
                 "conditions": [{"operator": "matches", "value": "合同"}],
             }
         )
+
+
+@pytest.mark.parametrize("condition", [
+    {"field_name": "area", "value": "west"},
+    {"field_type": "string", "value": "west"},
+    {"field_name": "original_file_name", "field_type": "string", "value": "x"},
+    {"field_name": "area", "field_type": "number", "operator": "contains", "value": "1"},
+    {"field_name": "count", "field_type": "number", "value": "NaN"},
+    {"field_name": "count", "field_type": "number", "value": "1e500"},
+    {"field_name": "date", "field_type": "date", "value": "2026-02-29"},
+    {"field_name": "date", "field_type": "date", "value": "20260301"},
+])
+def test_invalid_ontology_conditions_never_become_filename_filters(condition):
+    with pytest.raises(ValidationError):
+        AidpMetadataFilterRequest(enabled=True, conditions=[{"operator": "is", **condition}])
+
+
+def test_named_conditions_round_trip_through_signed_options_and_fusion_payload():
+    from contracts.agentos import ScopedSharedAidpMetadataFilter
+    from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
+
+    conditions = [
+        {"operator": "contains", "value": "west"},
+        {"field_name": "area", "field_type": "string", "operator": "contains", "value": "west"},
+        {"field_name": "告警次数", "field_type": "number", "operator": "is", "value": "0"},
+        {"field_name": "day", "field_type": "date", "operator": "is", "value": "2026-12-18"},
+    ]
+    value = AidpMetadataFilterRequest(enabled=True, match="any", conditions=conditions * 2).model_dump()
+    assert value["conditions"] == conditions
+    assert ScopedSharedAidpMetadataFilter.model_validate(value).model_dump() == value
+    assert build_metadata_condition(normalize_metadata_filter(value)) == {
+        "logical_operator": "or",
+        "conditions": [
+            {"name": "original_file_name", "comparison_operator": "contains", "value": "west"},
+            {"name": "area", "comparison_operator": "contains", "value": "west"},
+            {"name": "告警次数", "comparison_operator": "is", "value": 0},
+            {"name": "day", "comparison_operator": "is", "value": "2026-12-18"},
+        ],
+    }

@@ -2,13 +2,16 @@
 
 """Build the AIDP FusionSearch ``metadata_condition`` from the conversation filter.
 
-The conversation-level advanced filter is a list of ``original_file_name``
+The advanced filter combines file names and authorized ontology fields in one list of
 conditions. AIDP applies ``metadata_condition`` before recall, so an invalid
 stored filter must fail loudly instead of silently searching everything.
 """
 
 from __future__ import annotations
 
+import math
+import re
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 
@@ -45,18 +48,35 @@ def normalize_metadata_filter(value: Any) -> Dict[str, Any]:
     conditions = value.get("conditions")
     if not isinstance(conditions, list) or not 1 <= len(conditions) <= FILTER_CONDITIONS_MAX:
         raise ValueError("metadata_filter requires 1-20 conditions when enabled")
-    normalized: List[Dict[str, str]] = []
+    normalized: List[Dict[str, Any]] = []
     for item in conditions:
         if not isinstance(item, dict):
             raise ValueError("metadata_filter conditions entries must be objects")
         operator = OPERATOR_MAP.get(str(item.get("operator") or "").strip())
-        text = str(item.get("value") or "").strip()
+        raw_value = item.get("value")
+        text = "" if raw_value is None else str(raw_value).strip()
         if operator is None or not 1 <= len(text) <= FILTER_VALUE_MAX_LENGTH:
             raise ValueError(
                 "metadata_filter conditions require a known operator and a "
                 "1-256 character value"
             )
-        normalized.append({"operator": operator, "value": text})
+        condition = {"operator": operator, "value": text}
+        if "field_name" in item or "field_type" in item:
+            name, kind = item.get("field_name"), item.get("field_type")
+            if (not isinstance(name, str) or not name.strip() or len(name) > 63
+                    or name == FILE_NAME_METADATA_FIELD or kind not in ("string", "number", "date")):
+                raise ValueError("Invalid ontology field")
+            if kind != "string" and operator != "is":
+                raise ValueError("Number and date fields require equality")
+            if kind == "number":
+                decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+                if not re.fullmatch(decimal, text) or not math.isfinite(float(text)):
+                    raise ValueError("Expected a finite number")
+                condition["value"] = int(text) if re.fullmatch(r"-?[0-9]+", text) else float(text)
+            if kind == "date" and date.fromisoformat(text).isoformat() != text:
+                raise ValueError("Expected YYYY-MM-DD")
+            condition["field_name"] = name
+        normalized.append(condition)
     return {"enabled": True, "match": match, "conditions": normalized}
 
 
@@ -70,7 +90,7 @@ def build_metadata_condition(
         "logical_operator": "and" if metadata_filter["match"] == "all" else "or",
         "conditions": [
             {
-                "name": FILE_NAME_METADATA_FIELD,
+                "name": condition.get("field_name", FILE_NAME_METADATA_FIELD),
                 "comparison_operator": condition["operator"],
                 "value": condition["value"],
             }
