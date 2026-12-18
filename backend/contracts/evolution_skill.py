@@ -45,11 +45,60 @@ def check_script(path: str, text: str, *, new=False):
         "multiprocessing", "pickle", "runpy", "pty", "code", "builtins", "posix", "pathlib",
     }:
         raise ValueError("unsupported_script_dependency")
-    if new and ("argparse" not in imports or "json" not in imports or not any(
-        isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "add_argument"
-        and any(isinstance(a, ast.Constant) and a.value == "--data" for a in n.args) for n in ast.walk(tree)
-    )):
+    if new and ("argparse" not in imports or "json" not in imports or not _reads_json_data(tree)):
         raise ValueError("invalid_script_cli")
+
+
+def _reads_json_data(tree):
+    """Recognize argparse JSON inputs without importing or executing the draft."""
+    parsers, namespaces, raw_data = {}, {}, set()
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    assignments = [node for node in ast.walk(tree) if isinstance(node, (ast.Assign, ast.AnnAssign))]
+
+    def loads(node):
+        return (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id == "json" and node.attr == "loads") or (
+            isinstance(node, ast.Name) and node.id == "loads"
+        )
+
+    for call in calls:
+        fn = call.func
+        if not (isinstance(fn, ast.Attribute) and fn.attr == "add_argument" and isinstance(fn.value, ast.Name)):
+            continue
+        if any(isinstance(a, ast.Constant) and a.value == "--data" for a in call.args):
+            kwargs = {kw.arg: kw.value for kw in call.keywords}
+            dest = kwargs.get("dest", ast.Constant(value="data"))
+            if isinstance(dest, ast.Constant):
+                parsers[fn.value.id] = (dest.value, loads(kwargs.get("type")))
+
+    def parsed(node):
+        if isinstance(node, ast.Name):
+            return namespaces.get(node.id)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            fn = node.func
+            if fn.attr == "parse_args" and isinstance(fn.value, ast.Name) and not node.args and not node.keywords:
+                return parsers.get(fn.value.id)
+        return None
+
+    def data(node):
+        if isinstance(node, ast.Attribute):
+            arg = parsed(node.value)
+            if arg and node.attr == arg[0]:
+                return arg
+
+    for node in assignments:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Name):
+                if arg := parsed(node.value):
+                    namespaces[target.id] = arg
+                if data(node.value):
+                    raw_data.add(target.id)
+    if any(arg[1] for node in ast.walk(tree) if (arg := data(node))):
+        return True
+    return any(loads(call.func) and call.args and (
+        data(call.args[0]) or isinstance(call.args[0], ast.Name) and call.args[0].id in raw_data
+    ) for call in calls)
 
 
 class SkillDraft(BaseModel):

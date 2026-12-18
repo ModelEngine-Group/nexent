@@ -219,28 +219,55 @@ def process_summary(execution_id, events):
     """Keep only facts from this attempt, without prompts, arguments or result bodies."""
     from hashlib import sha256
 
-    steps, previous = [], {}
-    calls = 0
+    # Calls and results are separate observer events. Compare in dispatch order,
+    # even when concurrent calls to the same tool finish in reverse order.
+    calls, by_id, results = [], {}, {}
+    total = 0
+    complete = bool(execution_id and events)
     for event in events or ():
-        if event.get("type") != "tool" or not event.get("tool_name"):
-            continue
-        calls += 1
-        if len(steps) >= 100:
-            continue
-        name = str(event["tool_name"])[:128]
-        step = {"order": calls, "name": name}
-        for key, field in (("arguments", "parameters_changed"), ("result", "result_changed")):
-            value = event.get(key)
-            if value is not None:
-                digest = sha256(json.dumps(value, sort_keys=True).encode()).digest()
-                if (name, key) in previous:
-                    step[field] = digest != previous[name, key]
-                previous[name, key] = digest
-        if isinstance(event.get("is_error"), bool):
-            step["success"] = not event["is_error"]
+        key = event.get("tool_call_id")
+        if event.get("type") == "tool_result":
+            if not key or key not in by_id or key in results:
+                complete = False
+            else:
+                results[key] = event
+        elif event.get("type") == "tool":
+            total += 1
+            if not event.get("tool_name") or total > 100:
+                complete = False
+                continue
+            calls.append((total, event))
+            if key:
+                if key in by_id:
+                    complete = False
+                    by_id[key] = False
+                else:
+                    by_id[key] = True
+                if "result" in event:
+                    results[key] = event
+
+    steps, previous = [], {}
+    for order, event in calls:
+        name = str(event["tool_name"])
+        key = event.get("tool_call_id")
+        outcome = (results.get(key, {}) if by_id.get(key) else {}) if key else event
+        step = {"order": order, "name": name[:128]}
+        arguments = event.get("tool_arguments", event.get("arguments"))
+        for value, field in ((arguments, "parameters_changed"), (outcome.get("result"), "result_changed")):
+            if value is None:
+                complete = False
+                previous.pop((name, field), None)
+                continue
+            digest = sha256(json.dumps(value, sort_keys=True).encode()).digest()
+            if (name, field) in previous:
+                step[field] = digest != previous[name, field]
+            previous[name, field] = digest
+        if isinstance(outcome.get("is_error"), bool):
+            step["success"] = not outcome["is_error"]
+        else:
+            complete = False
         steps.append(step)
-    return dict(execution_id=execution_id, tool_calls=calls, steps=steps,
-                complete=bool(execution_id and events) and len(steps) == calls)
+    return dict(execution_id=execution_id, tool_calls=total, steps=steps, complete=complete)
 
 
 def aggregate_results(results):

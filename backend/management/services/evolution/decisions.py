@@ -92,6 +92,9 @@ def screen(parent, target, ids, identity):
     keys = {str(i) for i in ids}
     if not keys or set(measured) != keys or not keys <= set(baseline):
         raise ValueError("incomplete_coverage")
+    from management.services.evolution.scoring import missing_originals
+
+    missing = missing_originals(parent, target, "parent")
     improved = policy.targets_improved(measured, baseline, keys, MARGIN)
     failed = [row["case_id"] for row in target["cases"] if not row["required_passed"]]
     return dict(
@@ -99,9 +102,11 @@ def screen(parent, target, ids, identity):
         target_case_ids=sorted(keys),
         baseline_scores_digest=policy.digest(baseline),
         target_scores_digest=digest(measured),
-        qualified=improved and not failed,
-        reason="required_check_failed" if failed else "qualified" if improved else "target_not_improved",
-        failed_case_ids=failed
+        qualified=improved and not failed and not missing,
+        reason="missing_script_baseline" if missing else (
+            "required_check_failed" if failed else "qualified" if improved else "target_not_improved"
+        ),
+        failed_case_ids=missing or failed
         or [int(k) for k in keys if not policy.first_improved(measured[k], baseline[k], MARGIN)],
     )
 
@@ -112,6 +117,11 @@ def decide_full(initial, parent, full, proof, identity):
     start, previous, measured = scores(initial), scores(parent), scores(full)
     if set(start) != set(previous) or set(start) != set(measured):
         raise ValueError("incomplete_coverage")
+    from management.services.evolution.scoring import missing_originals
+
+    missing = missing_originals(initial, full, "initial") or missing_originals(parent, full, "parent")
+    if missing:
+        return dict(accepted=False, reason="missing_script_baseline", failed_case_ids=missing)
     if (
         identity != proof["identity"]
         or not proof["qualified"]

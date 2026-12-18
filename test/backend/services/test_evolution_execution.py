@@ -483,8 +483,10 @@ def test_script_grants_follow_the_frozen_binding_and_exact_version():
     assert not script_grants([], [edit], None, 8)
     call = dict(path=current.path, sha256=current.sha256, success=True)
     receipt = {"skills": [dict(binding_id=10, skill_id=1, skill_read=True, script_calls=[call])]}
+    assert not _observed(edit, receipt)
+    call.update(arguments_digest="a" * 64, result_digest="b" * 64)
     assert _observed(edit, receipt)
-    for wrong in [dict(sha256=original.sha256), dict(path="scripts/other.py"), dict(success=False)]:
+    for wrong in [dict(arguments_digest=""), dict(result_digest=None), dict(sha256=original.sha256), dict(path="scripts/other.py"), dict(success=False)]:
         receipt["skills"][0]["script_calls"] = [{**call, **wrong}]
         assert not _observed(edit, receipt)
 
@@ -526,3 +528,88 @@ def test_script_probe_checks_staged_identity_on_aliased_tool(tmp_path, scenario)
     call, = probe.skills["refund"]["script_calls"]
     assert call["success"] == (scenario == "valid") and call["sha256"] == grant.sha256
     assert "secret" not in str(call) and call["result_digest"]
+
+
+@pytest.mark.parametrize("original", ["missing", "wrong_binding", "wrong_hash", "valid"])
+def test_script_promotion_requires_original_per_case(original):
+    from contracts.evolution_skill import script_digest
+    from management.services.evolution.decisions import screen, decide_full
+    from management.services.evolution.scoring import check_effects
+
+    edit = dict(component="skill_script", skill_id=2, binding_id=3, field_path="scripts/fee.py",
+                before="print(30)", after="print(50)")
+
+    def report(candidate):
+        call = dict(path=edit["field_path"], success=True, arguments_digest="a" * 64,
+                    result_digest="b" * 64, sha256=script_digest(edit["after" if candidate else "before"]))
+        guide = dict(binding_id=3, skill_id=2, skill_read=True, script_calls=[call])
+        if not candidate:
+            if original == "wrong_binding":
+                guide.update(binding_id=4)
+            if original == "missing":
+                guide.update(script_calls=[])
+            if original == "wrong_hash":
+                call.update(sha256=script_digest(edit["after"]))
+        row = dict(case_id=1, status="VALID", required_passed=True, quality_score=int(candidate),
+                   receipt={"skills": [guide]})
+        return dict(status="VALID", cases=[row])
+
+    base, target, full = report(False), report(True), report(True)
+    for r in (target, full):
+        check_effects(r["cases"], [edit], {1}, delta=[edit], full=r is full)
+    proof = screen(base, target, [1], "id")
+    assert proof["qualified"] == (original == "valid")
+    if proof["qualified"]:
+        assert decide_full(base, base, full, proof, "id")["accepted"]
+    else:
+        assert proof["reason"] == "missing_script_baseline"
+
+
+@pytest.mark.parametrize("variant", ["same", "missing", "same_input", "same_result", "changed"])
+def test_joint_script_requires_observed_variation(variant):
+    from contracts.evolution_skill import script_digest
+    from management.services.evolution.scoring import check_joint_skill
+    from runtime.agentos.evolution import digest
+
+    path, code = "scripts/fee.py", "print(50)"
+    skill = dict(name="fee", description="calculate", content="run", files={path: code})
+    groups = dict(positive=[1], varied_input=[2], negative=[3], regression=[4])
+    rows = []
+    for i in (2, 1, 3, 4):
+        call = dict(path=path, success=True, sha256=script_digest(code),
+                    arguments_digest=digest(i if variant in ("changed", "same_result") else 1),
+                    result_digest=digest(i if variant in ("changed", "same_input") else 1))
+        if variant == "missing":
+            del call["arguments_digest"]
+        guide = dict(name="fee", description_digest=digest("calculate"), skill_read=i <= 2,
+                     content_digest=digest("run"), script_calls=[call] if i <= 2 else [])
+        rows.append(dict(case_id=i, status="VALID", passed=True, answer=str(i), receipt={"skills": [guide]}))
+    check_joint_skill(rows, skill, groups)
+    assert all(row["passed"] for row in rows) == (variant == "changed")
+
+
+def test_evaluation_tool_result_is_correlated_and_has_no_raw_body():
+    from nexent.core.agents.cores.smolagents import core_agent as core_agent_module
+    from nexent.core.utils.observer import MessageObserver
+
+    observer = MessageObserver()
+    observer.capture_tool_results = True
+
+    def run(number):
+        if number == 0:
+            raise ValueError("private")
+        return {"success": number > 0, "data": "private"}
+
+    tool = type("Lookup", (), {"name": "lookup", "inputs": {"number": {}}})()
+    tool.forward = run
+    core_agent_module._wrap_tool_for_observer(tool, observer, "agent")
+    for number in (1, -1, 0):
+        if number:
+            assert tool.forward(number) == run(number)
+        else:
+            with pytest.raises(ValueError, match="private"):
+                tool.forward(number)
+        call, result = [json.loads(msg) for msg in observer.get_cached_message()]
+        assert result["type"] == "tool_result" and result["tool_call_id"] == call["tool_call_id"]
+        assert result["is_error"] == (number <= 0)
+        assert result["result"] and "private" not in str(result)

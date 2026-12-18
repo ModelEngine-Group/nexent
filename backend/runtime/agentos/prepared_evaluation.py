@@ -614,6 +614,8 @@ async def execute_prepared_evaluation(
 
         status = "failed"
         try:
+            if payload.evolution_scope is None:
+                info.observer.capture_tool_results = True
             result = await collect_observer_output(info, agent_run, runtime_thread_manager)
             if payload.evolution_scope is not None:
                 result.receipt = info.observer._evaluation_probe.receipt(execution_id, result.events)

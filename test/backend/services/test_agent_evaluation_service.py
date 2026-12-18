@@ -599,6 +599,13 @@ def service_module(monkeypatch):
     previous_module_state = _capture_module_state()
     _apply_module_state(_STUB_MODULE_STATE)
     try:
+        # API tests may have loaded the real prompt helper before these stubs.
+        # Rebind its import of load_prompt to this fixture's prompt module.
+        sys.modules.pop("nexent.core.agents.prompt.auxiliary", None)
+        sys.modules.pop("nexent.core.agents.prompt.evaluation", None)
+        evaluation_db = sys.modules.get("management.db.evaluation")
+        if evaluation_db is not None:
+            evaluation_db.sets = _evaluation_set_db_mock
         sys.modules.pop("infrastructure.evaluation_scoring", None)
         infrastructure = sys.modules.get("infrastructure")
         if infrastructure is not None and "evaluation_scoring" in vars(infrastructure):
@@ -2633,3 +2640,25 @@ def test_execution_errors_do_not_dilute_zero_or_reclassify_multi_metric_failures
 
     assert aggregate_results([(0, "fail"), (0.9, "fail"), (None, None), (0.6, "pass")]) == (0.5, 1, 2)
     assert aggregate_results([(None, None)]) == (None, 0, 0)
+
+
+def test_process_summary_pairs_sdk_results_in_call_order_and_redacts_payloads():
+    import json
+
+    from management.services.evaluation.execution import process_summary
+    from nexent.core.utils.observer import Message, ProcessType
+
+    def event(kind, key, **kw):
+        return json.loads(Message(kind, "", tool_call_id=key, **kw).to_json())
+
+    calls = [event(ProcessType.TOOL, key, tool_name="lookup", tool_arguments={"private": key})
+             for key in ("a", "b")]
+    results = [event(ProcessType.TOOL_RESULT, key, metadata={"result": "private " + key, "is_error": key == "a"})
+               for key in ("b", "a")]
+    report = process_summary("run", calls + results)
+    assert report["complete"] and report["tool_calls"] == 2
+    assert [step["success"] for step in report["steps"]] == [False, True]
+    assert report["steps"][1]["parameters_changed"] and report["steps"][1]["result_changed"]
+    assert "private" not in str(report)
+    for incomplete in (calls, calls + results[:1], calls + results + results, calls + calls + results, results):
+        assert not process_summary("run", incomplete)["complete"]

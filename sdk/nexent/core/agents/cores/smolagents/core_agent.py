@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import ast
+import hashlib
 import json
 import logging
 import re
@@ -525,6 +526,14 @@ def _wrap_tool_for_observer(
 
     tool_name = str(getattr(tool, "name", "") or "")
 
+    def report_result(call_id, result, failed):
+        # Only ordinary evaluations request this event. Never stream tool bodies to chat.
+        raw = json.dumps(result, default=str, ensure_ascii=False, sort_keys=True)
+        observer.add_message(
+            agent_name or "", ProcessType.TOOL_RESULT, "", tool_call_id=call_id,
+            runtime_envelope={"result": hashlib.sha256(raw.encode()).hexdigest(), "is_error": failed},
+        )
+
     def observed_forward(*args, **kwargs):
         tool_call_id = str(uuid.uuid4())
         observer.add_message(
@@ -536,7 +545,18 @@ def _wrap_tool_for_observer(
             tool_call_id=tool_call_id,
         )
         with observer.tool_call_context(tool_call_id):
-            return original_forward(*args, **kwargs)
+            if getattr(observer, "capture_tool_results", False) is not True:
+                return original_forward(*args, **kwargs)
+            from nexent.core.agents.resources.tool_tracing import tool_result_state
+
+            try:
+                result = original_forward(*args, **kwargs)
+            except Exception as exc:
+                report_result(tool_call_id, str(exc), True)
+                raise
+            value, failed = tool_result_state(result, getattr(tool, "source", None))
+            report_result(tool_call_id, value, failed)
+            return result
 
     tool.forward = observed_forward
     try:

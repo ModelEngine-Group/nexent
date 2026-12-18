@@ -3,6 +3,9 @@
 
 import hashlib
 import json
+import re
+
+from contracts.evolution_skill import script_digest
 
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from infrastructure.evaluation_scoring import _build_evaluator_prompt, evaluate_code, evaluation_measurement
@@ -98,11 +101,32 @@ async def assess_case(snapshot, case, receipt, events, history, user_id, tenant_
     }
 
 
-def _ran_script(skill, path, text):
-    from contracts.evolution_skill import script_digest
+def _script_calls(skill, path, sha256):
+    """Only comparable, completed calls may establish an effect."""
+    for call in skill.get("script_calls") or ():
+        if call.get("path") != path or call.get("sha256") != sha256 or call.get("success") is not True:
+            continue
+        pair = (call.get("arguments_digest"), call.get("result_digest"))
+        if all(isinstance(d, str) and re.fullmatch(r"(?:sha256:)?[a-f0-9]{64}", d) for d in pair):
+            yield tuple(d.removeprefix("sha256:") for d in pair)
 
-    return any(call.get("path") == path and call.get("sha256") == script_digest(text)
-               and call.get("success") is True for call in skill.get("script_calls", []))
+
+def _ran_script(skill, path, text):
+    return any(_script_calls(skill, path, script_digest(text)))
+
+
+def missing_originals(reference, candidate, version):
+    """Compare each edited script against the same case, binding and frozen file."""
+    by_id = {row["case_id"]: row for row in reference["cases"]}
+    missing = []
+    for row in candidate["cases"]:
+        expected = row.get("script_reference")
+        if not expected:
+            continue
+        guide = _guide(by_id[row["case_id"]]["receipt"], expected)
+        if not guide or not any(_script_calls(guide, expected["field_path"], expected[version])):
+            missing.append(row["case_id"])
+    return missing
 
 
 def _observed(change, receipt):
@@ -159,6 +183,18 @@ def check_effects(rows, changes, target_ids, *, delta=None, full=True):
 
     targets = [row for row in rows if row["case_id"] in target_ids]
     current = changes if delta is None else delta
+    # A round edits one field. Keep hashes only, including when the edit reverts to the original.
+    for edit in current:
+        if edit["component"] == "skill_script":
+            original = next((c["before"] for c in changes if field_key(c) == field_key(edit)), edit["after"])
+            reference = {k: edit[k] for k in ("component", "skill_id", "binding_id", "field_path")}
+            reference.update(parent=script_digest(edit["before"]), initial=script_digest(original))
+            for row in targets:
+                row["script_reference"] = reference
+            if full and not any(field_key(c) == field_key(edit) for c in changes):
+                for row in targets:
+                    if not _observed(edit, row["receipt"]):
+                        _missing(row, edit["field_path"])
     edited = {field_key(item) for item in current}
     for change in changes if full else current:
         if field_key(change) not in edited:
@@ -220,6 +256,16 @@ def check_joint_skill(rows, skill, groups):
     variants = set(groups["varied_input"])
     negatives = set(groups["negative"])
     positive_outputs = {r["answer"] for r in rows if r["case_id"] in positives}
+    files = skill.get("files") or {}
+    positive_args, positive_results = set(), set()
+    for row in rows:
+        if row["case_id"] not in positives or row["status"] != "VALID" or not files:
+            continue
+        guide = next((s for s in row["receipt"]["skills"] if s["name"] == skill["name"]), {})
+        for path, text in files.items():
+            for args, result in _script_calls(guide, path, script_digest(text)):
+                positive_args.add(args)
+                positive_results.add(result)
     for row in rows:
         if row["status"] != "VALID":
             continue
@@ -232,9 +278,15 @@ def check_joint_skill(rows, skill, groups):
         ):
             row.update(status="INCONCLUSIVE", passed=False, quality_score=None, reason="missing_skill_read")
         elif case_id in positives | variants and any(
-            not _ran_script(guide, path, text) for path, text in skill.get("files", {}).items()
+            not _ran_script(guide, path, text) for path, text in files.items()
         ):
             _missing(row, "skill_script")
+        elif case_id in variants and files and not any(
+            args not in positive_args and result not in positive_results
+            for path, text in files.items()
+            for args, result in _script_calls(guide, path, script_digest(text))
+        ):
+            row.update(passed=False, reason="unchanged_variant_script")
         elif case_id in negatives and (guide["skill_read"] or guide.get("script_calls")):
             row.update(passed=False, reason="unexpected_skill_read")
         elif case_id in variants and row["answer"] in positive_outputs:

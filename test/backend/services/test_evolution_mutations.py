@@ -52,3 +52,21 @@ def test_scripted_revision_reopens_complete_bundle_without_expanding_permission(
     new = dict(bundle, files={path: script + "\nprint(3)"})
     change, updated = revise_content(delta, [delta], new)
     assert change["before"] == bundle and updated == [dict(delta, after=new)]
+
+
+@pytest.mark.parametrize("body", [
+    "print(50)",
+    "print(json.loads('{}'))",
+    "args = p.parse_args()\nprint(json.loads('{}'))",
+    "args = p.parse_args()\nprint(args.data)",
+])
+def test_script_draft_must_parse_data_as_json(body):
+    from contracts.evolution_skill import check_script
+
+    prefix = "import argparse, json\np = argparse.ArgumentParser()\np.add_argument('--data')\n"
+    with pytest.raises(ValueError, match="invalid_script_cli"):
+        check_script("scripts/fee.py", prefix + body, new=True)
+    check_script("scripts/fee.py", prefix + body)
+    check_script("scripts/fee.py", prefix + "args = p.parse_args()\nprint(json.loads(args.data))", new=True)
+    check_script("scripts/fee.py", prefix.replace("'--data'", "'--data', type=json.loads")
+                 + "print(p.parse_args().data)", new=True)
