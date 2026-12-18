@@ -289,7 +289,17 @@ def get_candidate(candidate_id, user, tenant):
             item = visible(change)
             origin = origins.get(field_key(change))
             if origin is not None:
-                item = dict(item, origin=attempt_view(attempts[origin], None, can_edit))
+                source = attempt_view(attempts[origin], None, can_edit)
+                if source.get("operation") == "trace_first" and can_edit:
+                    conversations = {
+                        ref["trajectory_id"]: ref["conversation_id"]
+                        for ref in task.snapshot.get("trace_sources", []) if ref.get("trajectory_id")
+                    }
+                    source["evidence"] = [
+                        dict(step, conversation_id=step.get("conversation_id") or conversations.get(step["trajectory_id"]))
+                        for step in source.get("evidence") or [] if isinstance(step, dict) and step.get("trajectory_id")
+                    ]
+                item = dict(item, origin=source)
             output.append(item)
         validation = _validation_detail(c, a, changes, can_edit, tenant)
         if task.snapshot.get("private_set"):
@@ -305,7 +315,7 @@ def get_candidate(candidate_id, user, tenant):
             cumulative_diff=output,
             operation=(a.decision or {}).get("operation"),
             validation=validation,
-            reason=c.release_note if c.status == "REJECTED" else (a.decision or {}).get("reason"),
+            reason=(c.release_note if c.status == "REJECTED" else None) or (a.decision or {}).get("reason"),
             approved_target=c.approved_target,
             target=(c.validation or {}).get("destination") or (task.suggestion or {}).get("target"),
             release=c.release,

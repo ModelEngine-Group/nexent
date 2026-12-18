@@ -2,12 +2,20 @@
 
 import { Alert, Button, Drawer, Empty, Flex, Spin, Collapse, Tag } from "antd";
 import {
+  useEvolutionAccess,
   useEvolutionText,
   useTask,
   useCandidate,
   useEvolutionError,
 } from "@/hooks/evolution/useEvolution";
-import type { Change } from "@/types/evolution";
+import { useState } from "react";
+import { Step } from "./Diagnosis";
+import type {
+  Change,
+  EvolutionAttempt,
+  StepReference,
+  StageSummary,
+} from "@/types/evolution";
 import { artifactKey, changeKey } from "@/lib/evolution";
 import { CandidateActions } from "./CandidateActions";
 import {
@@ -25,6 +33,44 @@ interface ArtifactProps {
   resumeSet?: number;
   initialKey?: string;
   onClose: () => void;
+}
+
+function passRate(stage: StageSummary) {
+  const passed = stage.after_passed ?? stage.passed;
+  return stage.total && passed != null
+    ? Math.round((passed * 1000) / stage.total) / 10 + "%"
+    : "—";
+}
+
+function Basis({ origin }: { origin: EvolutionAttempt }) {
+  const e = useEvolutionText();
+  const access = useEvolutionAccess();
+  const [step, show] = useState<StepReference>();
+  if (origin.operation !== "trace_first" || !Array.isArray(origin.evidence))
+    return <Readable value={origin.evidence} />;
+  return (
+    <Flex wrap gap={6}>
+      {origin.evidence.map((ref: StepReference, i) => {
+        const label = [
+          e("diagnosis.evidence"),
+          ref.name ?? ref.node_id,
+          ref.agent_version_no && "v" + ref.agent_version_no,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return access.observe && ref.conversation_id && ref.trajectory_id ? (
+          <Button key={i} type="link" onClick={() => show(ref)}>
+            {label}
+          </Button>
+        ) : (
+          <Tag key={i}>{label}</Tag>
+        );
+      })}
+      {step && access.observe && (
+        <Step reference={step} close={() => show(undefined)} />
+      )}
+    </Flex>
+  );
 }
 
 export function Artifacts(props: ArtifactProps) {
@@ -97,6 +143,15 @@ export function Artifacts(props: ArtifactProps) {
         <Empty description={e("noChange")} />
       ) : (
         <Flex vertical gap={16}>
+          <Flex align="center" wrap gap={12}>
+            <Tag>{e(t.display_status)}</Tag>
+            {t.consumed_runs != null && (
+              <span>
+                {e("consumedRuns")} {t.consumed_runs}
+              </span>
+            )}
+            {t.objective && <span>{t.objective}</span>}
+          </Flex>
           <EvaluationScope scope={t.evaluation_scope} />
           {v?.target && !v.full && (
             <Alert type="info" title={e("partialValidation")} />
@@ -124,7 +179,9 @@ export function Artifacts(props: ArtifactProps) {
               <span>
                 {v.baseline.after_passed ?? "—"} →{" "}
                 {v.from_baseline.after_passed ?? "—"} /{" "}
-                {v.from_baseline.total ?? "—"} · {e("improvements")}{" "}
+                {v.from_baseline.total ?? "—"} · {e("passRate")}{" "}
+                {passRate(v.baseline)} → {passRate(v.from_baseline)} ·{" "}
+                {e("improvements")}{" "}
                 {v.from_baseline.improvements?.length ?? "—"} ·{" "}
                 {e("regressions")} {v.from_baseline.regressions?.length ?? "—"}
               </span>
@@ -141,7 +198,7 @@ export function Artifacts(props: ArtifactProps) {
                           <Tag>
                             {x.passed == null
                               ? "—"
-                              : e(x.passed ? "passed" : "failed")}
+                              : e(x.passed ? "passed" : "notPassed")}
                           </Tag>
                         </div>
                       )),
@@ -190,7 +247,12 @@ export function Artifacts(props: ArtifactProps) {
                         {e("history")} #{d.origin.attempt_no}
                       </strong>{" "}
                       · {d.origin.rationale} {d.origin.expected_behavior}
-                      <Readable value={d.origin.evidence} />
+                      {d.origin.recommended_action && (
+                        <div>
+                          {e("recommendation")} · {d.origin.recommended_action}
+                        </div>
+                      )}
+                      <Basis origin={d.origin} />
                     </div>
                   )}
                   <Diff changes={[d]} left={e("before")} right={e("after")} />

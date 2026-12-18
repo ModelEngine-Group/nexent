@@ -207,7 +207,7 @@ function CaseEvidence({
   );
 }
 
-function Step({
+export function Step({
   reference,
   close,
 }: {

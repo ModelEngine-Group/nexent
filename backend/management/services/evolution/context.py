@@ -245,7 +245,7 @@ async def trace_plan(request, agent, tools, user, tenant):
         sources.append(record["source"])
         for node in record["nodes"]:
             identity = tuple(node[key] for key in ("trajectory_id", "node_id", "trace_id", "span_id"))
-            steps[identity] = node
+            steps[identity] = dict(node, conversation_id=source.conversation_id)
             if node["root"]:
                 roots.add(str(node["agent_id"]))
     if str(request.agent_id) not in roots:
@@ -258,7 +258,7 @@ async def trace_plan(request, agent, tools, user, tenant):
             if not node:
                 fail("unknown_evidence")
             evidence[key] = {k: node.get(k) for k in (
-                "trajectory_id", "node_id", "trace_id", "span_id", "agent_id", "agent_version_no", "name",
+                "trajectory_id", "node_id", "trace_id", "span_id", "conversation_id", "agent_id", "agent_version_no", "name",
                 "business_status", "recovered_by", "dispatched", "skill_id", "skill_name", "kind",
             )}
     run = EvaluationAgentRun(agent_id=request.agent_id, version_no=request.agent_version_no, query="")

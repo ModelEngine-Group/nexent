@@ -349,7 +349,7 @@ def test_evolution_contract_trace(runtime, monkeypatch):
     prepared = SimpleNamespace(model_dump=lambda **_: assets["prepared"],
                                models=SimpleNamespace(llm=SimpleNamespace(model_id=4)))
     monkeypatch.setattr(evaluation_snapshot, "prepare_evaluation_snapshot", AsyncMock(return_value=prepared))
-    edit = AsyncMock(return_value=dict(operation="trace_first", analysis=[reference], target=dict(
+    edit = AsyncMock(return_value=dict(operation="trace_first", analysis=[reference], evidence=[dict(reference, conversation_id=1)], target=dict(
         component="prompt", field_path="agent_info.prompt", value="Calculate totals"),
         value="Subtotal by ISO currency"))
     monkeypatch.setattr(sys.modules["management.services.evolution.jiuwen"], "trace_proposal", edit, raising=False)
@@ -365,6 +365,7 @@ def test_evolution_contract_trace(runtime, monkeypatch):
     cid = draft["display_candidate_id"]
     url = f"/api/evolution/candidates/{cid}"
     content = r.request(url)
+    assert content["cumulative_diff"][0]["origin"]["evidence"][0]["conversation_id"] == 1
     body = dict(content_digest=content["content_digest"], target=content["target"])
     r.request(url + "/approve", body=body, expected=409)
     inputs = dict(body, evaluation_set_id=10, primary_evaluator_id=11, target_case_ids=[2])

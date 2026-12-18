@@ -170,7 +170,16 @@ function HistoryDelta({ id, task }: { id: number; task: EvolutionTask }) {
     row.task_id === task.task_id &&
     row.candidate_id === id &&
     !query.error ? (
-    <Diff changes={[row.delta]} left={e("before")} right={e("after")} />
+    <>
+      <Diff changes={[row.delta]} left={e("before")} right={e("after")} />
+      {task.source_summary?.private_set && (
+        <Verification
+          validation={row.validation}
+          reason={row.reason}
+          candidateStatus={row.status}
+        />
+      )}
+    </>
   ) : query.error ? (
     <span>{e("restricted")}</span>
   ) : null;

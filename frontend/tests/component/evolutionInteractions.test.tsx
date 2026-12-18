@@ -994,6 +994,35 @@ it("refreshes an open candidate on validation completion without reopening the d
   ).toBeVisible();
   expect(api.candidateAction).not.toHaveBeenCalled();
 });
+it("shows rates only for complete baseline comparisons and links authorized source steps", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const step = {
+    trajectory_id: "t",
+    conversation_id: 7,
+    node_id: "step",
+    name: "lookup",
+  };
+  const delta = {
+    ...changes[0],
+    origin: { attempt_no: 1, operation: "trace_first", evidence: [step] },
+  };
+  api.candidate.mockResolvedValue({
+    candidate_id: 14,
+    task_id: 5,
+    delta,
+    cumulative_diff: [delta],
+    actions: [],
+    validation: {
+      full,
+      baseline: { score: 0.5, after_passed: 1, total: 2 },
+      from_baseline: { score: 1, after_passed: 2, total: 2 },
+    },
+  });
+  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  expect(await screen.findByText(/50% → 100%/)).toBeVisible();
+  expect(screen.queryByText("partialValidation")).toBeNull();
+  expect(screen.getByText(/lookup/)).toBeVisible();
+});
 it("keeps trial results outside the validation and approval flow", async () => {
   const sample = {
     agent_runs: 1,
