@@ -2291,6 +2291,8 @@
   "mcpConfig.toolsList.button.collapse": "收起",
   "mcpConfig.toolsList.empty": "该服务器暂无可用工具",
   "mcpConfig.toolsList.loading": "正在加载工具列表...",
+  "toolDisplayText.refreshRequired": "该工具尚未入库，请先刷新工具列表后再编辑",
+  "toolDisplayText.saveFailed": "保存展示文案失败，请重试",
   "mcpConfig.message.loadServerListFailed": "加载服务器列表失败",
   "mcpConfig.message.completeServerInfo": "请填写完整的服务器名称和URL",
   "mcpConfig.message.invalidServerName": "服务器名称只能包含英文字母、数字、下划线和连字符",

@@ -203,6 +203,22 @@ def query_tools_by_ids(tool_id_list: List[int]):
         return [as_dict(tool) for tool in tools]
 
 
+def query_tools_by_source_and_usage(tenant_id: str, source: str, usage: str):
+    """Query active tenant tools of a given source and usage (MCP service name)."""
+    with get_db_session() as session:
+        tools = (
+            session.query(ToolInfo)
+            .filter(
+                ToolInfo.delete_flag != "Y",
+                ToolInfo.author == tenant_id,
+                ToolInfo.source == source,
+                ToolInfo.usage == usage,
+            )
+            .all()
+        )
+        return [as_dict(tool) for tool in tools]
+
+
 def query_tools_by_labels(tenant_id: str, labels: List[str]):
     """
     Query ToolInfo by labels using OR match (tool has ANY of the requested labels).
