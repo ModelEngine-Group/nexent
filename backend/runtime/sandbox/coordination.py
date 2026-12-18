@@ -34,18 +34,6 @@ or redis.call('HGET', KEYS[1], 'token_hash') ~= ARGV[4] then return 0 end
 """
 _RENEW = _COMPARE + """
 redis.call('EXPIRE', KEYS[1], ARGV[5])
-if #KEYS > 1 then
-    if redis.call('HGET', KEYS[3], 'generation') == ARGV[1] then
-        redis.call('EXPIRE', KEYS[3], ARGV[6])
-        if redis.call('HGET', KEYS[2], 'generation') == ARGV[1] then
-            redis.call('EXPIRE', KEYS[2], ARGV[6])
-        end
-        redis.call('EXPIRE', KEYS[4], ARGV[7])
-        redis.call('EXPIRE', KEYS[5], ARGV[8])
-        redis.call('EXPIRE', KEYS[6], ARGV[9])
-        redis.call('EXPIRE', KEYS[7], ARGV[7])
-    end
-end
 return 1
 """
 _BIND_AUTOMATION = _COMPARE + """
@@ -130,7 +118,6 @@ class SandboxRunCoordinator:
         self._holds: dict[str, set[str]] = {}
         self.lost_coordination = threading.Event()
         self.owner_facts = None
-        self._state_ttls = None
         self._owner_lease = None
         self._loss_cancellation_sent = False
         self._admission_closed = threading.Event()
@@ -155,18 +142,6 @@ class SandboxRunCoordinator:
         except Exception as exc:
             self.signal_lost()
             raise SandboxCoordinationUnknown('Runtime owner heartbeat could not be established') from exc
-
-    def configure_state_ttls(self, run_ttl, stream_ttl, completed_ttl, cancel_ttl):
-        policy = (run_ttl, stream_ttl, completed_ttl, cancel_ttl)
-        if self._state_ttls is not None and self._state_ttls != policy:
-            raise ValueError('Runtime state renewal policy is immutable')
-        self._state_ttls = policy
-
-    @staticmethod
-    def _state_keys(lease):
-        prefix = 'runtime:ksm:state:' + lease.business_key
-        run = prefix + ':' + lease.run_id
-        return (prefix + ':current', run, run + ':stream', run + ':done', run + ':cancel', run + ':stream:replay')
 
     def redis_key(self, business_key):
         return 'runtime:ksm:lease:' + business_key
@@ -386,12 +361,7 @@ class SandboxRunCoordinator:
             if self._owner_lease is not None:
                 pipeline.eval(_RENEW, 1, self.owner_redis_key(), *self._args(self._owner_lease))
             for lease, _ in active:
-                keys = (self.redis_key(lease.business_key),)
-                args = self._args(lease)
-                if self._state_ttls is not None:
-                    keys += self._state_keys(lease)
-                    args += self._state_ttls
-                pipeline.eval(_RENEW, len(keys), *keys, *args)
+                pipeline.eval(_RENEW, 1, self.redis_key(lease.business_key), *self._args(lease))
             results = pipeline.execute()
             if len(results) != len(active) + (1 if self._owner_lease is not None else 0):
                 raise SandboxCoordinationUnknown('Incomplete Redis lease renewal response')
@@ -447,16 +417,6 @@ class SandboxRunCoordinator:
             record = self._current(lease)
             try:
                 self.client.eval(_RELEASE, 1, self.redis_key(lease.business_key), *self._args(lease))
-                if self._state_ttls is not None:
-                    keys = self._state_keys(lease)
-                    self.client.eval("""
-                        if redis.call('HGET', KEYS[2], 'generation') ~= ARGV[1] then return 0 end
-                        if redis.call('HGET', KEYS[1], 'generation') == ARGV[1] then
-                            redis.call('EXPIRE', KEYS[1], ARGV[2])
-                        end
-                        for i = 2, #KEYS do redis.call('EXPIRE', KEYS[i], ARGV[2]) end
-                        return 1
-                    """, len(keys), *keys, lease.run_id, self._state_ttls[2])
             except Exception:
                 self.lost_coordination.set()
             # Under the current-pointer lock, a proved completed local worker is
@@ -470,7 +430,5 @@ class SandboxRunCoordinator:
 
     def renewal_loop(self, cancel_event):
         interval = min(5, self.lease_seconds / 3)
-        if self._state_ttls is not None:
-            interval = min(interval, min(self._state_ttls) / 3)
         while not cancel_event.wait(interval):
             self.renew_active()
