@@ -47,6 +47,24 @@ function useControls(
   return { key, bind, controls };
 }
 
+it.each(["agent-draft", "workbench-draft"])(
+  "preserves the local selection while initializing a %s after history",
+  (prefix) => {
+    const local = `new-after-history-${prefix}`;
+    const { result, rerender } = renderHook(
+      (remote?: string) => useControls(local, remote),
+      { wrapper }
+    );
+    act(() => result.current.controls.onModelChange("2"));
+    rerender(`${prefix}:${local}`);
+    expect(result.current.key).toBe(local);
+    expect(result.current.controls.snapshot).toEqual({ model_id: 2 });
+    act(() => result.current.bind!(local, "1234"));
+    rerender("1234");
+    expect(result.current.controls.selectedModelId).toBe("2");
+  }
+);
+
 it("retains edits made after the first server response when reopening a new conversation", () => {
   const { result, rerender } = renderHook(
     ({ local, remote }) => useControls(local, remote),
@@ -99,6 +117,9 @@ it("isolates drafts and Agent scopes through background and duplicate identity b
   act(() => result.current.bind!("draft-a", "990"));
   act(() => result.current.bind!("draft-b", "991"));
   expect(result.current.controls.selectedModelId).toBe("1");
+  rerender({ local: "990", remote: undefined, options: models, agent: "7" });
+  expect(result.current.key).toBe("draft-a");
+  expect(result.current.controls.selectedModelId).toBe("2");
   rerender({ local: "remote-a", remote: "990", options: models, agent: "7" });
   expect(result.current.controls.selectedModelId).toBe("2");
   act(() => result.current.bind!("new-runtime-slot", "990"));

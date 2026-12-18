@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-HISTORY-SOURCES-20261215
+  change_type: bugfix
+  bug_id: CHAT-HISTORY-SOURCES-20261215
+  title: Preserve source identities, image previews and literal code in conversation answers
+  description: Restore saved sources through the assistant-ui history importer and keep math preprocessing outside Markdown code.
+  observed_behavior: Reloaded messages lose source parts and direct an inline image around the authenticated preview. Math delimiters in literal code are rewritten.
+  expected_behavior: Preserve each hit and its metadata, allow inline image preview, keep unresolved citations hidden until matched and display code verbatim.
+  escaped_stage: D1
+  coverage_gap:
+    type: missing_boundary
+    description: Panel tests inject ready-made hits without importing history. The old citation fixture expected a placeholder for missing sources. Code coverage lacked mixed prose and partial fences.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-065]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [UT-FE-AUTO-86600D51047336D3]
+    added: []
+    modified: [UT-FE-AUTO-82166F602745F6D7]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Retain separate hits for a repeated file or image URL and stable identities for unnumbered results without duplicate panel entries.
+    - Preserve image metadata with and without separate picture events and restore the authenticated preview.
+    - Use the persisted display list when available so that filtered images and original URLs behind signed proxies stay out of the answer.
+    - Keep original independent AIDP and MCP file URLs out of thumbnails when the signed preview is missing.
+    - Preserve literal math in inline, indented, fenced and partial code while rendering surrounding prose formulas with TeX quotes.
+    reason: Exercise the real history import and Markdown renderer in frontend tests and reuse the existing D1 panel and reasoning cases.
+    test_selectors:
+    - frontend/tests/workbench/StreamCancellation.test.ts
+    - frontend/tests/workbench/MarkdownRendering.test.tsx
+  notes: >-
+    Reuse the per-hit restoration design in aidp-chat-source-file-identity and the existing CHAT-UNRESOLVED-CITATIONS-20261207
+    and CHAT-MARKDOWN-MATH-20261029 behavior. Correct the D1 marker checks to cover late matching and numeric aliases.
+    Use an isolated browser history fixture to verify proxy image requests and preview open and close. No persistence changes.

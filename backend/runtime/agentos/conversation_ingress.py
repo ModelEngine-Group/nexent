@@ -39,7 +39,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.capacity import runtime_capacity_code, runtime_capacity_response
 from runtime.agentos.conversation_confirmation import confirm_conversation
-from runtime.agentos.conversation_preparation import prepare_conversation
+from runtime.agentos.conversation_preparation import first_turn_error_code, prepare_conversation
 from runtime.agentos.conversation_projection import project_conversation
 from runtime.agentos.conversation_resume import resolve_cursorless_plan
 from runtime.agentos.debug_preparation import prepare_debug_conversation
@@ -93,7 +93,7 @@ async def admit_staged_conversation(staged, actor: ServicePrincipal) -> Prepared
         if exc.status_code in {400, 401, 403, 404, 409, 413, 422, 429} or (
             exc.status_code == 503 and code in {"AGENTOS_EVENT_STORE_UNAVAILABLE", "AGENTOS_SANDBOX_OWNERSHIP_UNKNOWN"}
         ):
-            await _reject_turn(reference, actor)
+            await _reject_turn(reference, actor, error_code=first_turn_error_code(exc))
         headers = {**(exc.headers or {}), "X-AgentOS-Run-ID": reference.run_id}
         if exc.status_code == 409:
             headers["X-Stream-Status"] = "conflict"

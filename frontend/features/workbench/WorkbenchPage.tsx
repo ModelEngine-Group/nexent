@@ -392,8 +392,12 @@ const HomeContent: FC = () => {
   const {
     handle: firstSubmissionHandle,
     discardReceipt,
+    configurationPending,
     ...firstSubmission
   } = useFirstConversationSubmission({
+    activeThreadId,
+    activeConversationId,
+    conversationDetails,
     identity: user ? JSON.stringify([user.tenantId, user.id]) : undefined,
     entrypoint: "workbench",
     ready,
@@ -593,7 +597,7 @@ const HomeContent: FC = () => {
 
   useEffect(() => {
     const numericConversationId = Number(activeConversationId);
-    if (!activeThreadId) return;
+    if (!activeThreadId || configurationPending) return;
 
     // First persistence updates the current live session; only a real thread
     // switch should reload its saved configuration and enter restore loading.
@@ -734,6 +738,7 @@ const HomeContent: FC = () => {
   }, [
     activeConversationId,
     activeThreadId,
+    configurationPending,
     dispatchWorkbench,
     resetNl2AgentFlow,
     onRestoreAgent,
@@ -746,15 +751,8 @@ const HomeContent: FC = () => {
   ]);
 
   useEffect(() => {
+    if (configurationPending || firstSubmission.retainLocalMetadata) return;
     const numericConversationId = Number(activeConversationId);
-    if (
-      activeThreadId &&
-      historyRestoreOwnerRef.current.startedLocal &&
-      serverConversationIdsRef.current.get(activeThreadId) ===
-        activeConversationId
-    ) {
-      return;
-    }
     if (
       !Number.isInteger(numericConversationId) ||
       numericConversationId <= 0
@@ -767,6 +765,7 @@ const HomeContent: FC = () => {
       .load(String(numericConversationId))
       .then((conversation) => {
         if (cancelled) return;
+        setRuntimeMetadataDirty(false);
         setRuntimeMetadata(conversation.runtime_metadata ?? {});
         setRuntimeMetadataVersion(conversation.runtime_metadata_version ?? 0);
       })
@@ -782,6 +781,9 @@ const HomeContent: FC = () => {
   }, [
     activeConversationId,
     activeThreadId,
+    configurationPending,
+    firstSubmission.retainLocalMetadata,
+    setRuntimeMetadataDirty,
     setRuntimeMetadata,
     setRuntimeMetadataVersion,
     conversationDetails,
@@ -1260,7 +1262,7 @@ const HomeContent: FC = () => {
     runtime,
     activeConversationId,
     activeThreadId,
-    ready,
+    ready: ready && (isThreadRunning || !configurationPending),
     isThreadRunning,
     selectedAgent: null,
     chatMode,
@@ -1536,10 +1538,11 @@ const HomeContent: FC = () => {
       >
         <div className="flex min-h-0 flex-1 min-w-0 flex-col">
           <div className="min-h-0 flex-1">
-            {firstSubmission.waiting && (
+            {(firstSubmission.waiting || firstSubmission.recoveryError) && (
               <FirstConversationRecovery {...firstSubmission} />
             )}
             <Chat
+              firstTurnPending={configurationPending}
               showConversationTitle={false}
               generatedTitle={
                 (activeThreadId

@@ -22,8 +22,10 @@ import {
   persistModelDrafts,
   snapshotModelDrafts,
   acknowledgeModelDrafts,
+  bindModelDrafts,
   waitForConversationPreferenceSaves,
 } from "@/lib/conversationModelDrafts";
+import { firstTurnErrorMessage } from "@/lib/conversationRunError";
 import type { TurnModelControls } from "@/features/model-controls/turnControls";
 import { rejectModelSelection } from "@/features/model-controls/rejectedSelection";
 
@@ -448,6 +450,7 @@ export type PersistedReplay =
 
 interface NexentRunConfig {
   modelPreferenceScope?: string;
+  confirmModelSelection?: (id: number, modelId: number | undefined) => Promise<void>;
   threadId?: string;
   onServerConversationId?: (
     serverId: string,
@@ -461,12 +464,9 @@ interface NexentRunConfig {
   onRunSubmitting?: () => void;
   onRunStarted?: () => void;
   firstSubmission?: {
-    begin: (body: string, text: string) => string;
-    acknowledged: (
-      id: string,
-      conversationId: string,
-      titleManaged?: boolean
-    ) => void;
+    begin: (body: string, text: string, threadId?: string) => string;
+    acknowledged: (id: string, conversationId: string, titleManaged?: boolean, confirmDraft?: () => void) => void;
+    continued?: (conversationId: string) => void;
     rejected: (id: string) => void;
   };
   onMessageSubmitted?: (text: string, afterUserId: number) => void;
@@ -816,11 +816,8 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
           "The model provider rejected temperature or Top P. Restore defaults or change these settings.",
       });
     }
-    if (
-      parsed.type === "error" &&
-      parsed.code === "model_capacity_not_configured"
-    ) {
-      parsed.content = i18next.t("modelProfile.capacityNotConfigured");
+    if (parsed.type === "error" && typeof parsed.code === "string") {
+      parsed.content = firstTurnErrorMessage(parsed.code) ?? parsed.content;
     }
     if (
       parsed.type === "error" &&
@@ -1761,6 +1758,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const isAgentDebug = custom?.runtimeMode === "agent-debug";
     const isEphemeralRuntime = isNl2Agent || isNl2Skill || isAgentDebug;
     const serverThreadId = custom?.threadId;
+    const numericServerThreadId = Number(serverThreadId);
+    const hasServerConversationId =
+      Number.isInteger(numericServerThreadId) && numericServerThreadId > 0;
     const onServerConversationId = custom?.onServerConversationId;
     const onRunId = custom?.onRunId;
     const isResume = !isAgentDebug && custom?.resume === true;
@@ -1790,9 +1790,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       : undefined;
     const creatorTurn = custom?.turnModelControls ?? undefined;
     const preferenceScope = custom?.modelPreferenceScope ?? unstable_threadId;
-    const draftSnapshot = preferenceScope
+    const draftSnapshot = preferenceScope && !isResume && (!hasServerConversationId || isAgentDebug)
       ? snapshotModelDrafts(preferenceScope)
-      : {};
+      : undefined;
     let nl2AgentId =
       typeof custom?.agentId === "string"
         ? Number(custom.agentId)
@@ -1931,9 +1931,6 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (!isResume && !isNl2Agent && annotations.length) {
       requestBody.annotations = annotations;
     }
-    const numericServerThreadId = Number(serverThreadId);
-    const hasServerConversationId =
-      Number.isInteger(numericServerThreadId) && numericServerThreadId > 0;
     if (
       (!isEphemeralRuntime || isNl2Agent || isNl2Skill) &&
       hasServerConversationId
@@ -1988,9 +1985,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (abortSignal?.aborted) return;
     if (!isResume && preferenceScope) {
       if (hasServerConversationId && !isAgentDebug) {
+        const modelId = requestBody.model_id as number | undefined;
         try {
-          await waitForConversationPreferenceSaves(numericServerThreadId);
-          await persistModelDrafts(preferenceScope, numericServerThreadId);
+          await waitForConversationPreferenceSaves(numericServerThreadId, modelId);
+          if (custom?.confirmModelSelection)
+            await custom.confirmModelSelection(numericServerThreadId, modelId);
+          await persistModelDrafts(preferenceScope, numericServerThreadId, modelId);
         } catch (error) {
           if (!custom?.onRunRejected) throw error;
           custom.onRunRejected(error, messages[lastUserIndex]);
@@ -2009,9 +2009,20 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     let backendStopPromise: Promise<void> | null = null;
     let abortHandled = false;
     let userAborted = false;
-    // Keep Workbench admission attached long enough to learn the exact run to stop.
-    const admission = workbenchStart ? new AbortController() : undefined;
+    const firstSubmission = !hasServerConversationId && !isResume && !isAgentDebug &&
+      !isEphemeralRuntime && !custom?.automationEntry ? custom?.firstSubmission : undefined;
+    // A follow-up needs its own receipt if the POST response never reaches us.
+    const followupId = workbenchStart && hasServerConversationId && !isAgentDebug
+      ? "turn-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+          byte.toString(16).padStart(2, "0")
+        ).join("")
+      : undefined;
+    // Keep admission attached until an explicit stop can target the exact run.
+    const admission = workbenchStart || firstSubmission ? new AbortController() : undefined;
     let admissionTimeout: ReturnType<typeof setTimeout> | undefined;
+    let responseReceived = false;
+    let admissionRejected = false;
+    let receiptStop: Promise<void> | undefined;
     let releaseStop: (() => void) | undefined;
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
@@ -2064,7 +2075,13 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         custom?.onNl2AgentStopped?.(Number(nl2AgentId));
       }
       if (admission && backendRunId === null) {
-        admissionTimeout = setTimeout(() => admission.abort(), 60_000);
+        if (responseReceived) admission.abort();
+        else if (submissionId || followupId) {
+          // Let already-arriving headers win, then look up the run without waiting for the POST.
+          admissionTimeout = setTimeout(() => {
+            receiptStop = recoverStop().finally(() => admission.abort());
+          }, 0);
+        } else admissionTimeout = setTimeout(() => admission.abort(), 60_000);
         return;
       }
       if (admission && backendRunId !== null) {
@@ -2088,14 +2105,6 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       | { type: "json"; data: unknown };
     let returnedRuntimeMetadataVersion: number | undefined;
     let submissionId: string | undefined;
-    const firstSubmission =
-      !hasServerConversationId &&
-      !isResume &&
-      !isAgentDebug &&
-      !isEphemeralRuntime &&
-      !custom?.automationEntry
-        ? custom?.firstSubmission
-        : undefined;
     let reportedConversationId: number | undefined;
     const bindServerConversation = (
       conversationId: string,
@@ -2110,17 +2119,19 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         return;
       reportedConversationId = numericId;
       backendConversationId = numericId;
-      if (submissionId)
-        firstSubmission?.acknowledged(
-          submissionId,
-          conversationId,
-          titleManaged
-        );
-      if (preferenceScope)
-        acknowledgeModelDrafts(preferenceScope, draftSnapshot);
-      if (userAborted && !admission) {
+      const confirmDraft = () => {
+        if (preferenceScope && draftSnapshot) acknowledgeModelDrafts(preferenceScope, draftSnapshot);
+      };
+      if (submissionId && firstSubmission && titleManaged) {
+        if (preferenceScope) bindModelDrafts(preferenceScope, numericId);
+        firstSubmission.acknowledged(submissionId, conversationId, true, confirmDraft);
+      } else {
+        if (submissionId) firstSubmission?.acknowledged(submissionId, conversationId, titleManaged);
+        confirmDraft();
+      }
+      if (userAborted && (!admission || firstSubmission)) {
         custom?.onGenerationStopped?.(numericId);
-        void stopBackendRun(numericId);
+        if (!admission) void stopBackendRun(numericId);
       }
       if ((!userAborted || admission) && onServerConversationId) {
         const initialQuestion =
@@ -2130,9 +2141,43 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         else onServerConversationId(String(numericId), initialQuestion);
       }
     };
-    const consumeCreationEvent = (
-      chunk: SseChunk | HumanInteractionEvent | null
-    ) => {
+    const recoverStop = async () => {
+      // A lost POST response can still represent an accepted run. Never resubmit to cancel it.
+      const key = submissionId ?? followupId;
+      if (!key || backendRunId || backendStopPromise) return;
+      const signal = AbortSignal.timeout(5_000);
+      // Unlike a first turn, a follow-up can only be stopped after admission.
+      for (const delay of [0, 250, 750, 2000]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (signal.aborted || admissionRejected || backendRunId) return;
+        const receipt = await conversationService.getFirstSubmission(key, signal);
+        if (admissionRejected || backendRunId) return;
+        if (!receipt) continue;
+        const expectedId = followupId ? numericServerThreadId : backendConversationId;
+        if (
+          (expectedId && receipt.conversation_id !== expectedId) ||
+          !/^[0-9a-f]{32}$/.test(receipt.run_id)
+        ) break;
+        if (followupId && receipt.status === "queued") continue;
+        if (submissionId) bindServerConversation(String(receipt.conversation_id), true);
+        if (receipt.status === "queued" || receipt.status === "admitted") {
+          admission?.abort();
+          if (followupId && !responseReceived) custom?.onMessageAccepted?.(visibleQuery);
+          await stopBackendRun(receipt.run_id);
+        }
+        return;
+      }
+      log.warn("[ChatModelAdapter] Could not confirm the run to stop");
+    };
+    const finishStop = async () => {
+      try {
+        if (!backendRunId) await (receiptStop ?? recoverStop());
+        await backendStopPromise;
+      } finally {
+        releaseStop?.();
+      }
+    };
+    const consumeCreationEvent = (chunk: SseChunk | HumanInteractionEvent | null) => {
       if (chunk?.type !== "conversation_created") return false;
       const content: unknown = chunk.content;
       if (
@@ -2255,42 +2300,36 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             acknowledgeConversationUser(messages[lastUserIndex].id, id, index);
           }
         },
-        firstSubmission &&
-          ((body) => {
-            submissionId = firstSubmission.begin(body, visibleQuery);
-            return submissionId;
-          })
+        followupId ? () => followupId : firstSubmission && ((body) => {
+          submissionId = firstSubmission.begin(body, visibleQuery, unstable_threadId);
+          return submissionId;
+        })
       );
+      responseReceived = true;
       if (userAborted) {
         if (!("type" in agentResponse)) {
           custom?.onRunStarted?.();
           if (!isResume) custom?.onMessageAccepted?.(query);
-          if (
-            admission &&
-            backendRunId === null &&
-            backendConversationId !== null
-          )
-            void stopBackendRun(backendConversationId);
           await agentResponse.cancel();
         }
         cleanupAbortHandler();
-        await backendStopPromise;
-        releaseStop?.();
+        await finishStop();
         return;
       }
       if (!("type" in agentResponse)) {
         planStore.activate(planGeneration);
         custom?.onRunStarted?.();
       }
-      if (!("type" in agentResponse) && !isResume)
+      if (!("type" in agentResponse) && !isResume) {
+        if (serverThreadId) custom?.firstSubmission?.continued?.(serverThreadId);
         custom?.onMessageAccepted?.(query);
-      if (custom?.runtimeMetadata !== undefined) {
+      }
+      if (custom?.runtimeMetadata !== undefined && (!submissionId || returnedRuntimeMetadataVersion !== undefined)) {
         custom.onRuntimeMetadataSent?.(returnedRuntimeMetadataVersion);
       }
     } catch (error: unknown) {
-      const detached = (abortSignal.reason as { detach?: boolean } | undefined)
-        ?.detach;
-      if (workbenchStart && detached) {
+      const detached = (abortSignal.reason as { detach?: boolean } | undefined)?.detach;
+      if (admission && detached) {
         cleanupAbortHandler();
         return;
       }
@@ -2315,11 +2354,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         firstSubmission?.rejected(submissionId);
       }
-      if (
-        workbenchStart &&
-        (definiteRejection ||
-          (error instanceof Error && error.message === "agent_run_conflict"))
-      ) {
+      const conflict = error instanceof Error && error.message === "agent_run_conflict";
+      admissionRejected = definiteRejection || conflict;
+      if (workbenchStart && admissionRejected) {
         custom?.onMessageRejected?.(visibleQuery);
       }
       if (
@@ -2333,8 +2370,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         rejectModelSelection(Number(requestBody.model_id));
       }
-      custom?.onRunRejected?.(error, messages[lastUserIndex]);
       cleanupAbortHandler();
+      if (userAborted && (submissionId || followupId) && !definiteRejection && !conflict) {
+        await finishStop();
+        if (submissionId || backendStopPromise) return;
+      }
+      custom?.onRunRejected?.(error, messages[lastUserIndex]);
       if (
         error instanceof Error &&
         (userAborted ||
@@ -4117,6 +4158,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       )
         custom?.onNl2AgentCardResult?.(null);
       cleanupAbortHandler();
+      if (userAborted && admission && backendRunId === null) await finishStop();
       if (isNl2Skill) {
         custom?.onNl2SkillEvent?.({
           type: "stream_closed",

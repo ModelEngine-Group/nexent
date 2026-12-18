@@ -9,8 +9,9 @@ acceptance_bindings:
   AC-01:
     - getCitationKey combined citation key generation > UT-FE-AUTO-82166F602745F6D7 builds distinct combined keys from toolSign + citeIndex
     - getCitationKey combined citation key generation > falls back to a numeric key when toolSign is missing
-    - citation marker resolution via findCiteSource > matches a1 and b1 to their own sources without confusion
-    - citation marker resolution via findCiteSource > resolves a numeric-only legacy marker to the source with no toolSign
+    - citation marker resolution via findMessageSource > matches a1 and b1 to their own sources without confusion
+    - citation marker resolution via findMessageSource > resolves a numeric-only legacy marker to the source with no toolSign
+    - citation marker resolution via findMessageSource > resolves a numeric-only marker through the citeIndex fallback branch
   AC-02:
     - citation click behaviour > computes the preceding sentence scope as citationContext when highlight is on
     - citation click behaviour > stops sentence scope at a newline separator
@@ -18,7 +19,7 @@ acceptance_bindings:
     - SourcesPanel selection and passthrough > selects and scrolls to the source matching selectedCitationKey and renders publishedDate
   AC-03:
     - citation click behaviour > opens the panel with selectedCitationKey and passes through source fields when highlight is off
-    - citation marker resolution via findCiteSource > hides an unmatched citekey without throwing
+    - citation marker resolution via findMessageSource > hides unmatched citations until their own source arrives
   AC-04:
     - per-hit attributes and safe citation downloads > keeps same-name hit snapshots distinct from citation click through the real panel
     - per-hit attributes and safe citation downloads > omits empty attributes and supports focus access to a complete raw snapshot

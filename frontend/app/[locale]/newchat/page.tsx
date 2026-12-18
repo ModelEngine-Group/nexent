@@ -87,9 +87,9 @@ import {
   workbenchPinsQueryKey,
 } from "@/lib/workbenchPins";
 import { useTranslation } from "react-i18next";
+import { replaceConversationRoute } from "@/hooks/chat/conversationRoute";
 import { useConversationResume } from "@/hooks/chat/useConversationResume";
 import {
-  clearFirstConversationRoute,
   FirstConversationRecovery,
   hasPendingFirstConversation,
   useFirstConversationSubmission,
@@ -218,6 +218,7 @@ const PersistentChatHome: FC = () => {
     (threadId: string | undefined) => {
       conversationDetails.activate(threadId);
       setRequestedThreadId(threadId);
+      replaceConversationRoute(threadId);
     },
     [conversationDetails]
   );
@@ -368,11 +369,6 @@ const HomeContent: FC<{
   const bindModelThread = useBindConversationModelThread();
   const { supportsPlanning } = useDeployment();
   const [chatMode, setChatMode] = useState<ChatMode>("execution");
-  const [runtimeMetadata, setRuntimeMetadata] = useState<
-    Record<string, unknown>
-  >({});
-  const [runtimeMetadataVersion, setRuntimeMetadataVersion] = useState(0);
-  const [runtimeMetadataDirty, setRuntimeMetadataDirty] = useState(false);
   const resumedConversationIdsRef = useRef(new Set<number>());
   const knowledgeScopesRef = useRef<
     Map<string, ConversationKnowledgeScope | null>
@@ -556,22 +552,34 @@ const HomeContent: FC<{
   const {
     handle: firstSubmissionHandle,
     discardReceipt,
+    configurationPending,
     ...firstSubmission
   } = useFirstConversationSubmission({
+    activeThreadId,
+    activeConversationId,
+    conversationDetails,
     identity,
     entrypoint: "chat",
-    ready: ready && restoreViewTarget !== undefined,
+    ready: ready && activeThreadId === runtimeMainThreadId && restoreViewTarget !== undefined,
     canRestore:
       !restoreViewTarget?.conversationId && !(Number(activeConversationId) > 0),
     onTitle: showSavedTitle,
   });
+  const scopeKey = activeThreadId ?? "";
+  const [runtimeMetadata, setRuntimeMetadata] = useConversationScopedState<Record<string, unknown>>(scopeKey, {});
+  const [runtimeMetadataVersion, setRuntimeMetadataVersion] = useConversationScopedState(scopeKey, 0);
+  const [runtimeMetadataDirty, setRuntimeMetadataDirty] = useConversationScopedState(scopeKey, false);
   const knowledgeScopeKey = JSON.stringify([
     activeThreadId,
-    activeConversationId,
+    configurationPending === "local" ? activeThreadId : activeConversationId,
   ]);
   const [knowledgeScope, setKnowledgeScope] = useConversationScopedState<
     ConversationKnowledgeScope | null | undefined
   >(knowledgeScopeKey, undefined);
+  const [knowledgeScopeSaved, setKnowledgeScopeSaved] =
+    useConversationScopedState(knowledgeScopeKey, false);
+  const hasUnsavedScope =
+    firstSubmission.retainLocalScope && !!knowledgeScope && !knowledgeScopeSaved;
   const [knowledgePreview, setKnowledgePreview] =
     useConversationScopedState<KnowledgeScopeEffectivePreview | null>(
       knowledgeScopeKey,
@@ -631,7 +639,12 @@ const HomeContent: FC<{
     );
 
   useEffect(() => {
-    if (!activeThreadId) return;
+    if (!activeThreadId || configurationPending) return;
+    if (firstSubmission.retainLocalScope) {
+      setKnowledgeScope(knowledgeScopesRef.current.get(activeThreadId) ?? null);
+      setKnowledgePreview(knowledgePreviewsRef.current.get(activeThreadId) ?? null);
+      return;
+    }
 
     const numericConversationId = Number(activeConversationId);
     if (
@@ -674,6 +687,8 @@ const HomeContent: FC<{
   }, [
     activeConversationId,
     activeThreadId,
+    configurationPending,
+    firstSubmission.retainLocalScope,
     conversationDetails,
     knowledgeScopeKey,
     setKnowledgeScope,
@@ -686,6 +701,8 @@ const HomeContent: FC<{
   // scope; this read makes it disappear from the composer without a refresh.
   useEffect(() => {
     let cancelled = false;
+    // A cancelled or failed first turn may not have stored the draft yet.
+    if (configurationPending || hasUnsavedScope) return;
     const resyncKnowledgeScope = () => {
       if (document.visibilityState !== "visible") return;
       if (savingKnowledgeScopesRef.current.has(knowledgeScopeKey)) return;
@@ -727,6 +744,8 @@ const HomeContent: FC<{
   }, [
     activeConversationId,
     activeThreadId,
+    configurationPending,
+    hasUnsavedScope,
     conversationDetails,
     knowledgeScopeKey,
     setKnowledgeScope,
@@ -734,6 +753,7 @@ const HomeContent: FC<{
   ]);
 
   useEffect(() => {
+    if (configurationPending || firstSubmission.retainLocalMetadata) return;
     const numericConversationId = Number(activeConversationId);
     setRuntimeMetadata({});
     setRuntimeMetadataVersion(0);
@@ -762,14 +782,15 @@ const HomeContent: FC<{
     return () => {
       cancelled = true;
     };
-  }, [activeConversationId, conversationDetails]);
+  }, [activeConversationId, configurationPending, firstSubmission.retainLocalMetadata,
+    conversationDetails, setRuntimeMetadata, setRuntimeMetadataDirty, setRuntimeMetadataVersion]);
 
   const handleRuntimeMetadataChange = useCallback(
     (value: Record<string, unknown>) => {
       setRuntimeMetadata(value);
       setRuntimeMetadataDirty(true);
     },
-    []
+    [setRuntimeMetadata, setRuntimeMetadataDirty]
   );
 
   const handleRuntimeMetadataSent = useCallback((version?: number) => {
@@ -779,7 +800,7 @@ const HomeContent: FC<{
     } else {
       setRuntimeMetadataVersion((currentVersion) => currentVersion + 1);
     }
-  }, []);
+  }, [setRuntimeMetadataDirty, setRuntimeMetadataVersion]);
 
   const showKnowledgeScopeWarnings = useCallback(
     (warnings: KnowledgeScopeWarning[]) => {
@@ -829,6 +850,7 @@ const HomeContent: FC<{
             numericConversationId,
             scope
           );
+          setKnowledgeScopeSaved(true);
           conversationDetails.invalidate(String(numericConversationId));
           nextPreview = result.effective_preview ?? nextPreview;
           showKnowledgeScopeWarnings(result.warnings);
@@ -853,6 +875,7 @@ const HomeContent: FC<{
       knowledgeScopeKey,
       setKnowledgeScope,
       setKnowledgePreview,
+      setKnowledgeScopeSaved,
       showKnowledgeScopeWarnings,
       t,
       conversationDetails,
@@ -861,13 +884,14 @@ const HomeContent: FC<{
 
   const handleKnowledgeScopeResolved = useCallback(
     (resolution: KnowledgeScopeResolution) => {
+      setKnowledgeScopeSaved(true);
       if (activeThreadId) {
         knowledgePreviewsRef.current.set(activeThreadId, resolution.effective);
       }
       setKnowledgePreview(resolution.effective);
       showKnowledgeScopeWarnings(resolution.warnings);
     },
-    [activeThreadId, setKnowledgePreview, showKnowledgeScopeWarnings]
+    [activeThreadId, setKnowledgePreview, setKnowledgeScopeSaved, showKnowledgeScopeWarnings]
   );
 
   const handleChatModeChange = useCallback((mode: ChatMode) => {
@@ -1089,7 +1113,7 @@ const HomeContent: FC<{
     runtime,
     activeConversationId,
     activeThreadId,
-    ready,
+    ready: ready && (isThreadRunning || !configurationPending),
     isThreadRunning,
     selectedAgent,
     chatMode,
@@ -1114,17 +1138,18 @@ const HomeContent: FC<{
     shouldRestoreAgentRef.current = false;
     try {
       await runtime.threads.switchToNewThread();
+      discardReceipt();
       await runtime.threads.reload();
     } catch (error) {
       log.error("[HomeContent] Failed to return to agent list:", error);
     } finally {
       onBack();
     }
-  }, [onBack, runtime]);
+  }, [discardReceipt, onBack, runtime]);
 
   const handlePrepareNewConversation = useCallback(() => {
     discardReceipt();
-    clearFirstConversationRoute();
+    replaceConversationRoute();
     pendingSelection.current = null;
     setSwitchingTo(null);
     // Do not restore the agent from the thread that is being left.
@@ -1151,11 +1176,12 @@ const HomeContent: FC<{
         }
       }
       await runtime.threads.switchToNewThread();
+      discardReceipt();
       await runtime.threads.reload();
     } catch (error) {
       log.error("[HomeContent] Failed to start a new conversation:", error);
     }
-  }, [identity, queryClient, runtime, selectedAgent, setSelectedAgent]);
+  }, [discardReceipt, identity, queryClient, runtime, selectedAgent, setSelectedAgent]);
 
   const handleHistoryAgentSelected = useCallback(
     (agentId: number, meta?: HistoryAgentSelectionMeta) => {
@@ -1190,6 +1216,7 @@ const HomeContent: FC<{
         if (revision !== selectionRevisionRef.current) return;
         if (agent) {
           shouldRestoreAgentRef.current = false;
+          discardReceipt();
           await onAgentSelected(agent);
           return;
         }
@@ -1199,13 +1226,14 @@ const HomeContent: FC<{
       }
       message.error(t("chatInterface.errorFetchingConversationDetailsError"));
     },
-    [identity, onAgentSelected, queryClient, t]
+    [discardReceipt, identity, onAgentSelected, queryClient, t]
   );
 
   const handleAgentSwitched = useCallback(
     async (agent: Agent) => {
       try {
         shouldRestoreAgentRef.current = false;
+        discardReceipt();
         await startAgentConversation(runtime, Number(agent.id));
         setSelectedAgent(agent);
       } catch (error) {
@@ -1213,7 +1241,7 @@ const HomeContent: FC<{
         message.error(t("chatInterface.errorFetchingConversationDetailsError"));
       }
     },
-    [runtime, setSelectedAgent, t]
+    [discardReceipt, runtime, setSelectedAgent, t]
   );
 
   return (
@@ -1246,10 +1274,11 @@ const HomeContent: FC<{
 
         <div className="flex min-h-0 flex-1 min-w-0 flex-col">
           <ConversationLoadingBoundary loading={!ready}>
-            {firstSubmission.waiting && (
+            {(firstSubmission.waiting || firstSubmission.recoveryError) && (
               <FirstConversationRecovery {...firstSubmission} />
             )}
             <Chat
+              firstTurnPending={configurationPending}
               readOnly={
                 !ready ||
                 firstSubmission.waiting ||

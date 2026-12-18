@@ -22,6 +22,7 @@ import {
 } from "@/lib/messageExecutionState";
 import type { FC, MutableRefObject, PropsWithChildren } from "react";
 import { useMemo } from "react";
+import { getFileExtension } from "@/lib/officePreview";
 import { getSourceAttributes } from "@/lib/source";
 import {
   ExportedMessageRepository,
@@ -192,6 +193,27 @@ const toAttachmentType = (rawType: string): AttachmentType => {
   }
   return "file";
 };
+
+// History stores the original file name, but not its response Content-Type.
+const documentMediaTypes = new Map([
+  ["pdf", "application/pdf"],
+  ["doc", "application/msword"],
+  [
+    "docx",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ],
+  ["xls", "application/vnd.ms-excel"],
+  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ["ppt", "application/vnd.ms-powerpoint"],
+  [
+    "pptx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ],
+  ["txt", "text/plain"],
+  ["md", "text/markdown"],
+  ["csv", "text/csv"],
+  ["json", "application/json"],
+]);
 
 const parseImageMetadata = (value: unknown) => {
   if (typeof value !== "string") return null;
@@ -577,66 +599,6 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // Restore legacy step metadata from saved token_count units.
       const stepTokenCounts: StepTokenCount[] = [];
 
-      // Populate conversationSourcesRegistry for historical assistant messages
-      // and build the matching `source` parts that drive the
-      // `SourceGroupButton`/`SourcesPanel` UI. Keying the registry by the
-      // messageId (rather than `${remoteId}_${assistantIdx}`) keeps the lookup
-      // aligned with what `markdown-text.tsx` queries via `s.message.id`.
-      if (msg.role === "assistant" && Array.isArray(msg.search)) {
-        const sources: SearchSource[] = [];
-        for (const searchItem of msg.search) {
-          if (typeof searchItem === "object" && searchItem !== null) {
-            const item = searchItem as Record<string, unknown>;
-            const url = (item.url as string | undefined) ?? "";
-            const filename = (item.filename as string | undefined) ?? "";
-            const imageMetadata = parseImageMetadata(item.text);
-            const resolvedUrl = imageMetadata?.image_url || url;
-            const title =
-              (item.title as string | undefined) ||
-              filename ||
-              imageMetadata?.source_file ||
-              resolvedUrl;
-            if (url || filename || title) {
-              const derivedImageKey = `${item.tool_sign ?? ""}${item.cite_index ?? ""}`;
-              const isImage =
-                (item.score_details as Record<string, unknown> | undefined)
-                  ?.chunk_type === "image" ||
-                Boolean(imageMetadata) ||
-                persistedAnswerImageKeys.includes(derivedImageKey);
-              sources.push({
-                citeIndex: (item.cite_index as number | undefined) ?? 0,
-                url: resolvedUrl,
-                title,
-                text: imageMetadata
-                  ? undefined
-                  : (item.text as string | undefined),
-                publishedDate: item.published_date as string | undefined,
-                sourceType: item.source_type as string | undefined,
-                searchType: item.search_type as string | undefined,
-                toolSign: item.tool_sign as string | undefined,
-                filename,
-                sourceFile:
-                  (item.source_file as string | undefined) ||
-                  imageMetadata?.source_file,
-                downloadUrl: item.download_url as string | undefined,
-                objectName: item.object_name as string | undefined,
-                isImage,
-                imageKey:
-                  (item.image_key as string | undefined) ||
-                  (isImage ? derivedImageKey : undefined),
-                retrievalHighlightTerms: getRetrievalHighlightTerms(
-                  item.score_details
-                ),
-                ...getSourceAttributes(item.search_type, item.score_details),
-              });
-            }
-          }
-        }
-        if (sources.length > 0) {
-          conversationSourcesRegistry.set(messageId, sources);
-        }
-      }
-
       const content: any[] = [];
       let restoredRuntimeStatus: NexentOutputStatus | undefined;
       let historicalCardAction: Nl2AgentCardAction | null = null;
@@ -771,7 +733,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         };
 
         const answerImageKeys = persistedAnswerImageKeys;
-        const persistedImageSources = Array.isArray(msg.search)
+        const persistedSources = Array.isArray(msg.search)
           ? msg.search.filter(
               (searchItem) =>
                 typeof searchItem === "object" && searchItem !== null
@@ -791,12 +753,12 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           if (!imageUrl || restoredImageUrls.has(imageUrl)) return [];
           const imageIndex = restoredImageUrls.size;
           const imageKey = answerImageKeys[imageIndex];
-          const matchingSources = persistedImageSources.filter((searchItem) => {
+          const matchingSources = persistedSources.filter((searchItem) => {
             const item = searchItem as Record<string, unknown>;
             const metadata = parseImageMetadata(item.text);
             return (metadata?.image_url || item.url) === imageUrl;
           }) as Record<string, unknown>[];
-          const fallbackMetadata = persistedImageSources.find((searchItem) => {
+          const fallbackMetadata = persistedSources.find((searchItem) => {
             const item = searchItem as Record<string, unknown>;
             return (
               imageKey === `${item.tool_sign ?? ""}${item.cite_index ?? ""}`
@@ -806,9 +768,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           for (const metadata of matchingSources.length
             ? matchingSources
             : [fallbackMetadata]) {
-            const imageMetadata = metadata
-              ? parseImageMetadata(metadata.text)
-              : null;
+            const hit = toToolSearchItem(metadata);
             const sourceImageKey =
               (metadata?.image_key as string | undefined) ||
               (metadata?.tool_sign && metadata?.cite_index !== undefined
@@ -817,29 +777,13 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               imageKey;
             if (sourceImageKey && restoredImageKeys.has(sourceImageKey))
               continue;
-            const title =
-              (metadata?.title as string | undefined) ||
-              imageMetadata?.source_file ||
-              imageUrl;
             const imagePart: any = {
-              ...getSourceAttributes(
-                metadata?.search_type,
-                metadata?.score_details
-              ),
+              ...hit,
               type: "source",
+              id: `${messageId}:image:${restoredImages.length}`,
               sourceType: "url",
               url: imageUrl,
-              title,
-              text: imageMetadata
-                ? undefined
-                : (metadata?.text as string | undefined),
-              filename: metadata?.filename as string | undefined,
-              sourceFile:
-                (metadata?.source_file as string | undefined) ||
-                imageMetadata?.source_file,
-              toolSign: metadata?.tool_sign as string | undefined,
-              citeIndex:
-                (metadata?.cite_index as number | undefined) ?? undefined,
+              title: hit?.title || imageUrl,
               isImage: true,
               imageKey: sourceImageKey,
             };
@@ -1459,20 +1403,64 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         }
 
         if (content.length === 0) {
+          // Only legacy text is displayable here. Run events can contain the
+          // augmented prompt even when the assistant never produced an answer.
           const fallbackText = messageParts
             .filter(
-              (part) =>
-                ![
-                  "skill_file_uploads",
-                  "nl2a_state",
-                  "nl2a",
-                  "history_summary",
-                  "history_summary_display",
-                ].includes(part.type)
+              (part) => part.type === "text" && typeof part.content === "string"
             )
             .map((part) => part.content)
             .join("\n");
           if (fallbackText) content.push({ type: "text", text: fallbackText });
+        }
+
+        // Picture records carry filtered or proxied URLs. Only legacy histories
+        // without them need to reconstruct the image list from search hits.
+        const restoreImagesFromSearch = restoredImageUrls.size === 0;
+
+        // assistant-ui validates source IDs and document media types on import.
+        // Use the hit position because multiple hits can share a file or URL.
+        const restoredSources: SearchSource[] = [];
+        for (const [index, searchItem] of persistedSources.entries()) {
+          const item = searchItem as Record<string, unknown>;
+          const hit = toToolSearchItem(item);
+          if (!hit) continue;
+          const details = item.score_details as Record<string, unknown> | undefined;
+          const key = `${hit.toolSign ?? ""}${hit.citeIndex ?? ""}`;
+          if (
+            hit.isImage ||
+            details?.chunk_type === "image" ||
+            answerImageKeys.includes(key)
+          ) {
+            // Independent AIDP and MCP retain raw file URLs in search even
+            // when a preview could not be signed. Use their picture events.
+            const requiresProxy =
+              hit.searchType === "ind_aidp_search" ||
+              (!hit.searchType && hit.toolSign === "l") ||
+              (hit.toolSign === "q" && details?.chunk_type === "image");
+            if (
+              restoreImagesFromSearch &&
+              (!requiresProxy || hit.url.startsWith("/api/ind-aidp/images/"))
+            )
+              appendHistoricalImage(hit.url);
+            continue;
+          }
+          const isDocument =
+            hit.sourceType === "file" || hit.sourceType === "document";
+          const source = {
+            ...hit,
+            type: "source",
+            id: `${messageId}:search:${index}`,
+            sourceType: isDocument ? "document" : "url",
+            ...(isDocument && {
+              mediaType:
+                documentMediaTypes.get(getFileExtension(hit.filename || hit.title)) ??
+                "application/octet-stream",
+            }),
+            citeIndex: hit.citeIndex ?? 0,
+            messageId,
+          };
+          restoredSources.push(source);
         }
 
         const restoredImageMap = new Map<string, SearchSource>();
@@ -1481,13 +1469,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         }
         if (restoredImageMap.size > 0) {
           searchImagesRegistry.set(messageId, restoredImageMap);
+        } else {
+          searchImagesRegistry.delete(messageId);
         }
-        const restoredConversationSources =
-          conversationSourcesRegistry.get(messageId) ?? [];
-        conversationSourcesRegistry.set(messageId, [
-          ...restoredConversationSources.filter((source) => !source.isImage),
-          ...restoredImages,
-        ]);
 
         const answerTexts = content.flatMap((part) =>
           part.type === "text" && typeof part.text === "string"
@@ -1496,58 +1480,13 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         );
         content.push(...buildSearchThumbnailParts(restoredImages, answerTexts));
 
-        // Emit a `source` part for each persisted search result so the
-        // `group-source` block renders the inline "检索结果" trigger button.
-        // Mirrors the streaming adapter's end-of-stream emission, but uses the
-        // already-aggregated `msg.search` data instead of rebuilding it from
-        // the raw SSE chunks.
-        if (Array.isArray(msg.search) && msg.search.length > 0) {
-          for (const searchItem of msg.search) {
-            if (typeof searchItem === "object" && searchItem !== null) {
-              const item = searchItem as Record<string, unknown>;
-              const scoreDetails = item.score_details as
-                | Record<string, unknown>
-                | undefined;
-              const searchImageKey = `${item.tool_sign ?? ""}${item.cite_index ?? ""}`;
-              const imageMetadata = parseImageMetadata(item.text);
-              if (
-                scoreDetails?.chunk_type === "image" ||
-                imageMetadata ||
-                answerImageKeys.includes(searchImageKey)
-              )
-                continue;
-              const url = (item.url as string | undefined) ?? "";
-              const filename = (item.filename as string | undefined) ?? "";
-              const title =
-                (item.title as string | undefined) || filename || url;
-              if (!url && !filename && !title) continue;
-              const citeIndex = (item.cite_index as number | undefined) ?? 0;
-              content.push({
-                type: "source",
-                sourceType: item.source_type === "file" ? "document" : "url",
-                url,
-                title,
-                text: item.text as string | undefined,
-                filename,
-                publishedDate: item.published_date as string | undefined,
-                downloadUrl: item.download_url as string | undefined,
-                objectName: item.object_name as string | undefined,
-                citeIndex,
-                toolSign: item.tool_sign as string | undefined,
-                retrievalHighlightTerms: getRetrievalHighlightTerms(
-                  item.score_details
-                ),
-                ...getSourceAttributes(item.search_type, item.score_details),
-                messageId,
-              });
-            }
-          }
-        }
-
-        // Keep image sources adjacent to regular sources so GroupedParts
-        // creates one unified source button and side panel selection.
-        for (const image of restoredImages) {
-          content.push(image);
+        // Share the same objects so unnumbered hits are not counted twice.
+        restoredSources.push(...restoredImages);
+        if (restoredSources.length > 0) {
+          conversationSourcesRegistry.set(messageId, restoredSources);
+          content.push(...restoredSources);
+        } else {
+          conversationSourcesRegistry.delete(messageId);
         }
       }
 
@@ -1567,10 +1506,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (
-        (historicalCardAction ||
-          historicalNl2a ||
-          historicalWorkflowStates.length > 0 ||
-          (msg.role === "assistant" && msg.status === "streaming")) &&
+        (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
+          (msg.role === "assistant" &&
+            (msg.status === "streaming" ||
+              msg.status === "stopped" ||
+              msg.status === "failed"))) &&
         content.length === 0
       ) {
         content.push({ type: "text", text: "" });

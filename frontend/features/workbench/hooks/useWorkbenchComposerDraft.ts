@@ -148,6 +148,7 @@ export function useWorkbenchComposerDraft({
     } else if (restored) {
       restore(restored);
     }
+    let previousText = composer.getState().text;
     const save = () => {
       if (current.current !== scope) return;
       if (
@@ -157,8 +158,11 @@ export function useWorkbenchComposerDraft({
         return;
       const text = composer.getState().text;
       const stored = readWorkbenchDraft(key);
-      if (stored?.submittedAfterUserId !== undefined && (!text || text === stored.text)) return;
+      const cleared = !text && previousText === stored?.text;
+      previousText = text;
       if (!text && runtime.thread.getState().isRunning) return;
+      // An empty composer on reload is not an edit. Clearing restored text is.
+      if (stored?.submittedAfterUserId !== undefined && !cleared && (!text || text === stored.text)) return;
       writeWorkbenchDraft(key, {
         text,
         mode: modeRef.current,
