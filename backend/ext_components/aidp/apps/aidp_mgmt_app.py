@@ -454,6 +454,7 @@ class GraphAddTriplesRequest(BaseModel):
 
     type: Literal["terminology", "alias"]
     items: List[Dict[str, Any]] = Field(..., min_length=1)
+    is_import: bool = Field(False, strict=True, description="Batch from a validated Excel workbook")
 
 
 class GraphDeleteTriplesRequest(BaseModel):
@@ -891,7 +892,7 @@ async def add_graph_triples(
     result = await run_blocking(
         "aidp-graph-triples-add", add_graph_triples_impl,
         server_url, api_key, kds_id,
-        body.type, body.items,
+        body.type, body.items, is_import=body.is_import,
         lane="control-io", owner="config",
     )
     return JSONResponse(status_code=HTTPStatus.OK, content=result)

@@ -327,7 +327,8 @@ class TestAidpGraphRoutes:
                            files={"file": ("rows.xlsx", b"")}).status_code == 403
         build.assert_not_called()
 
-    def test_add_triples_route_requires_edit_and_delegates(self, monkeypatch):
+    @pytest.mark.parametrize("options", [{}, {"is_import": True}])
+    def test_add_triples_route_requires_edit_and_delegates(self, monkeypatch, options):
         from ext_components.aidp.apps import aidp_mgmt_app as module
 
         lookup = MagicMock(return_value={"status": "success", "added_count": 1})
@@ -349,13 +350,13 @@ class TestAidpGraphRoutes:
         response = _client().post(
             "/aidp-mgmt/knowledge-bases/kb-1/graph/triples",
             headers=_bearer(),
-            json={"type": "terminology", "items": items},
+            json={"type": "terminology", "items": items, **options},
         )
 
         assert response.status_code == HTTPStatus.OK
         assert response.json()["added_count"] == 1
         lookup.assert_called_once_with(
-            SERVER_URL, API_KEY, "kb-1", "terminology", items
+            SERVER_URL, API_KEY, "kb-1", "terminology", items, is_import=options.get("is_import", False)
         )
         assert required == ["EDIT"]
 

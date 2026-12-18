@@ -27,9 +27,8 @@ import type {
   TripleSheetPreview,
   TripleSheetExport,
   AidpGraphAliasChange,
-  AidpGraphTripleItem,
+  AidpGraphAddTriplesRequest,
   AidpGraphTripleMutationResult,
-  AidpGraphTripleType,
 } from "@/ext_components/aidp/shared/types/graph";
 import { handleSessionExpired } from "@/lib/session";
 import { ErrorCode, isSessionExpired } from "@/const/errorCode";
@@ -382,12 +381,11 @@ class AidpKnowledgeService {
   /** Submit a single manual entry or one batch of a validated workbook. */
   async addGraphTriples(
     id: string,
-    type: AidpGraphTripleType,
-    items: AidpGraphTripleItem[]
+    payload: AidpGraphAddTriplesRequest
   ): Promise<AidpGraphTripleMutationResult> {
     return this.postGraph<AidpGraphTripleMutationResult>(
       API_ENDPOINTS.aidpMgmt.kbGraphTriples(id),
-      { type, items }
+      payload
     );
   }
 

@@ -48,8 +48,8 @@ _COLUMNS = {
             "source.term",
             "起始术语",
             "Source term",
-            "填第一个术语的标准名称，例如“不间断电源”。",
-            "Enter the first standard term, e.g. “Uninterruptible power supply”.",
+            "从第 3 行开始，每行填写一条关系。先填第一个术语的标准名称，例如“不间断电源”。",
+            "Start on row 3. Enter one relationship per row. Use the first standard term, e.g. “Uninterruptible power supply”.",
             True,
         ),
         Column(
@@ -89,8 +89,8 @@ _COLUMNS = {
             "target.alias",
             "别名",
             "Alias",
-            "填简称或其他叫法，例如“UPS”。每行只填一个别名。",
-            "Enter one abbreviation or alternative name per row, e.g. “UPS”.",
+            "从第 3 行开始，每行填一个别名，例如“UPS”。导入后映射会直接确认，不保留原分数和确认状态。",
+            "Start on row 3. Enter one alias per row, e.g. “UPS”. Mappings are confirmed on import. Previous scores and confirmation status are discarded.",
             True,
         ),
         Column(
@@ -174,7 +174,7 @@ def build_workbook(group: str, language: str, items: Iterable[dict]) -> bytes:
     book = Workbook(write_only=True)
     sheet = book.create_sheet(group)
     sheet.freeze_panes = "A3"
-    sheet.row_dimensions[1].height = 90
+    sheet.row_dimensions[1].height = 108
     sheet.row_dimensions[2].height = 24
     instructions, headers = [], []
     for index, column in enumerate(columns, 1):

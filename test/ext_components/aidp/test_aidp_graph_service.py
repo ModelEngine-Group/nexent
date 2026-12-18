@@ -247,7 +247,7 @@ class TestGraphValidation:
     def _capture(self, module, monkeypatch, response):
         captured = {}
 
-        def fake_request(server_url, api_key, operation, kds_id, payload):
+        def fake_request(server_url, api_key, operation, kds_id, payload, *, timeout=30.0):
             captured.update(
                 server_url=server_url,
                 api_key=api_key,
@@ -259,6 +259,35 @@ class TestGraphValidation:
 
         monkeypatch.setattr(module, "_graph_request", fake_request)
         return captured
+
+    @pytest.mark.parametrize("is_import, timeout", [(False, 30.0), (True, 300.0)])
+    @pytest.mark.parametrize("triple_type", ["alias", "terminology"])
+    def test_batch_timeout_and_payload(self, graph_module, is_import, timeout, triple_type):
+        factory = graph_module.http_client_manager.get_sync_client
+        post = factory.return_value.post
+        post.return_value = httpx.Response(200, json={"add_count": 1}, request=httpx.Request("POST", "https://aidp"))
+        item = {"source": {"term": "A"}, "target": {"alias": "B"}}
+        if triple_type == "terminology":
+            item = {"source": {"term": "A"}, "relation": "r", "target": {"term": "B"}}
+        graph_module.add_graph_triples_impl("https://aidp", "key", "kb", triple_type, [item], is_import=is_import)
+        assert factory.call_args.kwargs["timeout"] == timeout
+        post.assert_called_once()
+        assert post.call_args.kwargs["json"] == {"type": triple_type, "items": [item]}
+
+    def test_timeout_does_not_replay_import_or_change_next_request(self, graph_module):
+        factory = graph_module.http_client_manager.get_sync_client
+        post = factory.return_value.post
+        post.side_effect = httpx.ReadTimeout("timeout")
+        item = {"source": {"term": "A"}, "target": {"alias": "B"}}
+        with pytest.raises(AppException) as exc:
+            graph_module.add_graph_triples_impl("https://aidp", "key", "kb", "alias", [item], is_import=True)
+        assert exc.value.error_code == ErrorCode.AIDP_CONNECTION_ERROR
+        assert exc.value.details["reason"] == "triple_submission_timeout"
+        post.assert_called_once()
+        post.side_effect = None
+        post.return_value = httpx.Response(200, json={"edges": []}, request=httpx.Request("POST", "https://aidp"))
+        graph_module.query_graph_triples_impl("https://aidp", "key", "kb", group="ordinary")
+        assert [call.kwargs["timeout"] for call in factory.call_args_list] == [300.0, 30.0]
 
     def test_add_terminology_normalizes_terms_and_optional_codes(
         self, graph_module, monkeypatch
@@ -384,7 +413,7 @@ class TestTripleQueryAdapter:
     def _capture_query(self, module, monkeypatch, response):
         captured = {}
 
-        def fake_request(server_url, api_key, operation, kds_id, payload):
+        def fake_request(server_url, api_key, operation, kds_id, payload, *, timeout=30.0):
             captured.update(
                 server_url=server_url,
                 api_key=api_key,

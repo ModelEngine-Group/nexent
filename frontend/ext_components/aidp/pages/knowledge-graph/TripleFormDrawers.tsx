@@ -221,7 +221,8 @@ export function EditMappingDrawer({
 }: DrawerProps<string> & { mapping: AidpGraphMappingRecord | null }) {
   const { t } = useTranslation();
   const [form] = Form.useForm<{ standard: string }>();
-  const standard = Form.useWatch("standard", form)?.trim() ?? "";
+  const input = Form.useWatch("standard", form);
+  const standard = input?.trim() ?? "";
   const error = !standard
     ? t("aidpKnowledge.graphNewStandardRequired")
     : standard === mapping?.standard
@@ -229,6 +230,7 @@ export function EditMappingDrawer({
       : standard === mapping?.entity
         ? t("aidpKnowledge.graphAliasSameError")
         : undefined;
+  const visibleError = input === undefined ? undefined : error;
 
   return (
     <Form
@@ -273,13 +275,13 @@ export function EditMappingDrawer({
             name="standard"
             label={t("aidpKnowledge.graphNewStandardLabel")}
             required
-            validateStatus={error ? "error" : undefined}
-            help={error}
+            validateStatus={visibleError ? "error" : undefined}
+            help={visibleError}
             extra={t("aidpKnowledge.graphAliasStandardHint")}
           >
             <Input
               maxLength={200}
-              aria-invalid={!!error}
+              aria-invalid={!!visibleError}
               placeholder={t("aidpKnowledge.graphNewStandard")}
               onPressEnter={form.submit}
             />

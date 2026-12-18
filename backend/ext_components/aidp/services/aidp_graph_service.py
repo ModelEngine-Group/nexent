@@ -32,6 +32,7 @@ logger = logging.getLogger("aidp_graph_service")
 # one. Nexent cannot tell those states apart before writing, so it always
 # applies the stricter cap and reports it to the user.
 MAX_TRIPLES_PER_BATCH = 1500
+_TRIPLE_IMPORT_TIMEOUT_SECONDS = 300.0
 MAX_PAGE_OFFSET = 100000
 MAX_PAGE_LIMIT = 1000
 
@@ -107,6 +108,8 @@ def _graph_request(
     operation: str,
     kds_id: str,
     payload: Dict[str, Any] | None = None,
+    *,
+    timeout: float = _AIDP_READ_TIMEOUT_SECONDS,
 ) -> Any:
     """Send one graph request to its configured path and unwrap its data.
 
@@ -128,7 +131,7 @@ def _graph_request(
     try:
         client = http_client_manager.get_sync_client(
             base_url=normalized_url,
-            timeout=_AIDP_READ_TIMEOUT_SECONDS,
+            timeout=timeout,
             verify_ssl=False,
         )
         if operation in {"triples_add", "triples_delete", "alias_mapping_update"}:
@@ -143,6 +146,12 @@ def _graph_request(
         result = response.json()
     except httpx.RequestError as exc:
         logger.exception("AIDP graph %s request failed", operation)
+        if operation == "triples_add" and isinstance(exc, httpx.TimeoutException):
+            raise AppException(
+                ErrorCode.AIDP_CONNECTION_ERROR,
+                "AIDP triple submission timed out",
+                details={"reason": "triple_submission_timeout"},
+            ) from exc
         raise AppException(
             ErrorCode.AIDP_CONNECTION_ERROR,
             f"AIDP graph {operation} request failed: {exc!s}",
@@ -568,6 +577,8 @@ def add_graph_triples_impl(
     kds_id: str,
     triple_type: str,
     items: List[Dict[str, Any]],
+    *,
+    is_import: bool = False,
 ) -> Dict[str, Any]:
     """Add terminology or alias triples in one atomic batch."""
     if triple_type not in ("terminology", "alias"):
@@ -589,6 +600,7 @@ def add_graph_triples_impl(
             "type": triple_type,
             "items": normalized,
         },
+        timeout=_TRIPLE_IMPORT_TIMEOUT_SECONDS if is_import else _AIDP_READ_TIMEOUT_SECONDS,
     )
     raw = data if isinstance(data, dict) else {}
     return {

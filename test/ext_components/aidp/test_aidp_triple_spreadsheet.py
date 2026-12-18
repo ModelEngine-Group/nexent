@@ -76,6 +76,10 @@ def test_template_examples_show_one_business_relation_and_one_alias(language):
     )
     assert all(word in cell.value for word, cell in zip(example, terms[1]))
     assert "UPS" in aliases["A1"].value and example[0] in aliases["B1"].value
+    for sheet in (terms, aliases):
+        assert ("第 3 行" if language == "zh" else "row 3") in sheet["A1"].value
+    assert ("确认" if language == "zh" else "confirmed") in aliases["A1"].value
+    assert ("分数" if language == "zh" else "scores") in aliases["A1"].value
     headers = ("别名", "标准名称（术语）") if language == "zh" else ("Alias", "Standard term")
     assert (aliases["A2"].value, aliases["B2"].value) == headers
     legacy = workbook(headers[::-1], [example[0], "UPS"])

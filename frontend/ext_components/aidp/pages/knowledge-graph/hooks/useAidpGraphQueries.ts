@@ -8,10 +8,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import type {
-  AidpGraphTripleItem,
+  AidpGraphAddTriplesRequest,
   AidpGraphTriplePage,
   AidpGraphAliasChange,
-  AidpGraphTripleType,
 } from "@/ext_components/aidp/shared/types/graph";
 import log from "@/lib/logger";
 
@@ -64,10 +63,8 @@ export const useAidpGraphTriples = (
 export const useAddAidpGraphTriples = (id: string) => {
   return useMutation({
     retry: false,
-    mutationFn: (payload: {
-      type: AidpGraphTripleType;
-      items: AidpGraphTripleItem[];
-    }) => aidpKnowledgeService.addGraphTriples(id, payload.type, payload.items),
+    mutationFn: (payload: AidpGraphAddTriplesRequest) =>
+      aidpKnowledgeService.addGraphTriples(id, payload),
   });
 };
 

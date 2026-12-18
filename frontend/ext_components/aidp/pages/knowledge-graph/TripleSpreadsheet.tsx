@@ -33,6 +33,16 @@ import { TripleDrawer } from "./TripleDrawer";
 
 const BATCH_SIZE = 1500;
 const MAX_MB = 20;
+const isWorkbook = (file: File) =>
+  file.name.toLowerCase().endsWith(".xlsx") &&
+  file.size <= MAX_MB * 1024 * 1024;
+
+interface ImportProgress {
+  completed: number;
+  added?: number;
+}
+
+const initialProgress: ImportProgress = { completed: 0, added: 0 };
 
 interface Props {
   id: string;
@@ -63,7 +73,8 @@ export function TripleSpreadsheet({
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [completed, setCompleted] = useState(0);
+  const [progress, setProgress] = useState(initialProgress);
+  const { completed } = progress;
   const [downloading, setDownloading] = useState<Download>();
   const add = useAddAidpGraphTriples(id);
   const mapping = group === "mappings";
@@ -74,6 +85,13 @@ export function TripleSpreadsheet({
   );
   const items = preview?.items ?? [];
   const busy = checking || submitting || !!downloading;
+  const canRecheck = !!error && !preview && !!file && isWorkbook(file);
+  const canSubmit = !!items.length && !preview?.error_count;
+  const submitLabel = canRecheck
+    ? t("aidpKnowledge.graphSheetRecheck")
+    : error && canSubmit
+      ? t("common.retry")
+      : t("aidpKnowledge.graphImportSubmit");
 
   const fields: Record<string, string> = {
     "source.term": t(
@@ -149,16 +167,13 @@ export function TripleSpreadsheet({
   const reset = () => {
     setFile(undefined);
     setPreview(undefined);
-    setCompleted(0);
+    setProgress(initialProgress);
     setError("");
   };
   const select = async (next: File) => {
     reset();
     setFile(next);
-    if (
-      !next.name.toLowerCase().endsWith(".xlsx") ||
-      next.size > MAX_MB * 1024 * 1024
-    ) {
+    if (!isWorkbook(next)) {
       setError(t("aidpKnowledge.graphSheetFormat", { max: MAX_MB }));
       return;
     }
@@ -177,31 +192,28 @@ export function TripleSpreadsheet({
   };
 
   const submit = async () => {
-    if (
-      busy ||
-      !canEdit ||
-      error ||
-      !preview ||
-      preview.error_count ||
-      !items.length
-    )
-      return;
+    if (busy || disabled || !canEdit) return;
+    if (canRecheck) return select(file);
+    if (!canSubmit || !preview) return;
+
     setSubmitting(true);
-    let offset = 0;
-    let added: number | undefined = 0;
+    setError("");
+    // Resume at the first unacknowledged batch, including after repeated failures.
+    let { completed: offset, added } = progress;
     try {
       while (offset < items.length) {
         const batch = items.slice(offset, offset + BATCH_SIZE);
         const result = await add.mutateAsync({
           type: mapping ? "alias" : "terminology",
           items: batch,
+          is_import: true,
         });
         added =
           added == null || result.added_count == null
             ? undefined
             : added + result.added_count;
         offset += batch.length;
-        setCompleted(offset);
+        setProgress({ completed: offset, added });
       }
       message.success(
         added == null
@@ -219,11 +231,11 @@ export function TripleSpreadsheet({
           count: offset,
           from: preview.lines[offset],
           to: preview.lines[Math.min(offset + BATCH_SIZE, items.length) - 1],
-          message: getAidpErrorMessage(
-            e,
-            t,
-            t("aidpKnowledge.graphImportFailed")
-          ),
+          message:
+            e instanceof ApiError &&
+            e.details?.reason === "triple_submission_timeout"
+              ? t("aidpKnowledge.graphSheetTimeout")
+              : getAidpErrorMessage(e, t, t("aidpKnowledge.graphImportFailed")),
         })
       );
     } finally {
@@ -282,16 +294,9 @@ export function TripleSpreadsheet({
         title={t("aidpKnowledge.graphSheetTitle", { type: label })}
         open={open}
         wide
-        busy={submitting}
-        disabled={
-          busy ||
-          disabled ||
-          !canEdit ||
-          !!error ||
-          !items.length ||
-          !!preview?.error_count
-        }
-        submitLabel={t("aidpKnowledge.graphImportSubmit")}
+        busy={submitting || checking}
+        disabled={busy || disabled || !canEdit || (!canSubmit && !canRecheck)}
+        submitLabel={submitLabel}
         onSubmit={() => void submit()}
         onClose={() => {
           setOpen(false);
@@ -358,15 +363,6 @@ export function TripleSpreadsheet({
               </Button>
             </div>
           )}
-          <Alert
-            showIcon
-            type="info"
-            title={t(
-              mapping
-                ? "aidpKnowledge.graphSheetMappingHint"
-                : "aidpKnowledge.graphSheetTermHint"
-            )}
-          />
           {!!preview?.error_count && (
             <Alert
               type="error"
@@ -402,6 +398,9 @@ export function TripleSpreadsheet({
               description={
                 items.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-2">
+                    <p className="w-full">
+                      {t("aidpKnowledge.graphSheetRetryHint")}
+                    </p>
                     <Button
                       disabled={busy}
                       onClick={() => void download("failed")}

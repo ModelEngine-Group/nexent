@@ -52,6 +52,12 @@ export interface AidpGraphAliasChange {
   items: { entity: string; standard: string; new_standard?: string }[];
 }
 
+export interface AidpGraphAddTriplesRequest {
+  type: AidpGraphTripleType;
+  items: AidpGraphTripleItem[];
+  is_import?: boolean;
+}
+
 export interface AidpGraphTripleMutationResult {
   status?: string;
   message?: string;

@@ -512,6 +512,7 @@ def _request_aidp_json(
     params: Dict[str, Any] | None = None,
     json_body: Dict[str, Any] | None = None,
     retry: bool = True,
+    timeout: float = _AIDP_READ_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """Run one AIDP JSON request and translate transport/HTTP faults.
 
@@ -529,7 +530,7 @@ def _request_aidp_json(
     try:
         client = http_client_manager.get_sync_client(
             base_url=normalized_url,
-            timeout=_AIDP_READ_TIMEOUT_SECONDS,
+            timeout=timeout,
             verify_ssl=False,
         )
         def request_fn():
