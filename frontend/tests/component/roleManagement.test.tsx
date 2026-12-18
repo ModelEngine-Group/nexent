@@ -329,7 +329,7 @@ describe("role draft rules", () => {
     expect([...fourth.draft.permissions]).toEqual([]);
   });
 
-  it("full_scope widens scope without forcing the edit action", () => {
+  it("full_scope acts as select-all for its resource, not a single point", () => {
     const catalogWithScope: PermissionPage[] = CATALOG.map((page) =>
       page.key === "kb"
         ? {
@@ -345,15 +345,19 @@ describe("role draft rules", () => {
         : page
     );
     const scopedIndex = buildCatalogIndex(catalogWithScope);
-    const { draft, added } = toggleDraftPermission(
+    const { draft } = toggleDraftPermission(
       createEmptyDraft(),
       "kb:full_scope",
       true,
       scopedIndex
     );
-    expect([...draft.permissions].sort()).toEqual(["kb:full_scope", "kb:view"]);
-    expect(added).toContain("kb:view");
-    expect(draft.permissions.has("kb:edit")).toBe(false);
+    expect([...draft.permissions].sort()).toEqual([
+      "kb:create",
+      "kb:full_scope",
+      "kb:view",
+      "model:use",
+    ]);
+    expect([...draft.menus]).toEqual(["/knowledges"]);
   });
 
   it("does not open the model menu when a cross-resource dependency is pulled in", () => {
@@ -494,7 +498,7 @@ describe("PermissionSelector", () => {
     ).not.toBeDisabled();
   });
 
-  it("explains the scope column and summarizes the widened actions", () => {
+  it("selecting 全部范围 checks every permission of that resource", () => {
     const catalogWithScope: PermissionPage[] = CATALOG.map((page) =>
       page.key === "kb"
         ? {
@@ -510,30 +514,29 @@ describe("PermissionSelector", () => {
           }
         : page
     );
-    const actionsWithScope: PermissionAction[] = [
-      ...ACTIONS,
-      { code: "edit", name_zh: "编辑", name_en: "Edit" },
-      { code: "full_scope", name_zh: "全租户", name_en: "Tenant-wide" },
-    ];
-    render(
-      <PermissionSelector
-        catalog={catalogWithScope}
-        actions={actionsWithScope}
-        index={buildCatalogIndex(catalogWithScope)}
-        permissions={new Set(["kb:view", "kb:edit", "kb:full_scope"])}
-        editable
-        activePageKey={null}
-        onActivePageChange={noop}
-        onToggle={vi.fn()}
-        onBulk={vi.fn()}
-      />
-    );
-    // The scope header carries an explanatory tooltip affordance.
-    expect(document.querySelector("span[class*='scopeInfo']")).not.toBeNull();
-    // The card summarizes which actions are widened tenant-wide.
-    expect(
-      screen.getByText("tenantResources.roles.scopeNote")
-    ).toBeInTheDocument();
+    const scopedIndex = buildCatalogIndex(catalogWithScope);
+    let draft = createEmptyDraft();
+    draft = toggleDraftPermission(
+      draft,
+      "kb:full_scope",
+      true,
+      scopedIndex
+    ).draft;
+    expect([...draft.permissions].sort()).toEqual([
+      "kb:create",
+      "kb:edit",
+      "kb:full_scope",
+      "kb:view",
+      "model:use",
+    ]);
+    // Unchecking it clears the whole resource.
+    draft = toggleDraftPermission(
+      draft,
+      "kb:full_scope",
+      false,
+      scopedIndex
+    ).draft;
+    expect([...draft.permissions]).toEqual(["model:use"]);
   });
 
   it("disables every control in read-only mode", () => {

@@ -8955,8 +8955,5 @@
   "tenantResources.groups.batchDeleteConfirmCheckboxChildrenOnly": "I understand {{selected}} will be deleted (including {{descendants}})",
   "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "I understand {{selected}} will be deleted and {{members}} will be unbound",
   "tenantResources.groups.subtreeMembersLabelPrefix": "Members including child groups: ",
-  "tenantResources.roles.lockedDependency": "Required by the selected permissions ({{dependents}}). Uncheck those first to remove it.",
-  "tenantResources.roles.scopeHint": "\"Tenant-wide\" is not an action on its own. It widens the actions you select (View/Edit/Delete, etc.) to resources created by others in this tenant. Without it you can only act on your own and shared resources; with it you can act tenant-wide (private resources excepted). Select an action first.",
-  "tenantResources.roles.scopeNote": "Tenant-wide is on for {{resources}}: {{actions}} now apply to resources created by others in this tenant (private excepted).",
-  "tenantResources.roles.scopeNoAction": "no action selected yet"
+  "tenantResources.roles.lockedDependency": "Required by the selected permissions ({{dependents}}). Uncheck those first to remove it."
 }

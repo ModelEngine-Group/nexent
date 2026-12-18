@@ -3,6 +3,7 @@
 import type { RoleDraft } from "./roleConstants";
 import {
   pageHasMenuPoint,
+  pointAction,
   pointResource,
   withDependencies,
   type CatalogIndex,
@@ -60,6 +61,17 @@ export function toggleDraftPermission(
   checked: boolean,
   index: CatalogIndex
 ): RoleDraftResult {
+  // 全部范围 is the resource's select-all: on selects every point of the
+  // resource, off clears them.
+  if (pointAction(code) === "full_scope") {
+    const resourceKey = pointResource(code);
+    const page = index.pageByResourceKey.get(resourceKey);
+    const resource = page?.resources.find((item) => item.key === resourceKey);
+    const codes = resource
+      ? resource.points.map((point) => point.code)
+      : [code];
+    return setDraftPermissions(draft, codes, checked, index);
+  }
   const before = draft.permissions;
   if (!checked) {
     // A point still required by another selected point cannot be removed.

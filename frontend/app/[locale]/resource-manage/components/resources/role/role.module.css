@@ -636,36 +636,3 @@
   align-items: center;
   color: var(--color-icon-tertiary);
 }
-
-/* The scope column reads as a modifier, visually apart from the actions. */
-.scopeCol {
-  background: var(--color-info-subtler);
-  border-left: 1px solid var(--color-border-separator-subtle);
-}
-
-.scopeInfo {
-  display: inline-flex;
-  margin-left: 4px;
-  vertical-align: middle;
-  color: var(--color-icon-tertiary);
-  cursor: help;
-}
-
-.scopeNote {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 16px;
-  border-top: 1px solid var(--color-border-separator-subtle);
-  background: var(--color-info-subtler);
-  font-size: var(--font-body-1);
-  line-height: 1.5;
-  color: var(--color-text-secondary);
-}
-
-.scopeNote svg {
-  flex: 0 0 auto;
-  margin-top: 2px;
-  color: var(--color-info);
-}
