@@ -256,7 +256,14 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         items={[
           { key: "files", label: t("aidpKnowledge.detailTabFiles") },
           { key: "tasks", label: t("aidpKnowledge.detailTabTasks") },
-          { key: "triples", label: t("aidpKnowledge.detailTabTriples") },
+          {
+            key: "triples",
+            label: (
+              <Tooltip title={t("aidpKnowledge.graphTriplesHint")}>
+                <span>{t("aidpKnowledge.detailTabTriples")}</span>
+              </Tooltip>
+            ),
+          },
           {
             key: "information",
             label: t("aidpKnowledge.detailTabInformation"),

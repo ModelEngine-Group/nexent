@@ -148,16 +148,16 @@ export function useTripleColumns(
 
   const mappings: ColumnsType<AidpGraphMappingRecord> = [
     {
-      title: standardLabel,
-      key: "standard",
-      width: 240,
-      render: (_, row) => <NameCell name={row.standard} />,
-    },
-    {
       title: aliasLabel,
       key: "entity",
       width: 200,
       render: (_, row) => <NameCell name={row.entity} />,
+    },
+    {
+      title: standardLabel,
+      key: "standard",
+      width: 240,
+      render: (_, row) => <NameCell name={row.standard} />,
     },
   ];
   if (mappingRows.some((row) => row.score != null)) {

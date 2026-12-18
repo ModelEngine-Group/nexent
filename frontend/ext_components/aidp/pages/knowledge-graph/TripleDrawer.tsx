@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Drawer } from "antd";
+import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 
 interface Props {
   title: string;
@@ -31,22 +32,23 @@ export function TripleDrawer({
   return (
     <Drawer
       title={title}
+      rootClassName={drawerStyles.drawer}
       open={open}
       size={wide ? "large" : 560}
       destroyOnHidden
       mask={{ closable: false }}
-      closable={!busy}
+      closable={busy ? false : { placement: "end" }}
       keyboard={!busy}
       onClose={onClose}
       footer={
-        <div className="flex justify-end gap-4">
+        <div className="flex h-8 items-center justify-end gap-4">
           <Button disabled={busy} onClick={onClose}>
             {t("common.cancel")}
           </Button>
           <Button
             type="primary"
             loading={busy}
-            disabled={disabled}
+            disabled={disabled || busy}
             onClick={onSubmit}
           >
             {submitLabel}

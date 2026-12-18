@@ -45,6 +45,8 @@ def test_export_reimports_writable_values_only(monkeypatch, language, group):
     assert ws.max_row == 3 and ws.max_column == (4 if mapping else 6)
     assert ws["A2"].font.bold and ws["A1"].alignment.wrap_text
     assert all(c.data_type == "s" for c in ws[3])
+    if mapping:
+        assert (ws["A3"].value, ws["B3"].value) == ("别名0", "=名称")
     result = excel.preview_workbook(group, raw)
     assert not result["errors"] and result["lines"] == [3]
     expected = (
@@ -73,7 +75,13 @@ def test_template_examples_show_one_business_relation_and_one_alias(language):
         else ("Uninterruptible power supply", "contains", "Battery pack")
     )
     assert all(word in cell.value for word, cell in zip(example, terms[1]))
-    assert example[0] in aliases["A1"].value and "UPS" in aliases["B1"].value
+    assert "UPS" in aliases["A1"].value and example[0] in aliases["B1"].value
+    headers = ("别名", "标准名称（术语）") if language == "zh" else ("Alias", "Standard term")
+    assert (aliases["A2"].value, aliases["B2"].value) == headers
+    legacy = workbook(headers[::-1], [example[0], "UPS"])
+    assert excel.preview_workbook("mappings", legacy)["items"] == [
+        {"source": {"term": example[0]}, "target": {"alias": "UPS"}}
+    ]
     assert all("is_a" not in cell.value and "is-a" not in cell.value for cell in terms[1])
     terms.append(example)
     out = BytesIO()

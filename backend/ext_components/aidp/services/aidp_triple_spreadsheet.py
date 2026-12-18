@@ -48,8 +48,8 @@ _COLUMNS = {
             "source.term",
             "起始术语",
             "Source term",
-            "先写要描述的名称，例如“不间断电源”。",
-            "Enter the item you are describing, e.g. “Uninterruptible power supply”.",
+            "填第一个术语的标准名称，例如“不间断电源”。",
+            "Enter the first standard term, e.g. “Uninterruptible power supply”.",
             True,
         ),
         Column(
@@ -64,8 +64,8 @@ _COLUMNS = {
             "target.term",
             "目标术语",
             "Target term",
-            "写另一个名称，例如“蓄电池组”。连起来读就是“不间断电源包含蓄电池组”。",
-            "Enter the other item, e.g. “Battery pack”. Read the first three cells as a sentence.",
+            "填第二个术语的标准名称，例如“蓄电池组”。连起来读就是“不间断电源包含蓄电池组”。",
+            "Enter the second standard term, e.g. “Battery pack”. Read the first three cells as a sentence.",
             True,
         ),
         Column(
@@ -86,19 +86,19 @@ _COLUMNS = {
     ),
     "mappings": (
         Column(
-            "source.term",
-            "标准名称（术语）",
-            "Standard term",
-            "填知识库里已有的正式名称，例如“不间断电源”。",
-            "Use the name already in your knowledge base, e.g. “Uninterruptible power supply”.",
-            True,
-        ),
-        Column(
             "target.alias",
             "别名",
             "Alias",
-            "填它的另一种叫法，例如“UPS”。有多个别名就分行写，每行重复填写标准名称。",
-            "Enter another name, e.g. “UPS”. For each extra alias, repeat the standard term on a new row.",
+            "填简称或其他叫法，例如“UPS”。每行只填一个别名。",
+            "Enter one abbreviation or alternative name per row, e.g. “UPS”.",
+            True,
+        ),
+        Column(
+            "source.term",
+            "标准名称（术语）",
+            "Standard term",
+            "填别名对应的标准名称，例如“不间断电源”。请使用“术语三元组”中已有的起始术语或目标术语。",
+            "Use a source or target term from the terminology triples, e.g. “Uninterruptible power supply”.",
             True,
         ),
         Column(

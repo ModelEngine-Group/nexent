@@ -447,8 +447,8 @@ export function TripleSpreadsheet({
               }
               columns={[
                 {
-                  title: fields["source.term"],
-                  dataIndex: "source",
+                  title: fields[mapping ? "target.alias" : "source.term"],
+                  dataIndex: mapping ? "target" : "source",
                   ellipsis: true,
                 },
                 ...(!mapping
@@ -461,8 +461,8 @@ export function TripleSpreadsheet({
                     ]
                   : []),
                 {
-                  title: fields[mapping ? "target.alias" : "target.term"],
-                  dataIndex: "target",
+                  title: fields[mapping ? "source.term" : "target.term"],
+                  dataIndex: mapping ? "source" : "target",
                   ellipsis: true,
                 },
                 {

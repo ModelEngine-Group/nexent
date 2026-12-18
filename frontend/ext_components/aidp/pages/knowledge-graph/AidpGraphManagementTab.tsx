@@ -2,7 +2,7 @@
 
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useTripleColumns } from "./hooks/useTripleColumns";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
@@ -13,9 +13,6 @@ import {
   App,
   Button,
   Empty,
-  Form,
-  Input,
-  Radio,
   Space,
   Table,
   Tabs,
@@ -38,6 +35,7 @@ import type {
   AidpGraphTripleType,
 } from "@/ext_components/aidp/shared/types/graph";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { useConfirmModal } from "@/hooks/useConfirmModal";
 import log from "@/lib/logger";
 
 import {
@@ -47,7 +45,11 @@ import {
   useDeleteAidpGraphTriples,
   useGraphInvalidation,
 } from "./hooks/useAidpGraphQueries";
-import { TripleDrawer } from "./TripleDrawer";
+import {
+  AddMappingDrawer,
+  AddTerminologyDrawer,
+  EditMappingDrawer,
+} from "./TripleFormDrawers";
 import { TripleSpreadsheet } from "./TripleSpreadsheet";
 
 interface AidpGraphManagementTabProps {
@@ -57,16 +59,6 @@ interface AidpGraphManagementTabProps {
 }
 
 type TripleTab = "terminology" | "ordinary" | "mappings";
-
-const DASH = "\u2014";
-
-interface TripleFormValues {
-  sourceTerm: string;
-  relation?: string;
-  targetTerm?: string;
-  groupId?: string;
-  alias?: string;
-}
 
 const ALIAS_RELATION = "alias_of";
 
@@ -100,30 +92,14 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   const { t } = useTranslation();
   const relations = useGraphRelationNames();
   const { message } = App.useApp();
-  const [deletion, setDeletion] = useState<{
-    title: string;
-    content: React.ReactNode;
-    resolve: (ok: boolean) => void;
-  }>();
-  const confirmDelete = useCallback(
-    (options: { title: string; content: React.ReactNode }) =>
-      new Promise<boolean>((resolve) => setDeletion({ ...options, resolve })),
-    []
-  );
-  const closeDelete = (ok: boolean) => {
-    deletion?.resolve(ok);
-    setDeletion(undefined);
-  };
-  const [addOpen, setAddOpen] = useState(false);
-  const [addType, setAddType] = useState<AidpGraphTripleType>("terminology");
+  const { confirm } = useConfirmModal();
+  const [addType, setAddType] = useState<AidpGraphTripleType | null>(null);
   const [addSubmitting, setAddSubmitting] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TripleTab>("ordinary");
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-
-  const [form] = Form.useForm<TripleFormValues>();
 
   const triplesQuery = useAidpGraphTriples(knowledgeBaseId, {
     group: activeTab,
@@ -144,7 +120,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   const deleteMutation = useDeleteAidpGraphTriples(knowledgeBaseId);
   const aliasMutation = useChangeAidpGraphAlias(knowledgeBaseId);
   const [editing, setEditing] = useState<AidpGraphMappingRecord | null>(null);
-  const [newStandard, setNewStandard] = useState("");
 
   const terminologyRows = useMemo(
     () =>
@@ -189,156 +164,14 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     aliasMutation.isPending ||
     addSubmitting;
 
-  const handleDeleteTerminology = useCallback(
-    async (record: AidpGraphTerminologyRecord, key: string) => {
-      if (!canEdit || !deletableTerm(record)) return;
-      const sourceTerm = record.source?.term || "";
-      const targetTerm = record.target?.term || "";
-      const relation = record.relation || "";
-      if (!sourceTerm || !targetTerm || !relation) {
-        message.warning(t("aidpKnowledge.graphDeleteMissingTerms"));
-        return;
-      }
-      const confirmed = await confirmDelete({
-        title: t("aidpKnowledge.graphDeleteTripleTitle"),
-        content: (
-          <div className="space-y-1 text-sm">
-            <p className="break-words">
-              {sourceTerm} <span className="text-gray-500">{DASH}</span>{" "}
-              {relations.full(relation)}{" "}
-              <span className="text-gray-500">{DASH}</span> {targetTerm}
-            </p>
-            <p className="text-xs text-gray-500">
-              {t("aidpKnowledge.graphDeleteTerminologyHint")}
-            </p>
-            <p className="text-xs text-gray-500">
-              {t("aidpKnowledge.graphTripleDeleteHint")}
-            </p>
-          </div>
-        ),
-      });
-      if (!confirmed) return;
-      setDeletingKey(key);
-      try {
-        const result = await deleteMutation.mutateAsync([
-          {
-            source: { term: sourceTerm },
-            relation,
-            target: { term: targetTerm },
-          },
-        ]);
-        setSelectedKeys([]);
-        if (result.deleted_count == null) {
-          message.success(t("aidpKnowledge.graphWriteAccepted"));
-        } else if (result.deleted_count === 0) {
-          message.warning(t("aidpKnowledge.graphDeleteNothing"));
-        } else {
-          message.success(
-            t("aidpKnowledge.graphDeleteTerminologySuccess", {
-              count: result.deleted_count,
-            })
-          );
-        }
-        await refresh();
-      } catch (error) {
-        log.error("Failed to delete AIDP terminology triple:", {
-          id: knowledgeBaseId,
-          sourceTerm,
-          relation,
-          targetTerm,
-          error,
-        });
-        message.error(
-          getAidpErrorMessage(
-            error,
-            t,
-            t("aidpKnowledge.graphDeleteTripleFailed")
-          )
-        );
-      } finally {
-        setDeletingKey(null);
-      }
-    },
-    [
-      canEdit,
-      deleteMutation,
-      knowledgeBaseId,
-      message,
-      confirmDelete,
-      refresh,
-      relations,
-      t,
-    ]
-  );
-
-  const handleDeleteMapping = useCallback(
-    async (record: AidpGraphMappingRecord, key: string) => {
-      if (!canEdit || record.direction_known === false) return;
-      const entity = record.entity || "";
-      const standard = record.standard || "";
-      if (!entity || !standard) {
-        message.warning(t("aidpKnowledge.graphMappingMissingTerms"));
-        return;
-      }
-      const confirmed = await confirmDelete({
-        title: t("aidpKnowledge.graphDeleteMappingTitle"),
-        content: (
-          <div className="space-y-1 text-sm">
-            <p className="break-words">
-              {entity} <span className="text-gray-500">&rarr;</span> {standard}
-            </p>
-            <p className="text-xs text-gray-500">
-              {t("aidpKnowledge.graphDeleteMappingHint")}
-            </p>
-          </div>
-        ),
-      });
-      if (!confirmed) return;
-      setDeletingKey(key);
-      try {
-        await aliasMutation.mutateAsync({
-          action: "reject",
-          items: [{ entity, standard }],
-        });
-        setSelectedKeys([]);
-        message.success(t("aidpKnowledge.graphDeleteAliasSuccess"));
-        await refresh();
-      } catch (error) {
-        log.error("Failed to delete AIDP alias mapping:", {
-          id: knowledgeBaseId,
-          entity,
-          standard,
-          error,
-        });
-        message.error(
-          getAidpErrorMessage(
-            error,
-            t,
-            t("aidpKnowledge.graphDeleteTripleFailed")
-          )
-        );
-      } finally {
-        setDeletingKey(null);
-      }
-    },
-    [
-      canEdit,
-      knowledgeBaseId,
-      message,
-      confirmDelete,
-      refresh,
-      aliasMutation,
-      t,
-    ]
-  );
-
-  const saveMapping = async () => {
+  const saveMapping = async (newStandard: string) => {
     if (
       !canEdit ||
+      writePending ||
       editing?.direction_known === false ||
       !editing?.entity ||
       !editing.standard ||
-      !newStandard.trim()
+      !newStandard
     )
       return;
     try {
@@ -348,7 +181,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           {
             entity: editing.entity,
             standard: editing.standard,
-            new_standard: newStandard.trim(),
+            new_standard: newStandard,
           },
         ],
       });
@@ -393,7 +226,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       render: (_, row, index) => {
         if (!deletableTerm(row)) return t("aidpKnowledge.graphReadonlyTag");
         const key = terminologyRows[index].key;
-        return deleteButton(key, () => void handleDeleteTerminology(row, key));
+        return deleteButton(key, () => void handleDelete(key));
       },
     },
   ];
@@ -417,50 +250,20 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                 aria-label={t("aidpKnowledge.graphModify")}
                 icon={<EditOutlined />}
                 disabled={!canEdit || writePending}
-                onClick={() => {
-                  setNewStandard("");
-                  setEditing(row);
-                }}
+                onClick={() => setEditing(row)}
               />
             </Tooltip>
-            {deleteButton(key, () => void handleDeleteMapping(row, key))}
+            {deleteButton(key, () => void handleDelete(key))}
           </div>
         );
       },
     },
   ];
 
-  const handleAddSubmit = useCallback(async () => {
-    if (!canEdit) return;
-    let values: TripleFormValues;
-    try {
-      values = await form.validateFields();
-    } catch {
-      return;
-    }
-    const sourceTerm = values.sourceTerm.trim();
-    const targetTerm = (values.targetTerm || "").trim();
-    const alias = (values.alias || "").trim();
-    const relation = (values.relation || "").trim();
+  const handleAddSubmit = async (item: AidpGraphTripleItem) => {
+    if (!canEdit || !addType || writePending) return;
     setAddSubmitting(true);
     try {
-      let item: AidpGraphTripleItem;
-      if (addType === "terminology") {
-        const terminology: AidpGraphTerminologyTriple = {
-          source: { term: sourceTerm },
-          relation,
-          target: { term: targetTerm },
-        };
-        if (values.groupId?.trim()) {
-          terminology.group_id = values.groupId.trim();
-        }
-        item = terminology;
-      } else {
-        item = {
-          source: { term: sourceTerm },
-          target: { alias },
-        };
-      }
       const result = await addMutation.mutateAsync({
         type: addType,
         items: [item],
@@ -473,8 +276,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       } else {
         message.success(t("aidpKnowledge.graphAddSuccess", { count: added }));
       }
-      setAddOpen(false);
-      form.resetFields();
+      setAddType(null);
       await refresh();
     } catch (error) {
       log.error("Failed to add AIDP graph triple:", {
@@ -488,20 +290,11 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     } finally {
       setAddSubmitting(false);
     }
-  }, [
-    canEdit,
-    addMutation,
-    addType,
-    form,
-    knowledgeBaseId,
-    message,
-    refresh,
-    t,
-  ]);
+  };
 
-  const handleBulkDelete = async () => {
-    if (!canEdit || writePending || selectedKeys.length === 0) return;
-    const selected = new Set(selectedKeys);
+  const handleDelete = async (key?: string) => {
+    if (!canEdit || writePending) return;
+    const selected = new Set(key ? [key] : selectedKeys);
     const terms = new Map<string, AidpGraphTerminologyTriple>();
     const aliases: { entity: string; standard: string }[] = [];
     if (activeTab === "terminology") {
@@ -529,49 +322,82 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     }
     const count = terms.size + aliases.length;
     if (!count) return;
-    const confirmed = await confirmDelete({
-      title: t("aidpKnowledge.graphBulkDelete"),
-      content: aliases.length
-        ? t("aidpKnowledge.graphBulkAliasConfirm", {
-            count,
-          })
-        : t("aidpKnowledge.graphBulkDeleteConfirm", { count }),
-    });
-    if (!confirmed) return;
-    setBulkSubmitting(true);
-    try {
-      if (terms.size) {
-        const result = await deleteMutation.mutateAsync([...terms.values()]);
-        if (result.deleted_count == null)
-          message.success(t("aidpKnowledge.graphWriteAccepted"));
-        else if (result.deleted_count === 0)
-          message.warning(t("aidpKnowledge.graphDeleteNothing"));
-        else
-          message.success(
-            t("aidpKnowledge.graphDeleteTerminologySuccess", {
-              count: result.deleted_count,
-            })
-          );
-      } else {
-        await aliasMutation.mutateAsync({
-          action: "reject",
-          items: aliases,
+    const items = [...terms.values()];
+    const mapping = aliases.length > 0;
+    const title = mapping
+      ? t("aidpKnowledge.graphDeleteMappingTitle")
+      : t("aidpKnowledge.graphDeleteTripleTitle");
+    const detail = mapping
+      ? t("aidpKnowledge.graphDeleteMappingConfirm", aliases[0])
+      : t("aidpKnowledge.graphDeleteTermConfirm", {
+          source: items[0].source.term,
+          relation: relations.label(items[0].relation),
+          target: items[0].target.term,
         });
-        message.success(t("aidpKnowledge.graphDeleteAliasSuccess"));
-      }
-      setSelectedKeys([]);
-      await refresh();
-    } catch (error) {
-      message.error(
-        getAidpErrorMessage(
-          error,
-          t,
-          t("aidpKnowledge.graphDeleteTripleFailed")
-        )
-      );
-    } finally {
-      setBulkSubmitting(false);
-    }
+    await confirm({
+      title,
+      danger: false,
+      content: (
+        <div className="space-y-2 break-words">
+          <p>
+            {key
+              ? detail
+              : t(
+                  mapping
+                    ? "aidpKnowledge.graphBulkAliasConfirm"
+                    : "aidpKnowledge.graphBulkDeleteConfirm",
+                  { count }
+                )}
+          </p>
+          <p>
+            {t(
+              mapping
+                ? "aidpKnowledge.graphDeleteMappingHint"
+                : "aidpKnowledge.graphDeleteTerminologyHint"
+            )}
+          </p>
+        </div>
+      ),
+      onOk: async () => {
+        if (key) setDeletingKey(key);
+        else setBulkSubmitting(true);
+        try {
+          if (mapping) {
+            await aliasMutation.mutateAsync({
+              action: "reject",
+              items: aliases,
+            });
+            message.success(t("aidpKnowledge.graphDeleteAliasSuccess"));
+          } else {
+            const result = await deleteMutation.mutateAsync(items);
+            if (result.deleted_count == null)
+              message.success(t("aidpKnowledge.graphWriteAccepted"));
+            else if (result.deleted_count === 0)
+              message.warning(t("aidpKnowledge.graphDeleteNothing"));
+            else
+              message.success(
+                t("aidpKnowledge.graphDeleteTerminologySuccess", {
+                  count: result.deleted_count,
+                })
+              );
+          }
+          setSelectedKeys([]);
+          await refresh();
+        } catch (error) {
+          message.error(
+            getAidpErrorMessage(
+              error,
+              t,
+              t("aidpKnowledge.graphDeleteTripleFailed")
+            )
+          );
+          throw error;
+        } finally {
+          setDeletingKey(null);
+          setBulkSubmitting(false);
+        }
+      },
+    });
   };
 
   const selection = new Set(selectedKeys);
@@ -602,6 +428,17 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             group_id: row.group_id ?? undefined,
           }));
 
+  const descriptions = {
+    ordinary: t("aidpKnowledge.graphOrdinaryHint"),
+    terminology: t("aidpKnowledge.graphTerminologyHint"),
+    mappings: t("aidpKnowledge.graphMappingsHint"),
+  };
+  const tabLabel = (tab: TripleTab, label: string) => (
+    <Tooltip title={descriptions[tab]}>
+      <span>{label}</span>
+    </Tooltip>
+  );
+
   const toolbar = (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
@@ -620,7 +457,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             aria-label={t("aidpKnowledge.graphBulkDelete")}
             disabled={writePending || selectedKeys.length === 0}
             loading={bulkSubmitting}
-            onClick={() => void handleBulkDelete()}
+            onClick={() => void handleDelete()}
           >
             {t("common.delete")}
           </Button>
@@ -645,11 +482,9 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             type="primary"
             icon={<PlusOutlined />}
             disabled={writePending}
-            onClick={() => {
-              setAddType(activeTab === "terminology" ? "terminology" : "alias");
-              form.resetFields();
-              setAddOpen(true);
-            }}
+            onClick={() =>
+              setAddType(activeTab === "terminology" ? "terminology" : "alias")
+            }
           >
             {t("aidpKnowledge.graphAdd")}
           </Button>
@@ -685,7 +520,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         items={[
           {
             key: "ordinary",
-            label: t("aidpKnowledge.graphSubTabOrdinary"),
+            label: tabLabel("ordinary", t("aidpKnowledge.graphSubTabOrdinary")),
             children: (
               <>
                 {toolbar}
@@ -704,7 +539,10 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           },
           {
             key: "terminology",
-            label: t("aidpKnowledge.graphSubTabTerminology"),
+            label: tabLabel(
+              "terminology",
+              t("aidpKnowledge.graphSubTabTerminology")
+            ),
             children: (
               <>
                 {toolbar}
@@ -730,7 +568,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           },
           {
             key: "mappings",
-            label: t("aidpKnowledge.graphSubTabMappings"),
+            label: tabLabel("mappings", t("aidpKnowledge.graphSubTabMappings")),
             children: (
               <>
                 {toolbar}
@@ -795,183 +633,28 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         )}
       </div>
 
-      <TripleDrawer
-        open={!!deletion}
-        title={deletion?.title || ""}
-        submitLabel={t("common.delete")}
-        disabled={!canEdit || writePending}
-        onClose={() => closeDelete(false)}
-        onSubmit={() => closeDelete(true)}
-      >
-        {deletion?.content}
-      </TripleDrawer>
-      <TripleDrawer
+      <EditMappingDrawer
         open={!!editing}
-        title={t("aidpKnowledge.graphEditMapping")}
+        mapping={editing}
         onClose={() => setEditing(null)}
-        onSubmit={() => void saveMapping()}
-        submitLabel={t("common.save")}
+        onSubmit={saveMapping}
         busy={aliasMutation.isPending}
-        disabled={
-          !canEdit ||
-          !newStandard.trim() ||
-          newStandard.trim() === editing?.standard ||
-          newStandard.trim() === editing?.entity
-        }
-      >
-        <p className="mb-3 break-words">
-          {editing?.entity} → {editing?.standard}
-        </p>
-        <Input
-          maxLength={200}
-          value={newStandard}
-          placeholder={t("aidpKnowledge.graphNewStandard")}
-          onChange={(event) => setNewStandard(event.target.value)}
-        />
-        <p className="mt-2 text-xs text-gray-500">
-          {t("aidpKnowledge.graphAliasStandardHint")}
-        </p>
-      </TripleDrawer>
-
-      <TripleDrawer
-        open={addOpen}
-        title={t("aidpKnowledge.graphAddTripleTitle")}
-        submitLabel={t("common.confirm")}
+        disabled={!canEdit}
+      />
+      <AddTerminologyDrawer
+        open={addType === "terminology"}
         busy={addSubmitting}
         disabled={!canEdit}
-        onSubmit={() => void handleAddSubmit()}
-        onClose={() => setAddOpen(false)}
-      >
-        <Form form={form} layout="vertical" preserve={false}>
-          <Form.Item label={t("aidpKnowledge.graphTripleType")}>
-            <Radio.Group
-              value={addType}
-              onChange={(event) => {
-                setAddType(event.target.value as AidpGraphTripleType);
-                form.resetFields();
-              }}
-            >
-              <Radio.Button value="terminology">
-                {t("aidpKnowledge.graphKindTerminology")}
-              </Radio.Button>
-              <Radio.Button value="alias">
-                {t("aidpKnowledge.graphKindAlias")}
-              </Radio.Button>
-            </Radio.Group>
-          </Form.Item>
-
-          {addType === "terminology" ? (
-            <>
-              <Form.Item
-                name="sourceTerm"
-                label={t("aidpKnowledge.graphTripleSourceTerm")}
-                rules={[
-                  {
-                    required: true,
-                    whitespace: true,
-                    message: t("aidpKnowledge.graphFieldRequired"),
-                  },
-                ]}
-              >
-                <Input maxLength={200} />
-              </Form.Item>
-              <Form.Item
-                name="relation"
-                label={t("aidpKnowledge.graphTripleRelationLabel")}
-                rules={[
-                  {
-                    required: true,
-                    whitespace: true,
-                    message: t("aidpKnowledge.graphFieldRequired"),
-                  },
-                ]}
-              >
-                <Input maxLength={200} />
-              </Form.Item>
-              <Form.Item
-                name="targetTerm"
-                label={t("aidpKnowledge.graphTripleTargetTerm")}
-                dependencies={["sourceTerm"]}
-                rules={[
-                  {
-                    required: true,
-                    whitespace: true,
-                    message: t("aidpKnowledge.graphFieldRequired"),
-                  },
-                  ({ getFieldValue }) => ({
-                    validator: async (_rule, value: string) => {
-                      const source = getFieldValue("sourceTerm");
-                      if (
-                        typeof value === "string" &&
-                        typeof source === "string" &&
-                        value.trim() &&
-                        value.trim() === source.trim()
-                      ) {
-                        throw new Error(t("aidpKnowledge.graphSelfLoopError"));
-                      }
-                    },
-                  }),
-                ]}
-              >
-                <Input maxLength={200} />
-              </Form.Item>
-              <Form.Item
-                name="groupId"
-                label={t("aidpKnowledge.graphTripleGroupId")}
-              >
-                <Input maxLength={200} />
-              </Form.Item>
-              <p className="text-[11px] text-gray-500">
-                {t("aidpKnowledge.graphTerminologyScopeNote")}
-              </p>
-            </>
-          ) : (
-            <>
-              <Form.Item
-                name="sourceTerm"
-                label={t("aidpKnowledge.graphAliasStandard")}
-                rules={[
-                  {
-                    required: true,
-                    whitespace: true,
-                    message: t("aidpKnowledge.graphFieldRequired"),
-                  },
-                ]}
-                extra={t("aidpKnowledge.graphAliasStandardHint")}
-              >
-                <Input maxLength={200} />
-              </Form.Item>
-              <Form.Item
-                name="alias"
-                label={t("aidpKnowledge.graphAliasValue")}
-                dependencies={["sourceTerm"]}
-                rules={[
-                  {
-                    required: true,
-                    whitespace: true,
-                    message: t("aidpKnowledge.graphFieldRequired"),
-                  },
-                  ({ getFieldValue }) => ({
-                    validator: async (_rule, value: string) => {
-                      const standard = getFieldValue("sourceTerm");
-                      if (
-                        typeof value === "string" &&
-                        typeof standard === "string" &&
-                        value.trim() &&
-                        value.trim() === standard.trim()
-                      ) {
-                        throw new Error(t("aidpKnowledge.graphSelfLoopError"));
-                      }
-                    },
-                  }),
-                ]}
-              >
-                <Input maxLength={200} />
-              </Form.Item>
-            </>
-          )}
-        </Form>
-      </TripleDrawer>
+        onSubmit={handleAddSubmit}
+        onClose={() => setAddType(null)}
+      />
+      <AddMappingDrawer
+        open={addType === "alias"}
+        busy={addSubmitting}
+        disabled={!canEdit}
+        onSubmit={handleAddSubmit}
+        onClose={() => setAddType(null)}
+      />
     </div>
   );
 };
