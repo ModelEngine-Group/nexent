@@ -2,8 +2,7 @@
 
 import { Fragment, useId, useState } from "react";
 
-import { Button, Drawer, Input, Tooltip } from "antd";
-import { QuestionCircleOutlined } from "@ant-design/icons";
+import { Button, Drawer, Input } from "antd";
 import { Check, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -16,7 +15,6 @@ import type {
 
 import MenuPreview from "./MenuPreview";
 import PermissionSelector from "./PermissionSelector";
-import RoleDetailSummary from "./RoleDetailSummary";
 import { RoleErrorState, RoleLoadingState } from "./RoleStateViews";
 import UserPicker, {
   type RoleTagLabels,
@@ -125,18 +123,7 @@ export default function RoleDrawer({
 
   const renderEditor = () => {
     if (detailLoading) return <RoleLoadingState rows={8} />;
-    if (detailView) {
-      return (
-        <RoleDetailSummary
-          detail={detail}
-          draft={draft}
-          catalog={catalog}
-          actions={actions}
-          index={index}
-          onOpenMembers={onOpenMembers}
-        />
-      );
-    }
+    // View and edit share one layout; view mode only disables the controls.
     return (
       <>
         <div className={styles.field}>
@@ -171,29 +158,28 @@ export default function RoleDrawer({
             showCount
           />
         </div>
+        {detail ? (
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>
+              {t("tenantResources.roles.memberCount")}
+            </span>
+            <button
+              type="button"
+              className={styles.memberCount}
+              onClick={() => onOpenMembers(detail)}
+            >
+              {detail.user_count}
+            </button>
+          </div>
+        ) : null}
         {simplified ? (
           <div className={styles.infoBox}>
-            {t("tenantResources.roles.memberCount")}: {detail?.user_count ?? 0}
+            {t("tenantResources.roles.simplifiedHint")}
           </div>
         ) : catalogFailed ? (
           <RoleErrorState title={t("tenantResources.roles.loadFailed")} />
         ) : (
           <>
-            <div className={styles.sectionTitle}>
-              {t("tenantResources.roles.menuAndPermission")}
-              <Tooltip
-                title={t("tenantResources.roles.permissionHelp")}
-                trigger={["hover", "focus"]}
-              >
-                <button
-                  type="button"
-                  aria-label={t("tenantResources.roles.permissionHelpLabel")}
-                  className={styles.helpButton}
-                >
-                  <QuestionCircleOutlined />
-                </button>
-              </Tooltip>
-            </div>
             <PermissionSelector
               catalog={catalog}
               actions={actions}

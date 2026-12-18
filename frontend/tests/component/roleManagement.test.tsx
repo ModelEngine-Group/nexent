@@ -841,6 +841,10 @@ describe("RoleList", () => {
     expect(
       screen.queryByRole("checkbox", { name: "用户管理 · 查看" })
     ).toBeNull();
+    // View shares the edit layout: the name field is present but disabled.
+    expect(
+      screen.getByLabelText(/tenantResources\.roles\.name/)
+    ).toBeDisabled();
   });
 
   it("copies a role into a new draft", async () => {

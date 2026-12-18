@@ -116,24 +116,11 @@
   color: var(--color-text-secondary);
 }
 
-/* Row actions stay out of the way until the row is hovered or focused. */
+/* Row actions stay visible: hover-only reveal made them hard to discover. */
 .rowActions {
   display: flex;
   align-items: center;
   gap: 4px;
-  opacity: 0;
-  transition: opacity 150ms ease;
-}
-
-.row:hover .rowActions,
-.row:focus-within .rowActions {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .rowActions {
-    opacity: 1;
-  }
 }
 
 /* ---------- States ---------- */
@@ -319,56 +306,6 @@
 
 .helpButton:hover {
   color: var(--color-icon-hover);
-}
-
-.detailSummary {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.detailLabel {
-  margin-bottom: 6px;
-  font-size: var(--font-body-2);
-  font-weight: 500;
-  color: var(--color-text-secondary);
-}
-
-.detailValue {
-  font-size: var(--font-body-2);
-  line-height: 1.6;
-  color: var(--color-text-primary);
-  white-space: pre-wrap;
-}
-
-.detailName {
-  font-size: var(--font-body-3);
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.detailPage {
-  margin-bottom: 12px;
-}
-
-.detailPageName {
-  margin-bottom: 6px;
-  font-size: var(--font-body-2);
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-
-.detailResource {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.detailResourceName {
-  font-size: var(--font-body-1);
-  color: var(--color-text-secondary);
 }
 
 .infoBox {
