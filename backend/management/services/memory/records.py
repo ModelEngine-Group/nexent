@@ -407,9 +407,8 @@ class MemoryRecordService:
     ) -> bool:
         """Update an existing memory record.
 
-        If ``content`` is changed on an agent-layer record, the ES mirror is
-        re-indexed with a freshly computed embedding vector so that the
-        semantic-search index stays in sync.
+        Content changes rebuild the Agent index document. Status-only
+        changes update the existing document metadata without embedding.
         """
         if "layer" in update_data and "memory_type" in update_data:
             _validate_layer_policy(
@@ -426,9 +425,11 @@ class MemoryRecordService:
         if not ok:
             return False
 
-        content_changed = "content" in update_data
         layer = update_data.get("layer") or record.get("layer")
-        if content_changed and layer == MemoryLayer.AGENT.value:
+        if layer != MemoryLayer.AGENT.value:
+            return True
+
+        if "content" in update_data and update_data["content"] != record.get("content"):
             new_content = update_data["content"]
             embedding_model_info = _resolve_tenant_embedding_model_info(tenant_id)
             embedding = None
@@ -447,13 +448,15 @@ class MemoryRecordService:
                     "content": new_content,
                     "layer": record.get("layer"),
                     "memory_type": record.get("memory_type"),
-                    "status": record.get("status"),
+                    "status": update_data.get("status", record.get("status")),
                     "idempotency_key": record.get("idempotency_key"),
                     "created_by": record.get("created_by"),
                 },
                 embedding=embedding,
                 embedding_model_info=embedding_model_info,
             )
+        elif "status" in update_data and record.get("es_index_name"):
+            self.index_service.update_record_status(memory_id, record["es_index_name"], update_data["status"])
 
         return True
 

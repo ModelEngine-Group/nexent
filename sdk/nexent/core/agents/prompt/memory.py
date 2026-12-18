@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Compose requests for the existing memory workflows."""
 
 from collections.abc import Mapping
@@ -27,6 +29,9 @@ def compose_memory_prompt(
     if operation not in _MEMORY_RESOURCES:
         raise ValueError("Unsupported memory prompt operation")
     template = dict(template_override or load_memory_template(operation))
+    values = dict(values)
+    if operation == "memory_extraction":
+        values.setdefault("turn_time", "unknown")
     return AuxiliaryPrompt(
         system=template["system"],
         user=template["user"].format(**values),

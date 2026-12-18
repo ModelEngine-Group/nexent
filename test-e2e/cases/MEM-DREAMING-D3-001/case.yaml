@@ -1,0 +1,45 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: MEM-DREAMING-D3-001
+  feature_id: F-122
+  business_rule_ids: [F-122-RULE-02]
+  title: Carry Dreaming candidates across incremental windows
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify time-window eligibility, persisted progress and budgeted processing without a record count cap.
+  preconditions:
+  - Test PostgreSQL permits disposable schemas.
+  test_data:
+    memory: Recent short-term records, an older record with recent recall, and controlled model output.
+  steps:
+  - order: 1
+    action: Process recent evidence under a small token budget.
+    expected: The completed audit saves the exclusive boundary and defers the remaining qualified candidates.
+  - order: 2
+    action: Fail one attempt and then process the next window under a larger budget.
+    expected: The failed run leaves progress intact. The next completed run publishes all deferred evidence and fresh evidence, including more than ten records.
+  - order: 3
+    action: Hold a short-term record and recall insert open while another connection takes a cutoff.
+    expected: The cutoff waits for this user's inserts to commit without blocking a different user. Inserts before and after the cutoff each appear in their own window.
+  expected_results:
+  - Value selection and processing budgets are independent of record count.
+  forbidden_side_effects:
+  - Evidence outside the first window with no fresh recall is never published.
+  observations: [Selected and deferred IDs, persisted processing boundary and final evidence IDs.]
+  cleanup: [Drop and verify removal of the disposable PostgreSQL schema.]
+  integration_boundary:
+  - Real Management Dreaming service and PostgreSQL with a controlled model and clock.
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: Incremental time windows include concurrent writes and converge without a fixed record cap.
+    steps: [1, 2, 3]
+    expected_results: [1]
+    forbidden_side_effects: [1]

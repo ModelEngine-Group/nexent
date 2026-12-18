@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Models shared by the three Dreaming phases."""
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ class DreamingCandidate(BaseModel):
     agent_id: str
     conversation_id: Optional[str] = None
     content: str
+    source_turn_time: Optional[str] = None
     source_created_at: Optional[datetime] = None
     source_updated_at: Optional[datetime] = None
     recall_count: int = 0

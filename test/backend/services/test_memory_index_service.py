@@ -159,6 +159,7 @@ def service():
     fake_vdb.hybrid_search = MagicMock(name="vdb.hybrid_search", return_value=[])
     fake_vdb.create_index = MagicMock(name="vdb.create_index", return_value=True)
     fake_vdb.create_chunk = MagicMock(name="vdb.create_chunk", return_value=True)
+    fake_vdb.update_chunk = MagicMock(name="vdb.update_chunk")
     fake_vdb.delete_index = MagicMock(name="vdb.delete_index", return_value=True)
     fake_vdb.delete_chunk = MagicMock(name="vdb.delete_chunk", return_value=True)
     svc = memory_index_service.MemoryIndexService(vdb_core=fake_vdb)
@@ -239,6 +240,7 @@ def test_hybrid_branch_delegates_with_isolation_filter(service, embedding):
         user_id="u1",
         agent_id="a1",
         conversation_id="c1",
+        eligible_ids=[9],
         top_k=5,
         hybrid=True,
         query_text="hello",
@@ -255,7 +257,8 @@ def test_hybrid_branch_delegates_with_isolation_filter(service, embedding):
     assert kwargs["weight_accurate"] == 0.7
 
     isolation = kwargs["filter"]["bool"]["must"]
-    paths = [next(iter(f["term"].keys())) for f in isolation]
+    paths = [next(iter(f["term"])) for f in isolation if "term" in f]
+    assert {"ids": {"values": ["9"]}} in isolation
     assert "metadata.tenant_id.keyword" in paths
     assert "metadata.user_id.keyword" in paths
     assert "metadata.agent_id.keyword" in paths
@@ -350,3 +353,25 @@ def test_safe_score_preview_handles_empty_none_and_invalid_responses():
             raise RuntimeError("invalid response")
 
     assert memory_index_service._safe_score_preview(BrokenResponse()) is None
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("index unavailable")])
+def test_update_record_status_only_patches_status(service, failure):
+    service.vdb_core.update_chunk.side_effect = failure
+
+    service.update_record_status(9, "mem_index", "disabled")
+
+    service.vdb_core.update_chunk.assert_called_once_with("mem_index", "9", {"metadata": {"status": "disabled"}})
+    service.vdb_core.create_chunk.assert_not_called()
+
+
+def test_knn_uses_eligible_ids_as_a_prefilter(service, embedding):
+    service.vdb_core.search.return_value = _es_response([])
+    service.search_similar(
+        index_name="memory", embedding=embedding, tenant_id="tn", user_id="u1",
+        eligible_ids=[21, 34], top_k=1,
+    )
+
+    query = service.vdb_core.search.call_args.kwargs["query"]
+    assert {"ids": {"values": ["21", "34"]}} in query["knn"]["filter"]["bool"]["must"]
+    assert query["knn"]["k"] == query["size"] == 1

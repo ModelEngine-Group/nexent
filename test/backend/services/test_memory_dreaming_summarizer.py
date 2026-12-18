@@ -39,6 +39,7 @@ def _summarizer(model, limit=10000):
     value.tenant_id = "t"
     value.user_id = "u"
     value.model = model
+    value.request_timeout = 1
     value.prompt = _load_prompt()
     value.max_summarization_input_chars = limit
     return value
@@ -85,10 +86,46 @@ def monitoring_email(monkeypatch):
                         lambda user, tenant: "person@example.com", raising=False)
 
 
-def test_ac057_under_limit_uses_exactly_one_model_call():
+@pytest.fixture
+def managed_model_lane(monkeypatch):
+    import asyncio
+
+    manager = ThreadManager(
+        "dreaming-test", {"dreaming-model-io": LanePolicy("dreaming-model-io", 3, 3)}
+    )
+    manager.start()
+    monkeypatch.setattr(memory_dreaming_summarizer, "config_thread_manager", manager)
+    yield manager
+    asyncio.run(manager.shutdown(timeout=1))
+
+
+@pytest.mark.parametrize("limit", [100, 10000])
+def test_model_timeout_discards_late_single_or_map_results(managed_model_lane, limit):
+    calls = []
+    release = threading.Event()
+
+    def model(messages, *, timeout, _retry_empty_response):
+        assert 0 < timeout <= 0.05 and not _retry_empty_response
+        calls.append(messages[1]["content"])
+        release.wait(1)
+        return SimpleNamespace(content="<summary>## Late result</summary>")
+
+    summarizer = _summarizer(model, limit=limit)
+    summarizer.request_timeout = 0.05
+    units = [DreamingMemoryUnit(unit_id="1", content="new " * 100, is_new=True)]
+    try:
+        with pytest.raises(TimeoutError):
+            summarizer(_request(units))
+        assert calls
+        assert all("Task mode: reduce" not in prompt for prompt in calls)
+    finally:
+        release.set()
+
+
+def test_ac057_under_limit_uses_exactly_one_model_call(managed_model_lane):
     class Model:
         def __init__(self): self.calls = []
-        def __call__(self, messages):
+        def __call__(self, messages, *, timeout, _retry_empty_response):
             from nexent.monitor import get_agent_monitoring_context, get_monitoring_context
             assert get_agent_monitoring_context().user_email == "person@example.com"
             assert get_monitoring_context()["user_id"] == "u"
@@ -110,7 +147,7 @@ def test_ac058_large_input_map_reduce_is_bounded_parallel_and_ordered(monkeypatc
     task_modes = []
 
     class Model:
-        def __call__(self, messages):
+        def __call__(self, messages, *, timeout, _retry_empty_response):
             nonlocal active, maximum, reduce_prompt
             prompt = messages[1]["content"]
             task_modes.append(next(line for line in prompt.splitlines() if line.startswith("Task mode:")))
@@ -128,8 +165,8 @@ def test_ac058_large_input_map_reduce_is_bounded_parallel_and_ordered(monkeypatc
     manager = ThreadManager(
         service_name="dreaming-test",
         lane_policies={
-            "model-tool-io": LanePolicy(
-                name="model-tool-io", max_workers=3, max_queue_size=3
+            "dreaming-model-io": LanePolicy(
+                name="dreaming-model-io", max_workers=3, max_queue_size=3
             )
         },
     )
@@ -166,3 +203,25 @@ def test_ac013_dreaming_ignores_retired_input_capacity(monkeypatch):
     config.pop("context_window_tokens")
     with pytest.raises(ValueError, match="combined model context window"):
         TenantDreamingSummarizer("tenant", "user")
+
+
+@pytest.mark.parametrize("config_timeout", [-1, float("inf")])
+def test_dreaming_rejects_unbounded_or_invalid_model_timeouts(monkeypatch, config_timeout):
+    monkeypatch.setattr(memory_dreaming_summarizer.tenant_config_manager, "get_model_config", lambda **_: {
+        "context_window_tokens": 10000, "timeout_seconds": config_timeout,
+    })
+    with pytest.raises(ValueError, match="positive and finite"):
+        TenantDreamingSummarizer("t", "u")
+
+
+@pytest.mark.parametrize("timed_out", [True, False])
+def test_provider_error_uses_timeout_only_for_timeout_category(managed_model_lane, timed_out):
+    from nexent.core.model_errors import ModelErrorCode, ModelInvocationTerminalError
+
+    code = ModelErrorCode.TIMEOUT if timed_out else ModelErrorCode.CONNECTION_ERROR
+
+    def model(_messages, **_kwargs):
+        raise ModelInvocationTerminalError(code, 1)
+
+    with pytest.raises(TimeoutError if timed_out else ModelInvocationTerminalError):
+        _summarizer(model)(_request([]))

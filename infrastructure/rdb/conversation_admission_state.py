@@ -144,9 +144,10 @@ def close_prepared_turn(
     memory_context = row.prepared_user_turn or {}
     row.prepared_user_turn = {
         key: memory_context[key] for key in (
-            "omitted_user_query", "memory_agent_id", "background_run", "source_user_message_source",
+            "omitted_user_query", "memory_agent_id", "background_run", "source_user_message_source", "memory_turn_time",
         ) if key in memory_context
-    } if (row.prepared_assistant_id is not None and "omitted_user_query" in memory_context
+    } if (row.prepared_assistant_id is not None
+          and ("omitted_user_query" in memory_context or "memory_turn_time" in memory_context)
           and memory_context.get("memory_agent_id") is not None) else None
     if row.status == "rejected" and memory_context.get("first_submission"):
         # Staging committed model and knowledge choices. Runtime metadata requires admission.
@@ -506,7 +507,7 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
         row.prepared_user_turn = {
             key: user_turn[key]
             for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source",
-                        "background_run", "first_opening_events", "metrics_started_ns")
+                        "background_run", "first_opening_events", "metrics_started_ns", "memory_turn_time")
             if key in user_turn
         } or None
         if source_message_id is not None:

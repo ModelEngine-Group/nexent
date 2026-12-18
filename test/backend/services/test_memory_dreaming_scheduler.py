@@ -180,6 +180,7 @@ async def test_execute_dreaming_success(monkeypatch, inline_to_thread):
         agent_id="a",
         run_id=42,
         trigger_source="scheduler",
+        batch_limit=1,
     )
 
 

@@ -11,6 +11,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from sqlalchemy import func, text
 
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
 from management.db.models import (
     MemoryDreamingAudit,
     MemoryDreamingDecision,
@@ -161,7 +162,7 @@ def upsert_schedule(
     min_score: Optional[float] = None,
     min_recall_count: Optional[int] = None,
     min_unique_queries: Optional[int] = None,
-    source_limit: Optional[int] = None,
+    source_limit: Optional[int] | object = _UNSET,
     long_term_max_chars: Optional[int] = None,
     long_term_length_tolerance_percent: Optional[int] | object = _UNSET,
     summarization_max_attempts: Optional[int] = None,
@@ -277,11 +278,44 @@ def materialize_due_schedules(limit: int = 10) -> int:
     return created
 
 
+def read_evidence_cutoff(tenant_id: str, user_id: str) -> datetime:
+    """Wait for earlier inserts to commit, then sample PostgreSQL time under the lock."""
+    from sqlalchemy import select
+
+    with get_db_session() as session:
+        lock_memory_timeline(session, tenant_id, user_id)
+        return session.scalar(select(memory_database_time()))
+
+
+def read_evidence_checkpoint(
+    tenant_id: str, user_id: str, agent_id: str,
+) -> tuple[datetime | None, set[int]]:
+    """Load the latest successful boundary and candidates awaiting processing."""
+    with get_db_session() as session:
+        audit = session.query(MemoryDreamingAudit).filter(
+            MemoryDreamingAudit.tenant_id == tenant_id,
+            MemoryDreamingAudit.user_id == user_id,
+            MemoryDreamingAudit.agent_id == agent_id,
+            MemoryDreamingAudit.delete_flag == "N",
+            MemoryDreamingAudit.status == "completed",
+            MemoryDreamingAudit.evidence_through.isnot(None),
+        ).order_by(MemoryDreamingAudit.evidence_through.desc(), MemoryDreamingAudit.run_id.desc()).first()
+        if audit is None:
+            return None, set()
+        pending = session.query(MemoryDreamingDecision.memory_id).filter(
+            MemoryDreamingDecision.run_id == audit.run_id,
+            MemoryDreamingDecision.reason == "processing_deferred",
+            MemoryDreamingDecision.delete_flag == "N",
+        ).all()
+        return audit.evidence_through, {memory_id for (memory_id,) in pending}
+
+
 def update_audit(run_id: int, values: Dict[str, Any]) -> bool:
     allowed = {
         "status",
         "current_phase",
         "finished_at",
+        "evidence_through",
         "light_count",
         "rem_count",
         "promoted_count",
@@ -318,6 +352,19 @@ def update_audit(run_id: int, values: Dict[str, Any]) -> bool:
         for key, value in values.items():
             if key in allowed:
                 setattr(row, key, value)
+        if values.get("enqueue_continuation"):
+            queued = session.query(MemoryDreamingAudit.run_id).filter(
+                MemoryDreamingAudit.tenant_id == row.tenant_id,
+                MemoryDreamingAudit.user_id == row.user_id,
+                MemoryDreamingAudit.agent_id == row.agent_id,
+                MemoryDreamingAudit.status == "queued",
+                MemoryDreamingAudit.delete_flag == "N",
+            ).first()
+            if queued is None:
+                session.add(MemoryDreamingAudit(
+                    tenant_id=row.tenant_id, user_id=row.user_id, agent_id=row.agent_id,
+                    trigger_source=row.trigger_source, status="queued",
+                ))
         session.commit()
         return True
 
@@ -428,11 +475,20 @@ def claim_queued(owner_id: str, lease_seconds: float) -> Optional[Dict[str, Any]
     """
     sql = text("""
         WITH candidate AS (
-            SELECT run_id
-            FROM nexent.memory_dreaming_audit_t
-            WHERE status = 'queued'
-              AND delete_flag = 'N'
-            ORDER BY started_at ASC
+            SELECT queued.run_id
+            FROM nexent.memory_dreaming_audit_t AS queued
+            WHERE queued.status = 'queued'
+              AND queued.delete_flag = 'N'
+              AND NOT EXISTS (
+                  SELECT 1 FROM nexent.memory_dreaming_audit_t AS owned
+                  WHERE owned.tenant_id = queued.tenant_id
+                    AND owned.user_id = queued.user_id
+                    AND owned.agent_id = queued.agent_id
+                    AND owned.delete_flag = 'N'
+                    AND owned.lock_owner IS NOT NULL
+                    AND owned.lock_until > now()
+              )
+            ORDER BY queued.started_at ASC
             LIMIT 1
             FOR UPDATE SKIP LOCKED
         )

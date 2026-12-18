@@ -10,7 +10,7 @@ import pytest
 
 pytestmark = pytest.mark.anyio
 
-_MODULE_PREFIXES = ("management.db.memory", "management.services.memory", "nexent")
+_MODULE_PREFIXES = ("management.db.memory", "management.services.memory", "nexent", "infrastructure.rdb.memory_prompt")
 _ORIGINAL_MODULES = {
     name: module
     for name, module in sys.modules.items()
@@ -161,6 +161,11 @@ memory_record_service_mod.get_memory_record_service = MagicMock(name="get_memory
 sys.modules["management.services.memory.records"] = memory_record_service_mod
 
 
+sys.modules["infrastructure.rdb.memory_prompt"] = types.SimpleNamespace(
+    read_active_agent_memory_ids=MagicMock(return_value=[1]),
+    read_prompt_memory_hits=MagicMock(),
+)
+
 from management.services.memory import retrieval as memory_retrieval_service
 
 # The imported module keeps its boundary doubles; restore global import state
@@ -206,7 +211,15 @@ def fake_index_service():
 
 
 @pytest.fixture
-def service(fake_record_service, fake_index_service):
+def service(fake_record_service, fake_index_service, monkeypatch):
+    monkeypatch.setattr(
+        memory_retrieval_service, "read_active_agent_memory_ids", MagicMock(return_value=[1, 3, 4]),
+    )
+    monkeypatch.setattr(memory_retrieval_service, "read_prompt_memory_hits", MagicMock(
+        return_value={
+            1: {"content": "Agent memory", "status": "active", "memory_type": "short_term", "concept_tags": []},
+        },
+    ))
     svc = memory_retrieval_service.MemoryRetrievalService(
         record_service=fake_record_service,
         index_service=fake_index_service,
@@ -318,44 +331,6 @@ async def test_search_logs_unsupported_layer(service):
     assert await service.search(request, write_hits=False) == []
 
 
-def test_vector_search_handles_invalid_result_memory_id(service, monkeypatch):
-    class InvalidMemoryId:
-        def __int__(self):
-            raise ValueError("invalid result id")
-
-    class Result:
-        memory_id = InvalidMemoryId()
-        content = "text"
-        score = 0.8
-        metadata = {}
-
-    monkeypatch.setattr(
-        memory_retrieval_service,
-        "MemorySearchResult",
-        MagicMock(return_value=Result()),
-    )
-    service.index_service.search_similar.return_value = [
-        {"memory_id": "4", "score": 0.8, "content": "text", "metadata": {}}
-    ]
-    monkeypatch.setattr(
-        memory_retrieval_service.memory_record_db,
-        "get_memory_records_by_ids",
-        MagicMock(return_value=[]),
-    )
-    request = memory_retrieval_service.MemorySearchRequest(
-        tenant_id="tn", user_id="u1", agent_id="a1", conversation_id="c1",
-        embedding=[0.1], threshold=0.5, query="hello"
-    )
-    model_info = MagicMock(get_index_name=MagicMock(return_value="index"))
-
-    results = service._vector_search(
-        request=request, layer="agent", top_k=5, embedding_model_info=model_info
-    )
-
-    assert len(results) == 1
-    assert results[0].memory_id.__class__ is InvalidMemoryId
-
-
 def test_serialize_record_as_result_defaults_and_handles_invalid_layer():
     result = memory_retrieval_service._serialize_record_as_result(
         {"memory_id": 1, "content": "text", "layer": "unknown", "concept_tags": None},
@@ -448,22 +423,17 @@ def test_vector_search_returns_empty_for_missing_inputs(service):
     ) == []
 
 
-def test_vector_search_filters_invalid_hits_and_enriches_records(service, monkeypatch):
+def test_vector_search_filters_stale_hits_and_uses_current_records(service):
     service.index_service.search_similar.return_value = [
         {"memory_id": "bad", "score": 0.99, "content": "bad"},
         {"memory_id": "2", "score": 0.4, "content": "below"},
         {"memory_id": "3", "score": 0.9, "content": "missing", "layer": "invalid"},
         {"memory_id": "4", "score": 0.8, "content": "enriched", "metadata": {"x": 1}},
     ]
-    monkeypatch.setattr(
-        memory_retrieval_service.memory_record_db,
-        "get_memory_records_by_ids",
-        MagicMock(
-            return_value=[
-                {"memory_id": 4, "memory_type": "short_term", "status": "active", "concept_tags": ["x"]}
-            ]
-        ),
-    )
+    memory_retrieval_service.read_prompt_memory_hits.return_value = {
+        4: {"content": "Latest content", "memory_type": "short_term", "status": "active", "concept_tags": ["x"],
+            "source_turn_time": "2026-12-18T23:50:00+08:00"},
+    }
     request = memory_retrieval_service.MemorySearchRequest(
         tenant_id="tn", user_id="u1", agent_id="a1", conversation_id="c1",
         embedding=[0.1], threshold=0.5, query="hello"
@@ -474,36 +444,51 @@ def test_vector_search_filters_invalid_hits_and_enriches_records(service, monkey
         request=request, layer="agent", top_k=5, embedding_model_info=model_info
     )
 
-    assert [result.memory_id for result in results] == [3, 4]
+    assert service.index_service.search_similar.call_args.kwargs["eligible_ids"] == [1, 3, 4]
+    memory_retrieval_service.read_active_agent_memory_ids.assert_called_once_with(request, allow_any_agent=True)
+    assert [result.memory_id for result in results] == [4]
+    assert results[0].content == "Latest content"
     assert results[0].layer == memory_retrieval_service.MemoryLayer.AGENT
-    assert results[1].metadata["memory_type"] == "short_term"
-    assert results[1].metadata["concept_tags"] == ["x"]
-    memory_retrieval_service.memory_record_db.get_memory_records_by_ids.assert_called_once_with(
-        [3, 4], "tn"
+    assert results[0].metadata == {
+        "x": 1, "memory_type": "short_term", "status": "active", "concept_tags": ["x"],
+        "source_turn_time": "2026-12-18T23:50:00+08:00",
+    }
+    memory_retrieval_service.read_prompt_memory_hits.assert_called_once_with(
+        request, [3, 4], allow_any_agent=True,
     )
 
 
-def test_vector_search_uses_default_threshold_and_skips_unmatched_record(service, monkeypatch):
+def test_vector_search_drops_all_hits_if_the_database_has_no_current_record(service):
     service.index_service.search_similar.return_value = [
-        {"memory_id": "1", "score": 0.7, "content": "text", "metadata": {}}
+        {"memory_id": "1", "score": 0.7, "content": "stale", "metadata": {"status": "active"}},
     ]
-    monkeypatch.setattr(
-        memory_retrieval_service.memory_record_db,
-        "get_memory_records_by_ids",
-        MagicMock(return_value=[]),
-    )
+    memory_retrieval_service.read_prompt_memory_hits.return_value = {}
     request = memory_retrieval_service.MemorySearchRequest(
         tenant_id="tn", user_id="u1", agent_id="a1", conversation_id="c1",
-        embedding=[0.1], threshold=None, query="hello"
+        embedding=[0.1], threshold=None, query="hello",
     )
     model_info = MagicMock(get_index_name=MagicMock(return_value="index"))
 
     results = service._vector_search(
-        request=request, layer="agent", top_k=5, embedding_model_info=model_info
+        request=request, layer="agent", top_k=5, embedding_model_info=model_info,
     )
 
-    assert len(results) == 1
-    assert results[0].metadata == {}
+    assert results == []
+    memory_retrieval_service.read_prompt_memory_hits.assert_called_once_with(
+        request, [1], allow_any_agent=True,
+    )
+
+
+def test_vector_search_skips_es_when_no_records_are_eligible(service):
+    memory_retrieval_service.read_active_agent_memory_ids.return_value = []
+    request = memory_retrieval_service.MemorySearchRequest(
+        tenant_id="tn", user_id="u1", embedding=[0.1], agent_id=None,
+    )
+    model_info = MagicMock(get_index_name=MagicMock(return_value="index"))
+
+    assert service._vector_search(request=request, layer="agent", top_k=1, embedding_model_info=model_info) == []
+    service.index_service.search_similar.assert_not_called()
+    memory_retrieval_service.read_prompt_memory_hits.assert_not_called()
 
 
 def test_vector_search_hybrid_reuses_the_query_embedding(service, monkeypatch):

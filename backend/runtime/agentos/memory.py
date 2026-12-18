@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse
 
 from infrastructure.agent_model_config import model_record_revision
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.memory.telemetry import memory_facts, memory_payload, memory_span, memory_text
 from infrastructure.memory_io import (
     memory_write_deadline,
     remaining_time,
@@ -90,8 +91,16 @@ class AgentMemoryStoreService:
     ) -> AgentMemoryReceipt:
         limit = memory_write_deadline()
         deadline = min(deadline, limit) if deadline is not None else limit
-        async with asyncio.timeout(remaining_time(deadline)):
-            return await self._store(payload, actor, deadline)
+        with memory_span("memory.store", **{"memory.agent_id": payload.agent_id}) as span:
+            memory_facts(span, conversation_id=payload.conversation_id)
+            memory_payload(span, input_value={"agent_id": payload.agent_id, "conversation_id": payload.conversation_id,
+                           "content": memory_text(payload.content)})
+            async with asyncio.timeout(remaining_time(deadline)):
+                receipt = await self._store(payload, actor, deadline)
+            memory_facts(span, record_id=receipt.memory_id, outcome=receipt.event, indexed=receipt.indexed)
+            memory_payload(span, output_value={"id": receipt.memory_id, "event": receipt.event,
+                           "indexed": receipt.indexed})
+            return receipt
 
     async def _store(self, payload, actor, deadline):
         async def control(label, fn, *args, store_deadline=None, io_deadline=None):
@@ -116,7 +125,10 @@ class AgentMemoryStoreService:
             else await self.embed_text(payload.content, model, actor, deadline)
         )
         index_name = model.get_index_name()
-        memory_id, event = await control("memory-write-record", partial(write_agent_memory, agent_version_no=payload.agent_version_no), *scope, payload.content, index_name, store_deadline=deadline)
+        memory_id, event = await control("memory-write-record", partial(
+            write_agent_memory, agent_version_no=payload.agent_version_no,
+            source_turn_time=payload.source_turn_time.isoformat() if payload.source_turn_time else None,
+        ), *scope, payload.content, index_name, store_deadline=deadline)
         indexed = False
         # Leave time to return the committed SQL receipt before the outer deadline.
         index_deadline = deadline - 0.05

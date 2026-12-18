@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Data models for the Nexent Memory system."""
 from __future__ import annotations
 import uuid
@@ -5,6 +7,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
+
+from .source_time import source_time_label
 
 
 class MemoryLayer(str, Enum):
@@ -181,7 +185,10 @@ class MemorySearchContext(BaseModel):
             for mem in self.user_long_term: sections.append(f"- {mem.content}")
         if self.agent_short_term:
             sections.append("#### Agent Short-term Memory")
-            for mem in self.agent_short_term: sections.append(f"- {mem.content}")
+            for mem in self.agent_short_term:
+                label = source_time_label(mem.metadata.get("source_turn_time"))
+                prefix = f"({label}) " if label else ""
+                sections.append(f"- {prefix}{mem.content}")
         if self.external:
             sections.append("#### External Memory")
             for mem in self.external: sections.append(f"- {mem.content}")

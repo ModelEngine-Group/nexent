@@ -801,7 +801,7 @@ def test_update_memory_content_change_on_agent_reindexes(service, fake_db, monke
     monkeypatch.setattr(memory_record_service, "_compute_content_embedding", fake_compute)
 
     ok = service.update_memory(
-        1, "t1", {"content": "new"}, actor="system"
+        1, "t1", {"content": "new", "status": "disabled"}, actor="system"
     )
     assert ok is True
     fake_compute.assert_called_once()
@@ -809,6 +809,30 @@ def test_update_memory_content_change_on_agent_reindexes(service, fake_db, monke
     call_kwargs = service.index_service.index_record.call_args.kwargs
     assert call_kwargs["embedding"] == [0.9, 0.8]
     assert call_kwargs["embedding_model_info"] == fake_info
+    assert call_kwargs["record"]["status"] == "disabled"
+    service.index_service.update_record_status.assert_not_called()
+
+
+@pytest.mark.parametrize("include_content", [False, True])
+@pytest.mark.parametrize("status", ["disabled", "active"])
+def test_update_memory_status_updates_existing_document_without_embedding(
+    service, fake_db, monkeypatch, status, include_content,
+):
+    fake_db.get_memory_record.return_value = {
+        "layer": "agent", "es_index_name": "mem_idx", "content": "Existing content",
+    }
+    resolve_embedding = MagicMock()
+    monkeypatch.setattr(memory_record_service, "_resolve_tenant_embedding_model_info", resolve_embedding)
+    update = {"status": status}
+    if include_content:
+        update["content"] = "Existing content"
+
+    assert service.update_memory(1, "t1", update)
+
+    fake_db.update_memory_record.assert_called_once_with(1, "t1", update)
+    service.index_service.update_record_status.assert_called_once_with(1, "mem_idx", status)
+    service.index_service.index_record.assert_not_called()
+    resolve_embedding.assert_not_called()
 
 
 def test_update_memory_user_layer_content_change_skips_index(service, fake_db):

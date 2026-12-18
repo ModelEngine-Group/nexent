@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Retrieval pipeline orchestrator for Phase 4."""
 
 from __future__ import annotations
@@ -267,6 +269,7 @@ class RetrievalPipeline:
                 "user_id": record.user_id,
                 "agent_id": record.agent_id,
                 "conversation_id": record.conversation_id,
+                "source_turn_time": record.metadata.get("source_turn_time"),
             },
         )
 

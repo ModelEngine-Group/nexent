@@ -65,3 +65,21 @@ def test_ut_be_fps_003_sdk_package_data_covers_yaml_resources():
     assert "en/*/*.yaml" in patterns
     assert "zh/cores/*/*.yaml" in patterns
     assert "en/cores/*/*.yaml" in patterns
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_memory_prompts_keep_paragraphs_and_render_without_wrapped_prose(language):
+    from nexent.core.agents.prompt.memory import compose_memory_prompt
+
+    extraction = load_prompt(language, "memory/fa_extraction")
+    messages = compose_memory_prompt("memory_extraction", {
+        "user_query": "line one\nline two", "final_answer": "answer",
+    }, template_override=extraction)
+    first_paragraph, _, example = messages.system.strip().split("\n\n")
+    assert "\n" not in first_paragraph
+    assert "\n<memory-item>" in example
+    assert "line one\nline two" in messages.user
+
+    dreaming = load_prompt(language, "memory/dreaming_user")
+    assert all("\n" not in paragraph for paragraph in dreaming["system"].strip().split("\n\n"))
+    assert "<summary>\n## " in dreaming["user"]

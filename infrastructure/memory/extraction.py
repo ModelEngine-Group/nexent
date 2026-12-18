@@ -44,10 +44,12 @@ class FaMemoryExtractor:
     def _load_prompt(self) -> dict:
         return load_memory_template("memory_extraction")
 
-    def _build_messages(self, final_answer: str, user_query: str = "") -> list[dict]:
+    def _build_messages(self, final_answer: str, user_query: str = "", *, turn_time: str | None = None) -> list[dict]:
         prompt = compose_memory_prompt(
             "memory_extraction",
-            {"final_answer": final_answer, "user_query": user_query},
+            {
+                "final_answer": final_answer, "user_query": user_query, "turn_time": turn_time or "unknown",
+            },
         )
         return [
             {"role": "system", "content": prompt.system},
@@ -61,8 +63,9 @@ class FaMemoryExtractor:
         matches = re.findall(r"<memory-item>(.*?)</memory-item>", raw, re.DOTALL)
         return [m.strip() for m in matches if m.strip()]
 
-    async def select_items(self, final_answer: str, user_query: str = "") -> list[str]:
-        messages = self._build_messages(final_answer[: self.MAX_INPUT_CHARS], user_query=user_query)
+    async def select_items(self, final_answer: str, user_query: str = "", *, turn_time: str | None = None) -> list[str]:
+        messages = self._build_messages(final_answer[: self.MAX_INPUT_CHARS], user_query=user_query,
+                                        turn_time=turn_time)
         return self._parse_items(await self.model_client.chat(messages))
 
     async def store_item(self, item: str):

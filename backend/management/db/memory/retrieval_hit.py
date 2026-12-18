@@ -17,6 +17,7 @@ from sqlalchemy import Integer, func
 
 from infrastructure.rdb.orm import filter_property
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
 from management.db.models import MemoryRetrievalHit
 
 
@@ -35,6 +36,7 @@ def insert_retrieval_hits(hits: Iterable[Dict[str, Any]]) -> int:
         Number of rows inserted.
     """
     rows: List[MemoryRetrievalHit] = []
+    scopes = set()
     for hit in hits:
         payload = dict(hit)
         payload.setdefault("source", "nexent")
@@ -42,14 +44,19 @@ def insert_retrieval_hits(hits: Iterable[Dict[str, Any]]) -> int:
         if "occurred_at" not in payload or payload["occurred_at"] is None:
             payload["occurred_at"] = datetime.utcnow()
         payload.setdefault("day", payload["occurred_at"].date().isoformat())
-        payload = filter_property(payload, MemoryRetrievalHit)
-        rows.append(MemoryRetrievalHit(**payload))
+        tenant_id, user_id = payload.get("tenant_id"), payload.get("user_id")
+        if payload.get("memory_id") is not None and tenant_id is not None and user_id is not None:
+            scopes.add((tenant_id, user_id))
+            payload["create_time"] = memory_database_time()
+        rows.append(MemoryRetrievalHit(**filter_property(payload, MemoryRetrievalHit)))
 
     if not rows:
         return 0
 
     with get_db_session() as session:
         try:
+            for tenant_id, user_id in sorted(scopes):
+                lock_memory_timeline(session, tenant_id, user_id, shared=True)
             session.add_all(rows)
             session.commit()
             return len(rows)
@@ -182,6 +189,7 @@ def aggregate_dreaming_stats(
     agent_id: Optional[str],
     *,
     since: datetime,
+    through: datetime | None = None,
 ) -> List[Dict[str, Any]]:
     """Return complete Light/Deep evidence for one isolation scope."""
     hit = MemoryRetrievalHit
@@ -204,6 +212,8 @@ def aggregate_dreaming_stats(
             hit.occurred_at >= since,
             hit.memory_id.isnot(None),
         )
+        if through is not None:
+            query = query.filter(hit.occurred_at < through, func.coalesce(hit.create_time, hit.occurred_at) < through)
         if agent_id is not None:
             query = query.filter(hit.agent_id == agent_id)
         rows = query.group_by(hit.memory_id).all()

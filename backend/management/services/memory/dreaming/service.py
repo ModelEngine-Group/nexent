@@ -4,14 +4,16 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
+from itertools import islice
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from contracts.constants.environment import (
+    DREAMING_BATCH_EVIDENCE_TOKENS,
     DREAMING_LONG_TERM_LENGTH_TOLERANCE_PERCENT,
     DREAMING_LONG_TERM_MAX_CHARS,
-    DREAMING_MAX_AGE_DAYS,
-    DREAMING_SOURCE_LIMIT,
+    DREAMING_RUN_EVIDENCE_TOKENS,
     DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
     DREAMING_SUMMARIZATION_MAX_ATTEMPTS,
     LIGHT_SLEEP_WINDOW_DAYS,
@@ -20,10 +22,14 @@ from contracts.constants.environment import (
     MIN_UNIQUE_QUERIES,
     RECENCY_HALF_LIFE_DAYS,
 )
+from infrastructure.memory.telemetry import (
+    TRACE_DETAIL_LIMIT, TRACE_PAYLOAD_ITEMS, memory_facts, memory_payload, memory_payload_enabled, memory_sample, memory_span, memory_text,
+)
 from management.db.memory import dreaming as memory_dreaming_db
 from management.db.memory import long_term as memory_long_term_db
 from management.db.memory import record as memory_record_db
 from management.db.memory import retrieval_hit as memory_retrieval_hit_db
+from nexent.core.utils.token_estimation import estimate_tokens_text
 from nexent.memory.dreaming import (
     DreamingMemoryUnit,
     DreamingThresholds,
@@ -46,6 +52,26 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _trace_record(record):
+    return {"id": record["memory_id"], "content": memory_text(record["content"])}
+
+
+def _trace_candidate(candidate):
+    return {"id": candidate.memory_id, "content": memory_text(candidate.content),
+            "noise": candidate.noise, "tags": candidate.concept_tags[:TRACE_DETAIL_LIMIT]}
+
+
+def _trace_unit(unit):
+    return {"id": unit.unit_id, "content": memory_text(unit.content),
+            "source_turn_time": unit.source_turn_time}
+
+
+def _trace_stats(row):
+    return {"id": row["memory_id"], "hits": row["hit_count"], "days": len(row["days"]),
+            "grounded": row["grounded_count"], "queries": len(row["query_hashes"]),
+            "score_sum": float(row["total_retrieval_score"])}
+
+
 class DreamingRunError(RuntimeError):
     pass
 
@@ -58,6 +84,28 @@ class DreamingDisabledError(RuntimeError):
     """Policy changed before a Dreaming publication could be committed."""
 
 
+@dataclass
+class DreamingPublication:
+    version: dict | None
+    published_ids: set[int]
+    pending_ids: set[int]
+    needs_continuation: bool = False
+
+
+def _evidence_batches(units):
+    batch = []
+    tokens = 0
+    for unit in units:
+        cost = estimate_tokens_text(unit.content) + 24
+        if batch and tokens + cost > DREAMING_BATCH_EVIDENCE_TOKENS:
+            yield batch, tokens
+            batch, tokens = [], 0
+        batch.append(unit)
+        tokens += cost
+    if batch:
+        yield batch, tokens
+
+
 class MemoryDreamingService:
     def __init__(self, record_service: Any = None, summarizer: Any = None):
         self.record_service = record_service or get_memory_record_service()
@@ -65,12 +113,14 @@ class MemoryDreamingService:
 
     def _run_light(
         self, tenant_id: str, user_id: str, agent_id: str, window_days: int, records: List[dict],
+        through: datetime | None = None,
     ) -> Dict[int, Dict[str, Any]]:
         stats = memory_retrieval_hit_db.aggregate_dreaming_stats(
             tenant_id,
             user_id,
             None if agent_id == USER_DREAMING_SCOPE else agent_id,
-            since=_utcnow() - timedelta(days=max(1, window_days)),
+            since=(through or _utcnow()) - timedelta(days=max(1, window_days)),
+            through=through,
         )
         authorized_ids = {int(record["memory_id"]) for record in records}
         by_id = {
@@ -96,10 +146,11 @@ class MemoryDreamingService:
         return by_id
 
     @staticmethod
-    def _eligible_source_records(tenant_id, user_id, agent_id):
+    def _eligible_source_records(tenant_id, user_id, agent_id, evidence_window=None, pending_ids=()):
         records = memory_record_db.list_memory_records(
             tenant_id, user_id=user_id, agent_id=None if agent_id == USER_DREAMING_SCOPE else agent_id,
             layer="agent", memory_type="short_term", status="active", limit=None,
+            **({"evidence_window": evidence_window, "pending_memory_ids": pending_ids} if evidence_window else {}),
         )
         config = get_user_configs(user_id)
         allowed = {}
@@ -115,15 +166,8 @@ class MemoryDreamingService:
     def _run_rem(
         self, tenant_id: str, records: List[dict], stats: Dict[int, Dict[str, Any]],
     ) -> List[Any]:
-        cutoff = _utcnow() - timedelta(days=DREAMING_MAX_AGE_DAYS)
         candidates = []
         for record in records:
-            created_at = record.get("create_time")
-            if created_at:
-                if isinstance(created_at, str):
-                    created_at = datetime.fromisoformat(created_at)
-                if created_at.replace(tzinfo=None) < cutoff:
-                    continue
             evidence = stats.get(int(record["memory_id"]), {})
             window_record = {
                 **record,
@@ -162,7 +206,10 @@ class MemoryDreamingService:
         run_id: int,
         decisions: List[Any],
         config_snapshot: Optional[Dict[str, Any]] = None,
-    ) -> Optional[Dict[str, Any]]:
+        *,
+        pending_ids: frozenset[int] | set[int] = frozenset(),
+        batch_limit: int | None = None,
+    ) -> DreamingPublication | None:
         active = memory_long_term_db.get_active(tenant_id, "user", user_id)
         parent_units = []
         if active and active.get("content", "").strip():
@@ -175,9 +222,6 @@ class MemoryDreamingService:
         parent_evidence_ids = {
             evidence_id for unit in parent_units for evidence_id in unit.evidence_ids
         }
-        effective_source_limit = (
-            (config_snapshot or {}).get("source_limit") or DREAMING_SOURCE_LIMIT
-        )
         effective_long_term_max_chars = (
             (config_snapshot or {}).get("long_term_max_chars") or DREAMING_LONG_TERM_MAX_CHARS
         )
@@ -185,36 +229,93 @@ class MemoryDreamingService:
             (config_snapshot or {}).get("summarization_max_attempts")
             or DREAMING_SUMMARIZATION_MAX_ATTEMPTS
         )
-        new_units = units_from_decisions(
-            decisions,
-            source_limit=effective_source_limit,
-            excluded_evidence_ids=parent_evidence_ids,
-        )
+        new_units = units_from_decisions(decisions, excluded_evidence_ids=parent_evidence_ids)
         new_units = [
-            unit
-            for unit in new_units
-            if unit.unit_id not in parent_unit_ids
-            and not set(unit.evidence_ids).issubset(parent_evidence_ids)
+            unit for unit in new_units
+            if unit.unit_id not in parent_unit_ids and not set(unit.evidence_ids).issubset(parent_evidence_ids)
         ]
         if not new_units:
             return None
-        result = build_user_memory_summary(
-            parent_units=parent_units,
-            new_units=new_units,
-            max_chars=effective_long_term_max_chars,
-            length_tolerance_percent=(config_snapshot or {}).get(
-                "long_term_length_tolerance_percent", DREAMING_LONG_TERM_LENGTH_TOLERANCE_PERCENT,
-            ),
-            summarizer=self.summarizer or self._tenant_summarizer(tenant_id, user_id),
-            prior_source=(active or {}).get("source", "none"),
-            max_attempts=effective_summarization_max_attempts,
-            run_id=run_id,
-            agent_id=agent_id,
-            backoff_base_seconds=DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
-        )
+        # Deferred evidence is considered before a continuous stream of fresh candidates.
+        new_units.sort(key=lambda unit: int(unit.evidence_ids[0]) not in pending_ids)
+        remaining = {int(evidence_id) for unit in new_units for evidence_id in unit.evidence_ids}
+        processed: set[int] = set()
+        draft = parent_units
+        run_tokens = 0
+        result = None
+        audit = []
+        raw_inputs = []
+        attempts = 0
+        summarizer = self.summarizer or self._tenant_summarizer(tenant_id, user_id)
+        needs_continuation = False
+        for index, (batch, tokens) in enumerate(_evidence_batches(new_units)):
+            if batch_limit is not None and index >= batch_limit:
+                needs_continuation = bool(processed)
+                break
+            if run_tokens and run_tokens + tokens > DREAMING_RUN_EVIDENCE_TOKENS:
+                break
+            run_tokens += tokens
+            try:
+                with memory_span("memory.dreaming.summary_batch", **{
+                    "memory.batch_size": len(batch), "memory.evidence_tokens": tokens,
+                    "memory.evidence_ids": [int(u.evidence_ids[0]) for u in batch[:TRACE_DETAIL_LIMIT]],
+                }) as summary_span:
+                    if memory_payload_enabled(summary_span):
+                        memory_payload(summary_span, input_value={"prior": memory_sample(draft, _trace_unit),
+                                       "evidence": memory_sample(batch, _trace_unit)})
+                    outcome = build_user_memory_summary(
+                        parent_units=draft,
+                        new_units=batch,
+                        max_chars=effective_long_term_max_chars,
+                        length_tolerance_percent=(config_snapshot or {}).get(
+                            "long_term_length_tolerance_percent", DREAMING_LONG_TERM_LENGTH_TOLERANCE_PERCENT,
+                        ),
+                        summarizer=summarizer,
+                        prior_source=(active or {}).get("source", "none") if result is None else "dreaming",
+                        max_attempts=effective_summarization_max_attempts,
+                        run_id=run_id,
+                        agent_id=agent_id,
+                        backoff_base_seconds=DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
+                    )
+                    if summary_span is not None and summary_span.is_recording():
+                        memory_facts(summary_span, outcome=outcome.summarization_status,
+                                     attempts=outcome.summarization_attempts,
+                                     omitted_count=len(outcome.omitted_evidence_ids),
+                                     published_char_count=outcome.published_char_count)
+                        if memory_payload_enabled(summary_span):
+                            memory_payload(summary_span, output_value={
+                                "status": outcome.summarization_status, "markdown": memory_text(outcome.markdown),
+                                "omitted": memory_sample(outcome.omitted_evidence_ids, str),
+                            })
+            except TimeoutError:
+                break
+            if not dreaming_allowed(tenant_id, user_id):
+                raise DreamingDisabledError
+            omitted = set(outcome.omitted_evidence_ids)
+            draft_ids = {evidence_id for unit in draft for evidence_id in unit.evidence_ids}
+            if outcome.mechanical_truncation or omitted & (draft_ids | parent_unit_ids):
+                continue
+            included = {int(evidence_id) for unit in batch for evidence_id in unit.evidence_ids if evidence_id not in omitted}
+            if not included:
+                continue
+            result = outcome
+            raw_inputs.append(outcome.raw_content)
+            audit.extend(outcome.summarization_audit)
+            attempts += outcome.summarization_attempts
+            processed.update(included)
+            remaining.difference_update(included)
+            draft = [DreamingMemoryUnit(
+                unit_id="dreaming-draft", content=outcome.markdown,
+                evidence_ids=sorted(parent_evidence_ids | {str(value) for value in processed}),
+                strong_constraint=any(unit.strong_constraint for unit in parent_units),
+            )]
+
+        if result is None:
+            return DreamingPublication(None, set(), remaining)
+
         if not dreaming_allowed(tenant_id, user_id):
             raise DreamingDisabledError
-        new_evidence_ids = {str(evidence_id) for unit in new_units for evidence_id in unit.evidence_ids}
+        new_evidence_ids = {str(evidence_id) for evidence_id in processed}
         source_ids = {
             str(decision.candidate.agent_id)
             for decision in decisions
@@ -227,37 +328,42 @@ class MemoryDreamingService:
             for source_id in source_ids
         ):
             raise DreamingDisabledError
-        version = memory_long_term_db.create_and_activate(
-            tenant_id=tenant_id,
-            scope="user",
-            subject_id=user_id,
-            content=result.markdown,
-            source="dreaming",
-            actor_user_id=user_id,
-            expected_active_version_id=(active or {}).get("version_id"),
-            dreaming_run_id=run_id,
-            raw_dreaming_input=result.raw_content,
-            generation_audit={
-                "status": result.summarization_status,
-                "attempts": result.summarization_attempts,
-                "attempt_audit": result.summarization_audit,
-            },
-            evidence_ids=sorted(
-                {
-                    evidence_id
-                    for unit in [*parent_units, *new_units]
-                    for evidence_id in unit.evidence_ids
-                }
-            ),
-            fallback_details={
-                "used": result.summarization_status == "mechanical_fallback",
-                "mechanical_truncation": result.mechanical_truncation,
-            },
-            omission_details={"evidence_ids": result.omitted_evidence_ids},
-        )
+        with memory_span("memory.dreaming.publish") as publish_span:
+            memory_payload(publish_span, input_value={"parent_version_id": (active or {}).get("version_id"),
+                           "new_evidence_ids": memory_sample(sorted(processed), int)})
+            version = memory_long_term_db.create_and_activate(
+                tenant_id=tenant_id,
+                scope="user",
+                subject_id=user_id,
+                content=result.markdown,
+                source="dreaming",
+                actor_user_id=user_id,
+                expected_active_version_id=(active or {}).get("version_id"),
+                dreaming_run_id=run_id,
+                raw_dreaming_input="\n\n".join(raw_inputs),
+                generation_audit={
+                    "status": result.summarization_status,
+                    "attempts": attempts,
+                    "attempt_audit": audit,
+                },
+                evidence_ids=sorted(parent_evidence_ids | new_evidence_ids),
+                fallback_details={
+                    "used": result.summarization_status == "mechanical_fallback",
+                    "mechanical_truncation": result.mechanical_truncation,
+                },
+                omission_details={"evidence_ids": result.omitted_evidence_ids},
+            )
+            memory_facts(publish_span, version_id=version.get("version_id") if version else None,
+                         parent_version_id=(active or {}).get("version_id"), new_evidence_count=len(processed),
+                         outcome="activated" if version else "version_conflict")
+            memory_payload(publish_span, output_value={
+                "version_id": version.get("version_id") if version else None,
+                "markdown": memory_text(result.markdown) if version else None,
+                "outcome": "activated" if version else "version_conflict",
+            })
         if version is None:
             raise DreamingConflictError("active version changed during Dreaming")
-        return version
+        return DreamingPublication(version, processed, remaining, needs_continuation)
 
     @staticmethod
     def _tenant_summarizer(tenant_id: str, user_id: str):
@@ -285,6 +391,7 @@ class MemoryDreamingService:
         min_unique_queries: int = MIN_UNIQUE_QUERIES,
         run_id: Optional[int] = None,
         trigger_source: str = "manual",
+        batch_limit: int | None = None,
     ) -> Dict[str, Any]:
         if not tenant_id or not user_id or not agent_id:
             raise DreamingRunError("tenant_id, user_id and agent_id are required")
@@ -302,10 +409,12 @@ class MemoryDreamingService:
             memory_dreaming_db.update_audit(
                 run_id, {"status": "running", "current_phase": "light"}
             )
-        with memory_dreaming_db.try_scope_lock(
-            tenant_id, user_id, agent_id
-        ) as acquired:
+        with memory_span("memory.dreaming", **{
+            "memory.dreaming_run_id": run_id, "memory.scope": agent_id,
+            "memory.trigger_source": trigger_source,
+        }) as run_span, memory_dreaming_db.try_scope_lock(tenant_id, user_id, agent_id) as acquired:
             if not acquired:
+                memory_facts(run_span, outcome="lock_busy")
                 result = {
                     "run_id": run_id,
                     "status": "skipped",
@@ -318,13 +427,64 @@ class MemoryDreamingService:
             try:
                 if not dreaming_allowed(tenant_id, user_id):
                     raise DreamingDisabledError
-                records = self._eligible_source_records(tenant_id, user_id, agent_id)
-                stats = self._run_light(tenant_id, user_id, agent_id, window_days, records)
+                with memory_span("memory.dreaming.evidence_window") as evidence_span:
+                    prior_boundary, pending_ids = memory_dreaming_db.read_evidence_checkpoint(tenant_id, user_id, agent_id)
+                    through = memory_dreaming_db.read_evidence_cutoff(tenant_id, user_id)
+                    since = through - timedelta(days=7)
+                    if prior_boundary is not None:
+                        since = max(since, prior_boundary)
+                    memory_payload(evidence_span, input_value={"scope": agent_id, "since": since.isoformat(),
+                                   "through_exclusive": through.isoformat(),
+                                   "pending_ids": memory_sample(sorted(pending_ids), int)})
+                    records = self._eligible_source_records(tenant_id, user_id, agent_id, (since, through), pending_ids)
+                    if memory_payload_enabled(evidence_span):
+                        memory_payload(evidence_span, output_value={"candidates": memory_sample(records, _trace_record)})
+                    memory_facts(
+                        evidence_span, since_utc=since.isoformat(), through_utc=through.isoformat(),
+                        previous_checkpoint_utc=prior_boundary.isoformat() if prior_boundary else None,
+                        candidate_count=len(records), pending_count=len(pending_ids),
+                        candidate_ids=[int(r["memory_id"]) for r in records[:TRACE_DETAIL_LIMIT]],
+                    )
+                with memory_span("memory.dreaming.light") as light_span:
+                    if memory_payload_enabled(light_span):
+                        memory_payload(light_span, input_value={"window_days": window_days,
+                                       "candidates": memory_sample(records, _trace_record)})
+                    stats = self._run_light(tenant_id, user_id, agent_id, window_days, records, through)
+                    if memory_payload_enabled(light_span):
+                        sample = list(islice(stats.values(), TRACE_PAYLOAD_ITEMS))
+                        memory_payload(light_span, output_value={"count": len(stats),
+                                       "sample": [_trace_stats(row) for row in sample],
+                                       "sampled": len(stats) > len(sample)})
+                    memory_facts(light_span, stats_since_utc=(through - timedelta(days=max(1, window_days))).isoformat(),
+                                 recalled_records=len(stats), recall_hits=sum(r["hit_count"] for r in stats.values()),
+                                 grounded_hits=sum(r["grounded_count"] for r in stats.values()))
+                    if light_span is not None and light_span.is_recording():
+                        for row in islice(stats.values(), TRACE_DETAIL_LIMIT):
+                            light_span.add_event("memory.recall_stats", {
+                                "memory.record_id": row["memory_id"], "memory.recall_hits": row["hit_count"],
+                                "memory.recall_days": len(row["days"]), "memory.grounded_hits": row["grounded_count"],
+                                "memory.unique_queries": len(row["query_hashes"]),
+                                "memory.retrieval_score_sum": row["total_retrieval_score"],
+                            })
                 memory_dreaming_db.update_audit(
                     run_id,
                     {"current_phase": "rem", "light_count": len(stats)},
                 )
-                candidates = self._run_rem(tenant_id, records, stats)
+                with memory_span("memory.dreaming.rem") as rem_span:
+                    if memory_payload_enabled(rem_span):
+                        memory_payload(rem_span, input_value={"candidates": memory_sample(records, _trace_record)})
+                    candidates = self._run_rem(tenant_id, records, stats)
+                    if memory_payload_enabled(rem_span):
+                        memory_payload(rem_span, output_value={"classified": memory_sample(candidates, _trace_candidate)})
+                    memory_facts(rem_span, candidate_count=len(candidates),
+                                 noise_count=sum(c.noise for c in candidates))
+                    if rem_span is not None and rem_span.is_recording():
+                        for candidate in candidates[:TRACE_DETAIL_LIMIT]:
+                            rem_span.add_event("memory.candidate", {
+                                "memory.record_id": candidate.memory_id,
+                                "memory.noise": candidate.noise,
+                                "memory.concept_count": len(candidate.concept_tags),
+                            })
                 memory_dreaming_db.update_audit(
                     run_id,
                     {"current_phase": "deep", "rem_count": len(candidates)},
@@ -335,7 +495,6 @@ class MemoryDreamingService:
                 effective_min_score = min_score
                 effective_min_recall = min_recall_count
                 effective_min_queries = min_unique_queries
-                effective_source_limit = DREAMING_SOURCE_LIMIT
                 effective_long_term_max_chars = DREAMING_LONG_TERM_MAX_CHARS
                 effective_length_tolerance = DREAMING_LONG_TERM_LENGTH_TOLERANCE_PERCENT
                 effective_summarization_max_attempts = DREAMING_SUMMARIZATION_MAX_ATTEMPTS
@@ -346,8 +505,6 @@ class MemoryDreamingService:
                         effective_min_recall = user_thresholds["min_recall_count"]
                     if user_thresholds.get("min_unique_queries") is not None:
                         effective_min_queries = user_thresholds["min_unique_queries"]
-                    if user_thresholds.get("source_limit") is not None:
-                        effective_source_limit = user_thresholds["source_limit"]
                     if user_thresholds.get("long_term_max_chars") is not None:
                         effective_long_term_max_chars = user_thresholds["long_term_max_chars"]
                     if user_thresholds.get("long_term_length_tolerance_percent") is not None:
@@ -355,15 +512,43 @@ class MemoryDreamingService:
                     if user_thresholds.get("summarization_max_attempts") is not None:
                         effective_summarization_max_attempts = user_thresholds["summarization_max_attempts"]
 
-                decisions = select_candidates(
-                    candidates,
-                    thresholds=DreamingThresholds(
-                        min_score=effective_min_score,
-                        min_recall_count=effective_min_recall,
-                        min_unique_queries=effective_min_queries,
-                    ),
-                    recency_half_life_days=RECENCY_HALF_LIFE_DAYS,
-                )
+                with memory_span("memory.dreaming.deep") as deep_span:
+                    if memory_payload_enabled(deep_span):
+                        memory_payload(deep_span, input_value={"min_score": effective_min_score,
+                                       "min_signals": effective_min_recall, "min_diversity": effective_min_queries,
+                                       "candidates": memory_sample(candidates, _trace_candidate)})
+                    decisions = select_candidates(
+                        candidates,
+                        thresholds=DreamingThresholds(
+                            min_score=effective_min_score,
+                            min_recall_count=effective_min_recall,
+                            min_unique_queries=effective_min_queries,
+                        ),
+                        recency_half_life_days=RECENCY_HALF_LIFE_DAYS,
+                    )
+                    memory_facts(
+                        deep_span, min_score=effective_min_score, min_signals=effective_min_recall,
+                        min_query_diversity=effective_min_queries, candidate_count=len(decisions),
+                        eligible_count=sum(d.promote for d in decisions),
+                    )
+                    if memory_payload_enabled(deep_span):
+                        memory_payload(deep_span, output_value={
+                            "eligible": memory_sample([d for d in decisions if d.promote], lambda d: {
+                                **_trace_candidate(d.candidate), "score": d.score, "reason": d.reason,
+                            }),
+                            "excluded": memory_sample([d for d in decisions if not d.promote], lambda d: {
+                                **_trace_candidate(d.candidate), "score": d.score, "reason": d.reason,
+                            }),
+                        })
+                    if deep_span is not None and deep_span.is_recording():
+                        for decision in decisions[:TRACE_DETAIL_LIMIT]:
+                            candidate = decision.candidate
+                            deep_span.add_event("memory.decision", {
+                                "memory.record_id": candidate.memory_id, "memory.score": decision.score,
+                                "memory.reason": decision.reason, "memory.recall_hits": candidate.recall_count,
+                                "memory.recall_days": candidate.daily_count,
+                                **{f"memory.{k}": v for k, v in decision.metrics.model_dump().items()},
+                            })
                 memory_dreaming_db.update_audit(
                     run_id, {"current_phase": "summarization"}
                 )
@@ -372,37 +557,49 @@ class MemoryDreamingService:
                     "min_score": effective_min_score,
                     "min_recall_count": effective_min_recall,
                     "min_unique_queries": effective_min_queries,
-                    "source_limit": effective_source_limit,
                     "long_term_max_chars": effective_long_term_max_chars,
                     "long_term_length_tolerance_percent": effective_length_tolerance,
                     "summarization_max_attempts": effective_summarization_max_attempts,
                 }
                 logger.info("event=dreaming_thresholds run_id=%s parameters=%s", run_id, config_snapshot)
-                promoted_count = sum(decision.promote for decision in decisions)
-                version = None
-                if promoted_count:
-                    version = self._build_version(
-                        tenant_id, user_id, agent_id, run_id, decisions, config_snapshot,
-                    )
-                results = [
-                    {
-                        "memory_id": decision.candidate.memory_id,
+                for decision in decisions:
+                    if decision.candidate.memory_id in pending_ids and not decision.candidate.noise:
+                        decision.promote = True
+                        decision.reason = "eligible"
+                publication = self._build_version(
+                    tenant_id, user_id, agent_id, run_id, decisions, config_snapshot,
+                    pending_ids=pending_ids, batch_limit=batch_limit,
+                ) if any(decision.promote for decision in decisions) else None
+                version = publication.version if publication else None
+                published_ids = publication.published_ids if publication else set()
+                carried_ids = publication.pending_ids if publication else set()
+                promoted_count = len(published_ids)
+                results = []
+                for decision in decisions:
+                    memory_id = decision.candidate.memory_id
+                    reason = decision.reason
+                    if memory_id in carried_ids:
+                        reason = "processing_deferred"
+                    elif decision.promote and memory_id not in published_ids:
+                        reason = "already_consolidated"
+                    results.append({
+                        "memory_id": memory_id,
                         "score": decision.score,
                         "noise": decision.candidate.noise,
                         "signal_count": decision.metrics.signal_count,
                         "context_diversity": decision.metrics.context_diversity,
-                        "evidence_ids": [str(decision.candidate.memory_id)],
-                        "event": "SELECT" if decision.promote else "DEFER",
-                        "reason": decision.reason,
-                        "archive_suggested": decision.archive_suggested,
-                    }
-                    for decision in decisions
-                ]
+                        "evidence_ids": [str(memory_id)],
+                        "event": "SELECT" if memory_id in published_ids else "DEFER",
+                        "reason": reason,
+                        "archive_suggested": memory_id in published_ids and decision.archive_suggested,
+                    })
                 reason = None
                 if version is None:
-                    if not candidates:
+                    if carried_ids:
+                        reason = "processing_deferred"
+                    elif not candidates:
                         reason = "no_candidates"
-                    elif not promoted_count:
+                    elif not any(decision.promote for decision in decisions):
                         reason = "no_eligible_candidates"
                     else:
                         reason = "no_new_evidence"
@@ -417,21 +614,41 @@ class MemoryDreamingService:
                     "decisions": results,
                     "version": version,
                 }
+                if memory_payload_enabled(run_span):
+                    memory_payload(run_span, input_value={"scope": agent_id, "trigger": trigger_source},
+                                   output_value={"outcome": reason or "published",
+                                                 "version_id": version.get("version_id") if version else None,
+                                                 "decisions": memory_sample(results, lambda item: {
+                                                     "id": item["memory_id"], "event": item["event"],
+                                                     "reason": item["reason"], "score": item["score"],
+                                                 })})
+                memory_facts(run_span, outcome=reason or "published", promoted_count=promoted_count,
+                             decision_count=len(results), deferred_count=len(results) - promoted_count,
+                             version_id=version.get("version_id") if version else None)
+                if run_span is not None and run_span.is_recording():
+                    for decision in results[:TRACE_DETAIL_LIMIT]:
+                        run_span.add_event("memory.result", {
+                            "memory.record_id": decision["memory_id"], "memory.outcome": decision["event"],
+                            "memory.reason": decision["reason"],
+                        })
                 memory_dreaming_db.finish_audit(
                     run_id,
                     status="completed",
+                    evidence_through=through,
                     reason=reason,
                     light_count=len(stats),
                     rem_count=len(candidates),
                     promoted_count=promoted_count,
                     deferred_count=len(results) - promoted_count,
                     decisions=results,
+                    **({"enqueue_continuation": True} if publication and publication.needs_continuation else {}),
                     published_version_id=(
                         version.get("version_id") if version is not None else None
                     ),
                 )
                 return result
             except DreamingDisabledError:
+                memory_facts(run_span, outcome="memory_disabled")
                 memory_dreaming_db.finish_audit(run_id, status="skipped", reason="memory_disabled")
                 return {"run_id": run_id, "status": "skipped", "reason": "memory_disabled"}
             except Exception as exc:

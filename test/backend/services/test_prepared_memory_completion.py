@@ -6,8 +6,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from infrastructure.memory.extraction import FaMemoryExtractor
 from infrastructure.rdb import conversation_memory_completion as queue
 from runtime.agentos import memory_completion as completion
+from test.common.memory_trace import memory_trace
 
 JOB = queue.MemoryJob("a" * 32, queue.FINAL_ANSWER, 7, "b" * 32, 1, None)
 SOURCE = queue.MemorySource("tenant-a", "user-a", 42, 81, "final answer", "original query", 1)
@@ -129,7 +131,8 @@ async def test_fa_facade_forwards_executed_version_to_backend(monkeypatch, versi
     deliver = AsyncMock()
     monkeypatch.setattr(completion, "get_memory_store_service", lambda: SimpleNamespace(store=store))
     monkeypatch.setattr(completion, "notify_memory_stored", deliver)
-    service = completion.build_memory_service_for_fa_extraction(agent_version_no=version)
+    time = "2026-12-31T23:50:00+08:00" if version else None
+    service = completion.build_memory_service_for_fa_extraction(agent_version_no=version, source_turn_time=time)
 
     result = await service.store_memory(
         content="memo", tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42",
@@ -138,5 +141,56 @@ async def test_fa_facade_forwards_executed_version_to_backend(monkeypatch, versi
     assert result.memory_id == "19"
     payload, actor = store.await_args.args
     assert (payload.agent_id, payload.agent_version_no, payload.content) == (7, version, "memo")
+    assert (payload.source_turn_time.isoformat() if payload.source_turn_time else None) == time
     assert actor == ServicePrincipal("user", "tenant")
     assert deliver.await_args.args[0].agent_version_no == version
+
+
+@pytest.mark.asyncio
+async def test_extraction_uses_the_original_turn_clock(worker):
+    time = "2026-12-31T23:50:00+08:00"
+    worker.read.return_value = replace(SOURCE, turn_time=time)
+
+    await completion.process_memory_job(JOB)
+
+    worker.extractor.select_items.assert_awaited_once_with(
+        "final answer", "original query", turn_time=time,
+    )
+    model = SimpleNamespace(chat=AsyncMock(return_value="<memory-item>Listened to “Tomorrow” yesterday</memory-item>"))
+    extractor = FaMemoryExtractor(
+        tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42", model_client=model,
+    )
+    assert await extractor.select_items("You listened to the song.", "I listened to “Tomorrow” yesterday.", turn_time=time) == [
+        "Listened to “Tomorrow” yesterday",
+    ]
+    prompt = model.chat.await_args.args[0][1]["content"]
+    assert time in prompt and "2026-12-30" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_extraction_preserves_relative_dates_in_chinese():
+    model = SimpleNamespace(chat=AsyncMock(return_value="<memory-item>考虑下个月出游</memory-item>"))
+    extractor = FaMemoryExtractor(
+        tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42", model_client=model,
+    )
+    anchor = "2026-12-31T23:50:00+08:00"
+    assert await extractor.select_items("考虑下个月出游", "我在考虑下个月出游", turn_time=anchor) == [
+        "考虑下个月出游",
+    ]
+    assert await extractor.select_items("考虑下个月出游", "提醒一下之前的计划", turn_time=anchor) == [
+        "考虑下个月出游",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_missing_extraction_model_settles_without_inference_or_write(worker, monkeypatch, memory_trace):
+    monkeypatch.setattr(completion, "read_memory_model_id", Mock(return_value=None))
+
+    await completion.process_memory_job(JOB)
+
+    worker.extractor.select_items.assert_not_awaited()
+    worker.extractor.store_item.assert_not_awaited()
+    worker.checkpoint.assert_not_called()
+    worker.settle.assert_called_once_with(JOB, retry=False)
+    span = memory_trace()["memory.completion.final_answer"]
+    assert span.attributes["memory.outcome"] == "no_extraction_model"

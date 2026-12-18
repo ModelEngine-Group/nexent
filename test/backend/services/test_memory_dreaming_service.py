@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -10,14 +11,18 @@ from management.services.memory.dreaming.service import (
     DreamingRunError,
     MemoryDreamingService,
 )
+from test.common.memory_trace import memory_trace
 
 
 @pytest.fixture(autouse=True)
 def mock_automatic_memory_policy(monkeypatch):
     package = "management.services.memory.dreaming.service"
+    from management.services.memory.dreaming import service as dreaming
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_cutoff", lambda *_: dreaming._utcnow())
     monkeypatch.setattr(f"{package}.dreaming_allowed", lambda *_: True)
     monkeypatch.setattr(f"{package}.source_agent_allows_memory", lambda *_: True)
     monkeypatch.setattr(f"{package}.get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
+    monkeypatch.setattr(f"{package}.memory_dreaming_db.read_evidence_checkpoint", lambda *_: (None, set()))
 
 
 @contextmanager
@@ -32,7 +37,7 @@ def lock(value):
         ({"long_term_length_tolerance_percent": 0}, "mechanical_fallback"),
     ],
 )
-def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, generation_status):
+def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, generation_status, memory_trace):
     now = datetime.utcnow()
     record = {
         "memory_id": 7,
@@ -155,6 +160,26 @@ def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, gener
     assert finish_payload["published_version_id"] == 1
     assert finish_payload["decisions"] == result["decisions"]
     assert "result_json" not in finish_payload
+
+    spans = memory_trace()
+    evidence = json.loads(spans["memory.dreaming.evidence_window"].attributes["output.value"])
+    assert evidence["candidates"]["sample"] == [{"id": 7, "content": record["content"]}]
+    light = spans["memory.dreaming.light"]
+    assert json.loads(light.attributes["output.value"])["sample"][0]["hits"] == 4
+    assert light.events[0].attributes["memory.record_id"] == 7
+    rem = spans["memory.dreaming.rem"]
+    assert json.loads(rem.attributes["output.value"])["classified"]["sample"][0]["id"] == 7
+    assert rem.events[0].name == "memory.candidate"
+    deep = spans["memory.dreaming.deep"]
+    assert json.loads(deep.attributes["output.value"])["eligible"]["sample"][0]["id"] == 7
+    assert deep.events[0].name == "memory.decision"
+    batch = json.loads(spans["memory.dreaming.summary_batch"].attributes["output.value"])
+    assert batch["status"] == generation_status
+    published = json.loads(spans["memory.dreaming.publish"].attributes["output.value"])
+    assert published["version_id"] == 1
+    run = spans["memory.dreaming"]
+    assert json.loads(run.attributes["output.value"])["decisions"]["sample"][0]["event"] == "SELECT"
+    assert run.events[0].attributes["memory.record_id"] == 7
 
 
 @pytest.mark.parametrize("failing_read", ["list_memory_records", "aggregate_dreaming_stats"])
@@ -305,7 +330,10 @@ def test_dreaming_rechecks_policy_after_summary_before_publish(monkeypatch, revo
         assert kwargs["parent_units"][0].content == "previous memory"
         assert kwargs["new_units"][0].evidence_ids == ["10"]
         state[revoked_scope] = False
-        return object()
+        return SimpleNamespace(
+            omitted_evidence_ids=[], mechanical_truncation=False, markdown="new memory",
+            raw_content="new memory", summarization_audit=[], summarization_attempts=1,
+        )
 
     monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: active)
     monkeypatch.setattr(dreaming.memory_long_term_db, "create_and_activate", create)
@@ -378,3 +406,31 @@ def test_dreaming_no_publication_reports_specific_audit_reason(monkeypatch, deci
     assert finish.call_args.kwargs["reason"] == reason
     assert finish.call_args.kwargs["published_version_id"] is None
     assert release.called is (decision_kind is True)
+
+
+@pytest.mark.parametrize(("days_since_checkpoint", "lookback"), [(1, 1), (10, 7)])
+def test_dreaming_window_uses_latest_successful_boundary_and_keeps_scoring_window(
+    monkeypatch, days_since_checkpoint, lookback,
+):
+    from management.services.memory.dreaming import service as dreaming
+
+    now = datetime(2026, 12, 17, 12)
+    prior = now - timedelta(days=days_since_checkpoint)
+    monkeypatch.setattr(dreaming, "_utcnow", lambda: now)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_checkpoint", lambda *_: (prior, {8}))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: lock(True))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "get_thresholds", MagicMock(return_value={}))
+    finish = MagicMock(return_value=True)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "finish_audit", finish)
+    stats = MagicMock(return_value=[])
+    monkeypatch.setattr(dreaming.memory_retrieval_hit_db, "aggregate_dreaming_stats", stats)
+    service = MemoryDreamingService(record_service=MagicMock())
+    read = MagicMock(return_value=[])
+    monkeypatch.setattr(service, "_eligible_source_records", read)
+
+    service.run(tenant_id="t", user_id="u", agent_id="7", run_id=10)
+
+    read.assert_called_once_with("t", "u", "7", (now - timedelta(days=lookback), now), {8})
+    stats.assert_called_once_with("t", "u", "7", since=now - timedelta(days=7), through=now)
+    assert finish.call_args.kwargs["evidence_through"] == now

@@ -47,7 +47,9 @@ class DreamingScheduleRequest(BaseModel):
     min_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     min_recall_count: Optional[int] = Field(default=None, ge=0)
     min_unique_queries: Optional[int] = Field(default=None, ge=0)
-    source_limit: Optional[int] = Field(default=None, ge=1, le=100)
+    source_limit: Optional[int] = Field(
+        default=None, ge=1, le=100, description="Legacy schedule field. Dreaming uses time and token budgets."
+    )
     long_term_max_chars: Optional[int] = Field(default=None, ge=100, le=1000000)
     long_term_length_tolerance_percent: Optional[int] = Field(default=None, ge=0, le=100, strict=True)
     summarization_max_attempts: Optional[int] = Field(default=None, ge=0, le=10)
