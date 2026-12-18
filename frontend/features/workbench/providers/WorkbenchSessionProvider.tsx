@@ -2,6 +2,7 @@
 
 "use client";
 
+import { replaceConversationRoute } from "@/hooks/chat/conversationRoute";
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationService } from "@/services/conversationService";
 import {
@@ -173,20 +174,7 @@ export function WorkbenchSessionProvider({
     (threadId: string | undefined) => {
       conversationDetails.activate(threadId);
       setRequestedThreadId(threadId);
-      const url = new URL(window.location.href);
-      url.searchParams.delete("thread_id");
-      url.searchParams.delete("conversation_id");
-      if (threadId && /^[1-9]\d*$/.test(threadId)) {
-        url.searchParams.set("conversation_id", threadId);
-      }
-      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-      if (
-        nextUrl !==
-        `${window.location.pathname}${window.location.search}${window.location.hash}`
-      ) {
-        // Keep the current document and its per-thread composer state mounted.
-        window.history.replaceState(window.history.state, "", nextUrl);
-      }
+      replaceConversationRoute(threadId);
     },
     [conversationDetails]
   );

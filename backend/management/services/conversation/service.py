@@ -1144,6 +1144,9 @@ def get_conversation_history_service(
             'message': messages
         }
 
+        if history_data.get("first_turn_pending"):
+            formatted_history["first_turn_pending"] = True
+
         # Add streaming_message if there's an in-progress assistant message
         streaming_message = _build_streaming_message(history_data['message_records'])
         if streaming_message:

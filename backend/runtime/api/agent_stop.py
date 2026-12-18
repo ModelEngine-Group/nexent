@@ -51,18 +51,25 @@ async def stop_conversation(
                 "cancellation_requested": bool(stopped),
                 "already_stopped": not stopped,
             }
+
+    # A first submission is cancellable before an active execution exists.
+    try:
+        stopped_id = await run_blocking(
+            "first-conversation-stop", stop_queued_turn, actor, conversation_id or run_id,
+            lane="control-io", owner="runtime",
+        )
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail={"code": "AGENTOS_EXECUTION_STORE_UNAVAILABLE"}) from exc
+    if stopped_id:
+        return {
+            "status": "success", "message": "Run cancellation requested", "run_id": stopped_id,
+            "run_status": "stopped", "cancellation_requested": True,
+        }
+    if conversation_id is not None:
         active = await find_active(CompatibilityStop(conversation_id=conversation_id), actor)
         if active.run_id is None:
             return {"status": "success", "message": "No active run found", "already_stopped": True}
         run_id = active.run_id
-
-    if await run_blocking(
-        "first-conversation-stop", stop_queued_turn, actor, run_id, lane="control-io", owner="runtime",
-    ):
-        return {
-            "status": "success", "message": "Run cancellation requested", "run_id": run_id,
-            "run_status": "stopped", "cancellation_requested": True,
-        }
     state = await stop_run(AgentStop(run_id=run_id, conversation_id=conversation_id), actor)
     result = {
         "status": "success",

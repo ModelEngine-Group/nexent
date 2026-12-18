@@ -44,7 +44,9 @@ def controlled_services(repo, directory, env, enabled, required_mock_services=()
         service for service in (required_mock_services or [])
         if service in EXT_LOGICAL_SERVICES
     ]
-    local_services_required = enabled or "model-provider" in (required_mock_services or ())
+    local_services_required = enabled or bool(
+        {"model-provider", "mcp-server"}.intersection(required_mock_services or ())
+    )
     if not local_services_required and not ext_required:
         yield
         return

@@ -70,16 +70,14 @@ async def test_lost_ack_during_runtime_admission_settles_one_owned_run(payload, 
     entered = asyncio.Event()
     proceed = asyncio.Event()
 
-    async def io(name, function, *args):
-        if name == "agentos-prepared-journal":
-            entered.set()
-            await proceed.wait()
-        return function(*args)
+    async def start():
+        entered.set()
+        await proceed.wait()
 
     async def source(_info, **_kwargs):
         yield '{"type":"final_answer","content":"answer"}'
 
-    mocker.patch.object(prepared_run, "_control_io", side_effect=io)
+    runtime.journal.return_value.start.side_effect = start
     mocker.patch.object(prepared_run, "agent_run", side_effect=source)
     request = asyncio.create_task(prepared_run.start_prepared_run(payload, ACTOR))
     try:

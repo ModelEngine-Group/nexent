@@ -91,12 +91,18 @@ test.each([
     fireEvent.click(screen.getByRole("button", { name: "expanded" }));
     for (let attempt = 0; attempt < 2; attempt++) {
       rerender(<Layout loading />);
-      expect(screen.queryByRole("button")).toBeNull();
-      expect(screen.getByRole("status")).toBeInTheDocument();
+      if (pending === "conversationReady") {
+        expect(screen.queryByRole("button")).toBeNull();
+        expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true");
+      } else {
+        // Background resource loads keep the existing conversation mounted.
+        const sidebar = screen.getByRole("button", { name: "collapsed" });
+        expect(sidebar.closest('[aria-busy="true"]')).not.toBeNull();
+        expect(screen.queryByRole("status")).toBeNull();
+      }
       rerender(<Layout loading={false} />);
-      expect(
-        screen.getByRole("button", { name: "collapsed" })
-      ).toBeInTheDocument();
+      const sidebar = screen.getByRole("button", { name: "collapsed" });
+      expect(sidebar.closest('[aria-busy="false"]')).not.toBeNull();
     }
   }
 );

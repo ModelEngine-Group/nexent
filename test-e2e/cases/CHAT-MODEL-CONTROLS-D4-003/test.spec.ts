@@ -48,7 +48,10 @@ journey("CHAT-MODEL-CONTROLS-D4-003", async ({ page, contract }) => {
         await expect(temperature).toHaveAttribute("aria-invalid", "true");
         await expect(panel.getByRole("alert")).toBeVisible();
       }
-      await panel.getByRole("button", { name: "恢复默认", exact: true }).click();
+      const clear = panel.getByRole("button", { name: "清除", exact: true });
+      await clear.first().click();
+      await expect(topP).toHaveValue("1");
+      await clear.last().click();
       await expect(temperature).toHaveValue("0.6"); await expect(topP).toHaveValue("0.85");
       await page.keyboard.press("Escape");
       const inherited = await send(page,state);

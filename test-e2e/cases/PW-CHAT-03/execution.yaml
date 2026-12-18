@@ -1,14 +1,27 @@
 schema_version: '1.0'
 case_id: PW-CHAT-03
-timeout_seconds: 900
+timeout_seconds: 1800
 implementations:
 - framework: playwright
   file: test.spec.ts
   selector: PW-CHAT-03
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Owned planning_chat preparation signs in as the configured tenant administrator,
+  selects the existing LLM, and creates/publishes a disposable 20-turn Agent with
+  persisted capacity read-back and registered cleanup. No super-admin, tenant/group
+  reconciliation or shared model updates. Browser preconditions verify the managed
+  Core; the complete 3/9/4 journey uses ordinary HITL and agent/run. Bounded aggregate
+  Case budget is 1800 seconds; provider and SSE request timeouts are unchanged. Admitted
+  run IDs identify exact authenticated user/run output prefixes. Generated files are
+  listed without presigned URLs and registered with the existing owned storage cleanup
+  ledger before conversation/Agent cleanup; no new product route is added.
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups:
-  - chat
+  - planning_chat
+acceptance_bindings:
+  AC-01:
+  - PW-CHAT-03
+  AC-02:
+  - PW-CHAT-03

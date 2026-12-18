@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
@@ -365,8 +366,7 @@ it("fills a selected Agent viewport until it has enough history to scroll", asyn
     clientHeight: { configurable: true, value: 500 },
     scrollHeight: {
       configurable: true,
-      get: () =>
-        viewport.querySelectorAll('button[title^="History"]').length * 40,
+      get: () => within(viewport).queryAllByText(/^History \d+$/).length * 40,
     },
   });
 

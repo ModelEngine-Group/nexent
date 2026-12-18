@@ -9,6 +9,7 @@ import {
   readModelDraft,
   snapshotModelDrafts,
   acknowledgeModelDrafts,
+  bindModelDrafts,
 } from "@/lib/conversationModelDrafts";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 const service = vi.hoisted(() => ({ create: vi.fn(), runAgent: vi.fn() }));
@@ -56,10 +57,13 @@ async function run(scope: string, custom: Record<string, unknown> = {}) {
 it.each([
   { config: { agentId: 7 }, entrypoint: undefined },
   { config: { agentId: 7, automationEntry: true }, entrypoint: "automation" },
-])("forwards only explicit automation entry $entrypoint", async ({ config, entrypoint }) => {
-  await run("automation-thread", config);
-  expect(service.runAgent.mock.calls[0][0].entrypoint).toBe(entrypoint);
-});
+])(
+  "forwards only explicit automation entry $entrypoint",
+  async ({ config, entrypoint }) => {
+    await run("automation-thread", config);
+    expect(service.runAgent.mock.calls[0][0].entrypoint).toBe(entrypoint);
+  }
+);
 
 it.each([false, true])(
   "SU-AC-02 sends and acknowledges identical first-turn preferences with Workbench=%s",
@@ -67,6 +71,7 @@ it.each([false, true])(
     const scope = `first-${workbench}`;
     const values = { temperature: 0, top_p: 0.81, enable_thinking: true };
     patchModelDraft(scope, 42, values, []);
+    patchModelDraft(scope, 43, { temperature: 0.7 }, []);
     await run("adapter-thread", {
       agentId: 7,
       modelPreferenceScope: scope,
@@ -85,11 +90,15 @@ it.each([false, true])(
     expect(service.create).not.toHaveBeenCalled();
     expect(api.patchConversationModelPreferences).not.toHaveBeenCalled();
     const request = service.runAgent.mock.calls[0][0];
-    expect(request.model_parameter_preferences).toEqual({ "42": values });
+    expect(request.model_parameter_preferences).toEqual({
+      "42": values,
+      "43": { temperature: 0.7 },
+    });
     expect(request.conversation_id).toBeUndefined();
     expect(request.entrypoint).toBe(workbench ? "workbench" : undefined);
     expect(request).not.toHaveProperty("generation_config");
     expect(readModelDraft(scope, 42)).toEqual({});
+    expect(readModelDraft(scope, 43)).toEqual({});
   }
 );
 it("SU-AC-02 preserves first-turn choices after a rejected run, without creating an orphan ordinary conversation", async () => {
@@ -101,8 +110,36 @@ it("SU-AC-02 preserves first-turn choices after a rejected run, without creating
   await run("failed-first");
   expect(readModelDraft("failed-first", 42)).toEqual({});
 });
+it.each([false, true])(
+  "only saves the selected model on continuation and keeps inactive drafts (current draft=%s)",
+  async (hasCurrentDraft) => {
+    const scope = `retry-after-invalid-model-${hasCurrentDraft}`;
+    const inactive = { enable_thinking: true };
+    const current = { temperature: 0.4 };
+    patchModelDraft(scope, 43, inactive, []);
+    if (hasCurrentDraft) patchModelDraft(scope, 42, current, []);
+    bindModelDrafts(scope, 29);
+    api.patchConversationModelPreferences.mockImplementation(
+      async (_id, modelId) => {
+        if (modelId === 43) throw new Error("MODEL_OUTLET_NOT_AVAILABLE");
+      }
+    );
+
+    await run(scope, { threadId: "29" });
+
+    expect(service.runAgent.mock.calls[0][0].model_id).toBe(42);
+    expect(api.patchConversationModelPreferences.mock.calls).toEqual(
+      hasCurrentDraft
+        ? [[29, 42, { parameter_values: current, delete_parameters: [] }]]
+        : []
+    );
+    expect(readModelDraft(scope, 42, 29)).toEqual({});
+    expect(readModelDraft(scope, 43, 29)).toEqual(inactive);
+  }
+);
 it("SU-AC-05 blocks an existing conversation run after failed CAS and retains the draft", async () => {
   patchModelDraft("existing-failed", 42, { temperature: 0.3 }, []);
+  bindModelDrafts("existing-failed", 31);
   api.patchConversationModelPreferences.mockRejectedValueOnce(
     new Error("conflict")
   );
@@ -155,7 +192,28 @@ it("SU-AC-04 isolates models and threads and preserves edits made while a frozen
 it("does not persist untouched drafts or create any conversation from the draft utility", async () => {
   patchModelDraft("deleted", 42, { top_p: 0.8 }, []);
   patchModelDraft("deleted", 42, {}, ["top_p"]);
-  expect(await persistModelDrafts("deleted")).toBeUndefined();
+  expect(await persistModelDrafts("deleted", undefined, 42)).toBeUndefined();
   expect(service.create).not.toHaveBeenCalled();
   expect(api.patchConversationModelPreferences).not.toHaveBeenCalled();
+});
+
+it("keeps first-turn parameter drafts only for the conversation that received them", async () => {
+  const scope = "queued-parameters";
+  patchModelDraft(scope, 42, { temperature: 0, top_p: 0.37 }, []);
+  const sent = snapshotModelDrafts(scope);
+  bindModelDrafts(scope, 701);
+  bindModelDrafts(scope, 702);
+  expect(readModelDraft(scope, 42, 702)).toEqual({});
+  expect(readModelDraft(scope, 42, 701)).toEqual(sent["42"]);
+  await persistModelDrafts(scope, 702, 42);
+  expect(api.patchConversationModelPreferences).not.toHaveBeenCalled();
+  patchModelDraft(scope, 42, { temperature: 0.4 }, []);
+  acknowledgeModelDrafts(scope, sent);
+  expect(readModelDraft(scope, 42, 701)).toEqual({ temperature: 0.4 });
+  await persistModelDrafts(scope, 701, 42);
+  expect(api.patchConversationModelPreferences).toHaveBeenCalledWith(701, 42, {
+    parameter_values: { temperature: 0.4 },
+    delete_parameters: [],
+  });
+  expect(readModelDraft(scope, 42)).toEqual({});
 });

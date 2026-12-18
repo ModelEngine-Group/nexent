@@ -7427,31 +7427,6 @@ class TestCoverageImprovement(unittest.TestCase):
         self.assertIn("Failed to create index", str(ctx.exception))
 
     # Tests for list_files - msearch response error (lines 1401-1403)
-    @pytest.mark.asyncio
-    async def test_list_files_msearch_response_error(self):
-        """Test list_files handles error in msearch response (lines 1401-1403)."""
-        mock_vdb_core = MagicMock()
-        mock_vdb_core.get_documents_detail.return_value = [
-            {"path_or_url": "file1.txt", "filename": "file1.txt", "file_size": 100,
-             "create_time": "2024-01-01T00:00:00", "status": "COMPLETED", "chunk_count": 1}
-        ]
-        mock_vdb_core.client.count.return_value = {"count": 1}
-        # Return error in first response
-        mock_vdb_core.multi_search.return_value = {
-            "responses": [{"error": "Search failed"}]
-        }
-        with patch('management.services.knowledge_base.files.get_all_files_status',
-                   new_callable=AsyncMock, return_value={}):
-            result = await ElasticSearchService.list_files(
-                index_name="test-index",
-                include_chunks=True,
-                vdb_core=mock_vdb_core,
-            )
-
-        # Should still return the file with empty chunks
-        self.assertEqual(len(result["files"]), 1)
-        self.assertEqual(result["files"][0]["chunks"], [])
-
     # Tests for get_random_documents - outer exception (lines 1670-1671)
     def test_get_random_documents_exception(self):
         """Test get_random_documents handles outer exception (lines 1670-1671)."""
@@ -8044,32 +8019,6 @@ class TestCoverageImprovement(unittest.TestCase):
             )
 
         self.assertIn("files", result)
-
-    # Tests for list_files - msearch response error (lines 1459-1462)
-    @pytest.mark.asyncio
-    async def test_list_files_msearch_response_error(self):
-        """Test list_files handles error in msearch response (lines 1459-1462)."""
-        mock_vdb_core = MagicMock()
-        mock_vdb_core.get_documents_detail.return_value = [
-            {"path_or_url": "file1.txt", "filename": "file1.txt", "file_size": 100,
-             "create_time": "2024-01-01T00:00:00", "status": "COMPLETED", "chunk_count": 1}
-        ]
-        mock_vdb_core.multi_search.return_value = {
-            "responses": [{"error": "Search failed"}]  # Error in response
-        }
-
-        async def mock_get_files(index_name):
-            return {"file1.txt": {"state": "COMPLETED", "source_type": "minio"}}
-
-        with patch('management.services.knowledge_base.files.get_all_files_status', mock_get_files):
-            result = await ElasticSearchService.list_files(
-                index_name="test-index",
-                include_chunks=True,
-                vdb_core=mock_vdb_core,
-            )
-
-        self.assertEqual(len(result["files"]), 1)
-        self.assertEqual(result["files"][0]["chunks"], [])
 
     # Tests for list_files - outer exception (lines 1497-1498)
     @pytest.mark.asyncio
@@ -9785,3 +9734,34 @@ _install_module_stubs = capture_module_stubs(_modules_before_stubs)
 @pytest.fixture(autouse=True)
 def _isolated_imports(monkeypatch):
     _install_module_stubs(monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "file_status", [{}, {"file1.txt": {"state": "COMPLETED", "source_type": "minio"}}],
+    ids=["unknown-status", "completed"],
+)
+@pytest.mark.asyncio
+async def test_list_files_msearch_response_error(file_status):
+    """Keep the file and return empty chunks when msearch reports an error."""
+    mock_vdb_core = MagicMock()
+    mock_vdb_core.get_documents_detail.return_value = [
+        {"path_or_url": "file1.txt", "filename": "file1.txt", "file_size": 100,
+         "create_time": "2024-01-01T00:00:00", "status": "COMPLETED", "chunk_count": 1}
+    ]
+    mock_vdb_core.multi_search.return_value = {
+        "responses": [{"error": "Search failed"}]  # Error in response
+    }
+
+    with patch(
+        'management.services.knowledge_base.files.get_all_files_status',
+        new_callable=AsyncMock,
+        return_value=file_status,
+    ):
+        result = await ElasticSearchService.list_files(
+            index_name="test-index",
+            include_chunks=True,
+            vdb_core=mock_vdb_core,
+        )
+
+    assert len(result["files"]) == 1
+    assert result["files"][0]["chunks"] == []

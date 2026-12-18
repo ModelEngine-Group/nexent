@@ -336,14 +336,15 @@ def test_fault_injected_model_outputs_silently_repair_then_execute_explicit_fina
         str(message.get("content") if isinstance(message, dict) else message.content)
         for message in repair_messages
     )
-    assert "unsupported_or_tag_only_output" in repair_text
+    assert "serialized tool tags" in repair_text
+    assert "Do not repeat successful actions" in repair_text
     final_model_messages = agent.model.call_args_list[-1].args[0]
     continuation_text = "\n".join(
         str(message.get("content") if isinstance(message, dict) else message.content)
         for message in final_model_messages
     )
     assert "Do not return only text again" in continuation_text
-    assert "unsupported_or_tag_only_output" not in continuation_text
+    assert "serialized tool tags" not in continuation_text
     assert "bare answer" not in continuation_text
     assert isinstance(results[-1], FinalAnswerStep)
     assert results[-1].output == "42"

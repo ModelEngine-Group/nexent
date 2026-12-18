@@ -190,6 +190,11 @@ def search_installed_mcp_tools_by_query(
     scored_tools.sort(key=lambda item: (-item[0], item[1]))
     result_limit = max(0, min(limit, MAX_RECOMMENDATIONS))
 
+    limited = scored_tools[:result_limit]
+    from management.services.tool.display_text import attach_display_text
+
+    attach_display_text([tool for _, _, tool in limited])
+
     return [
         InstalledMcpToolRecommendation(
             tool_id=tool_id,
@@ -206,8 +211,9 @@ def search_installed_mcp_tools_by_query(
             labels=_normalize_labels(tool.get("labels")),
             inputs=_parse_tool_inputs(tool.get("inputs")),
             score=round(score, 4),
+            display_text=tool.get("display_text"),
         )
-        for score, tool_id, tool in scored_tools[:result_limit]
+        for score, tool_id, tool in limited
     ]
 
 

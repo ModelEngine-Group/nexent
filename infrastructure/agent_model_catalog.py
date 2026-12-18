@@ -3,6 +3,7 @@
 
 from contracts.model_names import get_model_name_from_config
 from nexent.core.agents.contracts.config import ModelConfig
+from nexent.core.model_service.profiles.outlet_storage import ProfileStorageError
 from nexent.core.models.prompt_cache import resolve_prompt_cache_profile
 
 from infrastructure.agent_model_config import (
@@ -23,22 +24,40 @@ def load_agent_model_catalog(
     if not tenant_id:
         raise ValueError("A tenant is required for Agent model preparation")
     records = get_model_records({"model_type": "llm"}, tenant_id)
-    model_list = [
-        create_model_config_from_record(record) for record in records
-        if record.get("model_id") is None or record.get("profile_schema_version") is not None
-    ]
+    return build_agent_model_catalog(tenant_id, records, get_bound_model(tenant_id, "llm") or {}, versions=versions)
+
+
+def build_agent_model_catalog(
+    tenant_id: str, records: list[dict], main_model_config: dict, *,
+    versions: dict[str, tuple[int | None, str]] | None = None,
+) -> list[ModelConfig]:
+    """Build run-local aliases from the captured records, decoding each saved outlet once."""
+    if not tenant_id or main_model_config.get("tenant_id", tenant_id) != tenant_id:
+        raise ProfileStorageError()
+    model_list = []
+    main_snapshot = None
+    for record in records:
+        if record.get("tenant_id", tenant_id) != tenant_id:
+            raise ProfileStorageError()
+        is_default = (main_model_config.get("profile_schema_version") is not None
+                      and record.get("model_id") == main_model_config.get("model_id"))
+        if is_default:
+            main_model_config = record
+        if record.get("model_id") is not None and record.get("profile_schema_version") is None:
+            continue
+        model = create_model_config_from_record(record)
+        model_list.append(model)
+        if is_default and record.get("tenant_id") == tenant_id:
+            main_snapshot = getattr(model, "resolved_profile", None)
+
     extra_body = {"logprobs": True} if get_config_snapshot().get("LLM_INCLUDE_LOGPROBS") else None
-    main_model_config = get_bound_model(tenant_id, "llm") or {}
-    # Reuse the row already captured for this run, including its credential and revision.
-    if main_model_config.get("profile_schema_version") is not None:
-        main_model_config = next((record for record in records
-                                  if record.get("model_id") == main_model_config.get("model_id")), main_model_config)
     # Alias configs are only executable when a persisted default has a valid profile.
     if main_model_config.get("model_id") is not None and main_model_config.get("profile_schema_version") is None:
         _capture_model_versions(versions, model_list, records, main_model_config)
         return model_list
 
-    main_snapshot = restore_model_snapshot(main_model_config, tenant_id)
+    if main_snapshot is None:
+        main_snapshot = restore_model_snapshot(main_model_config, tenant_id)
     if main_snapshot is not None:
         model_list.extend(
             _resolved_model_config(
