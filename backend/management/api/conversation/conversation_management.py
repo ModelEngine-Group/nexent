@@ -2,6 +2,7 @@
 from contracts.conversation import ConversationModelPreferencePatch, ConversationModelSelectionPatch, ConversationTarget, BranchConversationRequest, BatchDeleteConversationRequest, ConversationRequest, ConversationResponse, GenerateTitleRequest, MessageIdRequest, OpinionRequest, RenameRequest
 from contracts.knowledge import ConversationKnowledgeScopeUpdateRequest
 from contracts.agent import WorkbenchConfigUpdateRequest
+from contracts.errors.exceptions import FirstTurnPendingError
 from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletValidationError, AppException, ConversationNotFoundError, ValidationError, TokenExpiredError, AgentDraftEditError, WorkbenchConfigVersionConflict, WorkbenchError
 import logging
 from http import HTTPStatus
@@ -537,6 +538,8 @@ async def update_conversation_knowledge_scope_endpoint(
         )
     except ConversationNotFoundError as exc:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc)) from exc
+    except FirstTurnPendingError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": "FIRST_TURN_PENDING"}) from exc
     except WorkbenchConfigVersionConflict as exc:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT,
@@ -581,6 +584,8 @@ async def update_conversation_workbench_config_endpoint(
         return ConversationResponse(code=0, message="success", data=result)
     except ConversationNotFoundError as exc:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc)) from exc
+    except FirstTurnPendingError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": "FIRST_TURN_PENDING"}) from exc
     except WorkbenchConfigVersionConflict as exc:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT,
@@ -624,6 +629,8 @@ async def patch_conversation_model_selection(conversation_id: int, request: Conv
         return ConversationResponse(code=0, message="success", data=result)
     except ConversationNotFoundError:
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND") from None
+    except FirstTurnPendingError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": "FIRST_TURN_PENDING"}) from exc
     except ModelOutletConflictError:
         raise HTTPException(status_code=409, detail={"code": "MODEL_PREFERENCE_VERSION_CONFLICT"}) from None
     except ForbiddenError:
@@ -662,6 +669,8 @@ async def patch_conversation_model_preferences(conversation_id: int, model_id: i
         return ConversationResponse(code=0, message="success", data=result)
     except ConversationNotFoundError:
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND") from None
+    except FirstTurnPendingError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": "FIRST_TURN_PENDING"}) from exc
     except ModelOutletConflictError:
         raise HTTPException(status_code=409, detail={"code": "MODEL_PREFERENCE_VERSION_CONFLICT"}) from None
     except ModelOutletValidationError as error:

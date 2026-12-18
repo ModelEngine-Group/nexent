@@ -26,7 +26,7 @@ from infrastructure.rdb.agent_execution import (
     untrack_execution,
 )
 from infrastructure.rdb.conversation_state import load_execution_result_record
-from infrastructure.redis.agent_events import JOURNAL_BATCH_SIZE, AsyncRunJournal
+from infrastructure.redis.agent_events import JOURNAL_BATCH_SIZE, AsyncRunJournal, JournalWriteCancelled
 from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.core.agents.context.execution_history import ExecutionHistory
@@ -185,10 +185,16 @@ class _RunEventWriter:
         if not frames:
             return
         self.write_failed = True
-        if len(frames) == 1:
-            await self.journal.append(self.index + 1, frames[0])
-        else:
-            await self.journal.append_batch(self.index + 1, frames)
+        try:
+            if len(frames) == 1:
+                await self.journal.append(self.index + 1, frames[0])
+            else:
+                await self.journal.append_batch(self.index + 1, frames)
+        except JournalWriteCancelled as exc:
+            # A size split can leave only a prefix committed. Resume metrics at its actual tail.
+            self.index = exc.last_index
+            self.write_failed = False
+            raise
         self.index += len(frames)
         self.write_failed = False
 

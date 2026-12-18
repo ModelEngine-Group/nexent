@@ -87,6 +87,11 @@ def _insert_run(session, identity, **values):
     ).on_conflict_do_nothing(index_elements=[AgentExecution.run_id]).returning(AgentExecution.run_id))
 
 
+def prevent_execution_start(session, identity: RunIdentity) -> bool:
+    """Block a late begin_execution only if it has not claimed this exact run yet."""
+    return _insert_run(session, identity, status="stopped", cancellation_requested=True) is not None
+
+
 def begin_execution(
     identity: RunIdentity, *, agent_scope: str | None = None, agent_limit: int | None = None,
     resource_versions: dict | None = None,
@@ -215,7 +220,7 @@ def read_execution(run_id, user_id, tenant_id, conversation_id=None, *, request_
         stmt = select(AgentExecution).where(*_scope(identity), runtime_scope)
         row = session.scalar(stmt.with_for_update() if request_stop else stmt)
         if row is None and prevent_start:
-            _insert_run(session, identity, status="stopped", cancellation_requested=True)
+            prevent_execution_start(session, identity)
             row = session.scalar(stmt.with_for_update())
         if row is None:
             return None

@@ -280,6 +280,7 @@ MIGRATED_MODULES = {
     'tool/common.py',
     'tool/configuration.py',
     'tool/discovery.py',
+    'tool/display_text.py',
     'tool/knowledge_options.py',
     'tool/langchain.py',
     'tool/validation.py',

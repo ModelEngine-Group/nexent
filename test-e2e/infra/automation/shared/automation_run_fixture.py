@@ -17,6 +17,7 @@ apply_product_postgres_env()
 
 from management.db.automation import repository as runs
 from infrastructure.rdb import agent_execution
+from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.model_record import ModelRecord
 from management.db.conversation.projection_receipt import ConversationProjectionReceipt
@@ -33,7 +34,7 @@ def run_store(monkeypatch):
     engine = base_engine.execution_options(schema_translate_map={"nexent": schema})
     with engine.begin() as connection:
         connection.execute(CreateSchema(schema))
-        for model in (AgentInfo, ConversationRecord, ConversationMessage, ConversationMessageUnit,
+        for model in (AgentInfo, ConversationRunAdmission, ConversationRecord, ConversationMessage, ConversationMessageUnit,
                       ConversationSourceSearch, ConversationSourceImage, AgentAutomationTask, AgentAutomationRun,
                       ConversationProjectionReceipt, TrajectoryExecution, UserAccount, UserTenant, ModelRecord,
                       agent_execution.AgentExecution):

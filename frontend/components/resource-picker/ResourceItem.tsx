@@ -131,7 +131,10 @@ export function ResourceItem<T>({
                   )}
                 </span>
                 {(item.description || slots?.renderDescription) && (
-                  <Tooltip title={item.description || description}>
+                  <Tooltip
+                    title={item.description || description}
+                    styles={{ container: { maxHeight: "30vh", overflowY: "auto" } }}
+                  >
                     <span className="line-clamp-2 text-xs text-muted-foreground">
                       {description}
                     </span>

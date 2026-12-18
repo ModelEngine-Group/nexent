@@ -626,6 +626,22 @@ def _default_system_configuration(monkeypatch):
 
     monkeypatch.setattr(discovery, "get_config_snapshot", lambda: system_config_snapshot())
     monkeypatch.setattr(validation, "get_config_snapshot", lambda: system_config_snapshot())
+
+
+@pytest.fixture(autouse=True)
+def _mock_display_text_enrichment(monkeypatch):
+    # Display-text enrichment has dedicated tests; isolate it from configuration assertions.
+    from management.services.tool import configuration
+
+    monkeypatch.setattr(configuration, "attach_display_text", lambda tools: None)
+    monkeypatch.setattr(
+        configuration, "attach_editable_flags", lambda tools, tenant_id, user_id: None
+    )
+    monkeypatch.setattr(
+        configuration, "capture_protocol_titles", lambda tools, tenant_id, user_id: None
+    )
+
+
 patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name', MagicMock()).start()
 
 # Import consts after patching dependencies

@@ -16,6 +16,13 @@ from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import AgentResume, AgentRunReference, CompatibilityConversationRun
 from contracts.constants import environment
 from contracts.constants.constants import DEFAULT_EN_TITLE
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import (
+    AppException,
+    RuntimeMetadataVersionConflict,
+    WorkbenchConfigVersionConflict,
+    WorkbenchError,
+)
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
@@ -310,6 +317,14 @@ async def test_first_receipt_omits_missing_message_header_and_uses_english_title
     (None, None),
     (ProviderCapabilityUnknown("private"), "model_capacity_not_configured"),
     (HTTPException(422, detail={"code": "model_capacity_not_configured"}), "model_capacity_not_configured"),
+    (HTTPException(409, detail={"code": "model_unavailable", "details": "private"}), "model_unavailable"),
+    (HTTPException(422, detail={"code": "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"}), "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"),
+    (RuntimeMetadataVersionConflict(2), "CHAT_METADATA_VERSION_CONFLICT"),
+    (AppException(ErrorCode.CHAT_METADATA_VERSION_CONFLICT), "CHAT_METADATA_VERSION_CONFLICT"),
+    (AppException(ErrorCode.CHAT_METADATA_INVALID), None),
+    (WorkbenchConfigVersionConflict(2, {"mode": "generic_chat"}), "WORKBENCH_CONFIG_VERSION_CONFLICT"),
+    (WorkbenchError("WORKBENCH_KNOWLEDGE_UNAVAILABLE"), "WORKBENCH_KNOWLEDGE_UNAVAILABLE"),
+    (WorkbenchError("internal_error"), None),
     (HTTPException(422, detail={"code": "another_error"}), None),
     (HTTPException(503, detail="private"), None),
     (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL"),
@@ -339,6 +354,31 @@ async def test_preparation_admits_or_records_safe_first_turn_failure(store, monk
         finalize.assert_awaited_once_with(
             "first-conversation-failure", fail, job, code, lane="run-finalization", owner="runtime",
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("code", "public_code"), [
+    ("model_unavailable", "model_unavailable"),
+    ("AGENTOS_ATTACHMENT_FORBIDDEN", None),
+])
+async def test_first_failure_keeps_diagnostic_codes_separate_from_receipts(store, monkeypatch, code, public_code):
+    _, prepare, _ = store
+    failure = HTTPException(409, detail={"code": code})
+    prepare.side_effect = failure
+    fail = Mock(return_value=True)
+    capture = AsyncMock()
+    monkeypatch.setattr(first_conversation, "fail_queued_turn", fail)
+    monkeypatch.setattr(first_conversation, "record_preparation_failure", capture)
+    payload = CompatibilityConversationRun(request={"query": "question", "agent_id": 9}, idempotency_key=KEY)
+    job = FirstTurnJob(payload, ACTOR, AgentRunReference(run_id=RUN_ID, conversation_id=7),
+                       SavedUserTurn(42, 0, "CHAT"), "lease", agent_id=9)
+
+    await first_conversation._prepare_job(job)
+
+    fail.assert_called_once_with(job, public_code)
+    capture.assert_awaited_once()
+    assert capture.await_args.args[2:] == ("first_turn", code)
+    assert capture.await_args.kwargs["failure"] is failure
 
 
 @pytest.mark.asyncio

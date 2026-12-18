@@ -24,6 +24,14 @@ JOURNAL_BATCH_BYTES = 256 * 1024
 _JOURNAL_DRIVER_OPTIONS = {"driver_info": redis.DriverInfo()} if hasattr(redis, "DriverInfo") else {}
 
 
+class JournalWriteCancelled(asyncio.CancelledError):
+    """Cancellation delivered after a confirmed batch, possibly before the next one."""
+
+    def __init__(self, last_index: int):
+        super().__init__()
+        self.last_index = last_index
+
+
 class JournalFollower:
     """Keep blocking stream subscriptions separate from short journal commands."""
 
@@ -279,7 +287,7 @@ class AsyncRunJournal(JournalScope):
                 cancelled = True
         commit.result()
         if cancelled:
-            raise asyncio.CancelledError
+            raise JournalWriteCancelled(first_index + len(chunks) - 1)
 
     async def _execute_batch(self, first_index: int, chunks: Sequence[str]) -> None:
         commands = journal_follower.commands

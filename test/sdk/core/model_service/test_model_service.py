@@ -358,7 +358,9 @@ async def test_async_run_deadline_interrupts_blocked_call_without_retry(setup, c
     assert caught.value.error.category == "MODEL_RUN_DEADLINE"
     assert caught.value.error.attempt == 1 and not caught.value.error.will_retry
     assert cancelled.is_set() and not limiter._entries
-    assert [record.message for record in caplog.records] == ["model_request_timeout"]
+    assert len(caplog.records) == 1
+    assert caplog.records[0].message.startswith("model_request_timeout ")
+    assert caplog.records[0].category == "MODEL_RUN_DEADLINE"
     assert caplog.records[0].levelname == "WARNING"
 
 

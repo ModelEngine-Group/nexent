@@ -12,6 +12,10 @@ import {
   resourcePage,
 } from "@/features/workbench/components/ResourcePagination";
 
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: { tenantId: "tenant" } }),
+}));
+
 it("preserves the shared card's default button semantics and independent actions", async () => {
   const select = vi.fn();
   const action = vi.fn();

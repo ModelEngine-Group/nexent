@@ -70,6 +70,45 @@ async function consume(
 }
 
 it.each([false, true])(
+  "reclassifies a reasoning body after a preview closes its immutable part (tail=%s)",
+  async (bufferedTail) => {
+    const result = (
+      await consume(
+        [
+          { type: "step_count", content: "Step", step_id: "final" },
+          {
+            type: "model_output_thinking",
+            content: "Confirmed body",
+            step_id: "final",
+          },
+          {
+            type: "final_answer",
+            content: "Confirmed body",
+            step_id: "final",
+            answer_phase: "delta",
+            answer_preview: true,
+          },
+          {
+            type: "final_answer",
+            content: "Confirmed body",
+            step_id: "final",
+            answer_phase: "complete",
+            reclassify_step: true,
+          },
+        ],
+        bufferedTail
+      )
+    ).at(-1)!;
+    expect(result.content?.filter((part) => part.type === "reasoning")).toEqual(
+      []
+    );
+    expect(result.content?.filter((part) => part.type === "text")).toEqual([
+      expect.objectContaining({ text: "Confirmed body", isFinalAnswer: true }),
+    ]);
+  }
+);
+
+it.each([false, true])(
   "updates one live file card per object key (tail=%s)",
   async (bufferedTail) => {
     const objectName = "workspace/user/run/outputs/report.docx";
@@ -179,7 +218,12 @@ it.each(["json", "sse", "sse-tail"])(
             { status: "completed", replay_unavailable: true },
           ],
       transport === "sse-tail",
-      { resume: true, threadId: "42", resumeMessageId: 100, loadPersistedReplay }
+      {
+        resume: true,
+        threadId: "42",
+        resumeMessageId: 100,
+        loadPersistedReplay,
+      }
     );
     expect(runAgent.mock.lastCall?.[0]).toMatchObject({
       is_resume: true,

@@ -131,6 +131,7 @@ domains:
     feature_id_patterns: []
 # Explicit exceptions outrank broad categories; ambiguous unmatched work stays unassigned.
 feature_overrides:
+  F-059: runtime
   UX-FILE-PREVIEW-SWITCH: system
   NEXENT-SERVICE-REPLICAS: deployment
   AOS-MODEL: model
@@ -176,6 +177,7 @@ feature_overrides:
   CHAT-TRAJECTORY: observability
   FAF-001: runtime
   MCP-REMOTE-SSL-VERIFY: mcp
+  MCP-TOOL-DISPLAY-TEXT: mcp
   MSRF-001: model
   NAV-MENU-VISIBILITY: system
   NL2AGENT-PROTOCOL: agent_config

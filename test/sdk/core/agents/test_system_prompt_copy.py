@@ -20,7 +20,8 @@ def _prompt(language: str, name: str) -> dict:
 
 
 def _tool_text(filename: str, class_name: str, field: str) -> str:
-    tree = ast.parse((TOOLS / filename).read_text(encoding="utf-8"))
+    owner = ROOT / "backend/tool_collection/mcp" if filename == "plan_tools.py" else TOOLS
+    tree = ast.parse((owner / filename).read_text(encoding="utf-8"))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name)
     value = next(
         node.value for node in cls.body
@@ -123,7 +124,7 @@ def test_ut_sdk_fps_032_batch_cleanup_keeps_input_contract(filename, class_name,
 def test_ut_sdk_fps_032_builtin_tool_summaries_omit_parameter_rules(language):
     descriptions = _prompt(language, "agent/context_sections.yaml")["builtin_tools"]
     assert descriptions["create_plan"] and descriptions["run_skill_script"]
-    for name in ("create_plan", "update_plan_step"):
+    for name in ("create_plan", "update_plan"):
         assert "status=" not in descriptions[name]
         assert "step-1" not in descriptions[name]
     assert "script_path" not in descriptions["run_skill_script"]

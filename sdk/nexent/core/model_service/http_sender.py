@@ -6,6 +6,7 @@ import asyncio
 import socket
 import ssl
 import threading
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
@@ -14,6 +15,7 @@ import httpx
 
 from nexent.core.concurrency.cancellation import RunCancellationScope, RunTerminated
 from nexent.core.model_service.http_contracts import (
+    HttpFailureDiagnostics,
     ModelTransportError,
     PreparedHttpRequest,
     RawHttpResponse,
@@ -24,6 +26,21 @@ from nexent.core.model_service.sse import SSEByteDecoder, SSEDecodeError, SSEEve
 
 
 CredentialResolver = Callable[[CredentialReference], dict[str, str]]
+
+
+def _transport_phase(event: str, previous: str) -> str:
+    if event == "connection.connect_tcp.started":
+        return "connect_tcp"
+    if event == "connection.start_tls.started":
+        return "tls_handshake"
+    if event.startswith(("http11.", "http2.")):
+        for operation, phase in (("send_request_headers", "request_headers"),
+                                 ("send_request_body", "request_body"),
+                                 ("receive_response_headers", "response_headers"),
+                                 ("receive_response_body", "response_body")):
+            if event.endswith("." + operation + ".started"):
+                return phase
+    return previous
 
 
 def _check_cancelled(scope: RunCancellationScope | None) -> None:
@@ -82,16 +99,37 @@ class HttpRequestSender:
         )
 
     @staticmethod
-    def _failure(error: httpx.HTTPError) -> ModelTransportError:
+    def _failure(error: httpx.HTTPError, *, phase: str = "unknown",
+                 elapsed_seconds: float = 0.0, timeout_seconds: float | None = None) -> ModelTransportError:
         cause = error
+        chain = []
         for _ in range(8):
-            if isinstance(cause, ssl.SSLError):
-                return ModelTransportError("HTTP_TLS_ERROR")
+            chain.append(cause)
             cause = cause.__cause__ or cause.__context__
-            if cause is None:
+            if cause is None or any(cause is item for item in chain):
                 break
-        category = "HTTP_TIMEOUT" if isinstance(error, httpx.TimeoutException) else "HTTP_NETWORK_ERROR"
-        return ModelTransportError(category)
+        tls_errors = [item for item in chain if isinstance(item, ssl.SSLError)]
+        if isinstance(error, httpx.TimeoutException):
+            category = "HTTP_TIMEOUT"
+        elif tls_errors and not all(
+            isinstance(item, (ssl.SSLEOFError, ssl.SSLZeroReturnError)) for item in tls_errors
+        ):
+            category = "HTTP_TLS_ERROR"
+        else:
+            category = "HTTP_NETWORK_ERROR"
+        root = tls_errors[0] if tls_errors else chain[-1]
+        reason = getattr(root, "reason", None)
+        reasons = {"CERTIFICATE_VERIFY_FAILED", "UNEXPECTED_EOF_WHILE_READING", "WRONG_VERSION_NUMBER",
+                   "TLSV1_ALERT_INTERNAL_ERROR", "SSLV3_ALERT_HANDSHAKE_FAILURE"}
+        number, verify = getattr(root, "errno", None), getattr(root, "verify_code", None)
+        diagnostics = HttpFailureDiagnostics(
+            phase, type(error).__name__, type(root).__name__, round(elapsed_seconds, 6),
+            number if type(number) is int else None,
+            reason if reason in reasons else "other" if reason else None,
+            verify if type(verify) is int else None,
+            timeout_seconds=timeout_seconds,
+        )
+        return ModelTransportError(category, diagnostics=diagnostics)
 
     @staticmethod
     def _metadata(response: httpx.Response, body: bytes) -> RawHttpResponse:
@@ -99,7 +137,9 @@ class HttpRequestSender:
             headers = response.request.headers
         except RuntimeError:
             headers = {}
-        public_headers = {"host", "accept", "accept-encoding", "connection", "content-length", "content-type", "user-agent"}
+        public_headers = {
+            "host", "accept", "accept-encoding", "connection", "content-length", "content-type", "user-agent",
+        }
         secrets = []
         for name, value in headers.items():
             if name.lower() not in public_headers:
@@ -135,6 +175,7 @@ class HttpRequestSender:
         closed = False
         aborted = False
         streams = []
+        phase, started = "unknown", time.monotonic()
 
         def shutdown_stream(stream):
             try:
@@ -145,6 +186,8 @@ class HttpRequestSender:
                 pass
 
         def trace(event, info):
+            nonlocal phase
+            phase = _transport_phase(event, phase)
             if event not in {"connection.connect_tcp.complete", "connection.start_tls.complete"}:
                 return
             stream = info.get("return_value")
@@ -192,10 +235,12 @@ class HttpRequestSender:
                 extensions={"trace": trace},
             ) as response:
                 _check_cancelled(scope)
+                phase = "response_body"
                 yield response
         except httpx.HTTPError as error:
             _check_cancelled(scope)
-            raise self._failure(error) from None
+            raise self._failure(error, phase=phase, elapsed_seconds=time.monotonic() - started,
+                                timeout_seconds=request.timeout_seconds) from None
         finally:
             if scope and token:
                 scope.unregister_closer(token)
@@ -208,6 +253,11 @@ class HttpRequestSender:
         loop, task = asyncio.get_running_loop(), asyncio.current_task()
 
         active = True
+        phase, started = "unknown", time.monotonic()
+
+        async def trace(event, info):
+            nonlocal phase
+            phase = _transport_phase(event, phase)
 
         def cancel_if_active():
             if active:
@@ -226,16 +276,19 @@ class HttpRequestSender:
                 if request.on_dispatch is not None:
                     request.on_dispatch()
                 async with client.stream(
-                    request.method, request.url, headers=headers, content=request.body_bytes
+                    request.method, request.url, headers=headers, content=request.body_bytes,
+                    extensions={"trace": trace},
                 ) as response:
                     _check_cancelled(scope)
+                    phase = "response_body"
                     yield response
         except asyncio.CancelledError:
             _check_cancelled(scope)
             raise
         except httpx.HTTPError as error:
             _check_cancelled(scope)
-            raise self._failure(error) from None
+            raise self._failure(error, phase=phase, elapsed_seconds=time.monotonic() - started,
+                                timeout_seconds=request.timeout_seconds) from None
         finally:
             active = False
             if scope and token:
