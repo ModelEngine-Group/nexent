@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from contracts.evaluation import CreateEvaluatorRequest, EvaluatorFields, ExportEvaluatorsRequest, GenerateEvaluatorRequest, UpdateEvaluatorRequest
-from contracts.constants.constants import _UNAUTHORIZED_MESSAGE
+from contracts.constants.constants import MODEL_USE_PERMISSION, _UNAUTHORIZED_MESSAGE
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, UnauthorizedError
 import io
@@ -8,12 +8,13 @@ import json
 import logging
 from http import HTTPStatus
 
-from fastapi import APIRouter, Body, File, Header, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Header, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, UnauthorizedError
+from permissions.depends import require
 from management.services.evaluation.evaluators import (
     create_evaluator_impl,
     delete_evaluator_impl,
@@ -312,7 +313,7 @@ async def import_evaluators_api(
         raise AppException(ErrorCode.SYSTEM_INTERNAL_ERROR, "Failed to import evaluators")
 
 
-@router.post("/generate")
+@router.post("/generate", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def generate_evaluator_api(
     payload: GenerateEvaluatorRequest,
     authorization: str | None = Header(None),

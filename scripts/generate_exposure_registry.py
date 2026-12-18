@@ -36,6 +36,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 sys.path.insert(0, str(REPO_ROOT))  # infrastructure/ lives at the repo root
+sys.path.insert(0, str(REPO_ROOT / "sdk"))  # nexent/ SDK package lives here
 
 SNAPSHOT = REPO_ROOT / "backend" / "gateway" / "exposure" / "registry.json"
 GATE_PACKAGES = ("management.api.northbound_gates", "ops.api.northbound_gates")

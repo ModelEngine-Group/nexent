@@ -8,6 +8,7 @@ export interface Invitation {
   invitation_code: string;
   code_type: string;
   roles?: string[];
+  role_names?: Record<string, string>;
   group_ids?: number[];
   capacity: number;
   used_times: number; // Backend includes this in list response

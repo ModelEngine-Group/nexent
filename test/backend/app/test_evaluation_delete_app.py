@@ -42,7 +42,7 @@ _STUB_SYMBOLS = {
         "update_evaluation_set_case_impl",
     ),
     "management.db.evaluation.runs": ("update_annotation_schema_ids",),
-    "management.services.permission.identity.session": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt"),
+    "management.services.permission.identity.session": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt", "authenticate"),
     "management.services.evaluation.spreadsheet": (
         "build_evaluation_set_excel_template_bytes", "parse_evaluation_cases_from_excel",
     ),
@@ -102,6 +102,10 @@ def _build_app():
     from management.api.evaluation.agent_evaluation import router as eval_router
     from management.api.evaluation.evaluation_set import router as set_router
 
+    from permissions.depends import authenticate
+    from permissions.models import CurrentUser
+
+    app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "DEV")
     app.include_router(eval_router)
     app.include_router(set_router)
     return app

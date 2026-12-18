@@ -952,6 +952,17 @@ def test_cross_tenant_mode_scopes_skill_review_listings_to_publisher_tenant(monk
     ] is None
 
 
+def test_shared_skill_from_another_tenant_cannot_be_taken_down_by_tenant_admin(monkeypatch):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    monkeypatch.setattr(srs, "_get_user_role", lambda _: ("ADMIN",))
+    _skill_repo_db_mock.list_skill_repository_summaries.return_value = {
+        "items": [{**_repository_record(status="shared"), "publisher_tenant_id": "tenant-2"}],
+        "pagination": {"total": 1},
+    }
+    result = srs.list_skill_repository_listings_impl("tenant-1", user_id="user-1", status="shared")
+    assert result["items"][0]["can_take_down"] is False
+
+
 def test_cross_tenant_mode_hides_other_tenant_skill_review_detail(monkeypatch):
     monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
     _skill_repo_db_mock.get_skill_repository_by_id_and_publisher.return_value = {

@@ -77,6 +77,7 @@ COPY \
     backend/management/db/identity/membership.py \
     backend/management/db/identity/models.py \
     backend/management/db/identity/role_permission.py \
+    backend/management/db/identity/custom_role.py \
     backend/management/db/identity/roles.py \
     backend/management/db/identity/token.py \
     backend/management/db/identity/user_tenant.py \

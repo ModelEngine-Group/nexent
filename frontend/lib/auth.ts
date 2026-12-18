@@ -108,20 +108,3 @@ export function getEffectiveRoutePath(pathname: string): string {
  * notice telling them to ask an administrator, not a link they cannot follow.
  * ASSET_OWNER manages assets (knowledge/agents) but not model records.
  */
-const MODEL_MANAGEMENT_ROLES: ReadonlySet<string> = new Set([
-  USER_ROLES.SU,
-  USER_ROLES.ADMIN,
-  USER_ROLES.DEV,
-]);
-
-/**
- * Return true when the given role can act on the W11 repair affordances.
- */
-export function canManageModels(
-  role: string | readonly string[] | undefined | null,
-  _retiredMode = false
-): boolean {
-  void _retiredMode;
-  if (!role) return false;
-  return effectiveRoles(role).some((item) => MODEL_MANAGEMENT_ROLES.has(item));
-}

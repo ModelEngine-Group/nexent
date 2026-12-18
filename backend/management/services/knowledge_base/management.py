@@ -809,6 +809,12 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
         user_tenant_id = str(user_tenant.get("tenant_id") or target_tenant_id or "")
         # Get user group IDs from tenant_group_user_t table
         user_group_ids = [] if inventory_read else query_group_ids_by_user(user_id)
+        # Tenant-wide scope widens a non-creator's reach to every non-private
+        # knowledge base in the tenant; it never crosses tenant/private lines.
+        from permissions.rbac import has_permission
+        kb_full_scope = has_permission(
+            user_role, "kb:full_scope", tenant_id=user_tenant_id or None
+        )
 
         # Get all indices from Elasticsearch
         es_indices_list = vdb_core.get_user_indices(pattern)
@@ -856,6 +862,7 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
                     user_groups=user_group_ids,
                     user_tenant_id=effective_user_tenant_id,
                     asset_owner_tenant_id=ASSET_OWNER_TENANT_ID,
+                    full_scope=kb_full_scope,
                 )
                 permission = access.permission_label
 

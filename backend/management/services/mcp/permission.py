@@ -3,9 +3,10 @@
 """Apply the existing MCP list's public, owner and group edit rules to writes."""
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+from contracts.roles import has_any_role
 
 
-def can_edit_mcp_record(record: dict, user_id: str, role: str, group_ids: list) -> bool:
+def can_edit_mcp_record(record: dict, user_id: str, role, group_ids: list) -> bool:
     owner = record.get("created_by") or record.get("user_id")
     if str(owner or "") == str(user_id) or record.get("group_ids") is None:
         return True
@@ -13,4 +14,6 @@ def can_edit_mcp_record(record: dict, user_id: str, role: str, group_ids: list) 
     permission = str(record.get("ingroup_permission") or "READ_ONLY").upper()
     if permission == "PRIVATE" or not allowed.intersection(map(str, group_ids)):
         return False
-    return str(role).upper() in CAN_EDIT_ALL_USER_ROLES or permission == "EDIT"
+    # Accept a single role or a multi-role list; a matched group's EDIT grant
+    # is editable for any role, management roles edit regardless of level.
+    return has_any_role(role, CAN_EDIT_ALL_USER_ROLES) or permission == "EDIT"

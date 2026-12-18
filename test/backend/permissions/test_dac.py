@@ -215,3 +215,89 @@ class TestNormalizeGroupIds:
 def test_union_preserves_developer_group_edit(roles):
     access = _check(_resource(ingroup_permission="EDIT"), role=roles, groups=[10])
     assert access.can_edit
+
+
+class TestCustomRoleGroupAccess:
+    """Custom roles (R<number>) are group-scoped like DEV, not denied outright."""
+
+    def test_custom_role_group_edit_is_editable(self):
+        access = _check(
+            _resource(ingroup_permission="EDIT", group_ids=[10]),
+            user_id="other-user",
+            role="R10001",
+            groups=[10],
+        )
+        assert access.permission_label == "EDIT"
+
+    def test_custom_role_group_read_is_read_only(self):
+        access = _check(
+            _resource(ingroup_permission="READ_ONLY", group_ids=[10]),
+            user_id="other-user",
+            role="R10001",
+            groups=[10],
+        )
+        assert access.permission_label == "READ_ONLY"
+
+    def test_custom_role_without_group_intersection_denied(self):
+        access = _check(
+            _resource(ingroup_permission="EDIT", group_ids=[10]),
+            user_id="other-user",
+            role="R10001",
+            groups=[99],
+        )
+        assert access.permission_label is None
+
+    def test_custom_role_private_denied(self):
+        access = _check(
+            _resource(ingroup_permission="PRIVATE", group_ids=[10]),
+            user_id="other-user",
+            role="R10001",
+            groups=[10],
+        )
+        assert access.permission_label is None
+
+
+class TestFullScope:
+    """The full_scope grant widens a non-creator's reach within the tenant."""
+
+    def _check_scope(self, resource, role="R10001", full_scope=True, groups=None):
+        return ResourceAccessControl.check(
+            resource=resource,
+            user_id="other-user",
+            role=role,
+            user_groups=groups or [],
+            user_tenant_id="tenant-1",
+            full_scope=full_scope,
+        )
+
+    def test_full_scope_edits_others_shared_resource_without_group_match(self):
+        access = self._check_scope(
+            _resource(ingroup_permission="EDIT", group_ids=[10]), groups=[99]
+        )
+        assert access.permission_label == "EDIT"
+
+    def test_full_scope_still_hides_private(self):
+        access = self._check_scope(
+            _resource(ingroup_permission="PRIVATE", group_ids=[10])
+        )
+        assert access.permission_label is None
+
+    def test_full_scope_never_crosses_tenant(self):
+        access = self._check_scope(
+            _resource(tenant_id="tenant-2", ingroup_permission="EDIT")
+        )
+        assert access.permission_label is None
+
+    def test_full_scope_keeps_creator_label_for_owner(self):
+        access = self._check_scope(
+            _resource(created_by="other-user", ingroup_permission="EDIT")
+        )
+        assert access.permission_label == "CREATOR"
+
+    def test_without_full_scope_custom_role_needs_group_match(self):
+        access = self._check_scope(
+            _resource(ingroup_permission="EDIT", group_ids=[10]),
+            full_scope=False,
+            groups=[99],
+        )
+        assert access.permission_label is None

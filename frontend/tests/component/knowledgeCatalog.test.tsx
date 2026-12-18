@@ -11,7 +11,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import KnowledgeBaseList from "../../app/[locale]/knowledges/components/knowledge/KnowledgeBaseList";
-const menuPermissions = vi.hoisted(() => new Set(["kb:update", "kb:delete"]));
+const menuPermissions = vi.hoisted(() => new Set(["kb:edit", "kb:delete"]));
 const tagDefinitions = vi.hoisted(() => vi.fn((): unknown[] => []));
 vi.mock("@/hooks/permission/usePermission", () => ({
   usePermission: () => ({
@@ -126,7 +126,9 @@ describe("local knowledge catalog", () => {
     vi.clearAllMocks();
     tagDefinitions.mockReset().mockReturnValue([]);
     menuPermissions.clear();
-    menuPermissions.add("kb:update");
+    menuPermissions.add("kb:create");
+    menuPermissions.add("model:use");
+    menuPermissions.add("kb:edit");
     menuPermissions.add("kb:delete");
     vi.mocked(knowledgeBaseService.previewBoundAgents).mockReset();
     vi.mocked(knowledgeBaseService.deleteKnowledgeBase).mockReset();

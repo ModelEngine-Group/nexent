@@ -565,7 +565,8 @@ async def change_community_mcp_status_api(
     except McpNameConflictError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except UnauthorizedError as exc:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+        # Business authorization denial, not an expired session.
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except HTTPException:

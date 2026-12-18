@@ -56,7 +56,7 @@ import {
 } from "@/hooks/group/groupDisplay";
 import { getRoleColor } from "@/lib/auth";
 import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
-import { roleLabelKey } from "@/lib/roles";
+import { localizedRoleLabel, roleLabelKey } from "@/lib/roles";
 import {
   addUserToGroups,
   getGroupMembers,
@@ -372,7 +372,7 @@ export default function GroupMembersPanel({
       for (const role of row.user.roles ?? [row.user.role]) values.add(role);
     }
     return Array.from(values).map((value) => ({
-      text: t(roleLabelKey(value)),
+      text: localizedRoleLabel(value, undefined, t),
       value,
     }));
   }, [memberRows, t]);
@@ -763,7 +763,7 @@ export default function GroupMembersPanel({
           <div className="flex flex-wrap gap-1">
             {(record.user.roles ?? [record.user.role]).map((value) => (
               <Tag key={value} color={getRoleColor(value)}>
-                {t(roleLabelKey(value))}
+                {localizedRoleLabel(value, record.user.role_names, t)}
               </Tag>
             ))}
           </div>
@@ -913,7 +913,7 @@ export default function GroupMembersPanel({
           <div className="flex flex-wrap gap-1">
             {(record.roles ?? [role]).map((value) => (
               <Tag key={value} color={getRoleColor(value)}>
-                {t(roleLabelKey(value))}
+                {localizedRoleLabel(value, record.role_names, t)}
               </Tag>
             ))}
           </div>

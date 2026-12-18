@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
     INTERNAL_INDEX_NAME_DESC,
+    MODEL_USE_PERMISSION,
     SUMMARY_FREQUENCY_OPTIONS_FOR_API,
     VALID_SUMMARY_FREQUENCIES,
 )
@@ -32,8 +33,9 @@ from contracts.knowledge import (
     HybridSearchRequest,
     IndexingResponse,
 )
-from contracts.roles import has_any_role
+from permissions.roles import is_super_admin
 from permissions.resource_access import resource_read_tenant
+from permissions.depends import require
 from management.services.permission.identity.session import get_current_user_context, get_current_user_id
 from management.db.knowledge_base.file_lifecycle import get_file_record
 from management.db.knowledge_base.repository import (
@@ -111,7 +113,7 @@ async def check_knowledge_base_exist(
         )
 
 
-@router.post("/{index_name}")
+@router.post("/{index_name}", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 def create_new_index(
     http_request: Request,
     index_name: str = Path(..., description="Name of the index to create"),
@@ -199,7 +201,7 @@ async def get_knowledge_base_bound_agents(
     except TokenExpiredError as exc:
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc)) from exc
     target_tenant_id = tenant_id or auth_tenant_id
-    if target_tenant_id != auth_tenant_id and not has_any_role(role, {'SU'}):
+    if target_tenant_id != auth_tenant_id and not is_super_admin(role):
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Not authorized to access this tenant")
     try:
         require_knowledge_base_edit_permission(index_name, user_id, target_tenant_id)
@@ -444,7 +446,7 @@ def get_embedding_model_status(
         )
 
 
-@router.put("/{index_name}/embedding-model")
+@router.put("/{index_name}/embedding-model", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 def update_embedding_model(
     http_request: Request,
     index_name: str = Path(..., description="Internal index name of the knowledge base to update"),

@@ -101,6 +101,7 @@ classes = {value for value in vars(models).values()
 assert len(classes) == 78
 assert len(TableBase.metadata.tables) == 73
 assert len(SimpleTableBase.metadata.tables) == 5
+assert models.Role.__module__ == 'management.db.identity.models'
 assert models.ResourceReview.__module__ == 'infrastructure.rdb.resource_review_model'
 assert models.OuterApiTool is models.OuterApiService
 from infrastructure.rdb.automation_ownership import AgentAutomationRun

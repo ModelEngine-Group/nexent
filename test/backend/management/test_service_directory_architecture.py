@@ -220,6 +220,7 @@ MIGRATED_MODULES = {
     'permission/identity/authentication.py',
     'permission/identity/cas.py',
     'permission/identity/credentials.py',
+    'permission/identity/custom_roles.py',
     'permission/identity/dependency.py',
     'permission/identity/display.py',
     'permission/identity/gate_policies.py',

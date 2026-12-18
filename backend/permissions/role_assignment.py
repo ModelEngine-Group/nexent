@@ -2,14 +2,15 @@
 """Pure authorization policy shared by locked membership write paths."""
 
 from contracts.errors.exceptions import ForbiddenError
-from contracts.roles import SPECIAL_ROLES, has_any_role, roles_from_record
+from contracts.roles import roles_from_record
+from permissions.roles import is_super_admin, is_su_or_asset_owner, is_tenant_admin
 
 
 def check_managed_target(actor, target):
     actor_roles = roles_from_record(actor)
-    if has_any_role(roles_from_record(target), SPECIAL_ROLES):
+    if is_su_or_asset_owner(roles_from_record(target)):
         raise ForbiddenError("Special identities are not editable through ordinary role management")
-    if has_any_role(actor_roles, {"SU"}):
+    if is_super_admin(actor_roles):
         return
-    if not has_any_role(actor_roles, {"ADMIN"}) or actor["tenant_id"] != target["tenant_id"]:
+    if not is_tenant_admin(actor_roles) or actor["tenant_id"] != target["tenant_id"]:
         raise ForbiddenError("Not authorized to manage this user")

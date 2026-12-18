@@ -14,6 +14,7 @@ from infrastructure.official_email_skill import EMAIL_OPERATIONS, email_binding_
 from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
 from infrastructure.shared_tool_configuration import merge_shared_values, shared_tool_storage_params
 from infrastructure.skill_execution import merge_skill_tool_parameters
+from permissions.rbac import has_permission
 
 
 def _to_group_id_set(group_ids: Any) -> set[int]:
@@ -40,7 +41,7 @@ def can_view_skill(
     """Return whether a skill is available to the current user."""
     if skill.get("source") == "official":
         return True
-    if has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES):
+    if has_permission(user_role, "skill:full_scope"):
         return True
     if str(skill.get("created_by")) == str(user_id):
         return True
@@ -57,7 +58,7 @@ def resolve_skill_permission(
     user_group_ids: set[int],
 ) -> str:
     """Resolve whether the current user can edit or only use a visible skill."""
-    if has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES):
+    if has_permission(user_role, "skill:full_scope"):
         return PERMISSION_EDIT
     if str(skill.get("created_by")) == str(user_id):
         return PERMISSION_EDIT

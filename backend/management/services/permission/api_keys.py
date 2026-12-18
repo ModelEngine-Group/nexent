@@ -14,6 +14,10 @@ from contracts.roles import has_any_role
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import create_account
 from management.db.identity.group import add_user_to_group, query_groups
+from permissions.rbac import has_permission
+from permissions.roles import is_super_admin, is_tenant_admin
+from contracts.roles import CUSTOM_ROLE_PATTERN
+from management.db.identity.custom_role import custom_roles_available, role_names_for
 from management.db.identity.token import (
     create_token,
     generate_access_key,
@@ -29,8 +33,9 @@ from management.services.permission.identity.display import enrich_cas_usernames
 from management.services.permission.identity.groups import get_tenant_default_group_id
 
 
-def _require_tenant_admin(actor_tenant_id: str, actor_role: str | tuple[str, ...]) -> None:
-    if not has_any_role(actor_role, {'ADMIN','SU'}):
+def _require_tenant_admin(actor_tenant_id: str, actor_role: str | tuple[str, ...],
+                          permission: str = "api_key:edit") -> None:
+    if not has_permission(actor_role, permission):
         raise ForbiddenError("Only administrators can manage API keys")
     if not actor_tenant_id:
         raise ForbiddenError("Tenant context is required")
@@ -77,16 +82,18 @@ def create_api_users_batch(
     count: int = 1,
 ) -> List[Dict[str, Any]]:
     """Create API-only users, group memberships, and keys."""
-    _require_tenant_admin(actor_tenant_id, actor_role)
+    _require_tenant_admin(actor_tenant_id, actor_role, "api_key:create")
     normalized_role = role.strip().upper() if isinstance(role, str) else ""
-    if normalized_role not in {"DEV", "USER"}:
-        raise ValidationError("API user role must be DEV or USER")
+    if normalized_role not in {"DEV", "USER"} and not CUSTOM_ROLE_PATTERN.fullmatch(normalized_role):
+        raise ValidationError("API user role must be DEV, USER or a custom role of the tenant")
     if count < 1 or count > 100:
         raise ValidationError("API user count must be between 1 and 100")
 
     group = _resolve_group(actor_tenant_id, group_id)
     created: List[Dict[str, Any]] = []
     with get_db_session() as session:
+        if not custom_roles_available(session, actor_tenant_id, [normalized_role]):
+            raise ValidationError("Role does not exist in the tenant")
         for _ in range(count):
             user_id = str(uuid.uuid4())
             create_account(None, user_id=user_id, api_only=True,
@@ -133,7 +140,7 @@ def refresh_user_api_key(
     email: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Revoke all target keys and return one newly-created key."""
-    _require_tenant_admin(actor_tenant_id, actor_role)
+    _require_tenant_admin(actor_tenant_id, actor_role, "api_key:create")
     target = _resolve_target(actor_tenant_id, user_id, email)
 
     with get_db_session() as session:
@@ -164,7 +171,7 @@ def revoke_user_api_keys(
     email: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Soft-delete every active API key for a tenant user."""
-    _require_tenant_admin(actor_tenant_id, actor_role)
+    _require_tenant_admin(actor_tenant_id, actor_role, "api_key:create")
     target = _resolve_target(actor_tenant_id, user_id, email)
     revoked_count = soft_delete_tokens_by_user(target["user_id"], actor_user_id)
     if revoked_count == 0:
@@ -187,18 +194,29 @@ def list_tenant_api_keys(
     sort_order: str = "desc",
 ) -> Dict[str, Any]:
     """List active keys, with metadata-only access for observers and cross-tenant administrators."""
-    is_admin = has_any_role(actor_role, {"ADMIN", "SU"})
-    is_observer = has_any_role(actor_role, {"OPS"}) and not is_admin
+    can_view = has_permission(actor_role, "api_key:view")
+    is_admin = is_tenant_admin(actor_role)
+    is_observer = can_view and not is_admin
     if not is_observer:
-        _require_tenant_admin(actor_tenant_id, actor_role)
+        _require_tenant_admin(actor_tenant_id, actor_role, "api_key:create")
     cross_tenant = tenant_id != actor_tenant_id
-    if cross_tenant and not has_any_role(actor_role, {"SU"}):
+    if cross_tenant and not is_super_admin(actor_role):
         raise NotFoundException("Tenant not found")
     result = list_active_tokens_by_tenant(tenant_id, page, page_size, sort_order)
 
     enrich_cas_usernames(result.get("items", []), {
         "owner_cas_username": "user_id", "creator_cas_username": "created_by",
     })
+    owner_roles = {
+        str(item.get("owner_role") or "") for item in result.get("items", [])
+    }
+    owner_role_names = role_names_for(sorted(role for role in owner_roles if role))
+    for item in result.get("items", []):
+        role = str(item.get("owner_role") or "")
+        # Only custom roles need a display name here; built-in roles keep the
+        # existing payload shape and are labelled by the frontend.
+        if role in owner_role_names:
+            item["owner_role_name"] = owner_role_names[role]
     if is_observer or cross_tenant:
         for item in result.get("items", []):
             item.pop("access_key", None)
