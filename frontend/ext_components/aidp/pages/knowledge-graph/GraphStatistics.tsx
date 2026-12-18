@@ -28,6 +28,7 @@ function Distribution({
   counts,
   total,
   label,
+  description,
   color,
   format,
 }: {
@@ -35,6 +36,7 @@ function Distribution({
   counts: Record<string, number>;
   total: number;
   label: (key: string) => string;
+  description?: (key: string) => string | undefined;
   color?: (key: string) => string;
   format: Intl.NumberFormat;
 }) {
@@ -50,31 +52,42 @@ function Distribution({
           .slice(0, all ? entries.length : PREVIEW)
           .map(([key, count]) => {
             const name = label(key);
+            const explanation = description?.(key);
             const tone = color?.(key) ?? "var(--color-brand)";
             return (
-              <li className="contents text-xs" key={key}>
-                <Tooltip title={name === key ? key : name + " (" + key + ")"}>
-                  <span className="truncate text-gray-700">{name}</span>
-                </Tooltip>
-                <div
-                  aria-hidden
-                  className="h-1.5 overflow-hidden rounded-full bg-gray-100"
+              <Tooltip
+                key={key}
+                placement="right"
+                trigger={["hover", "focus"]}
+                title={
+                  explanation ?? (name === key ? key : name + " (" + key + ")")
+                }
+              >
+                <li
+                  className={`col-span-full grid grid-cols-subgrid items-center text-xs ${explanation ? "cursor-help rounded hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)]" : ""}`}
+                  tabIndex={explanation ? 0 : undefined}
                 >
+                  <span className="truncate text-gray-700">{name}</span>
                   <div
-                    className="h-full rounded-full"
-                    style={{
-                      backgroundColor: tone,
-                      width:
-                        total > 0
-                          ? Math.min(100, (count * 100) / total) + "%"
-                          : "0%",
-                    }}
-                  />
-                </div>
-                <span className="min-w-8 text-right font-medium tabular-nums">
-                  {format.format(count)}
-                </span>
-              </li>
+                    aria-hidden
+                    className="h-1.5 overflow-hidden rounded-full bg-gray-100"
+                  >
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        backgroundColor: tone,
+                        width:
+                          total > 0
+                            ? Math.min(100, (count * 100) / total) + "%"
+                            : "0%",
+                      }}
+                    />
+                  </div>
+                  <span className="min-w-8 text-right font-medium tabular-nums">
+                    {format.format(count)}
+                  </span>
+                </li>
+              </Tooltip>
             );
           })}
       </ul>
@@ -168,6 +181,7 @@ export default function GraphStatistics({
             counts={data.edge_statistics}
             total={data.total_edge_count}
             label={relations.label}
+            description={relations.description}
             format={format}
           />
         </>

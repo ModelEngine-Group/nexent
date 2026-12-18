@@ -162,8 +162,9 @@ export default function AidpGraphEdgeDetail({
     }
     if (relation === "node_2_event" && head)
       return t("aidpKnowledge.graphParticipant");
-    if (relation === "cite" || relation === "implicit_cite")
-      return t(head ? "aidpKnowledge.graphCiting" : "aidpKnowledge.graphCited");
+    // AIDP points from the referenced document to the document that lists it.
+    if (relation === "cite")
+      return t(head ? "aidpKnowledge.graphCited" : "aidpKnowledge.graphCiting");
     return [side, nodeTypeName(node.type)].filter(Boolean).join(" · ");
   };
   const direct =
