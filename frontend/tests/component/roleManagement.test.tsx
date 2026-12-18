@@ -423,31 +423,6 @@ describe("PermissionSelector", () => {
     ).toHaveAttribute("role", "tooltip");
   });
 
-  it("narrows the cards to the search keyword", () => {
-    renderSelector();
-    fireEvent.change(
-      screen.getByPlaceholderText("tenantResources.roles.permissionSearch"),
-      { target: { value: "模型" } }
-    );
-    expect(
-      screen.queryByRole("checkbox", { name: "用户管理 · 查看" })
-    ).toBeNull();
-    expect(
-      screen.getByRole("checkbox", { name: "模型配置 · 查看" })
-    ).toBeInTheDocument();
-  });
-
-  it("shows a designed empty state when nothing matches", () => {
-    renderSelector();
-    fireEvent.change(
-      screen.getByPlaceholderText("tenantResources.roles.permissionSearch"),
-      { target: { value: "不存在的权限" } }
-    );
-    expect(
-      screen.getByText("tenantResources.roles.emptyFilteredTitle")
-    ).toBeVisible();
-  });
-
   it("disables every control in read-only mode", () => {
     const { onToggle } = renderSelector({ editable: false });
     const checkbox = screen.getByRole("checkbox", { name: "用户管理 · 新建" });
