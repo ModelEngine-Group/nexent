@@ -10,6 +10,9 @@ vi.mock("@assistant-ui/react", async (importOriginal) => ({
 vi.mock("../../app/[locale]/newchat/ui/sources-panel-context", () => ({
   useSourcesPanelActions: () => ({ open: vi.fn() }),
 }));
+vi.mock("@/hooks/agent/useToolDisplayNames", () => ({
+  useToolDisplayNames: () => (name: string) => name,
+}));
 import { ToolFallback } from "../../app/[locale]/newchat/ui/tool-fallback";
 it.each([true, false])(
   "uses the common tool card for isError=%s even after a completed run",

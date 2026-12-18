@@ -65,7 +65,7 @@ import { createFinalAnswerProjection } from "@/lib/finalAnswerProjection";
 import { parseAutomationProposal } from "@/features/agentAutomation/parseProposal";
 import { publishAutomationConfirmation } from "@/features/agentAutomation/confirmationEvent";
 import { unwrapFinalAnswer } from "@/lib/finalAnswerEnvelope";
-import type { SkillParam, ToolParam } from "@/types/agentConfig";
+import type { SkillParam, ToolParam, ToolDisplayTextPack } from "@/types/agentConfig";
 import type {
   ClarificationResponse,
   HumanInteractionEvent,
@@ -162,6 +162,7 @@ export interface Nl2aToolRecommendation {
   labels: string[];
   inputs: Record<string, unknown>;
   score: number;
+  display_text?: ToolDisplayTextPack;
 }
 
 export type Nl2AgentCardActionSubtype =

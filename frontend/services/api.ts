@@ -285,6 +285,8 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/tool/openapi_service/${encodeURIComponent(serviceName)}`,
     labels: `${API_BASE_URL}/tool/labels`,
     updateLabels: `${API_BASE_URL}/tool/labels`,
+    displayText: `${API_BASE_URL}/tool/display_text`,
+    managedDisplayText: `${API_BASE_URL}/tool/managed_display_text`,
   },
   evaluationSets: {
     list: `${API_BASE_URL}/evaluation-sets`,

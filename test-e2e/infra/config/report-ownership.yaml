@@ -177,6 +177,7 @@ feature_overrides:
   CHAT-TRAJECTORY: observability
   FAF-001: runtime
   MCP-REMOTE-SSL-VERIFY: mcp
+  MCP-TOOL-DISPLAY-TEXT: mcp
   MSRF-001: model
   NAV-MENU-VISIBILITY: system
   NL2AGENT-PROTOCOL: agent_config

@@ -94,7 +94,8 @@ class TestGetTools:
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.list_mcp_service_tools_by_id')
-    def test_get_tools_success(self, mock_list_tools, mock_auth):
+    @patch('management.api.mcp.remote_mcp.enrich_mcp_tools')
+    def test_get_tools_success(self, mock_enrich, mock_list_tools, mock_auth):
         mock_auth.return_value = ("uid", "tid", "en")
         mock_tool = MagicMock()
         mock_tool.model_dump.return_value = {"name": "tool1", "description": "desc"}
@@ -105,6 +106,7 @@ class TestGetTools:
         data = resp.json()
         assert data["status"] == "success"
         assert len(data["tools"]) == 1
+        mock_enrich.assert_called_once()
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.list_mcp_service_tools_by_id')
