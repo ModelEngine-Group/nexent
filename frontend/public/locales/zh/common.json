@@ -8934,5 +8934,8 @@
   "tenantResources.groups.batchDeleteConfirmCheckboxChildrenOnly": "我已了解将删除 {{selected}}（含 {{descendants}}）",
   "tenantResources.groups.batchDeleteConfirmCheckboxMembersOnly": "我已了解将删除 {{selected}}并解除 {{members}}",
   "tenantResources.groups.subtreeMembersLabelPrefix": "含下级用户组共: ",
-  "tenantResources.roles.lockedDependency": "该权限是已选权限（{{dependents}}）的必要前提，取消请先取消对应权限。"
+  "tenantResources.roles.lockedDependency": "该权限是已选权限（{{dependents}}）的必要前提，取消请先取消对应权限。",
+  "tenantResources.roles.scopeHint": "「全租户」不是单独的操作，而是把已勾选的操作（查看/编辑/删除等）扩大到本租户内其他人创建的资源。不勾时只能操作自己创建的和分享给你的；勾选后可操作全租户（私有资源除外）。需先勾选具体操作。",
+  "tenantResources.roles.scopeNote": "已对「{{resources}}」开启全租户：{{actions}} 可作用于本租户内其他人创建的资源（私有除外）。",
+  "tenantResources.roles.scopeNoAction": "尚未勾选操作"
 }

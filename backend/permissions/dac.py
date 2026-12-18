@@ -14,7 +14,12 @@ from contracts.constants.constants import (
     PERMISSION_PRIVATE,
     PERMISSION_READ,
 )
-from contracts.roles import has_any_role, normalize_roles, roles_from_record
+from contracts.roles import (
+    CUSTOM_ROLE_PATTERN,
+    has_any_role,
+    normalize_roles,
+    roles_from_record,
+)
 from permissions.models import Resource, ResourceAccess
 
 
@@ -34,14 +39,22 @@ class ResourceAccessControl:
         user_groups=None,
         user_tenant_id=None,
         asset_owner_tenant_id=None,
+        full_scope: bool = False,
     ) -> ResourceAccess:
-        """Union each role's resource grant without weakening any role's boundaries."""
+        """Union each role's resource grant without weakening any role's boundaries.
+
+        ``full_scope`` widens a non-creator's reach to every non-private resource
+        in the tenant (the ``<resource>:full_scope`` grant). It never crosses the
+        tenant or private boundaries, and never overrides the asset-owner or
+        DataMate source rules.
+        """
         try:
             roles = normalize_roles(role, allow_empty=True)
         except ValueError:
             return ResourceAccess.deny()
         grants = [ResourceAccessControl._check_one(
-            resource, user_id, item, user_groups, user_tenant_id, asset_owner_tenant_id
+            resource, user_id, item, user_groups, user_tenant_id,
+            asset_owner_tenant_id, full_scope,
         ) for item in roles if item != "OPS"]
         return max(grants, key=lambda grant: (grant.can_edit, grant.can_read), default=ResourceAccess.deny())
 
@@ -53,6 +66,7 @@ class ResourceAccessControl:
         user_groups: Optional[List[object]] = None,
         user_tenant_id: Optional[str] = None,
         asset_owner_tenant_id: Optional[str] = None,
+        full_scope: bool = False,
     ) -> ResourceAccess:
         """Resolve access for one resource.
 
@@ -94,6 +108,10 @@ class ResourceAccessControl:
 
         if str(resource.created_by or "") == normalized_user_id:
             return ResourceAccess.creator(matched_groups=matched_groups)
+        if full_scope:
+            # Tenant-wide scope: edit every non-private resource in this tenant,
+            # regardless of group membership. Private resources stay hidden.
+            return _check_management_access(resource)
         if has_any_role(normalized_role, MANAGEMENT_ROLES):
             return _check_management_access(resource)
         access = _check_group_access(
@@ -152,8 +170,17 @@ def _check_group_access(
     resource_groups: List[object],
     user_groups: List[object],
 ) -> ResourceAccess:
-    """Resolve access for users whose permission is group-scoped."""
-    if not has_any_role(role, GROUP_ACCESS_ROLES) or _is_private(resource):
+    """Resolve access for users whose permission is group-scoped.
+
+    Built-in USER/DEV and custom roles (R<number>) are all group-scoped: a
+    matched group's EDIT grants edit, READ grants read. Custom roles follow
+    DEV semantics (group EDIT is editable); the USER read-only cap is applied
+    by the caller for built-in USER only.
+    """
+    is_group_scoped = has_any_role(role, GROUP_ACCESS_ROLES) or bool(
+        CUSTOM_ROLE_PATTERN.match(str(role or ""))
+    )
+    if not is_group_scoped or _is_private(resource):
         return ResourceAccess.deny()
 
     # Legacy data may leave both sides empty (NULL/empty groups). Keep the
@@ -193,6 +220,8 @@ def resolve_knowledge_permissions(
         return {record["index_name"]: None for record in records}
     role = roles_from_record(user_tenant or {})
     user_tenant_id = str((user_tenant or {}).get("tenant_id") or tenant_id or "")
+    from permissions.rbac import has_permission
+    full_scope = has_permission(role, "kb:full_scope", tenant_id=user_tenant_id or None)
     permissions = {}
     for record in records:
         index_name = record["index_name"]
@@ -211,6 +240,7 @@ def resolve_knowledge_permissions(
             ),
             user_id=user_id, role=role, user_groups=groups,
             user_tenant_id=effective_tenant, asset_owner_tenant_id=asset_owner_tenant_id,
+            full_scope=full_scope,
         )
         permissions[index_name] = access.permission_label
     return permissions

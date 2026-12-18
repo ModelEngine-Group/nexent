@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 
 import { Checkbox, Tooltip } from "antd";
-import { Lock } from "lucide-react";
+import { Info, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -124,6 +124,31 @@ export default function PermissionSelector({
     return `${name} · ${action}`;
   };
 
+  // When full_scope is on, summarize which actions it widens and to whom.
+  const scopeNote = (rows: SelectorRow[], selected: Set<string>): string => {
+    const scopeRows = rows.filter((row) =>
+      selected.has(`${row.resource.key}:full_scope`)
+    );
+    if (scopeRows.length === 0) return "";
+    const actionCodes = new Set<string>();
+    scopeRows.forEach((row) => {
+      row.resource.points.forEach((point) => {
+        const action = pointAction(point.code);
+        if (action !== "full_scope" && selected.has(point.code)) {
+          actionCodes.add(action);
+        }
+      });
+    });
+    const names = actions
+      .filter((a) => actionCodes.has(a.code))
+      .map((a) => (isEnglish ? a.name_en : a.name_zh));
+    const rowNames = scopeRows.map((row) => row.name).join("、");
+    return t("tenantResources.roles.scopeNote", {
+      actions: names.join("、") || t("tenantResources.roles.scopeNoAction"),
+      resources: rowNames,
+    });
+  };
+
   const renderPoint = (
     row: SelectorRow,
     action: PermissionAction,
@@ -198,8 +223,26 @@ export default function PermissionSelector({
                     {t("tenantResources.roles.menuPermission")}
                   </th>
                   {actions.map((action) => (
-                    <th key={action.code} scope="col">
+                    <th
+                      key={action.code}
+                      scope="col"
+                      className={
+                        action.code === "full_scope"
+                          ? styles.scopeCol
+                          : undefined
+                      }
+                    >
                       {isEnglish ? action.name_en : action.name_zh}
+                      {action.code === "full_scope" ? (
+                        <Tooltip title={t("tenantResources.roles.scopeHint")}>
+                          <span
+                            className={styles.scopeInfo}
+                            aria-label={t("tenantResources.roles.scopeHint")}
+                          >
+                            <Info size={12} aria-hidden="true" />
+                          </span>
+                        </Tooltip>
+                      ) : null}
                     </th>
                   ))}
                 </tr>
@@ -209,7 +252,12 @@ export default function PermissionSelector({
                   <tr key={row.key}>
                     <td className={styles.resourceName}>{row.name}</td>
                     {actions.map((action) => (
-                      <td key={action.code} className={styles.pointCell}>
+                      <td
+                        key={action.code}
+                        className={`${styles.pointCell} ${
+                          action.code === "full_scope" ? styles.scopeCol : ""
+                        }`}
+                      >
                         {renderPoint(row, action, row.name)}
                       </td>
                     ))}
@@ -217,6 +265,12 @@ export default function PermissionSelector({
                 ))}
               </tbody>
             </table>
+            {scopeNote(rows, permissions) ? (
+              <p className={styles.scopeNote}>
+                <Info size={12} aria-hidden="true" />
+                {scopeNote(rows, permissions)}
+              </p>
+            ) : null}
           </section>
         );
       })}

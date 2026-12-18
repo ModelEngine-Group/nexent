@@ -92,7 +92,7 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
     _point("agent", "delete", "从智能体列表中删除有权管理的智能体。",
            "Delete an agent you manage from the agent list."),
     _point("agent", "full_scope", "将已勾选的操作扩大到本租户内其他人创建的智能体。需搭配具体操作使用。",
-           "View and edit agents created by others in this tenant."),
+           "Extend the selected actions to agents created by others in this tenant. Combine with the action points."),
     # 记忆
     _point("mem.tenant", "view", "在资源管理的“记忆设置”中查看租户配置，浏览租户记忆内容。",
            "View tenant settings under Memory Settings in Resource Management and browse tenant memories."),
@@ -112,7 +112,7 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
     _point("evaluation", "delete", "从评测列表中删除有权管理的评测任务。",
            "Remove an evaluation task you manage from the list."),
     _point("evaluation", "full_scope", "将已勾选的操作扩大到本租户内其他人创建的评测任务。需搭配具体操作使用。",
-           "View and edit evaluation tasks created by others in this tenant."),
+           "Extend the selected actions to evaluation tasks created by others in this tenant. Combine with the action points."),
     # 智能体市场管理
     _point("agent_market", "view", "查看智能体的上架申请和审核状态。",
            "See agent listing requests and their review status."),
@@ -125,7 +125,7 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
     _point("agent_market", "audit", "审核智能体的上架申请，决定通过或驳回。",
            "Approve or reject requests to list agents in the marketplace."),
     _point("agent_market", "full_scope", "将已勾选的操作扩大到本租户所有智能体的上架记录。需搭配具体操作使用。",
-           "View and edit all agent listings in this tenant."),
+           "Extend the selected actions to all agent listings in this tenant. Combine with the action points."),
     # MCP 市场管理
     _point("mcp_market", "view", "查看 MCP 服务的上架申请和审核状态。",
            "See MCP service listing requests and their review status."),
@@ -138,7 +138,7 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
     _point("mcp_market", "audit", "审核 MCP 服务的上架申请，决定通过或驳回。",
            "Approve or reject requests to list MCP services in the marketplace."),
     _point("mcp_market", "full_scope", "将已勾选的操作扩大到本租户所有 MCP 服务的上架记录。需搭配具体操作使用。",
-           "View and edit all MCP service listings in this tenant."),
+           "Extend the selected actions to all MCP service listings in this tenant. Combine with the action points."),
     # MCP 服务管理
     _point("mcp", "view", "查看已接入的 MCP 服务和每个服务提供的工具。",
            "Browse connected MCP services and the tools each service provides."),
@@ -149,7 +149,7 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
     _point("mcp", "delete", "移除已接入的 MCP 服务，停止通过该服务提供工具。",
            "Remove a connected MCP service and its tools from the list of available services."),
     _point("mcp", "full_scope", "将已勾选的操作扩大到本租户内其他人接入的 MCP 服务。需搭配具体操作使用。",
-           "View and edit MCP services connected by others in this tenant."),
+           "Extend the selected actions to MCP services connected by others in this tenant. Combine with the action points."),
     # 技能市场管理
     _point("skill_market", "view", "查看技能的上架申请和审核状态。",
            "See skill listing requests and their review status."),
@@ -162,7 +162,7 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
     _point("skill_market", "audit", "审核技能的上架申请，决定通过或驳回。",
            "Approve or reject requests to list skills in the marketplace."),
     _point("skill_market", "full_scope", "将已勾选的操作扩大到本租户所有技能的上架记录。需搭配具体操作使用。",
-           "View and edit all skill listings in this tenant."),
+           "Extend the selected actions to all skill listings in this tenant. Combine with the action points."),
     # 技能管理
     _point("skill", "view", "浏览可用的技能，查看技能说明和使用方法。",
            "Browse available skills and see how to use them."),
@@ -173,7 +173,7 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
     _point("skill", "delete", "从技能列表中移除有权管理的技能。",
            "Delete a skill you manage from the skill list."),
     _point("skill", "full_scope", "将已勾选的操作扩大到本租户内其他人添加的技能。需搭配具体操作使用。",
-           "View and edit skills added by others in this tenant."),
+           "Extend the selected actions to skills added by others in this tenant. Combine with the action points."),
     # 用户管理
     _point("user", "view", "在资源管理的“用户”页签查看租户成员及其角色和用户组。",
            "See tenant members, their roles, and their groups on the Users tab in Resource Management."),

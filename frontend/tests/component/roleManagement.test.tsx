@@ -494,6 +494,48 @@ describe("PermissionSelector", () => {
     ).not.toBeDisabled();
   });
 
+  it("explains the scope column and summarizes the widened actions", () => {
+    const catalogWithScope: PermissionPage[] = CATALOG.map((page) =>
+      page.key === "kb"
+        ? {
+            ...page,
+            resources: page.resources.map((resource) => ({
+              ...resource,
+              points: [
+                ...resource.points,
+                point("kb", "edit", ["kb:view"]),
+                point("kb", "full_scope", ["kb:view"]),
+              ],
+            })),
+          }
+        : page
+    );
+    const actionsWithScope: PermissionAction[] = [
+      ...ACTIONS,
+      { code: "edit", name_zh: "编辑", name_en: "Edit" },
+      { code: "full_scope", name_zh: "全租户", name_en: "Tenant-wide" },
+    ];
+    render(
+      <PermissionSelector
+        catalog={catalogWithScope}
+        actions={actionsWithScope}
+        index={buildCatalogIndex(catalogWithScope)}
+        permissions={new Set(["kb:view", "kb:edit", "kb:full_scope"])}
+        editable
+        activePageKey={null}
+        onActivePageChange={noop}
+        onToggle={vi.fn()}
+        onBulk={vi.fn()}
+      />
+    );
+    // The scope header carries an explanatory tooltip affordance.
+    expect(document.querySelector("span[class*='scopeInfo']")).not.toBeNull();
+    // The card summarizes which actions are widened tenant-wide.
+    expect(
+      screen.getByText("tenantResources.roles.scopeNote")
+    ).toBeInTheDocument();
+  });
+
   it("disables every control in read-only mode", () => {
     const { onToggle } = renderSelector({ editable: false });
     const checkbox = screen.getByRole("checkbox", { name: "用户管理 · 新建" });
