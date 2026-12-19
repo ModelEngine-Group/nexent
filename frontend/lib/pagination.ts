@@ -1,7 +1,21 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import type { SelectProps } from "antd/es/select";
+
 /** Page-size options shared by the paginated resource tables. */
 export const PAGE_SIZE_OPTIONS = [10, 12, 20, 30, 50];
+
+/**
+ * Props for a table pagination's page-size select (`showSizeChanger`).
+ *
+ * antd 6 hardcodes `showSearch` on this select, which keeps its internal
+ * a11y input editable — after the dropdown is used, a blinking caret stays
+ * in the "N 条/页" box until focus moves elsewhere. Page sizes are short
+ * fixed lists, so search adds nothing: disabling it keeps the input
+ * read-only (no caret) while keyboard access (Tab, arrows, Enter) still
+ * works.
+ */
+export const PAGE_SIZE_SELECT_PROPS: SelectProps = { showSearch: false };
 
 /** Rows per page before the reader picks a size. */
 export const DEFAULT_PAGE_SIZE = 10;

@@ -27,7 +27,7 @@ import {
   type SkillListItem,
 } from "@/services/skillService";
 import log from "@/lib/logger";
-import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
 import { InstallOfficialSkillsModal } from "@/components/skill/InstallOfficialSkillsModal";
 
@@ -804,11 +804,7 @@ export default function SkillList({
         pagination={{
           current: page,
           pageSize,
-          // antd 6 hardcodes showSearch on the page-size select, which keeps
-          // an editable caret blinking in the "10 条/页" box after the
-          // dropdown is used. The page sizes are a tiny fixed list, so
-          // search adds nothing: disable it to keep the select read-only.
-          showSizeChanger: { showSearch: false },
+          showSizeChanger: PAGE_SIZE_SELECT_PROPS,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
           onChange: (nextPage, nextPageSize) => {
             // A new page size restarts from page 1.
