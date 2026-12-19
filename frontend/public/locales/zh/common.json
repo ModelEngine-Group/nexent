@@ -6208,6 +6208,7 @@
   "tagManagement.message.definitionSaved": "标签已保存",
   "tagManagement.message.definitionDeleted": "标签已删除",
   "tagManagement.message.definitionInUse": "该标签正被资源使用（{{count}} 处），请先移除资源上的相关标签",
+  "tagManagement.message.definitionHasValues": "该标签下仍有标签值，请刷新列表后重试",
   "tagManagement.message.definitionNotFound": "该标签不存在或已被删除，请刷新后重试",
   "tagManagement.message.valueSaved": "标签值已保存",
   "tagManagement.message.valueDeleted": "标签值已删除",

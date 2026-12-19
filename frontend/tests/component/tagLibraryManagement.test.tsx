@@ -377,6 +377,47 @@ it("maps a backend definition conflict payload to a localized message", async ()
   ).not.toBeInTheDocument();
 });
 
+it("maps a definition conflict raised by leftover values to a values hint", async () => {
+  const user = userEvent.setup();
+  // The stale list cannot cascade an unseen value, so the backend 409 fires
+  // with zero assignments; the toast must guide a refresh instead of asking
+  // the user to remove assignments that do not exist.
+  vi.mocked(tagManagementApi.getDefinitionUsage).mockResolvedValue({
+    definition_id: 10,
+    active_value_count: 0,
+    active_usage_count: 0,
+    value_capacity: 1000,
+  });
+  vi.mocked(tagManagementApi.deleteValue).mockResolvedValue({ success: true });
+  vi.mocked(tagManagementApi.deleteDefinition).mockRejectedValue(
+    new ApiError(409, "Request failed: 409", null, {
+      message: {
+        message:
+          "Cannot delete a tag definition with values or active assignments",
+        details: {
+          definition_id: 10,
+          active_value_count: 1,
+          active_usage_count: 0,
+        },
+      },
+    })
+  );
+  showTags();
+  const row = (await screen.findByText("Department")).closest("tr")!;
+  await user.click(
+    within(row).getByRole("button", { name: "tagManagement.action.delete" })
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.confirm" })
+  );
+  expect(
+    await screen.findByText("tagManagement.message.definitionHasValues")
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText(/tagManagement.message.definitionInUse/)
+  ).not.toBeInTheDocument();
+});
+
 it("maps a backend value conflict payload to a localized message", async () => {
   const user = userEvent.setup();
   vi.mocked(tagManagementApi.deleteValue).mockRejectedValue(

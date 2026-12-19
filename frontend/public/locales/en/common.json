@@ -6280,6 +6280,7 @@
   "tagManagement.message.definitionSaved": "Tag saved",
   "tagManagement.message.definitionDeleted": "Tag deleted",
   "tagManagement.message.definitionInUse": "This tag is used by resources ({{count}} assignments); remove those tag assignments first",
+  "tagManagement.message.definitionHasValues": "This tag still has values; refresh the list and delete the tag again",
   "tagManagement.message.definitionNotFound": "This tag no longer exists; refresh the list and retry",
   "tagManagement.message.valueSaved": "Value saved",
   "tagManagement.message.valueDeleted": "Tag value deleted",

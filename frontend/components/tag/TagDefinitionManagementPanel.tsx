@@ -83,10 +83,18 @@ function resolveTagDeleteFailureText(
     }
   }
   switch (backendMessage) {
-    case TAG_DEFINITION_CONFLICT_MESSAGE:
-      return t("tagManagement.message.definitionInUse", {
-        count: details.active_usage_count ?? 0,
-      });
+    case TAG_DEFINITION_CONFLICT_MESSAGE: {
+      // The backend raises this 409 when the definition still has values OR
+      // still has active assignments; the assignments copy only reads right
+      // when a usage count is present.
+      const usageCount = Number(details.active_usage_count ?? 0);
+      if (usageCount > 0) {
+        return t("tagManagement.message.definitionInUse", {
+          count: usageCount,
+        });
+      }
+      return t("tagManagement.message.definitionHasValues");
+    }
     case TAG_VALUE_CONFLICT_MESSAGE:
       return t("tagManagement.message.valueInUse");
     case "Tag definition not found":
