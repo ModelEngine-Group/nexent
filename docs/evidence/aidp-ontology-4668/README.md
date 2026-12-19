@@ -1,6 +1,21 @@
 # AIDP ontology and knowledge management · PR [#4668](https://github.com/ModelEngine-Group/nexent/pull/4668)
 
-Chromium screenshots from [d52a3f8ae](https://github.com/ModelEngine-Group/nexent/commit/d52a3f8ae7bd08356cb8cf0a89a807010ebde24e). The Windows frontend and WSL services ran from the same checkout with isolated PostgreSQL and Redis. A local AIDP simulator supplied test data and controlled export responses.
+The catalog and task screenshots come from [e4712120c](https://github.com/ModelEngine-Group/nexent/commit/e4712120cabba4bcef0f399de731a37f788abb27). Other Chromium screenshots come from [d52a3f8ae](https://github.com/ModelEngine-Group/nexent/commit/d52a3f8ae7bd08356cb8cf0a89a807010ebde24e). The Windows frontend and WSL services ran from the same checkout with isolated PostgreSQL and Redis. A local AIDP simulator supplied test data and controlled export responses.
+
+## Knowledge base totals
+
+The browser issued one Nexent list request per scenario. Each query used a separate cache key. The simulator logged the AIDP calls below. The gateway returns the number of knowledge bases visible to the signed-in user after permission checks.
+
+| First AIDP page | List requests | Legacy Count calls | Nexent result |
+| --- | ---: | ---: | --- |
+| Includes a positive total | 1 | 0 | HTTP 200, one accessible knowledge base |
+| Includes zero | 1 | 0 | HTTP 200, empty list |
+| Omits the total | 1 | 1 | HTTP 200, one matching knowledge base |
+| Omits the total and Count returns 404 | 1 | 1 | HTTP 502, list load failed |
+
+The first page used the normal page size of 100. A separate unit test verified that a reported total of 101 requests pages 1 and 2 exactly once each.
+
+![Knowledge base list loaded with the legacy Count route disabled](catalog-current.png)
 
 ## Entity properties
 
@@ -36,7 +51,7 @@ The JSON editor marked `doc_type` for clearing and retained seconds in `effectiv
 
 ## Task type filter
 
-Selecting a type requested page 1 with the corresponding `task_type`. Both All and Reset removed the parameter.
+The list and filter use the same action labels. Selecting a type requested page 1 with the corresponding `task_type`. Both All and Reset removed the parameter.
 
 ![Task type selection in the column header](task-filter.png)
 
