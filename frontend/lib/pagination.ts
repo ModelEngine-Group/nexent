@@ -3,7 +3,7 @@
 import type { SelectProps } from "antd/es/select";
 
 /** Page-size options shared by the paginated resource tables. */
-export const PAGE_SIZE_OPTIONS = [10, 12, 20, 30, 50];
+export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 /**
  * Props for a table pagination's page-size select (`showSizeChanger`).
