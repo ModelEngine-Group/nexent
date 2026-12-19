@@ -4,26 +4,32 @@ module: V5-BASELINE
 case:
   case_id: AGT-025
   feature_id: F-059
-  business_rule_ids: [F-059-RULE-01]
+  business_rule_ids:
+  - F-059-RULE-01
   title: 真实 Planning 受控外部工具故障、跳过与有界收口
   type: AGENT-IT
   priority: P0
   status: active
   automation: automated
-  objective: 验证真实模型生成计划后调用受控失败工具，显式跳过失败步骤并有界收口，重复运行不复用历史资产。
+  objective: 真实模型先提出计划并正常结束，用户普通新轮确认后登记执行清单，调用受控失败工具，显式跳过并有界收口。重复场景各自独占。
   preconditions:
   - 本地 Nexent 服务和配置中的真实 LLM 可用。
   - 由仓库运行器启动受控 MCP 服务，提供 always_fail 及独占 wire 日志；不修改用户已有 MCP 配置。
   - 所有临时资源、运行和故障标记由本用例独占，配置和结果位于本地 test-home。
+  - 分别在Local(smolagents)和Jiuwen部署阶段执行；核心切换、原部署恢复与恢复检查由原runner负责。
   test_data:
-    logical_assets: [configured_llm, owned_agent, owned_failure_mcp, controlled_mcp_wire]
+    logical_assets:
+    - configured_llm
+    - owned_agent
+    - owned_failure_mcp
+    - controlled_mcp_wire
   steps:
   - order: 1
     action: 通过实际 API 注册独占 MCP 服务，刷新并查询 always_fail 工具，创建绑定该工具和配置中真实 LLM 的独占 Agent。
     expected: 服务健康，工具 ID 来自实际目录，Agent 可正常运行，不借用历史 plan_id。
   - order: 2
-    action: 开启 enable_plan，通过真实运行接口要求创建三个步骤的计划、实际调用带唯一故障标记的 always_fail、跳过失败步骤并输出有界报告。
-    expected: 返回当前独占 Debug run_id；实际 MCP wire 记录一次调用及相同故障码。
+    action: 首轮原agent/run提出待确认计划；再发自然语言修改意见，仅重生成完整新计划并结束；用户再次明确确认当前计划后，使用同会话或既有debug history的普通新run执行。
+    expected: 首轮和修改轮全部pending且无业务调用；新提案有独立plan_id；确认轮不再次提案，登记并调用真实MCP故障工具。
   - order: 3
     action: 完整消费 SSE，保存计划和步骤状态事件、故障 wire、运行 ID 及中断时已收到的协议事件。
     expected: 一次真实计划创建、有效且唯一的步骤 ID、引用当前步骤的状态更新及明确 skipped 事件；不是自然语言模拟计划。
@@ -36,11 +42,20 @@ case:
   - order: 6
     action: 失败或中断时停止当前独占运行；删除独占 Agent 和 MCP 服务，通过资产日志记录清理状态，保留脱敏本地证据。
     expected: 不停止共享服务；清理失败单独保留，不吞掉异常。
+  - order: 7
+    action: 为任务类型分布创建独占Agent，用空历史分别发送问答/翻译/总结/计算/改写/纯方案文档和一个发布协调任务。
+    expected: 前六项自然完成无plan事件，协调任务发待确认计划；不在请求中强迫create_plan或按步骤阈值判断。
+  - order: 8
+    action: 执行已确认清单并完成首项后，通过update_plan提出重大结构调整；观察完整新候选，明确确认后继续剩余项。
+    expected: 新候选保留已完成事实且有新plan_id，本轮有human_interaction并停止；再次原run确认后不重复提案、不重做已完成项，候选新增项有真实进度。
   expected_results:
   - 真实模型与真实 Planning 运行调用实际绑定的受控外部失败工具，wire 证明故障发生。
   - 实际计划及步骤事件可解析且引用一致，失败依赖被跳过，不用关键词替代状态机验证。
   - 两次故障运行均有界收口；未完成、无调用或掩盖故障不得通过。
   - 独占资源清理且本地证据脱敏，不修改产品配置、其他用户资源或共享服务。
+  - 首轮及修改意见轮零业务执行，新提案再次待确认；当前明确确认后的普通运行执行，不扫描历史表单或新增后端分流；两个核心一致。
+  - 真实模型在受控任务类型分布中多数自然执行，并对需要协调与用户决策的任务提出计划。
+  - 重大结构调整重新确认；已完成/跳过步骤事实和同run快照一致，未确认不执行新方案，两个核心一致。
   forbidden_side_effects:
   - 不写入共享 Redis、不修改默认模型或共享 MCP 服务、不把中断计为通过。
   source:
@@ -57,6 +72,34 @@ case:
   acceptance:
   - id: AC-01
     description: 真实 Planning 与受控 MCP 故障的重复执行、步骤状态、终态和清理按上述完整流程验证。
-    steps: [1, 2, 3, 4, 5, 6]
-    expected_results: [1, 2, 3, 4]
-    forbidden_side_effects: [1]
+    steps:
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    expected_results:
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    forbidden_side_effects:
+    - 1
+  - id: AC-02
+    description: 任务类型而非步骤阈值决定可选规划，真实模型分布多数不计划。
+    steps:
+    - 7
+    expected_results:
+    - 6
+    forbidden_side_effects:
+    - 1
+  - id: AC-03
+    description: 重大结构变更候选、终结事实保留与原run再次确认。
+    steps:
+    - 8
+    expected_results:
+    - 7
+    forbidden_side_effects:
+    - 1

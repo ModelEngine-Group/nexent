@@ -34,6 +34,7 @@ def test_ut_sdk_fps_025_role_resource_factory_and_override(language, role, porta
     expected = {**load_prompt(language, "agent/common_system"), **load_prompt(language, resource)}
     if not portable:
         code = load_prompt(language, "cores/smolagents/chat")
+        code["system_sections"]["planning_guidance"] = load_prompt(language, "agent/planning")["guidance"]
         expected["system_sections"].update(load_prompt(language, "agent/execution_environment"))
         expected["system_sections"].update(code["system_sections"])
         if role == "managed":
@@ -208,6 +209,7 @@ def test_role_override_rejects_protocol_sections_from_the_wrong_bundle(portable)
         expected = "system_sections are incomplete"
     else:
         code = load_prompt(language, "cores/smolagents/chat")
+        code["system_sections"]["planning_guidance"] = load_prompt(language, "agent/planning")["guidance"]
         template["system_sections"].update(load_prompt(language, "agent/execution_environment"))
         template["system_sections"].update(code["system_sections"])
         template["final_answer"] = {"post_messages": "{{task}}"}
@@ -243,7 +245,7 @@ def test_smolagents_executes_portable_stage_configuration(mocker, role, language
         "task": stage_templates[f"{role}_agent"]["task"], "report": stage_templates[f"{role}_agent"]["report"],
     }
     assert sections["system:self_verification_guidance"] == expected["system_sections"]["self_verification_guidance"]
-    assert expected["system_sections"]["planning_guidance"] in sections["system:execution_flow"]
+    assert load_prompt(language, "agent/planning")["guidance"] in sections["system:execution_flow"]
     assert "Keep the saved duty" in sections["system:duty"]
     assert "final_answer" not in config.prompt_templates
     assert "system:execution_flow" not in {item.id for item in items}

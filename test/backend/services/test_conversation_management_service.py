@@ -664,6 +664,7 @@ class TestConversationManagementService(unittest.TestCase):
         mock_history = {
             "conversation_id": 123,
             "conversation_title": "AI Chat",
+            "first_turn_pending": True,
             "agent_id": 7,
             "runtime_metadata": {"tenant": {"region": "cn"}},
             "runtime_metadata_version": 3,
@@ -701,6 +702,7 @@ class TestConversationManagementService(unittest.TestCase):
         self.assertEqual(result[0]["conversation_id"],
                          "123")  # Converted to string
         self.assertEqual(result[0]["conversation_title"], "AI Chat")
+        self.assertTrue(result[0]["first_turn_pending"])
         self.assertEqual(result[0]["agent_id"], 7)
         self.assertEqual(
             result[0]["runtime_metadata"],

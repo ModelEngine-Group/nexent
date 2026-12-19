@@ -1,6 +1,7 @@
-from io import BytesIO
-import sys
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import types
+from io import BytesIO
 
 import pytest
 
@@ -8,35 +9,8 @@ pytest.importorskip("ijson")
 pytest.importorskip("openpyxl")
 pytest.importorskip("pypdf")
 
-fake_unstructured = types.ModuleType("unstructured_inference")
-fake_models = types.ModuleType("unstructured_inference.models")
-fake_tables = types.ModuleType("unstructured_inference.models.tables")
-fake_tables.tables_agent = types.SimpleNamespace(model=None)
-fake_logger = types.ModuleType("unstructured_inference.logger")
-fake_logger.logger = types.SimpleNamespace(
-    info=lambda *args, **kwargs: None,
-    warning=lambda *args, **kwargs: None,
-    error=lambda *args, **kwargs: None,
-)
-fake_models.tables = fake_tables
-fake_unstructured.models = fake_models
-fake_partition = types.ModuleType("unstructured.partition")
-fake_partition_auto = types.ModuleType("unstructured.partition.auto")
-fake_partition_auto.partition = lambda *args, **kwargs: []
-fake_partition.auto = fake_partition_auto
-sys.modules.setdefault("unstructured_inference", fake_unstructured)
-sys.modules.setdefault("unstructured_inference.models", fake_models)
-sys.modules.setdefault("unstructured_inference.models.tables", fake_tables)
-sys.modules.setdefault("unstructured_inference.logger", fake_logger)
-sys.modules.setdefault("unstructured", types.ModuleType("unstructured"))
-sys.modules.setdefault("unstructured.partition", fake_partition)
-sys.modules.setdefault("unstructured.partition.auto", fake_partition_auto)
-
-from sdk.nexent.data_process.file_splitter import FileSplitter
-
-
-def test_split_csv_recursively_preserves_header_and_rows():
-    splitter = FileSplitter()
+def test_split_csv_recursively_preserves_header_and_rows(file_splitter_module):
+    splitter = file_splitter_module.FileSplitter()
     source = b"name,value\nalpha,111111\nbeta,222222\ngamma,333333\n"
 
     parts = splitter.split_csv_by_size(source, max_size=25)
@@ -47,8 +21,8 @@ def test_split_csv_recursively_preserves_header_and_rows():
     assert b"gamma,333333" in parts[-1].getvalue()
 
 
-def test_copy_images_safe_ignores_image_construction_failure(monkeypatch):
-    splitter = FileSplitter()
+def test_copy_images_safe_ignores_image_construction_failure(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class ImageSource:
         anchor = "A1"
@@ -65,8 +39,8 @@ def test_copy_images_safe_ignores_image_construction_failure(monkeypatch):
     splitter.copy_images_safe(types.SimpleNamespace(_images=[ImageSource()]), destination)
 
 
-def test_split_excel_skips_blank_header_sheet(monkeypatch):
-    splitter = FileSplitter()
+def test_split_excel_skips_blank_header_sheet(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class Worksheet:
         def iter_rows(self, values_only=True):
@@ -83,8 +57,8 @@ def test_split_excel_skips_blank_header_sheet(monkeypatch):
     assert splitter.split_excel(b"x" * 20, max_size=5) == []
 
 
-def test_split_markdown_without_headers_recurses_to_terminal_level(monkeypatch):
-    splitter = FileSplitter()
+def test_split_markdown_without_headers_recurses_to_terminal_level(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class Document:
         page_content = "plain content"
@@ -104,8 +78,8 @@ def test_split_markdown_without_headers_recurses_to_terminal_level(monkeypatch):
     assert [part.getvalue() for part in parts] == [b"plain content"]
 
 
-def test_split_markdown_rebuilds_parent_header(monkeypatch):
-    splitter = FileSplitter()
+def test_split_markdown_rebuilds_parent_header(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class Document:
         def __init__(self, content, metadata):
@@ -132,15 +106,15 @@ def test_split_markdown_rebuilds_parent_header(monkeypatch):
     assert parts[1].getvalue().startswith(b"## Two\n")
 
 
-def test_split_pdf_by_parts_returns_empty_for_document_without_pages(monkeypatch):
-    splitter = FileSplitter()
+def test_split_pdf_by_parts_returns_empty_for_document_without_pages(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
     monkeypatch.setattr("pypdf.PdfReader", lambda _buffer: types.SimpleNamespace(pages=[]))
 
     assert splitter.split_pdf_by_parts(b"%PDF", target_parts=2) == []
 
 
-def test_convert_bytes_with_libreoffice_uses_discovered_output(monkeypatch, tmp_path):
-    splitter = FileSplitter()
+def test_convert_bytes_with_libreoffice_uses_discovered_output(file_splitter_module, monkeypatch, tmp_path):
+    splitter = file_splitter_module.FileSplitter()
     output_file = tmp_path / "converted.PDF"
 
     class TemporaryDirectory:
@@ -154,18 +128,18 @@ def test_convert_bytes_with_libreoffice_uses_discovered_output(monkeypatch, tmp_
         output_file.write_bytes(b"converted")
 
     monkeypatch.setattr(
-        "sdk.nexent.data_process.file_splitter.tempfile.TemporaryDirectory",
+        file_splitter_module.tempfile, "TemporaryDirectory",
         lambda: TemporaryDirectory(),
     )
-    monkeypatch.setattr("sdk.nexent.data_process.file_splitter.subprocess.run", run_conversion)
+    monkeypatch.setattr(file_splitter_module.subprocess, "run", run_conversion)
 
     result = splitter._convert_bytes_with_libreoffice(b"source", ".docx", ".pdf")
 
     assert result == b"converted"
 
 
-def test_file_process_pdf_with_target_parts_uses_part_splitter(monkeypatch):
-    splitter = FileSplitter()
+def test_file_process_pdf_with_target_parts_uses_part_splitter(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
     expected = [BytesIO(b"one"), BytesIO(b"two")]
     captured = {}
 

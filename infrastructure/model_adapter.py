@@ -261,17 +261,8 @@ def restore_model_snapshot(cfg: dict, tenant_id: str):
     return profile
 
 
-def project_saved_outlet(row):
-    """Return compatible read fields and review state without modifying the stored row."""
-    remainder = row.get("resolved_profile")
-    if row.get("profile_schema_version") is None:
-        if isinstance(remainder, dict) and "migration_error" in remainder:
-            return {"migration_status": "failed", "migration_diagnostic": remainder["migration_error"]}
-        return None
-    try:
-        profile = decode_resolved_model_profile(row, registered_references=model_service_references())
-    except ProfileStorageError:
-        return {"migration_status": "failed", "migration_diagnostic": {"category": "PROFILE_STORAGE_INVALID"}}
+def reasoning_capability_from_profile(profile):
+    """Project an already validated outlet without restoring the storage row again."""
     controls = []
     levels = []
     primary = "toggle"
@@ -284,6 +275,25 @@ def project_saved_outlet(row):
         elif control.mode == "budget_tokens":
             item.update(min=control.min, max=control.max)
         controls.append(item)
+    return {
+        "status": profile.capabilities.reasoning.status, "control": primary,
+        "levels": levels, "controls": controls, "default": profile.parameter_values.get("reasoning_effort", "auto"),
+        "provider_id": profile.identity.provider_id, "matched_model_id": profile.identity.request_model_id,
+        "matched_api": profile.connection.base_url, "source": "operator",
+    }
+
+
+def project_saved_outlet(row):
+    """Return compatible read fields and review state without modifying the stored row."""
+    remainder = row.get("resolved_profile")
+    if row.get("profile_schema_version") is None:
+        if isinstance(remainder, dict) and "migration_error" in remainder:
+            return {"migration_status": "failed", "migration_diagnostic": remainder["migration_error"]}
+        return None
+    try:
+        profile = decode_resolved_model_profile(row, registered_references=model_service_references())
+    except ProfileStorageError:
+        return {"migration_status": "failed", "migration_diagnostic": {"category": "PROFILE_STORAGE_INVALID"}}
     params = {key: value for key, value in profile.parameter_values.items()
               if key not in {"temperature", "top_p", "max_output_tokens", "max_tokens"}}
     custom = apply_extra_api_parameters({}, profile.extra_api_parameters)
@@ -291,10 +301,7 @@ def project_saved_outlet(row):
         params["__custom__"] = custom
     result = {"extra_params": params or None,
         "max_tokens": profile.parameter_values.get("max_output_tokens", profile.capabilities.context.output_limit),
-        "reasoning_capability": {"status": profile.capabilities.reasoning.status, "control": primary,
-            "levels": levels, "controls": controls, "default": profile.parameter_values.get("reasoning_effort", "auto"),
-            "provider_id": profile.identity.provider_id, "matched_model_id": profile.identity.request_model_id,
-            "matched_api": profile.connection.base_url, "source": "operator"},
+        "reasoning_capability": reasoning_capability_from_profile(profile),
         "profile_schema_version": profile.schema_version, "config_revision": profile.config_revision}
     migration = profile.provenance.provider_metadata.get("migration")
     if isinstance(migration, dict):

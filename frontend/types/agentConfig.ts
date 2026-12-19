@@ -283,6 +283,12 @@ export interface Tool {
   inputs?: string;
   category?: string;
   labels?: string[];
+  /** Captured MCP protocol title (annotations.title / title); display-only. */
+  protocol_title?: string | null;
+  /** Source-merged human-facing display text per locale; null fields fall back. */
+  display_text?: ToolDisplayTextPack;
+  /** Whether the current user may edit this tool's display text (service permission). */
+  display_text_editable?: boolean;
   /**
    * Knowledge base display names associated with this tool.
    * This is populated when the tool (e.g., knowledge_base_search) has knowledge bases configured.
@@ -294,6 +300,28 @@ export interface Tool {
    * E.g., ["mcp_model_unavailable"] when the selected model has been deleted.
    */
   unavailable_reasons?: string[];
+}
+
+/** Resolved human-facing display text for one locale (source-merged single value). */
+export interface ToolDisplayTextEntry {
+  display_name?: string | null;
+  display_description?: string | null;
+}
+
+/** Display text pack keyed by locale; absent locales/fields fall back to raw tool text. */
+export interface ToolDisplayTextPack {
+  zh?: ToolDisplayTextEntry;
+  en?: ToolDisplayTextEntry;
+}
+
+export type ToolDisplayLocale = "zh" | "en";
+
+/** Request payload for editing one locale of an MCP tool's display text. */
+export interface ToolDisplayTextUpdateRequest {
+  tool_id: number;
+  locale: ToolDisplayLocale;
+  display_name?: string | null;
+  display_description?: string | null;
 }
 
 export interface ToolParam {
@@ -690,6 +718,12 @@ export interface McpTool {
   name: string;
   description: string;
   parameters?: any;
+  /** Tool registry id; absent when the scanned tool is not yet persisted. */
+  tool_id?: number | null;
+  /** Source-merged human-facing display text per locale. */
+  display_text?: ToolDisplayTextPack;
+  /** Whether the current user may edit this tool's display text. */
+  display_text_editable?: boolean;
 }
 
 // MCP container interface definition

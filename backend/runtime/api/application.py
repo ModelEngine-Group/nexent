@@ -21,6 +21,7 @@ from runtime.agentos.model import create_model_router
 from runtime.agentos.model_administration import create_model_administration_router
 from runtime.agentos.prepared_run import create_prepared_run_router
 from runtime.agentos.resume import create_run_lifecycle_router
+from runtime.model.embedding_http import embedding_http_lifespan
 from runtime.model.service import ModelService
 from runtime.agentos.conversation_projection import recover_pending_turns
 from runtime.agentos.first_conversation import recover_first_turns
@@ -31,6 +32,7 @@ from infrastructure.model_adapter import get_adapter_from_config
 from runtime.agentos.debug import stop_agentos_debug as stop_agentos_debug
 from runtime.agentos.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation import create_evaluation_router
+from runtime.agentos.stop_monitor import prepared_run_stops
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
 from contracts.constants.environment import (
     NEXENT_AGENT_CORE, NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
@@ -93,6 +95,13 @@ async def recover_runtime_state():
 
 @asynccontextmanager
 async def runtime_lifespan(_app):
+    # Keep shared HTTP connections available until all Runtime producers drain.
+    async with embedding_http_lifespan(), _runtime_services(_app):
+        yield
+
+
+@asynccontextmanager
+async def _runtime_services(_app):
     if runtime_thread_manager.state is ManagerState.CREATED:
         runtime_thread_manager.start()
     set_default_thread_manager(runtime_thread_manager)
@@ -187,7 +196,10 @@ async def runtime_lifespan(_app):
                         await stop_system_configuration()
                     finally:
                         try:
-                            await journal_follower.close()
+                            try:
+                                await prepared_run_stops.close()
+                            finally:
+                                await journal_follower.close()
                         finally:
                             try:
                                 await runtime_thread_manager.shutdown(timeout=max(0, shutdown_deadline - time.monotonic()))

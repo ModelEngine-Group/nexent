@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { SourceIcon, SourceTitle } from "./sources";
+import { useToolDisplayNames } from "@/hooks/agent/useToolDisplayNames";
 
 const statusIconMap: Record<string, typeof LoaderIcon> = {
   running: LoaderIcon,
@@ -301,6 +302,8 @@ const ToolFallbackImpl = ({
 }: ToolCallMessagePartProps & {
   searchContent?: ToolSearchSource[];
 }) => {
+  const resolveToolName = useToolDisplayNames();
+  const displayToolName = resolveToolName(toolName);
   const hasErrorDetail =
     status?.type === "incomplete" &&
     status.reason === "error" &&
@@ -327,7 +330,7 @@ const ToolFallbackImpl = ({
 
   return (
     <ToolFallbackRoot>
-      <ToolFallbackTrigger toolName={toolName} status={displayStatus} />
+      <ToolFallbackTrigger toolName={displayToolName} status={displayStatus} />
       {!isCancelled && (
         <ToolFallbackContent>
           <ToolFallbackArgs argsText={argsText} />
