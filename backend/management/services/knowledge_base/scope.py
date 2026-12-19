@@ -162,20 +162,6 @@ def get_agent_knowledge_sources(agent_id: int, tenant_id: str, version_no: int) 
     return _knowledge_sources(_walk_agent_tree(agent_id, tenant_id, version_no))
 
 
-def _workbench_graph_search_enabled(agent_tree: list[dict], tenant_id: str) -> bool:
-    """Workbench binds only the root tool, falling back to the tenant catalog."""
-    root_tools = agent_tree[0]["tools"] if agent_tree else []
-    tool = next((item for item in root_tools if item.get("class_name") == AIDP_TOOL_CLASS), None)
-    if tool is None:
-        from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
-
-        if not ENABLE_AIDP_KNOWLEDGE:
-            return False
-        tool = runtime_scope.read_managed_knowledge_tool(tenant_id, AIDP_TOOL_CLASS)
-    method = _tool_scalar_default(tool or {}, "search_method") or "hybrid_search"
-    return "graph_search" in active_channels(normalize_method(str(method)))
-
-
 def get_agent_knowledge_capabilities(
     agent_id: int,
     tenant_id: str,
@@ -252,7 +238,6 @@ def get_agent_knowledge_capabilities(
         "aidp": {
             "enabled": configured_sources["aidp"],
             "max_select": AIDP_MAX_SELECT,
-            "workbench_graph_search_enabled": _workbench_graph_search_enabled(agent_tree, tenant_id),
             "graph_search_enabled": any(
                 "graph_search" in active_channels(method)
                 for method in aidp_search_methods

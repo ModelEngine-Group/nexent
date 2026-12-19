@@ -4,23 +4,15 @@
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import (
-    AwareDatetime,
-    BaseModel,
-    ConfigDict,
-    Field,
-    FiniteFloat,
-    JsonValue,
-    PositiveInt,
-    field_validator,
-    model_serializer,
-    model_validator,
+from nexent.core.ext_components.aidp.metadata_filter import (
+    AIDP_FILTER_CONDITIONS_MAX,
+    AidpMetadataCondition,
+    AidpMetadataFilterMatch,
 )
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
 
-from contracts.knowledge import AidpFileNameCondition, AidpOntologyCondition
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
-
 
 NAMESPACE = "/internal/agentos/"
 AGENTOS_PREPARATION_STOP = "agentos preparation stop"
@@ -452,9 +444,9 @@ class SkillDerivedLocalToolBinding(LocalToolBinding):
 
 class ScopedSharedAidpMetadataFilter(RunSpecModel):
     enabled: bool = False
-    match: Literal["all", "any"] = "all"
-    conditions: list[AidpOntologyCondition | AidpFileNameCondition] = Field(
-        default_factory=list, max_length=20
+    match: AidpMetadataFilterMatch = "all"
+    conditions: list[AidpMetadataCondition] = Field(
+        default_factory=list, max_length=AIDP_FILTER_CONDITIONS_MAX
     )
 
 

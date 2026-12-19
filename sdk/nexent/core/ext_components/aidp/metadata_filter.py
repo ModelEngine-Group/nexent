@@ -12,13 +12,12 @@ from __future__ import annotations
 import math
 import re
 from datetime import date
-from typing import Any, Dict, Optional
+from typing import Annotated, Any, Dict, Literal, Optional
+
+from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
 
 FILE_NAME_METADATA_FIELD = "original_file_name"
-
-FILTER_VALUE_MAX_LENGTH = 256
-FILTER_CONDITIONS_MAX = 20
 
 STRING_OPERATORS = {
     "contains": "contains", "not_contains": "not contains", "is": "is", "is_not": "is not",
@@ -32,49 +31,93 @@ FIELD_OPERATORS = {
 EMPTY_OPERATORS = {"empty": "empty", "not_empty": "not empty"}
 
 
-def _text(value: Any) -> str:
-    if not isinstance(value, str) or not 1 <= len(value.strip()) <= FILTER_VALUE_MAX_LENGTH:
-        raise ValueError("Expected a 1-256 character value")
-    return value.strip()
+AidpMetadataFilterOperator = Literal[
+    "contains", "not_contains", "is", "is_not", "starts_with", "ends_with", "in", "not_in",
+    "=", "!=", ">", "<", ">=", "<=", "before", "after", "empty", "not_empty",
+]
+AIDP_FILTER_VALUE_MAX_LENGTH = 256
+FilterText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=AIDP_FILTER_VALUE_MAX_LENGTH)
+]
 
 
-def _normalize_condition(item: Any) -> Dict[str, Any]:
-    if not isinstance(item, dict) or item.keys() - {"field_name", "field_type", "operator", "value"}:
-        raise ValueError("Expected a flat metadata condition")
-    kind = item.get("field_type", "string")
-    condition = {}
-    if "field_name" in item or "field_type" in item:
-        name = item.get("field_name")
-        if (not isinstance(name, str) or not name.strip() or name != name.strip() or len(name) > 63
-                or name in {FILE_NAME_METADATA_FIELD, "uploader", "source", "upload_time", "last_update_time"}
-                or item.get("field_type") not in ("string", "number", "date")):
-            raise ValueError("Invalid ontology field")
-        condition["field_name"] = name
+class _Comparison(BaseModel):
+    """Shared, strict value rules for both filter entry points."""
 
-    op = item.get("operator")
-    raw = item.get("value")
-    if not isinstance(op, str):
-        raise ValueError("Expected a comparison operator")
+    model_config = {"extra": "forbid", "strict": True}
+
+    operator: AidpMetadataFilterOperator = "contains"
+    value: FilterText | list[FilterText] | None = None
+
+    @model_validator(mode="after")
+    def validate_comparison(self):
+        kind = self.field_type if isinstance(self, AidpOntologyCondition) else "string"
+        if self.operator in EMPTY_OPERATORS:
+            if self.value is not None:
+                raise ValueError("Empty checks do not take a value")
+            return self
+        if self.operator not in FIELD_OPERATORS[kind]:
+            raise ValueError("Unsupported operator for metadata field type")
+        if self.operator in ("in", "not_in"):
+            if not isinstance(self.value, list) or not self.value:
+                raise ValueError("Expected a non-empty list of strings")
+            return self
+        if not isinstance(self.value, str):
+            raise ValueError("Expected a single comparison value")
+        if kind == "number":
+            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+            if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
+                raise ValueError("Expected a finite number")
+        if kind == "date" and date.fromisoformat(self.value).isoformat() != self.value:
+            raise ValueError("Expected YYYY-MM-DD")
+        return self
+
+
+class AidpFileNameCondition(_Comparison):
+    """File name is the only built-in field exposed to conversations."""
+
+
+class AidpOntologyCondition(_Comparison):
+    """A registered metadata field from the selected knowledge bases."""
+
+    field_name: str = Field(min_length=1, max_length=63)
+    field_type: Literal["string", "number", "date"]
+
+    @field_validator("field_name")
+    @classmethod
+    def validate_name(cls, name: str) -> str:
+        if name != name.strip() or name in {
+            "original_file_name", "uploader", "source", "upload_time", "last_update_time"
+        }:
+            raise ValueError("Invalid ontology field name")
+        return name
+
+
+AidpMetadataCondition = AidpOntologyCondition | AidpFileNameCondition
+AIDP_FILTER_CONDITIONS_MAX = 20
+AidpMetadataFilterMatch = Literal["all", "any"]
+
+
+_CONDITION = TypeAdapter(AidpMetadataCondition)
+
+
+def _normalize_condition(item: Any) -> dict:
+    """Validate standalone SDK inputs and translate UI operators into AIDP syntax."""
+    if not isinstance(item, dict) or "operator" not in item:
+        raise ValueError("Expected a flat metadata comparison")
+    condition = _CONDITION.validate_python(item)
+    result = {}
+    kind = "string"
+    if isinstance(condition, AidpOntologyCondition):
+        result["field_name"] = condition.field_name
+        kind = condition.field_type
+    op = condition.operator
     if op in EMPTY_OPERATORS:
-        if raw is not None:
-            raise ValueError("Empty checks do not take a value")
-        return {**condition, "operator": EMPTY_OPERATORS[op]}
-    if op not in FIELD_OPERATORS[kind]:
-        raise ValueError("Unsupported operator for metadata field type")
-    condition["operator"] = FIELD_OPERATORS[kind][op]
-    if op in ("in", "not_in"):
-        if not isinstance(raw, list) or not raw:
-            raise ValueError("Expected a non-empty list of strings")
-        return {**condition, "value": [_text(v) for v in raw]}
-    text = _text(raw)
+        return {**result, "operator": EMPTY_OPERATORS[op]}
+    value = condition.value
     if kind == "number":
-        decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-        if not re.fullmatch(decimal, text) or not math.isfinite(float(text)):
-            raise ValueError("Expected a finite number")
-        return {**condition, "value": int(text) if re.fullmatch(r"-?[0-9]+", text) else float(text)}
-    if kind == "date" and date.fromisoformat(text).isoformat() != text:
-        raise ValueError("Expected YYYY-MM-DD")
-    return {**condition, "value": text}
+        value = int(value) if re.fullmatch(r"-?[0-9]+", value) else float(value)
+    return {**result, "operator": FIELD_OPERATORS[kind][op], "value": value}
 
 
 def normalize_metadata_filter(value: Any) -> Dict[str, Any]:
@@ -94,7 +137,7 @@ def normalize_metadata_filter(value: Any) -> Dict[str, Any]:
     if match not in ("all", "any"):
         raise ValueError("metadata_filter.match must be 'all' or 'any'")
     conditions = value.get("conditions")
-    if not isinstance(conditions, list) or not 1 <= len(conditions) <= FILTER_CONDITIONS_MAX:
+    if not isinstance(conditions, list) or not 1 <= len(conditions) <= AIDP_FILTER_CONDITIONS_MAX:
         raise ValueError("metadata_filter requires 1-20 conditions when enabled")
     if value.keys() - {"enabled", "match", "conditions"}:
         raise ValueError("Unsupported metadata filter keys")

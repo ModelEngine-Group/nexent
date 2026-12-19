@@ -136,7 +136,6 @@ export interface KnowledgeCapabilities {
       enabled: boolean;
       max_select: number;
       graph_search_enabled?: boolean;
-      workbench_graph_search_enabled?: boolean;
       default_summary: string;
       default_knowledge_ids: string[];
       default_range_values: string[];

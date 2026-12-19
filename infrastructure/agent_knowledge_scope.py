@@ -11,7 +11,6 @@ from typing import Any
 from contracts.constants import environment
 from contracts.errors.exceptions import ValidationError
 from contracts.knowledge import (
-    AidpOntologyCondition,
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,
 )
@@ -220,37 +219,6 @@ def _resolve_local_override(
     return accessible, warnings
 
 
-def _validate_ontology_fields(snapshot, kds_ids: list[str], requested: set[tuple[str, str]]) -> None:
-    """Check the actual permitted range, loading each bound ontology only once."""
-    from ext_components.aidp.services.aidp_access_service import get_cached_aidp_kb_detail
-    from ext_components.aidp.services.aidp_ontology_metadata_service import list_ontology_metadata_fields_impl
-    from ext_components.aidp.services.aidp_service import get_aidp_kb_impl
-
-    url, key = environment.AIDP_SERVER_URL, environment.AIDP_API_KEY
-    catalog = {
-        str(row.get("kb_id") or row.get("kds_id")): row
-        for row in snapshot.accessible_rows
-    }
-    domains = set()
-    for kds_id in kds_ids:
-        row = catalog.get(kds_id)
-        if not row:
-            raise ValidationError("Knowledge base unavailable")
-        if "bind_lib_type" not in row or "bind_lib_id" not in row:
-            row = get_cached_aidp_kb_detail(
-                url, key, kds_id, aidp_tenant_id=environment.AIDP_TENANT_ID,
-                loader=lambda kb=kds_id: get_aidp_kb_impl(url, key, kb),
-            )
-        if row.get("bind_lib_type") != "ontology" or not row.get("bind_lib_id"):
-            raise ValidationError("Knowledge base has no bound ontology")
-        domains.add(str(row["bind_lib_id"]))
-    for domain in domains:
-        fields = list_ontology_metadata_fields_impl(url, key, domain)["value"]
-        available = {(field["field_name"], field["field_type"]) for field in fields}
-        if not requested.issubset(available):
-            raise ValidationError("Metadata fields changed. Update your knowledge filters.")
-
-
 def _resolve_aidp_override(
     kds_ids: Iterable[str],
     accessible_id_set: set[str],
@@ -412,23 +380,8 @@ def resolve_tree_knowledge_scope(
     effective_aidp_ids = list(dict.fromkeys(effective_aidp_ids))
 
     aidp_metadata_filter: dict[str, Any] = {"enabled": False}
-    requested_filter = scope.aidp.metadata_filter
-    if requested_filter.enabled:
-        fields = {
-            (condition.field_name, condition.field_type)
-            for condition in requested_filter.conditions
-            if isinstance(condition, AidpOntologyCondition)
-        }
-        if fields and effective_aidp_ids:
-            _validate_ontology_fields(aidp_snapshot, effective_aidp_ids, fields)
-        aidp_metadata_filter = {
-            "enabled": True,
-            "match": requested_filter.match,
-            "conditions": [
-                condition.model_dump()
-                for condition in requested_filter.conditions
-            ],
-        }
+    if scope.aidp.metadata_filter.enabled:
+        aidp_metadata_filter = desired["aidp"]["metadata_filter"]
         # The filter applies to every AIDP tool of the run; the tool itself
         # decides the effective kds_list, so no per-tool filtering is needed.
         for agent_name, identifier in aidp_tool_names:

@@ -193,10 +193,10 @@ def test_metadata_filter_rejects_unknown_operator():
     {"field_type": "string", "value": "west"},
     {"field_name": "original_file_name", "field_type": "string", "value": "x"},
     {"field_name": "area", "field_type": "number", "operator": "contains", "value": "1"},
-    {"field_name": "count", "field_type": "number", "value": "NaN"},
-    {"field_name": "count", "field_type": "number", "value": "1e500"},
-    {"field_name": "date", "field_type": "date", "value": "2026-02-29"},
-    {"field_name": "date", "field_type": "date", "value": "20260301"},
+    {"field_name": "count", "field_type": "number", "operator": "=", "value": "NaN"},
+    {"field_name": "count", "field_type": "number", "operator": "=", "value": "1e500"},
+    {"field_name": "date", "field_type": "date", "operator": "after", "value": "2026-02-29"},
+    {"field_name": "date", "field_type": "date", "operator": "after", "value": "20260301"},
 ])
 def test_invalid_ontology_conditions_never_become_filename_filters(condition):
     with pytest.raises(ValidationError):

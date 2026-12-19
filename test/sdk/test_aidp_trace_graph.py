@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from nexent.core.ext_components.aidp.retrieval_client import post_fusion_search
+from nexent.core.ext_components.aidp.retrieval_client import AidpRetrievalError, post_fusion_search
 from nexent.core.ext_components.aidp.trace_graph import compact_trace_graph
 from nexent.core.utils.tools_common_message import build_knowledge_search_response
 
@@ -144,3 +144,17 @@ def test_unrequested_trace_is_ignored():
         client, url, "fixture", {"search_method": "vector_search"}
     )
     assert response.trace_graph is None
+
+
+def test_metadata_failure_preserves_provider_error_without_unfiltered_retry():
+    reason = "field 'area' is not registered on KDS 'B'"
+    client = Mock()
+    client.post.return_value = httpx.Response(
+        400, json={"error": {"code": 1002, "message": reason}},
+        request=httpx.Request("POST", "https://aidp.invalid"),
+    )
+    payload = {"metadata_condition": {"conditions": [{"name": "area"}]}}
+    with pytest.raises(AidpRetrievalError) as caught:
+        post_fusion_search(client, "https://aidp.invalid", "private-key", payload)
+    assert "1002" in str(caught.value) and reason in str(caught.value)
+    assert client.post.call_count == 1 and client.post.call_args.kwargs["json"] == payload

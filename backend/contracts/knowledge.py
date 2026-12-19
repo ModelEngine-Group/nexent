@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import math
-import re
 from dataclasses import dataclass, field
-from datetime import date
 from enum import Enum
-from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Literal, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from nexent.core.ext_components.aidp.metadata_filter import (
+    AIDP_FILTER_CONDITIONS_MAX,
+    AidpMetadataCondition,
+    AidpMetadataFilterMatch,
+)
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 if TYPE_CHECKING:
@@ -67,71 +69,6 @@ class ClassifiedIngestionException:
 
 
 KnowledgeScopeMode = Literal["inherit", "override", "disabled"]
-AidpMetadataFilterOperator = Literal[
-    "contains", "not_contains", "is", "is_not", "starts_with", "ends_with", "in", "not_in",
-    "=", "!=", ">", "<", ">=", "<=", "before", "after", "empty", "not_empty",
-]
-AIDP_FILTER_VALUE_MAX_LENGTH = 256
-FilterText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=AIDP_FILTER_VALUE_MAX_LENGTH)
-]
-_FIELD_OPERATORS = {
-    "string": {"contains", "not_contains", "is", "is_not", "starts_with", "ends_with", "in", "not_in"},
-    "number": {"=", "!=", ">", "<", ">=", "<="},
-    "date": {"before", "after"},
-}
-
-
-class AidpFileNameCondition(BaseModel):
-    """A file name is the only built-in field exposed to conversations."""
-
-    model_config = {"extra": "forbid", "strict": True}
-
-    operator: AidpMetadataFilterOperator = "contains"
-    value: FilterText | list[FilterText] | None = None
-
-    @model_validator(mode="after")
-    def validate_comparison(self):
-        kind = getattr(self, "field_type", "string")
-        if self.operator in ("empty", "not_empty"):
-            if self.value is not None:
-                raise ValueError("Empty checks do not take a value")
-            return self
-        if self.operator not in _FIELD_OPERATORS[kind]:
-            raise ValueError("Unsupported operator for metadata field type")
-        if self.operator in ("in", "not_in"):
-            if not isinstance(self.value, list) or not self.value:
-                raise ValueError("Expected a non-empty list of strings")
-            return self
-        if not isinstance(self.value, str):
-            raise ValueError("Expected a single comparison value")
-        if kind == "number":
-            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-            if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
-                raise ValueError("Expected a finite number")
-        if kind == "date" and date.fromisoformat(self.value).isoformat() != self.value:
-            raise ValueError("Expected YYYY-MM-DD")
-        return self
-
-
-class AidpOntologyCondition(AidpFileNameCondition):
-    """A named ontology field, checked against the authorized KBs at resolution."""
-
-    field_name: str = Field(min_length=1, max_length=63)
-    field_type: Literal["string", "number", "date"]
-
-    @field_validator("field_name")
-    @classmethod
-    def validate_name(cls, name: str) -> str:
-        if name != name.strip() or name in {
-            "original_file_name", "uploader", "source", "upload_time", "last_update_time"
-        }:
-            raise ValueError("Invalid ontology field name")
-        return name
-
-
-AIDP_FILTER_CONDITIONS_MAX = 20
-AidpMetadataFilterMatch = Literal["all", "any"]
 
 
 class AidpMetadataFilterRequest(BaseModel):
@@ -145,7 +82,7 @@ class AidpMetadataFilterRequest(BaseModel):
 
     enabled: bool = False
     match: AidpMetadataFilterMatch = "all"
-    conditions: List[AidpOntologyCondition | AidpFileNameCondition] = Field(
+    conditions: List[AidpMetadataCondition] = Field(
         default_factory=list, max_length=AIDP_FILTER_CONDITIONS_MAX
     )
 

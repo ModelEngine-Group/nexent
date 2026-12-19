@@ -542,7 +542,7 @@ def test_runtime_scope_clears_aidp_list_when_catalog_is_unavailable(mocker):
     assert tree[0]["tools"][0]["params"][0]["default"] == ["configured"]
 
 
-def test_scope_checks_common_metadata_after_acl_once_per_ontology(mocker):
+def test_scope_passes_metadata_after_acl_without_remote_precheck(mocker):
     mocker.patch("management.services.knowledge_base.scope._walk_agent_tree", return_value=_agent_tree())
     catalog = SimpleNamespace(
         accessible_id_set={"a", "b", "c"},
@@ -554,9 +554,10 @@ def test_scope_checks_common_metadata_after_acl_once_per_ontology(mocker):
     )
     mocker.patch("management.services.knowledge_base.scope._resolve_aidp_access_snapshot", return_value=catalog)
     fields = mocker.patch(
-        "ext_components.aidp.services.aidp_ontology_metadata_service.list_ontology_metadata_fields_impl",
-        return_value={"value": [{"field_name": "area", "field_type": "string"}]},
+        "ext_components.aidp.services.aidp_ontology_metadata_service.list_ontology_metadata_fields_impl"
     )
+    detail = mocker.patch("ext_components.aidp.services.aidp_access_service.get_cached_aidp_kb_detail")
+    catalog.accessible_rows[2] = {"kb_id": "c"}
     condition = {"field_name": "area", "field_type": "string", "operator": "is", "value": "west"}
     scope = ConversationKnowledgeScopeRequest.model_validate({
         "local": {"mode": "disabled"},
@@ -573,42 +574,9 @@ def test_scope_checks_common_metadata_after_acl_once_per_ontology(mocker):
 
     resolved = resolve()
     assert resolved.aidp_kds_ids == ["a", "b", "c"]
-    assert fields.call_count == 2
+    expected = scope.aidp.metadata_filter.model_dump()
+    assert resolved.aidp_metadata_filter == expected
     tool = resolved.tool_params.agents["root-agent"].tools["aidp_search"]
-    assert tool["metadata_filter"]["conditions"] == [condition]
-    scope.aidp.metadata_filter.match = "any"
-    for unavailable in [[], [{"field_name": "area", "field_type": "number"}]]:
-        fields.side_effect = [
-            {"value": [{"field_name": "area", "field_type": "string"}]}, {"value": unavailable},
-        ]
-        with pytest.raises(ValidationError, match="Metadata fields changed"):
-            resolve()
-    fields.side_effect = None
-    catalog.accessible_rows[2].update(bind_lib_type="none", bind_lib_id=0)
-    with pytest.raises(ValidationError, match="no bound ontology"):
-        resolve()
-    scope.aidp.metadata_filter = type(scope.aidp.metadata_filter)(
-        enabled=True, conditions=[{"operator": "contains", "value": "west"}]
-    )
-    fields.reset_mock()
-    resolve()
+    assert tool["metadata_filter"] == expected
     fields.assert_not_called()
-
-
-@pytest.mark.parametrize(("method", "enabled"), [
-    ("vector_search", False), ("vector_search|full_text_search", False),
-    ("graph_search", True), ("vector_search|graph_search", True), ("hybrid_search", True),
-])
-def test_workbench_knowledge_reports_actual_catalog_channels_when_root_has_no_tool(mocker, method, enabled):
-    from management.services.knowledge_base.scope import _workbench_graph_search_enabled
-
-    mocker.patch("contracts.constants.environment.ENABLE_AIDP_KNOWLEDGE", True)
-    catalog = mocker.patch(
-        "infrastructure.agent_knowledge_scope.read_managed_knowledge_tool",
-        return_value={"params": [{"name": "search_method", "default": method}]},
-    )
-    explicit = {"class_name": "AidpSearchTool", "params": [{"name": "search_method", "default": "vector_search"}]}
-    assert _workbench_graph_search_enabled([{"tools": [explicit]}], "tenant") is False
-    catalog.assert_not_called()
-    assert _workbench_graph_search_enabled([{"tools": []}, {"tools": [explicit]}], "tenant") is enabled
-    catalog.assert_called_once_with("tenant", "AidpSearchTool")
+    detail.assert_not_called()
