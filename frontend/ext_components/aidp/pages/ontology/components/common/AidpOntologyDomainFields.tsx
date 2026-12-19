@@ -10,7 +10,6 @@ import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/Aidp
 import {
   ONTOLOGY_DESCRIPTION_MAX_BYTES,
   ONTOLOGY_NAME_MAX_BYTES,
-  ONTOLOGY_NAME_MAX_CHARS,
   byteCountText,
   validateOntologyDescription,
   validateOntologyName,
@@ -54,7 +53,7 @@ const AidpOntologyDomainFields: React.FC<{
           },
         ]}
       >
-        <Input maxLength={ONTOLOGY_NAME_MAX_CHARS} />
+        <Input />
       </Form.Item>
       <Form.Item
         name="description"
@@ -79,7 +78,10 @@ const AidpOntologyDomainFields: React.FC<{
         ]}
       >
         <Input.TextArea
-          autoSize={{ minRows: descriptionMinRows, maxRows: descriptionMaxRows }}
+          autoSize={{
+            minRows: descriptionMinRows,
+            maxRows: descriptionMaxRows,
+          }}
         />
       </Form.Item>
     </>

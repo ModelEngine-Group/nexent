@@ -2,6 +2,25 @@
 
 import dayjs, { type Dayjs } from "dayjs";
 
+/** Validate the original JSON value before Day.js can normalize invalid dates. */
+export function validMetadataDate(raw: string | number) {
+  if (typeof raw === "number")
+    return Number.isInteger(raw) && dayjs.unix(raw).isValid();
+  const value = raw.trim();
+  const formats = [
+    "YYYY-MM-DD",
+    "YYYY/MM/DD",
+    "YYYY-MM-DD HH:mm",
+    "YYYY-MM-DD HH:mm:ss",
+    "YYYY-MM-DDTHH:mm:ss",
+  ];
+  const parsed = dayjs(value);
+  return (
+    parsed.isValid() &&
+    formats.some((format) => parsed.format(format) === value)
+  );
+}
+
 const EPOCH_SECONDS_LIMIT = 1_000_000_000_000;
 
 /** Parse AIDP date metadata without letting Day.js treat numeric strings as years. */

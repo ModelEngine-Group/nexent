@@ -4,6 +4,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { validOntologySearch } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -59,11 +60,17 @@ const GUIDE_STORAGE_KEY = "aidpOntology.guideExpanded";
 const VIEW_MODE_STORAGE_KEY = "aidpOntology.viewMode";
 
 type ListView = "table" | "cards";
-type ColumnKey = "name" | "description" | "update_time" | "actions";
+type ColumnKey =
+  | "name"
+  | "description"
+  | "create_time"
+  | "update_time"
+  | "actions";
 
 const BASE_COLUMN_WEIGHTS: Record<ColumnKey, number> = {
   name: 2,
   description: 4,
+  create_time: 1.6,
   update_time: 1.6,
   actions: 3,
 };
@@ -100,8 +107,8 @@ const AidpOntologyListPage: React.FC = () => {
   const activeColumnKeys = useMemo<ColumnKey[]>(
     () =>
       canManage
-        ? ["name", "description", "update_time", "actions"]
-        : ["name", "description", "update_time"],
+        ? ["name", "description", "create_time", "update_time", "actions"]
+        : ["name", "description", "create_time", "update_time"],
     [canManage]
   );
   const {
@@ -142,14 +149,16 @@ const AidpOntologyListPage: React.FC = () => {
     }
   };
 
+  const invalidSearch = !validOntologySearch(searchInput);
   useEffect(() => {
+    if (invalidSearch) return;
     const timer = window.setTimeout(() => {
       const next = searchInput.trim();
       setSearch((current) => (current === next ? current : next));
       setPage(1);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, invalidSearch]);
 
   const queryKey = useMemo(
     () => [...scope.key, "ontology-domains", { page, pageSize, search }],
@@ -292,13 +301,20 @@ const AidpOntologyListPage: React.FC = () => {
       title: t("aidpKnowledge.ontologyDomainColumnDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       responsive: ["md"],
       render: (description: string) => (
         <Tooltip title={description || undefined} placement="topLeft">
           <span className={styles.ellipsis}>{description || "—"}</span>
         </Tooltip>
       ),
+    }),
+    makeColumn("create_time", {
+      title: t("aidpKnowledge.ontologyDomainColumnCreateTime"),
+      dataIndex: "create_time",
+      key: "create_time",
+      render: (value: AidpOntologyDomain["create_time"]) =>
+        formatAidpDate(value),
     }),
     makeColumn("update_time", {
       title: t("aidpKnowledge.ontologyDomainColumnUpdateTime"),
@@ -396,6 +412,12 @@ const AidpOntologyListPage: React.FC = () => {
         {domain.description || "—"}
       </p>
       <div className={styles.cardFooter}>
+        <span className={styles.cardUpdated}>
+          <ClockCircleOutlined />
+          {t("aidpKnowledge.ontologyCardCreatedAt", {
+            time: formatAidpDate(domain.create_time),
+          })}
+        </span>
         <span className={styles.cardUpdated}>
           <ClockCircleOutlined />
           {t("aidpKnowledge.ontologyCardUpdatedAt", {
@@ -502,14 +524,22 @@ const AidpOntologyListPage: React.FC = () => {
             </div>
           )}
           <div className={styles.toolbar}>
-            <Input
-              allowClear
-              className={styles.toolbarSearch}
-              placeholder={t("aidpKnowledge.ontologyDomainSearchPlaceholder")}
-              prefix={<SearchOutlined />}
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-            />
+            <div className={styles.toolbarSearch}>
+              <Input
+                allowClear
+                status={invalidSearch ? "error" : undefined}
+                aria-invalid={invalidSearch}
+                placeholder={t("aidpKnowledge.ontologyDomainSearchPlaceholder")}
+                prefix={<SearchOutlined />}
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+              />
+              {invalidSearch && (
+                <div className="text-sm text-red-600" role="alert">
+                  {t("aidpKnowledge.validation.search")}
+                </div>
+              )}
+            </div>
             <div className={styles.toolbarActions}>
               <Button
                 type="text"

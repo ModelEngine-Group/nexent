@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
 import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpOntologyEntity } from "@/ext_components/aidp/shared/types/ontology";
 import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
@@ -66,7 +67,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
     <Drawer
       rootClassName={drawerStyles.drawer}
       open={open}
-      width={560}
+      width={properties.length ? 760 : 560}
       onClose={onClose}
       destroyOnHidden
       mask={false}
@@ -101,6 +102,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
           <Descriptions
             size="small"
             column={1}
+            styles={{ label: { width: 120 } }}
             bordered
             items={[
               {
@@ -152,6 +154,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                         <span>
                           {t("aidpKnowledge.ontologyEntityPropertyName")}
                         </span>
+                        <span>{t("aidpKnowledge.ontologyEntityApiName")}</span>
                         <span>
                           {t("aidpKnowledge.ontologyEntityPropertyType")}
                         </span>
@@ -167,14 +170,21 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                           key={`${property.api_name}-${index}`}
                           className={styles.propertyTableRow}
                         >
-                          <span>
-                            {property.display_name || property.api_name}
-                          </span>
+                          <AidpOverflowText>
+                            {property.display_name || "—"}
+                          </AidpOverflowText>
+                          <AidpOverflowText>
+                            {property.api_name || "—"}
+                          </AidpOverflowText>
                           <span>
                             {propertyTypeLabel(property.data_type, t)}
                           </span>
-                          <span>{property.value || "—"}</span>
-                          <span>{property.range || "—"}</span>
+                          <AidpOverflowText>
+                            {property.value || "—"}
+                          </AidpOverflowText>
+                          <AidpOverflowText>
+                            {property.range || "—"}
+                          </AidpOverflowText>
                         </div>
                       ))}
                     </div>

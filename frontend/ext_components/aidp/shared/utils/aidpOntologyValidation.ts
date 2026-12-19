@@ -17,7 +17,20 @@ export const ENTITY_DESCRIPTION_MAX_CHARS = 512;
 export const ENTITY_DESCRIPTION_MAX_BYTES = 512;
 export const RULE_NAME_MAX_BYTES = 128;
 export const RULE_DESCRIPTION_MAX_BYTES = 512;
-const RULE_DESCRIPTION_FORBIDDEN_CHARS = "`%*\\[{]}|'\"<>?";
+const NAME_FORBIDDEN_CHARS = "%*\\[{]}|'\"<>?";
+const RULE_DESCRIPTION_FORBIDDEN_CHARS = "\x60" + NAME_FORBIDDEN_CHARS;
+const RESERVED_FIELDS = new Set([
+  "document_name",
+  "original_file_name",
+  "uploader",
+  "source",
+  "upload_time",
+  "last_update_time",
+]);
+export const PROPERTY_MAX_BYTES = 8192;
+export const characterCount = (text: string): number => Array.from(text).length;
+export const validOntologySearch = (text: string) =>
+  characterCount(text.trim()) <= 128;
 
 export const utf8ByteLength = (value: string): number =>
   new TextEncoder().encode(value).length;
@@ -27,28 +40,17 @@ export const byteCountText = (
   value: string,
   maxBytes: number,
   unit: string
-): string => `${utf8ByteLength(value)}/${maxBytes} ${unit}`;
+): string => `${utf8ByteLength(value.trim())}/${maxBytes} ${unit}`;
 
 export const validateOntologyName = (
   value: string,
   t: TFunction
 ): string | null => {
   const name = value.trim();
-  if (!name) return t("aidpKnowledge.ontologyNameRequired");
-  if (name.length > ONTOLOGY_NAME_MAX_CHARS) {
-    return t("aidpKnowledge.ontologyNameTooLongChars", {
-      max: ONTOLOGY_NAME_MAX_CHARS,
-      current: name.length,
-    });
-  }
-  const bytes = utf8ByteLength(name);
-  if (bytes > ONTOLOGY_NAME_MAX_BYTES) {
-    return t("aidpKnowledge.ontologyNameTooLongBytes", {
-      max: ONTOLOGY_NAME_MAX_BYTES,
-      current: bytes,
-    });
-  }
-  return null;
+  return /^[a-zA-Z_\u4e00-\u9fa5][a-zA-Z0-9_\u4e00-\u9fa5]*$/.test(name) &&
+    utf8ByteLength(name) <= ONTOLOGY_NAME_MAX_BYTES
+    ? null
+    : t("aidpKnowledge.validation.domainName");
 };
 
 export const validateOntologyDescription = (
@@ -77,15 +79,9 @@ export const validateEntityName = (
   t: TFunction
 ): string | null => {
   const name = value.trim();
-  if (!name) return t("aidpKnowledge.ontologyEntityNameRequired");
-  const bytes = utf8ByteLength(name);
-  if (bytes > ENTITY_NAME_MAX_BYTES) {
-    return t("aidpKnowledge.ontologyEntityNameTooLongBytes", {
-      max: ENTITY_NAME_MAX_BYTES,
-      current: bytes,
-    });
-  }
-  return null;
+  return name && utf8ByteLength(name) <= ENTITY_NAME_MAX_BYTES
+    ? null
+    : t("aidpKnowledge.validation.entityName");
 };
 
 export const validateEntityDescription = (
@@ -103,21 +99,35 @@ export const validateEntityDescription = (
   return null;
 };
 
-export const validateRuleName = (
-  value: string,
+const nameError = (
+  name: string,
+  field: boolean,
   t: TFunction
 ): string | null => {
-  const name = value.trim();
-  if (!name) return t("aidpKnowledge.ontologyRuleNameRequired");
-  const bytes = utf8ByteLength(name);
-  if (bytes > RULE_NAME_MAX_BYTES) {
-    return t("aidpKnowledge.ontologyRuleNameTooLongBytes", {
-      max: RULE_NAME_MAX_BYTES,
-      current: bytes,
-    });
+  const chars = [
+    ...new Set(
+      Array.from(name).filter((char) => NAME_FORBIDDEN_CHARS.includes(char))
+    ),
+  ].join(" ");
+  const invalidLength =
+    !name ||
+    (field
+      ? characterCount(name) > METADATA_FIELD_NAME_MAX_CHARS ||
+        utf8ByteLength(name) > METADATA_FIELD_NAME_MAX_BYTES
+      : utf8ByteLength(name) > RULE_NAME_MAX_BYTES);
+  if (invalidLength) {
+    const limit = field
+      ? t("aidpKnowledge.validation.fieldName")
+      : t("aidpKnowledge.validation.ruleName");
+    return chars
+      ? t("aidpKnowledge.validation.nameAndChars", { limit, chars })
+      : limit;
   }
-  return null;
+  return chars ? t("aidpKnowledge.validation.forbidden", { chars }) : null;
 };
+
+export const validateRuleName = (value: string, t: TFunction) =>
+  nameError(value.trim(), false, t);
 
 export const validateRuleDescription = (
   value: string,
@@ -145,19 +155,15 @@ export const validateRuleDescription = (
 
 export const validateFieldName = (
   value: string,
-  t: TFunction
+  t: TFunction,
+  otherNames: readonly string[]
 ): string | null => {
   const name = value.trim();
-  if (!name) return t("aidpKnowledge.ontologyFieldNameRequired");
-  if (name.length > METADATA_FIELD_NAME_MAX_CHARS) {
-    return t("aidpKnowledge.ontologyFieldNameTooLongChars", {
-      max: METADATA_FIELD_NAME_MAX_CHARS,
-    });
-  }
-  if (utf8ByteLength(name) > METADATA_FIELD_NAME_MAX_BYTES) {
-    return t("aidpKnowledge.ontologyFieldNameTooLongBytes", {
-      max: METADATA_FIELD_NAME_MAX_BYTES,
-    });
-  }
+  const error = nameError(name, true, t);
+  if (error) return error;
+  if (RESERVED_FIELDS.has(name.toLowerCase()))
+    return t("aidpKnowledge.validation.reserved");
+  if (otherNames.includes(name))
+    return t("aidpKnowledge.validation.duplicateField");
   return null;
 };

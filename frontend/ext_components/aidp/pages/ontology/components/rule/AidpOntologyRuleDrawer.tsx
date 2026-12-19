@@ -12,7 +12,6 @@ import {
   Drawer,
   Form,
   Input,
-  InputNumber,
   Radio,
   Select,
   Skeleton,
@@ -78,12 +77,12 @@ interface RuleFormValues {
   conditions: ConditionFormValue[];
   action_source: "coefficient" | "field";
   effect_mode: AidpRuleEffectMode;
-  coefficient?: number;
+  coefficient?: number | string;
   field?: string;
-  field_scale?: number;
+  field_scale?: number | string;
   field_transform?: AidpRuleFieldTransform;
-  range_start?: number | Dayjs;
-  range_end?: number | Dayjs;
+  range_start?: number | string | Dayjs;
+  range_end?: number | string | Dayjs;
 }
 
 const CONDITION_LIMIT = 10;
@@ -105,6 +104,24 @@ const OPERATORS_BY_TYPE: Record<FieldType, string[]> = {
   date: ["is", "is not", "before", "after", "exists", "not_exists"],
 };
 
+// Keep raw edits in the form so invalid text cannot submit the last valid number.
+const finiteValue = (value: unknown) =>
+  (typeof value === "number" ||
+    dayjs.isDayjs(value) ||
+    (typeof value === "string" &&
+      /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()))) &&
+  Number.isFinite(Number(value));
+
+const conditionValueValid = (
+  field_type: FieldType,
+  operator: string,
+  value: unknown
+) =>
+  NO_VALUE_OPERATORS.has(operator) ||
+  (field_type === "number"
+    ? finiteValue(value)
+    : value != null && String(value).trim() !== "");
+
 const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
   const conditions: AidpOntologyRuleCondition[] = values.conditions.map(
     (condition) => ({
@@ -116,7 +133,9 @@ const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
           ? ""
           : dayjs.isDayjs(condition.value)
             ? condition.value.format("YYYY-MM-DD HH:mm")
-            : condition.value,
+            : condition.field_type === "number"
+              ? Number(condition.value)
+              : condition.value,
     })
   );
   const group: AidpOntologyRuleConditionGroup = {
@@ -128,7 +147,7 @@ const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
       ? {
           effect_mode: values.effect_mode,
           field: values.field?.trim() || null,
-          field_scale: values.field_scale ?? null,
+          field_scale: Number(values.field_scale),
           field_transform: values.field_transform ?? "none",
           field_range:
             values.field_transform === "linear"
@@ -137,7 +156,7 @@ const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
         }
       : {
           effect_mode: values.effect_mode,
-          coefficient: values.coefficient ?? 0,
+          coefficient: Number(values.coefficient),
         };
   return {
     name: values.name.trim(),
@@ -166,22 +185,6 @@ const ConditionValueInput: React.FC<ConditionValueInputProps> = ({
     | string
     | undefined;
   if (operator && NO_VALUE_OPERATORS.has(operator)) return null;
-  if (fieldType === "number") {
-    const numberValue =
-      value === null || value === undefined || value === ""
-        ? undefined
-        : typeof value === "number"
-          ? value
-          : Number(value);
-    return (
-      <InputNumber
-        className={styles.fullWidth}
-        precision={3}
-        value={Number.isFinite(numberValue) ? numberValue : undefined}
-        onChange={onChange}
-      />
-    );
-  }
   if (fieldType === "date") {
     return (
       <DatePicker
@@ -198,6 +201,7 @@ const ConditionValueInput: React.FC<ConditionValueInputProps> = ({
   }
   return (
     <Input
+      inputMode={fieldType === "number" ? "decimal" : undefined}
       value={value === null || value === undefined ? "" : String(value)}
       onChange={onChange}
     />
@@ -295,10 +299,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
           field: condition.field,
           field_type: fieldTypeByName.get(condition.field) ?? "string",
           operator: condition.operator,
-          value:
-            condition.value === null || condition.value === undefined
-              ? ""
-              : String(condition.value),
+          value: condition.value ?? "",
         })
       ),
       action_source: derived ? "field" : "coefficient",
@@ -335,15 +336,6 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
         message.error(t("aidpKnowledge.ontologyRulesOperatorInvalid"));
         return;
       }
-      if (
-        !NO_VALUE_OPERATORS.has(condition.operator) &&
-        (condition.value === undefined ||
-          condition.value === null ||
-          String(condition.value).trim() === "")
-      ) {
-        message.error(t("aidpKnowledge.ontologyRulesValueRequired"));
-        return;
-      }
     }
 
     setSaving(true);
@@ -374,7 +366,42 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
   };
 
   const scaleFieldType = fieldTypeByName.get(scaleField ?? "") ?? "number";
-  const rangeRequired = { required: true, message: t("common.required") };
+  const draft = Form.useWatch([], form) as RuleFormValues | undefined;
+  const validConditions =
+    draft?.conditions?.length &&
+    draft.conditions.every((row) => {
+      const type = fieldTypeByName.get(row.field);
+      return (
+        type &&
+        OPERATORS_BY_TYPE[type].includes(row.operator) &&
+        conditionValueValid(type, row.operator, row.value)
+      );
+    });
+  const validAction =
+    actionSource === "field"
+      ? scaleField &&
+        transform &&
+        finiteValue(draft?.field_scale) &&
+        (transform !== "linear" ||
+          (finiteValue(draft?.range_start) &&
+            finiteValue(draft?.range_end) &&
+            Number(draft?.range_end) > Number(draft?.range_start)))
+      : finiteValue(draft?.coefficient);
+  const invalid =
+    !!validateRuleName(draft?.name ?? "", t) ||
+    !!validateRuleDescription(draft?.description ?? "", t) ||
+    !validConditions ||
+    !validAction;
+  const numericRule = {
+    validator: async (_rule: unknown, value: unknown) => {
+      if (!finiteValue(value))
+        throw new Error(t("aidpKnowledge.validation.number"));
+    },
+  };
+  const rangeRequired =
+    scaleFieldType === "date"
+      ? { required: true, message: t("common.required") }
+      : numericRule;
   // Wait for fresh values on open and keep the draft intact on reconnect.
   const loading =
     detailQuery.fetchStatus !== "idle" || metadataQuery.fetchStatus !== "idle";
@@ -403,7 +430,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
           <Button
             type="primary"
             loading={saving}
-            disabled={loading || !!loadError}
+            disabled={loading || !!loadError || invalid}
             onClick={() => void handleSubmit()}
           >
             {t("common.confirm")}
@@ -431,6 +458,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
         >
           <Form.Item
             name="name"
+            required
             label={
               <span className={styles.labelWithQuestion}>
                 {t("aidpKnowledge.ontologyRulesName")}
@@ -438,7 +466,6 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
               </span>
             }
             rules={[
-              { required: true, whitespace: true },
               {
                 validator: async (_rule, value: string) => {
                   const error = validateRuleName(value ?? "", t);
@@ -448,11 +475,10 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
             ]}
           >
             <Input
-              maxLength={128}
               showCount={{
                 formatter: ({ value }) =>
                   byteCountText(
-                    String(value ?? ""),
+                    String(value ?? "").trim(),
                     RULE_NAME_MAX_BYTES,
                     t("aidpKnowledge.ontologyBytesUnit")
                   ),
@@ -482,7 +508,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
               showCount={{
                 formatter: ({ value }) =>
                   byteCountText(
-                    String(value ?? ""),
+                    String(value ?? "").trim(),
                     RULE_DESCRIPTION_MAX_BYTES,
                     t("aidpKnowledge.ontologyBytesUnit")
                   ),
@@ -590,6 +616,35 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                             <Form.Item
                               {...field}
                               name={[field.name, "value"]}
+                              dependencies={[
+                                ["conditions", field.name, "operator"],
+                              ]}
+                              rules={[
+                                {
+                                  validator: async (_, value) => {
+                                    const operator = form.getFieldValue([
+                                      "conditions",
+                                      field.name,
+                                      "operator",
+                                    ]);
+                                    if (
+                                      !conditionValueValid(
+                                        fieldType,
+                                        operator,
+                                        value
+                                      )
+                                    ) {
+                                      throw new Error(
+                                        fieldType === "number"
+                                          ? t("aidpKnowledge.validation.number")
+                                          : t(
+                                              "aidpKnowledge.ontologyRulesValueRequired"
+                                            )
+                                      );
+                                    }
+                                  },
+                                },
+                              ]}
                               className={styles.conditionValue}
                             >
                               <ConditionValueInput
@@ -749,9 +804,10 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                       )}
                     />
                   }
-                  rules={[{ required: true }]}
+                  required
+                  rules={[numericRule]}
                 >
-                  <InputNumber className={styles.fullWidth} precision={2} />
+                  <Input inputMode="decimal" className={styles.fullWidth} />
                 </Form.Item>
                 {transform === "linear" && (
                   <div className={styles.rangeBlock}>
@@ -769,11 +825,15 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                         {scaleFieldType === "date" ? (
                           <DatePicker className={styles.fullWidth} />
                         ) : (
-                          <InputNumber className={styles.fullWidth} />
+                          <Input
+                            inputMode="decimal"
+                            className={styles.fullWidth}
+                          />
                         )}
                       </Form.Item>
                       <Form.Item
                         name="range_end"
+                        validateFirst
                         dependencies={["range_start"]}
                         rules={[
                           rangeRequired,
@@ -798,7 +858,10 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                         {scaleFieldType === "date" ? (
                           <DatePicker className={styles.fullWidth} />
                         ) : (
-                          <InputNumber className={styles.fullWidth} />
+                          <Input
+                            inputMode="decimal"
+                            className={styles.fullWidth}
+                          />
                         )}
                       </Form.Item>
                     </div>
@@ -814,9 +877,10 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                     help={t("aidpKnowledge.ontologyRulesCoefficientHint")}
                   />
                 }
-                rules={[{ required: true }]}
+                required
+                rules={[numericRule]}
               >
-                <InputNumber className={styles.fullWidth} precision={2} />
+                <Input inputMode="decimal" className={styles.fullWidth} />
               </Form.Item>
             )}
           </section>

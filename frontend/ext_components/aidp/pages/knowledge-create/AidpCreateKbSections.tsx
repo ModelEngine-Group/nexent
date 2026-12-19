@@ -14,10 +14,15 @@ import {
   Switch,
   Tooltip,
 } from "antd";
+import {
+  kbNameRule,
+  kbDescriptionRule,
+  topKRule,
+  descriptionLimit,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import type { FormInstance } from "antd";
 import { DownOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 
-import { AIDP_KNOWLEDGE_BASE_NAME_PATTERN } from "@/ext_components/aidp/shared/const/knowledge";
 import { AidpKnowledgeBasePermissionFields } from "@/ext_components/aidp/shared/components/AidpKnowledgeBaseModalParts";
 import AidpChunkModeChoices from "@/ext_components/aidp/shared/components/AidpChunkModeChoices";
 import AidpSliderNumberField from "@/ext_components/aidp/pages/knowledge-create/AidpSliderNumberField";
@@ -222,20 +227,15 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
             name="name"
             label={t("aidpKnowledge.createKbNameLabel")}
             className={styles.firstColumn}
-            rules={[
-              {
-                required: true,
-                message: t("aidpKnowledge.createKbNameRequired"),
-              },
-              {
-                pattern: AIDP_KNOWLEDGE_BASE_NAME_PATTERN,
-                message: t("aidpKnowledge.kbNameInvalid"),
-              },
-            ]}
+            required
+            rules={[kbNameRule(t)]}
           >
             <Input
-              maxLength={255}
-              showCount
+              count={{
+                max: 256,
+                show: true,
+                strategy: (value) => Array.from(value.trim()).length,
+              }}
               placeholder={t("aidpKnowledge.kbNamePlaceholder")}
             />
           </Form.Item>
@@ -243,18 +243,16 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
             name="description"
             label={t("aidpKnowledge.kbDescription")}
             className={styles.fullSpan}
-            rules={[
-              {
-                required: true,
-                whitespace: true,
-                message: t("aidpKnowledge.kbDescriptionRequired"),
-              },
-            ]}
+            required
+            rules={[kbDescriptionRule(t, true)]}
           >
             <Input.TextArea
               rows={3}
-              maxLength={255}
-              showCount
+              count={{
+                max: descriptionLimit(true),
+                show: true,
+                strategy: (value) => Array.from(value.trim()).length,
+              }}
               placeholder={t("aidpKnowledge.kbDescriptionPlaceholder")}
             />
           </Form.Item>
@@ -742,9 +740,11 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
                 t("aidpKnowledge.createTopk"),
                 t("aidpKnowledge.createTopkHint")
               )}
-              rules={[{ required: true, type: "integer", min: 1, max: 100 }]}
+              required
+              rules={[topKRule(t)]}
             >
               <AidpSliderNumberField
+                validateInteger
                 min={1}
                 max={100}
                 step={1}
