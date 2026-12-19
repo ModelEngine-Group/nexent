@@ -4,9 +4,9 @@ change:
   change_type: bugfix
   bug_id: AIDP-ONTOLOGY-UPGRADE
   title: Preserve ontology retrieval settings and clarify knowledge management
-  description: DTS2612180044062, DTS2612180042284 and DTS2612180034794. Repair missing rerank definitions after upgrade, retain export failure reasons, and align ontology dates, entity controls, text and task filtering.
-  observed_behavior: Old catalogs discard saved enhancement settings. Export can hide a conflict or download an error. Truncated text and hidden selection counts obscure entity configuration.
-  expected_behavior: Both local AIDP tools retain their configured methods. Failed exports display the upstream reason without a download. Creation dates, selection counts and full text are accessible. Entity forms omit object category controls and tasks filter by type.
+  description: DTS2612180044062, DTS2612180042284 and DTS2612180034794. Repair missing rerank definitions after upgrade, retain export failure reasons, and align ontology dates, entity controls, text and task filtering. Validate ontology and knowledge inputs and separate property labels from identifiers.
+  observed_behavior: Old catalogs discard saved enhancement settings. Export can hide a conflict or download an error. Truncated text and hidden selection counts obscure entity configuration. A single input conflates property names with identifiers and some invalid inputs only fail on submit.
+  expected_behavior: Both local AIDP tools retain their configured methods. Failed exports display the upstream reason without a download. Creation dates, selection counts and full text are accessible. Entity forms omit object category controls and tasks filter by type. Property names and identifiers are independently editable and visible in details. Invalid form inputs show inline feedback and block submission.
   escaped_stage: D5
   coverage_gap:
     type: missing_assertion
@@ -32,4 +32,4 @@ change:
     - Preserve supported upstream reasons, reject business failures even on HTTP success and keep valid exports.
     - Include only selected rerank methods in fusion requests.
     reason: Exercise response decoding and SDK serialization separately from the deployed upgrade and browser checks.
-  notes: Existing cases cover neighboring retrieval and knowledge views. Verify the old catalog upgrade on PostgreSQL and the eight fixes with focused browser and API checks. Existing cases do not establish those checks.
+  notes: Existing cases cover neighboring retrieval and knowledge views. Verify the old catalog upgrade on PostgreSQL and use focused browser and API checks for input boundaries, entity property round trips and the other UI fixes. Existing cases do not establish those checks.

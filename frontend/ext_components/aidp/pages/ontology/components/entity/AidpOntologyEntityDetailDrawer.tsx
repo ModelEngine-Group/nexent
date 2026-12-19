@@ -102,6 +102,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
           <Descriptions
             size="small"
             column={1}
+            styles={{ label: { width: 120 } }}
             bordered
             items={[
               {

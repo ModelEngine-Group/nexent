@@ -258,7 +258,8 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
   const [form] = Form.useForm<EntityFormValues>();
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [panelExpanded, setPanelExpanded] = useState<boolean>();
+  const propertiesOpen = panelExpanded ?? !!entity?.properties?.length;
   const [apiNameTouched, setApiNameTouched] = useState(!!entity);
   const editing = !!entity;
 
@@ -287,7 +288,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
   const handleClose = () => {
     setErrorMessage(null);
     setSaving(false);
-    setPropertiesOpen(false);
+    setPanelExpanded(undefined);
     setApiNameTouched(false);
     onClose();
   };
@@ -484,6 +485,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
           message.success(t("aidpKnowledge.ontologyEntityCreated"));
         }
       }
+      setPanelExpanded(undefined);
       onSaved();
     } catch (error) {
       setErrorMessage(
@@ -697,7 +699,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
             type="button"
             className={styles.propertyToggle}
             aria-expanded={propertiesOpen || propertiesInvalid}
-            onClick={() => setPropertiesOpen((previous) => !previous)}
+            onClick={() => setPanelExpanded(!propertiesOpen)}
           >
             <AidpOntologyFieldLabel
               label={t("aidpKnowledge.ontologyEntityPropertiesOptional")}
