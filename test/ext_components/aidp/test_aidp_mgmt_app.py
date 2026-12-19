@@ -306,6 +306,32 @@ class TestAidpGraphRoutes:
         for body in [{"group": "ordinary", "scope": "all"}, {"group": "terminology", "scope": "rows"}]:
             assert client.post(base + "/export", headers=_bearer(), json=body).status_code == 422
 
+    def test_full_export_streams_rows_without_optional_fields(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        rows = [{"source": {"term": "Power"}, "target": {"alias": "UPS"}}]
+        read = MagicMock(return_value=iter(rows))
+        monkeypatch.setattr(module.spreadsheet, "iter_export_items", read)
+        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
+        response = _client().post(base + "/export", headers=_bearer(), json={"group": "mappings", "scope": "all"})
+        assert response.status_code == 200
+        read.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", "mappings")
+        assert module.spreadsheet.preview_workbook("mappings", response.content)["items"] == rows
+
+    def test_self_link_is_rejected_before_delete(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        delete = MagicMock()
+        monkeypatch.setattr(module.graph, "delete_graph_triples_impl", delete)
+        term = {"term": "Power"}
+        result = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/delete", headers=_bearer(),
+            json={"items": [{"source": term, "relation": "contains", "target": term}]},
+        )
+        assert result.status_code == 422
+        delete.assert_not_called()
+
     def test_excel_rejects_non_xlsx_and_checks_access_before_processing(self, monkeypatch):
         base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
         client = _client()

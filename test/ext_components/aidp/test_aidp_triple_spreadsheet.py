@@ -3,6 +3,7 @@
 
 from io import BytesIO
 from unittest.mock import MagicMock
+from zipfile import ZipFile
 
 import pytest
 from contracts.errors.exceptions import AppException
@@ -208,3 +209,32 @@ def test_error_limit_retains_total_and_no_partial_rows():
     result = excel.preview_workbook("mappings", raw)
     assert result["error_count"] == 23 and len(result["errors"]) == 20
     assert result["items"] == result["lines"] == []
+
+
+@pytest.mark.parametrize("alias,reason", [
+    ("", "Invalid spreadsheet cell"),
+    ("A\x00B", "Invalid spreadsheet text"),
+])
+def test_export_never_downloads_a_partial_sheet(alias, reason):
+    rows = [{"source": {"term": "Power"}, "target": {"alias": value}} for value in ["UPS", alias]]
+    with pytest.raises(AppException, match=reason):
+        excel.build_workbook("mappings", "zh", rows)
+
+
+def test_preview_rejects_macro_and_size_limits(monkeypatch):
+    raw = workbook(["起始术语", "关系", "目标术语"], ["A", "包含", "B"])
+    macro = BytesIO(raw)
+    with ZipFile(macro, "a") as archive:
+        archive.writestr("xl/vbaProject.bin", b"")
+    assert excel.preview_workbook("terminology", macro.getvalue())["errors"] == [{"code": "invalid"}]
+
+    monkeypatch.setattr(excel, "MAX_FILE_BYTES", len(raw) - 1)
+    assert excel.preview_workbook("terminology", raw)["errors"] == [{"code": "large"}]
+    compressed = workbook(["起始术语", "关系", "目标术语"], ["A", "包含", "B" * 30000], ["D", "包含", "E" * 30000])
+    monkeypatch.setattr(excel, "MAX_FILE_BYTES", len(compressed))
+    assert excel.preview_workbook("terminology", compressed)["errors"] == [{"code": "large"}]
+
+
+def test_preview_rejects_unlabelled_values():
+    raw = workbook(["起始术语", "关系", "目标术语"], ["A", "包含", "B", "extra"])
+    assert excel.preview_workbook("terminology", raw)["errors"] == [{"code": "headers"}]

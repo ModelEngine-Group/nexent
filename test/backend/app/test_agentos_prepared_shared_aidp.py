@@ -417,6 +417,19 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
             lookup.assert_not_called()
 
 
+def test_graph_retrieval_accepts_metadata_with_reranking_off():
+    from contracts.agentos import ScopedSharedAidpOptions
+
+    options = ScopedSharedAidpOptions.model_validate({
+        "kds_list": ["kb1"], "search_method": "graph_search", "rerank_method": None,
+        "metadata_filter": {"enabled": True, "match": "all", "conditions": [
+            {"field_name": "rating", "field_type": "number", "operator": ">=", "value": "0"},
+        ]},
+    })
+    assert options.rerank_method is None
+    assert options.metadata_filter.conditions[0].field_name == "rating"
+
+
 @pytest.mark.parametrize("invalid", [
     {"search_method": "vector_search|unknown"},
     {"vector_candidates": 0},

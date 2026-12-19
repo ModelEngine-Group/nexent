@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 from nexent.core.ext_components.aidp.retrieval_client import AidpRetrievalError, post_fusion_search
-from nexent.core.ext_components.aidp.trace_graph import compact_trace_graph
+from nexent.core.ext_components.aidp.trace_graph import compact_trace_graph, emit_trace_graph
 from nexent.core.utils.tools_common_message import build_knowledge_search_response
 
 
@@ -158,3 +158,17 @@ def test_metadata_failure_preserves_provider_error_without_unfiltered_retry():
         post_fusion_search(client, "https://aidp.invalid", "private-key", payload)
     assert "1002" in str(caught.value) and reason in str(caught.value)
     assert client.post.call_count == 1 and client.post.call_args.kwargs["json"] == payload
+
+
+def test_observer_keeps_graph_and_only_actual_citation_keys():
+    from nexent.core.utils.observer import ProcessType
+
+    observer = Mock()
+    emit_trace_graph(observer, None, [], "query")
+    observer.add_message.assert_not_called()
+    graph = {"nodes": {"n1": "UPS", "n2": "Power"}, "edges": [["n1", "alias_of", "n2"]]}
+    emit_trace_graph(observer, graph, [{"index": "j1"}, {}, {"index": "j3"}], "query")
+    observer.add_message.assert_called_once()
+    _, kind, content = observer.add_message.call_args.args
+    assert kind == ProcessType.AIDP_TRACE_GRAPH
+    assert json.loads(content) == {"trace_graph": graph, "query": "query", "citation_keys": ["j1", "j3"]}

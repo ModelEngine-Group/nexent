@@ -120,7 +120,13 @@ class TestTripleQueryAdapter:
             graph.query_graph_triples_impl(*ARGS, group="ordinary")
         assert caught.value.details["upstream_reason"] == "body.relation_filter: invalid value"
 
-    @pytest.mark.parametrize("data", [{}, {"edges": None}, {"edges": [{}]}, {"success": False, "edges": []}])
+    def test_string_validation_detail_survives(self, transport):
+        transport[0].return_value = response({"detail": "invalid edge offset"}, 422)
+        with pytest.raises(AppException) as caught:
+            graph.query_graph_triples_impl(*ARGS, group="ordinary")
+        assert caught.value.details["upstream_reason"] == "invalid edge offset"
+
+    @pytest.mark.parametrize("data", [{}, {"data": None}, {"edges": None}, {"edges": [{}]}, {"success": False, "edges": []}])
     def test_malformed_result_is_not_empty_success(self, transport, data):
         transport[0].return_value = response(data)
         with pytest.raises(AppException):
