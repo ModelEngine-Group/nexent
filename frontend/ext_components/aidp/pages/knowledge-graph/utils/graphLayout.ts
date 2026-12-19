@@ -449,8 +449,7 @@ function layoutComponent(
   );
   const sourceCenterX = (minX + maxX) / 2;
   const sourceCenterY = (minY + maxY) / 2;
-  for (const node of nodes) {
-    const position = positions[node.id];
+  for (const { position } of particles) {
     position.x = centerX + (position.x - sourceCenterX) * scale;
     position.y = centerY + (position.y - sourceCenterY) * scale;
   }
