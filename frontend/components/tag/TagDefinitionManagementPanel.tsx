@@ -42,14 +42,61 @@ import {
   getTagValueDisplayName,
 } from "@/lib/systemTagLabels";
 import HighlightedText from "@/components/common/HighlightedText";
+import { ApiError } from "@/services/api";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type {
+  TagConflict,
   TagDefinition,
   TagSelectionMode,
   TagValue,
 } from "@/types/tagManagement";
 
 import styles from "./TagDefinitionManagementPanel.module.css";
+
+const TAG_DEFINITION_CONFLICT_MESSAGE =
+  "Cannot delete a tag definition with values or active assignments";
+const TAG_VALUE_CONFLICT_MESSAGE = "Cannot delete a tag value that is in use";
+
+/**
+ * Tag conflict responses wrap the business message as
+ * {message: {message, details}}, while missing ids surface a plain
+ * {message: string} body. Map the known backend texts to localized copy and
+ * fall back to the raw error text for anything the panel cannot translate.
+ */
+function resolveTagDeleteFailureText(
+  error: unknown,
+  t: (key: string, options?: Record<string, unknown>) => string
+): string {
+  if (!(error instanceof ApiError)) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const wrapped = error.payload?.message as TagConflict | string | undefined;
+  let backendMessage: string | null = null;
+  let details: Record<string, unknown> = {};
+  if (typeof wrapped === "string") {
+    backendMessage = wrapped;
+  } else if (typeof wrapped === "object" && wrapped !== null) {
+    backendMessage =
+      typeof wrapped.message === "string" ? wrapped.message : null;
+    if (typeof wrapped.details === "object" && wrapped.details !== null) {
+      details = wrapped.details as Record<string, unknown>;
+    }
+  }
+  switch (backendMessage) {
+    case TAG_DEFINITION_CONFLICT_MESSAGE:
+      return t("tagManagement.message.definitionInUse", {
+        count: details.active_usage_count ?? 0,
+      });
+    case TAG_VALUE_CONFLICT_MESSAGE:
+      return t("tagManagement.message.valueInUse");
+    case "Tag definition not found":
+      return t("tagManagement.message.definitionNotFound");
+    case "Tag value not found":
+      return t("tagManagement.message.valueNotFound");
+    default:
+      return error.message;
+  }
+}
 
 interface TagDefinitionManagementPanelProps {
   bucketId: number;
@@ -205,6 +252,29 @@ export default function TagDefinitionManagementPanel({
   const deleteDefinition = useCallback(
     async (definition: TagDefinition) => {
       try {
+        // The backend refuses to delete a definition that still holds values
+        // (even unused ones), so check usage first: a referenced definition is
+        // reported and kept, while an unreferenced one has its values removed
+        // before the definition itself is deleted.
+        const usage = await tagManagementApi.getDefinitionUsage(
+          bucketId,
+          definition.definition_id
+        );
+        if (usage.active_usage_count > 0) {
+          message.warning(
+            t("tagManagement.message.definitionInUse", {
+              count: usage.active_usage_count,
+            })
+          );
+          return;
+        }
+        for (const value of definition.values ?? []) {
+          await tagManagementApi.deleteValue(
+            bucketId,
+            definition.definition_id,
+            value.value_id
+          );
+        }
         await tagManagementApi.deleteDefinition(
           bucketId,
           definition.definition_id
@@ -212,7 +282,7 @@ export default function TagDefinitionManagementPanel({
         message.success(t("tagManagement.message.definitionDeleted"));
         void refresh();
       } catch (error) {
-        message.error(error instanceof Error ? error.message : String(error));
+        message.error(resolveTagDeleteFailureText(error, t));
       }
     },
     [bucketId, message, refresh, t]
@@ -272,7 +342,7 @@ export default function TagDefinitionManagementPanel({
         message.success(t("tagManagement.message.valueDeleted"));
         void refresh();
       } catch (error) {
-        message.error(error instanceof Error ? error.message : String(error));
+        message.error(resolveTagDeleteFailureText(error, t));
       }
     },
     [bucketId, message, refresh, t]
@@ -451,7 +521,13 @@ export default function TagDefinitionManagementPanel({
             {t("tagManagement.action.moveToTop")}
           </Button>
           <Popconfirm
-            title={t("tagManagement.confirm.deleteDefinition")}
+            title={
+              definition.active_value_count > 0
+                ? t("tagManagement.confirm.deleteDefinitionWithValues", {
+                    count: definition.active_value_count,
+                  })
+                : t("tagManagement.confirm.deleteDefinition")
+            }
             okText={t("tagManagement.action.confirm")}
             cancelText={t("common.cancel")}
             onConfirm={() => deleteDefinition(definition)}
@@ -707,9 +783,16 @@ export default function TagDefinitionManagementPanel({
                                 onClick={() => openEditDefinition(definition)}
                               />
                               <Popconfirm
-                                title={t(
-                                  "tagManagement.confirm.deleteDefinition"
-                                )}
+                                title={
+                                  definition.active_value_count > 0
+                                    ? t(
+                                        "tagManagement.confirm.deleteDefinitionWithValues",
+                                        { count: definition.active_value_count }
+                                      )
+                                    : t(
+                                        "tagManagement.confirm.deleteDefinition"
+                                      )
+                                }
                                 okText={t("tagManagement.action.confirm")}
                                 cancelText={t("common.cancel")}
                                 onConfirm={() => deleteDefinition(definition)}
