@@ -9,6 +9,7 @@
 }
 
 .propertyTable {
+  contain: inline-size;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -20,10 +21,9 @@
 .propertyTableHeader,
 .propertyTableRow {
   display: grid;
-  grid-template-columns: minmax(88px, 1fr) minmax(88px, 1fr) 84px minmax(
-      84px,
-      1fr
-    ) minmax(84px, 1fr);
+  grid-template-columns:
+    minmax(88px, 1fr) minmax(88px, 1fr) 84px minmax(84px, 1fr)
+    minmax(84px, 1fr);
   gap: 8px;
   min-width: 0;
   font-size: 14px;
