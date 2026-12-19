@@ -313,7 +313,9 @@ class TestAidpGraphRoutes:
         check = MagicMock()
         monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", check)
         build = MagicMock()
-        monkeypatch.setattr(aidp_mgmt_app.spreadsheet, "build_workbook", build)
+        from ext_components.aidp.apps import aidp_triple_routes
+
+        monkeypatch.setattr(aidp_triple_routes.spreadsheet, "build_workbook", build)
         assert client.post(base + "/export", json=body).status_code == 401
         response = client.post(base + "/preview?group=terminology", headers=_bearer(),
                                files={"file": ("triples.json", b"{}")})
@@ -329,11 +331,11 @@ class TestAidpGraphRoutes:
 
     @pytest.mark.parametrize("options", [{}, {"is_import": True}])
     def test_add_triples_route_requires_edit_and_delegates(self, monkeypatch, options):
-        from ext_components.aidp.apps import aidp_mgmt_app as module
+        from ext_components.aidp.apps import aidp_triple_routes as module
 
         lookup = MagicMock(return_value={"status": "success", "added_count": 1})
         required = []
-        monkeypatch.setattr(module, "add_graph_triples_impl", lookup)
+        monkeypatch.setattr(module.graph, "add_graph_triples_impl", lookup)
         monkeypatch.setattr(
             module.perms,
             "require_permission",
@@ -360,115 +362,108 @@ class TestAidpGraphRoutes:
         )
         assert required == ["EDIT"]
 
-    def test_triple_query_route_requires_read_and_forwards_paging(
-        self, monkeypatch
-    ):
-        from ext_components.aidp.apps import aidp_mgmt_app as module
+    def test_triple_query_route_requires_read_and_forwards_paging(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
 
-        lookup = MagicMock(
-            return_value={
-                "terminology": [],
-                "ordinary": [],
-                "mappings": [],
-                "counts": {"terminology": 0, "ordinary": 0, "mappings": 0},
-            }
-        )
-        required = []
-        monkeypatch.setattr(module, "query_graph_triples_impl", lookup)
-        monkeypatch.setattr(
-            module.perms,
-            "require_permission",
-            lambda *args, **kwargs: required.append(kwargs.get("required")),
-        )
-
+        required = MagicMock()
+        lookup = MagicMock(return_value={"ordinary": [], "total_edge_count": 0})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "query_graph_triples_impl", lookup)
+        body = {"group": "ordinary", "page": 4, "page_size": 100}
         response = _client().post(
-            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/query",
-            headers=_bearer(),
-            json={"page": 2, "page_size": 50},
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/query", headers=_bearer(), json=body,
         )
+        assert response.status_code == 200 and response.json()["total_edge_count"] == 0
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="READ")
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", **body)
 
-        assert response.status_code == HTTPStatus.OK
-        assert response.json()["counts"]["terminology"] == 0
-        lookup.assert_called_once_with(
-            SERVER_URL, API_KEY, "kb-1", 2, 50, None, None
+    def test_upstream_reason_and_language_reach_the_http_boundary(self, monkeypatch):
+        from ext_components.aidp.services import aidp_client
+
+        http = MagicMock()
+        http.request.return_value = httpx.Response(
+            400, json={"error": {"code": 1600, "message": "standard term not found"}},
+            request=httpx.Request("POST", SERVER_URL),
         )
-        assert required == ["READ"]
-
-    def test_triple_mapping_request_passes_exact_names_and_false(self, monkeypatch):
-        from ext_components.aidp.apps import aidp_mgmt_app as module
-
-        query = MagicMock(return_value={"mappings": [], "total_edge_count": 0})
-        monkeypatch.setattr(module, "query_graph_triples_impl", query)
-        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
-        filters = {"entity_name": "UPS", "standard_name": "Power", "is_confirmed": False}
+        monkeypatch.setattr(aidp_client.http_client_manager, "get_sync_client", lambda **kwargs: http)
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", MagicMock())
         response = _client().post(
-            "/aidp-mgmt/knowledge-bases/9/graph/triples/query", headers=_bearer(),
-            json={"group": "mappings", "page": 2, "page_size": 10, **filters},
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples",
+            headers={**_bearer(), "Accept-Language": "zh-CN"},
+            json={"type": "alias", "items": [{"source": {"term": "Power"}, "target": {"alias": "UPS"}}]},
+        )
+        assert response.is_error
+        assert response.json()["message"] == "standard term not found"
+        assert response.json()["details"]["upstream_code"] == 1600
+        assert http.request.call_count == 1
+        assert http.request.call_args.kwargs["headers"]["Accept-Language"] == "zh-CN"
+
+    @pytest.mark.parametrize("path,body", [
+        ("triples/query", {}),
+        ("triples/query", {"group": "mappings", "is_confirmed": False}),
+        ("triples/query", {"group": "ordinary", "relation": "uses"}),
+        ("triples/query", {"group": "ordinary", "page_size": 1001}),
+        ("triples/delete", {"items": []}),
+        ("triples/delete", {"type": "terminology", "items": [
+            {"source": {"term": "A"}, "relation": "contains", "target": {"term": "B"}},
+        ]}),
+        ("triples/delete", {"items": [
+            {"source": {"term": "A"}, "relation": "alias_of", "target": {"term": "B"}},
+        ]}),
+        ("triples", {"type": "alias", "items": [{"source": {"term": "A"}, "target": {"alias": " A "}}]}),
+        ("triples", {"type": "terminology", "items": [{"source": {"term": "A"}, "target": {"alias": "B"}}]}),
+        ("alias-mappings", {"action": "reject", "entity": "A", "standard": "B"}),
+        ("alias-mappings", {"action": "confirm", "items": [{"entity": "A", "standard": "B"}]}),
+        ("alias-mappings", {"action": "edit", "items": [{"entity": "A", "standard": "B"}]}),
+    ])
+    def test_invalid_triple_requests(self, path, body):
+        response = _client().post("/aidp-mgmt/knowledge-bases/kb-1/graph/" + path, headers=_bearer(), json=body)
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize("action", ["edit", "reject"])
+    def test_alias_route_requires_edit(self, monkeypatch, action):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"status": "success", "action": action})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "update_graph_alias_mapping_impl", lookup)
+        item = {"entity": "UPS", "standard": "Power"}
+        if action == "edit":
+            item["new_standard"] = "Backup"
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings", headers=_bearer(),
+            json={"action": action, "items": [item]},
         )
         assert response.status_code == 200
-        query.assert_called_once_with(SERVER_URL, API_KEY, "9", 2, 10, "mappings", None, **filters)
-        assert module.perms.require_permission.call_args.kwargs["required"] == "READ"
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", action, [item])
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="EDIT")
 
-    @pytest.mark.parametrize("filters", [{}, {"relation": ["uses", "runs"]}])
-    def test_triple_page_preserves_provider_validation(self, monkeypatch, filters):
-        from ext_components.aidp.apps import aidp_mgmt_app as module
+    def test_delete_accepts_items_only_and_preserves_zero(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
 
-        detail = [{"loc": ["body", "relation_filter"], "msg": "Invalid edge property"}]
-        lookup = MagicMock(side_effect=module.GraphValidationError(detail))
-        monkeypatch.setattr(module, "query_graph_triples_impl", lookup)
-        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
+        required = MagicMock()
+        lookup = MagicMock(return_value={"deleted_count": 0})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "delete_graph_triples_impl", lookup)
+        items = [{"source": {"term": "A"}, "relation": "uses", "target": {"term": "B"}}]
         response = _client().post(
-            "/aidp-mgmt/knowledge-bases/9/graph/triples/query",
-            headers=_bearer(), json={"group": "ordinary", **filters},
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/delete", headers=_bearer(), json={"items": items},
         )
-        lookup.assert_called_once_with(SERVER_URL, API_KEY, "9", 1, 20, "ordinary", filters.get("relation"))
-        assert response.status_code == 422 and response.json() == {"detail": detail}
+        assert response.status_code == 200 and response.json()["deleted_count"] == 0
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="EDIT")
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", items)
 
-    def test_delete_triples_route_rejects_empty_items(self):
-        response = _client().post(
-            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/delete",
-            headers=_bearer(),
-            json={"items": []},
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    def test_mutations_have_one_batch_limit(self):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+        from pydantic import ValidationError
 
-    def test_query_alias_route_requires_read(self, monkeypatch):
-        from ext_components.aidp.apps import aidp_mgmt_app as module
-
-        query = MagicMock(return_value={"mappings": []})
-        permission = MagicMock()
-        monkeypatch.setattr(module, "query_graph_alias_mappings_impl", query)
-        monkeypatch.setattr(module.perms, "require_permission", permission)
-        url = "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings/query"
-        body = {"entity": "AI", "confirmed": False, "limit_offset": 1, "limit_count": 0}
-        response = _client().post(url, headers=_bearer(), json=body)
-        assert response.json() == {"mappings": []}
-        assert permission.call_args.kwargs["required"] == "READ"
-        query.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", "AI", None, False, 1, 0)
-        assert _client().post(url, headers=_bearer(), json={"term": "  "}).status_code == 422
-        assert query.call_count == 1
-
-    def test_alias_route_requires_edit(self, monkeypatch):
-        from ext_components.aidp.apps import aidp_mgmt_app as module
-
-        lookup = MagicMock(return_value={"status": "success", "action": "reject"})
-        required = []
-        monkeypatch.setattr(module, "update_graph_alias_mapping_impl", lookup)
-        monkeypatch.setattr(
-            module.perms,
-            "require_permission",
-            lambda *args, **kwargs: required.append(kwargs.get("required")),
-        )
-
-        response = _client().post(
-            "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings",
-            headers=_bearer(),
-            json={"action": "reject", "entity": "市民中心", "standard": "市政务服务中心"},
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        lookup.assert_called_once_with(
-            SERVER_URL, API_KEY, "kb-1",
-            "reject", items=[{"entity": "市民中心", "standard": "市政务服务中心", "new_standard": None}],
-        )
-        assert required == ["EDIT"]
+        term = {"source": {"term": "A"}, "relation": "uses", "target": {"term": "B"}}
+        for model, data, item in [
+            (module.GraphAddTriplesRequest, {"type": "terminology"}, term),
+            (module.GraphDeleteTriplesRequest, {}, term),
+            (module.GraphAliasMappingRequest, {"action": "reject"}, {"entity": "A", "standard": "B"}),
+        ]:
+            assert len(model(**data, items=[item] * 1500).items) == 1500
+            with pytest.raises(ValidationError):
+                model(**data, items=[item] * 1501)

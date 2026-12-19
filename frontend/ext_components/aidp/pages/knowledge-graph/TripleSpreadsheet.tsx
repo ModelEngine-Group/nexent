@@ -27,7 +27,7 @@ import type {
   TripleSheetGroup,
   TripleSheetPreview,
 } from "@/ext_components/aidp/shared/types/graph";
-import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { getTripleErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { useAddAidpGraphTriples } from "./hooks/useAidpGraphQueries";
 import { TripleDrawer } from "./TripleDrawer";
 
@@ -157,7 +157,7 @@ export function TripleSpreadsheet({
       message.error(
         reason === "overflow" || reason === "incomplete"
           ? t("aidpKnowledge.graphSheetError." + reason)
-          : getAidpErrorMessage(e, t, t("aidpKnowledge.graphSheetExportError"))
+          : getTripleErrorMessage(e, t("aidpKnowledge.graphSheetExportError"))
       );
     } finally {
       setDownloading(undefined);
@@ -184,7 +184,7 @@ export function TripleSpreadsheet({
       );
     } catch (e) {
       setError(
-        getAidpErrorMessage(e, t, t("aidpKnowledge.graphSheetError.invalid"))
+        getTripleErrorMessage(e, t("aidpKnowledge.graphSheetError.invalid"))
       );
     } finally {
       setChecking(false);
@@ -235,7 +235,7 @@ export function TripleSpreadsheet({
             e instanceof ApiError &&
             e.details?.reason === "triple_submission_timeout"
               ? t("aidpKnowledge.graphSheetTimeout")
-              : getAidpErrorMessage(e, t, t("aidpKnowledge.graphImportFailed")),
+              : getTripleErrorMessage(e, t("aidpKnowledge.graphImportFailed")),
         })
       );
     } finally {

@@ -22,8 +22,8 @@ def workbook(*rows):
 
 def edge(i, mapping=False):
     return {
-        "head": {"id": "a", "name": f"别名{i}", "attrs": {"term_code": "00A"}},
-        "tail": {"id": "b", "name": "=名称", "attrs": {"term_code": "0007"}},
+        "head": {"id": "a", "node_type": "entity", "name": f"别名{i}", "attrs": {"term_code": "00A"}},
+        "tail": {"id": "b", "node_type": "entity", "name": "=名称", "attrs": {"term_code": "0007"}},
         "edge": {
             "id": f"id{i}",
             "relation": "alias_of" if mapping else "is_a",
@@ -140,7 +140,7 @@ def test_preview_reports_real_rows_and_prevents_partial_import():
 
 
 def test_numeric_codes_and_limit_with_blank_lines(monkeypatch):
-    monkeypatch.setattr(excel, "MAX_ROWS", 1)
+    monkeypatch.setattr(excel, "MAX_IMPORT_ROWS", 1)
     raw = workbook(["标准名称（术语）", "别名", "分组编号"], [], [], ["S", "A", 7])
     assert excel.preview_workbook("mappings", raw)["lines"] == [4]
     book = load_workbook(BytesIO(raw))
@@ -195,3 +195,16 @@ def test_no_partial_or_repeated_workbook(monkeypatch, response):
     monkeypatch.setattr(graph, "_graph_request", MagicMock(return_value=response))
     with pytest.raises(AppException):
         excel.build_workbook("terminology", "zh", excel.iter_export_items("url", "key", "kb", "terminology"))
+
+
+def test_internal_preview_failure_is_not_a_file_error(monkeypatch):
+    monkeypatch.setattr(excel, "_parse_row", MagicMock(side_effect=ValueError("internal")))
+    with pytest.raises(ValueError, match="internal"):
+        excel.preview_workbook("mappings", workbook(["Alias", "Standard term"], ["UPS", "Power"]))
+
+
+def test_error_limit_retains_total_and_no_partial_rows():
+    raw = workbook(["Alias", "Standard term"], ["UPS", "Power"], *[["A", "A"]] * 23)
+    result = excel.preview_workbook("mappings", raw)
+    assert result["error_count"] == 23 and len(result["errors"]) == 20
+    assert result["items"] == result["lines"] == []

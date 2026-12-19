@@ -25,7 +25,7 @@ import type {
   AidpGraphTripleType,
 } from "@/ext_components/aidp/shared/types/graph";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
-import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { getTripleErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import log from "@/lib/logger";
 
@@ -65,15 +65,15 @@ const keyedRows = <T extends { edge_id?: string }>(
 
 const deletableTerm = (row: AidpGraphTerminologyRecord) =>
   !!(
-    row.can_delete !== false &&
     row.relation &&
     row.relation !== ALIAS_RELATION &&
     row.source.term &&
-    row.target.term
+    row.target.term &&
+    row.source.term !== row.target.term
   );
 
 const actionableMapping = (row: AidpGraphMappingRecord) =>
-  !!(row.direction_known !== false && row.entity && row.standard);
+  !!(row.entity && row.standard && row.entity !== row.standard);
 
 /** Fetch one Edges page for the active tab. */
 const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
@@ -98,8 +98,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     page,
     page_size: pageSize,
   });
-  const total =
-    triplesQuery.data?.total_edge_count ?? triplesQuery.data?.total_count;
+  const total = triplesQuery.data?.total_edge_count;
   const offset = (page - 1) * pageSize;
   const hasNext =
     total == null ? triplesQuery.data?.has_more : offset + pageSize < total;
@@ -141,9 +140,8 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   );
 
   const loadError = triplesQuery.isError
-    ? getAidpErrorMessage(
+    ? getTripleErrorMessage(
         triplesQuery.error,
-        t,
         t("aidpKnowledge.graphTriplesLoadFailed")
       )
     : undefined;
@@ -160,7 +158,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     if (
       !canEdit ||
       writePending ||
-      editing?.direction_known === false ||
       !editing?.entity ||
       !editing.standard ||
       !newStandard
@@ -183,7 +180,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       await refresh();
     } catch (error) {
       message.error(
-        getAidpErrorMessage(error, t, t("aidpKnowledge.graphEditMappingFailed"))
+        getTripleErrorMessage(error, t("aidpKnowledge.graphEditMappingFailed"))
       );
     }
   };
@@ -277,7 +274,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         error,
       });
       message.error(
-        getAidpErrorMessage(error, t, t("aidpKnowledge.graphAddFailed"))
+        getTripleErrorMessage(error, t("aidpKnowledge.graphAddFailed"))
       );
     } finally {
       setAddSubmitting(false);
@@ -387,9 +384,8 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           }
         } catch (error) {
           message.error(
-            getAidpErrorMessage(
+            getTripleErrorMessage(
               error,
-              t,
               t("aidpKnowledge.graphDeleteTripleFailed")
             )
           );

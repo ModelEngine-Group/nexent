@@ -592,8 +592,6 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/query`,
     kbGraphTriplesDelete: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/delete`,
-    kbGraphAliasMappingQuery: (id: string) =>
-      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/alias-mappings/query`,
     kbGraphAliasMapping: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/alias-mappings`,
     /** PATCH endpoint for the per-KB in-group permission. */

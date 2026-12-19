@@ -19,8 +19,6 @@ import log from "@/lib/logger";
 import { parseAidpGraphTemplate } from "../utils/parseAidpGraphTemplate";
 import type {
   AidpGraphTemplate,
-  AidpGraphAliasQuery,
-  AidpGraphAliasQueryResult,
   AidpGraphTripleQueryResult,
   AidpGraphTriplePage,
   TripleSheetGroup,
@@ -403,17 +401,7 @@ class AidpKnowledgeService {
   ): Promise<AidpGraphTripleMutationResult> {
     return this.postGraph<AidpGraphTripleMutationResult>(
       API_ENDPOINTS.aidpMgmt.kbGraphTriplesDelete(id),
-      { type: "terminology", items }
-    );
-  }
-
-  async queryGraphAliasMappings(
-    id: string,
-    payload: AidpGraphAliasQuery
-  ): Promise<AidpGraphAliasQueryResult> {
-    return this.postGraph<AidpGraphAliasQueryResult>(
-      API_ENDPOINTS.aidpMgmt.kbGraphAliasMappingQuery(id),
-      payload
+      { items }
     );
   }
 

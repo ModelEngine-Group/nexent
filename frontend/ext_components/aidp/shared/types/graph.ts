@@ -27,20 +27,6 @@ export interface AidpGraphAliasTriple {
   group_id?: string;
 }
 
-export type AidpGraphAliasQuery = (
-  | { entity: string; term?: string }
-  | { entity?: string; term: string }
-) & {
-  confirmed?: boolean;
-  limit_offset?: number;
-  limit_count?: number;
-};
-
-export interface AidpGraphAliasQueryResult {
-  mappings: AidpGraphMappingRecord[];
-  total_count?: number;
-}
-
 export type AidpGraphTripleType = "terminology" | "alias";
 
 export type AidpGraphTripleItem =
@@ -48,7 +34,7 @@ export type AidpGraphTripleItem =
   | AidpGraphAliasTriple;
 
 export interface AidpGraphAliasChange {
-  action: "confirm" | "reject" | "edit";
+  action: "reject" | "edit";
   items: { entity: string; standard: string; new_standard?: string }[];
 }
 
@@ -72,12 +58,9 @@ interface DirectedEdge {
 }
 
 export interface AidpGraphTerminologyRecord extends DirectedEdge {
-  can_delete?: boolean;
   source: { term: string; term_code?: string | null };
   target: { term: string; term_code?: string | null };
   group_id?: string | null;
-  /** Upstream sample spelling; do not rename without contract confirmation. */
-  is_terminoligy?: boolean | null;
 }
 
 /** Ordinary graph fact; read-only in the current product scope. */
@@ -90,20 +73,12 @@ export interface AidpGraphOrdinaryTripleRecord extends DirectedEdge {
   chunk_ids: string[];
 }
 
-/** Alias mapping record; new confirm_source wins over legacy confrim_source. */
 export interface AidpGraphMappingRecord extends DirectedEdge {
-  source?: string;
-  target?: string;
   standard_code?: string | null;
   group_id?: string | null;
-  /** False for incomplete rows that cannot safely identify a write target. */
-  direction_known?: boolean;
   entity: string | null;
   standard: string | null;
   score: number | null;
-  is_confirmed: boolean | null;
-  confirm_source?: string | null;
-  confrim_source?: string | null;
 }
 
 export type TripleSheetGroup = "terminology" | "mappings";
@@ -127,9 +102,6 @@ export interface AidpGraphTriplePage {
   group: "ordinary" | "terminology" | "mappings";
   page: number;
   page_size: number;
-  relation?: string | string[];
-  standard_name?: string;
-  entity_name?: string;
 }
 
 /** One page of triples or alias mappings, never a full inventory. */
@@ -137,16 +109,8 @@ export interface AidpGraphTripleQueryResult {
   terminology: AidpGraphTerminologyRecord[];
   ordinary: AidpGraphOrdinaryTripleRecord[];
   mappings: AidpGraphMappingRecord[];
-  counts?: {
-    terminology?: number;
-    ordinary?: number;
-    mappings?: number;
-  };
-  pagination_supported?: boolean;
   total_edge_count?: number | null;
-  total_count?: number;
-  has_more?: boolean;
-  source?: string;
+  has_more: boolean;
 }
 
 export interface AidpGraphNode {

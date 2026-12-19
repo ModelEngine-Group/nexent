@@ -96,10 +96,18 @@ def _extract_upstream_error(response: httpx.Response) -> str | None:
     reason = None
     if isinstance(payload, dict):
         error = payload.get("error")
-        if isinstance(error, dict):
-            message = error.get("message")
-            if isinstance(message, str):
-                reason = _normalize_upstream_error(message)
+        message = error.get("message") if isinstance(error, dict) else payload.get("error_msg")
+        if isinstance(message, str):
+            reason = _normalize_upstream_error(message)
+        detail = payload.get("detail")
+        if not reason and isinstance(detail, list):
+            # Keep the failing field and validator message, never echo the input payload.
+            reason = "; ".join(
+                f"{'.'.join(map(str, item.get('loc', [])))}: {item['msg']}".lstrip(": ")
+                for item in detail if isinstance(item, dict) and item.get("msg")
+            )
+        elif not reason and isinstance(detail, str):
+            reason = _normalize_upstream_error(detail)
 
     if not reason:
         content_type = response.headers.get("content-type", "").lower()
@@ -120,9 +128,7 @@ def _extract_upstream_code(response: httpx.Response) -> int | None:
     if not isinstance(payload, dict):
         return None
     error = payload.get("error")
-    if not isinstance(error, dict):
-        return None
-    code = error.get("code")
+    code = error.get("code") if isinstance(error, dict) else payload.get("error_code")
     if isinstance(code, bool) or not isinstance(code, int):
         return None
     return code
@@ -134,11 +140,10 @@ def _raise_aidp_http_error(error: httpx.HTTPStatusError, operation: str) -> NoRe
     upstream_reason = _extract_upstream_error(response)
     upstream_code = _extract_upstream_code(response)
     logger.exception(
-        "AIDP %s HTTP error: status_code=%s upstream_code=%s upstream_reason=%s",
+        "AIDP %s HTTP error: status_code=%s upstream_code=%s",
         operation,
         response.status_code,
         upstream_code,
-        upstream_reason or "unavailable",
     )
     details = {
         "upstream_status": response.status_code,
@@ -562,7 +567,8 @@ def _request_aidp_json(
         raise AppException(
             ErrorCode.AIDP_CONNECTION_ERROR,
             f"AIDP API request failed: {str(e)}",
-        )
+            details={"reason": "timeout"} if isinstance(e, httpx.TimeoutException) else None,
+        ) from e
     except httpx.HTTPStatusError as e:
         _raise_aidp_http_error(e, context)
     except ValueError as e:

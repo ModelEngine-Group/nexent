@@ -14,7 +14,7 @@ feature:
     description: Dify/RAGFlow/AIDP/iData/Haotian/DataMate 适配器协议与错误映射；AIDP 知识库 CRUD/权限/检索集成（aidp_mgmt_app + 访问/KB更新/权限服务 +
       aidp_search_tool/ind_aidp_search_tool + 前端知识库管理页面）
   - rule_id: F-111-RULE-02
-    description: AIDP 三元组每次仅查询一个 Edges 分页窗口。术语在上游排除别名，普通页支持完整关系名并保留切片及事件。映射按别名和标准名称过滤，一行一条，保留上游总数。
+    description: AIDP 三元组每次仅查询一个 Edges 分页窗口。术语在上游排除别名，普通页保留切片及事件。映射按 alias_of 查询，头节点为别名，尾节点为标准名称，一行一条，保留上游总数。
   - rule_id: F-111-RULE-AIDP-RELEASE
     description: AIDP 使用正式版平铺文件列表和普通上传，隐藏目录、预览、摘要和知识库安全护栏。检索原件下载按实际文件定位判断。
   required_test_stages:

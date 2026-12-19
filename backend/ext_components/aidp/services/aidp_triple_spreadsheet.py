@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import io
+import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from zipfile import BadZipFile, ZipFile
 from zlib import error as DecompressionError
 
@@ -20,7 +22,9 @@ from contracts.errors.exceptions import AppException
 from ext_components.aidp.services import aidp_graph_service as graph
 
 
-MAX_ROWS = graph.MAX_PAGE_OFFSET + graph.MAX_PAGE_LIMIT
+logger = logging.getLogger(__name__)
+MAX_IMPORT_ROWS = 101_000
+MAX_EXPORT_ROWS = graph.MAX_PAGE_OFFSET + graph.MAX_PAGE_LIMIT
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_ISSUES = 20
 
@@ -33,6 +37,11 @@ class Column:
     hint_zh: str
     hint_en: str
     required: bool = False
+
+    @cached_property
+    def keys(self) -> tuple[str, str]:
+        parent, _, key = self.path.rpartition(".")
+        return parent, key
 
 
 _GROUP = Column(
@@ -137,13 +146,17 @@ def iter_export_items(server_url: str, api_key: str, kds_id: str, group: str) ->
             total = result["total_edge_count"]
             if total is None or total < 0:
                 raise _export_failure("incomplete")
-            if total > MAX_ROWS:
+            if total > MAX_EXPORT_ROWS:
                 raise _export_failure("overflow")
         rows = result[group]
         if len(rows) != min(graph.MAX_PAGE_LIMIT, total - offset):
             raise _export_failure("incomplete")
         for row in rows:
-            valid = row["direction_known"] if group == "mappings" else row["can_delete"]
+            if group == "mappings":
+                valid = row["entity"] and row["standard"] and row["entity"] != row["standard"]
+            else:
+                source, target = row["source"]["term"], row["target"]["term"]
+                valid = source and target and source != target and row["relation"] and row["relation"] != "alias_of"
             if not valid or row["edge_id"] in seen:
                 raise _export_failure("incomplete")
             seen.add(row["edge_id"])
@@ -159,7 +172,7 @@ def iter_export_items(server_url: str, api_key: str, kds_id: str, group: str) ->
 
 
 def _value(item: dict, column: Column) -> str:
-    parent, _, key = column.path.rpartition(".")
+    parent, key = column.keys
     fields = item.get(parent) if parent else item
     value = fields.get(key) if isinstance(fields, dict) else None
     if value is None and not column.required:
@@ -209,9 +222,14 @@ def build_workbook(group: str, language: str, items: Iterable[dict]) -> bytes:
                 cell.number_format = "@"
                 cells.append(cell)
             sheet.append(cells)
-    finally:
-        # Finalize the write-only sheet and remove its temporary XML even on a provider failure.
-        book.save(output)
+    except Exception:
+        # Saving is the public write-only cleanup path. Keep the original failure if cleanup fails.
+        try:
+            book.save(output)
+        except Exception as exc:
+            logger.warning("Triple export cleanup failed: %s", type(exc).__name__)
+        raise
+    book.save(output)
     return output.getvalue()
 
 
@@ -219,100 +237,107 @@ def _issue(code: str) -> dict:
     return {"items": [], "lines": [], "errors": [{"code": code}], "error_count": 1}
 
 
-def preview_workbook(group: str, raw: bytes) -> dict:
-    """Read a single data sheet without evaluating formulas or retaining uploaded files."""
-    if len(raw) > MAX_FILE_BYTES:
-        return _issue("large")
+class _InvalidWorkbook(Exception):
+    """A format error from the archive or worksheet reader."""
+
+
+def _read_rows(raw: bytes):
+    """Keep library format failures separate from application validation errors."""
     try:
         with ZipFile(io.BytesIO(raw)) as archive:
             if sum(entry.file_size for entry in archive.infolist()) > MAX_FILE_BYTES * 8:
-                return _issue("large")
+                raise _InvalidWorkbook("large")
             if any(name.endswith("vbaProject.bin") for name in archive.namelist()):
-                return _issue("invalid")
+                raise _InvalidWorkbook("invalid")
         book = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
         try:
             if len(book.worksheets) != 1:
-                return _issue("sheets")
+                raise _InvalidWorkbook("sheets")
             sheet = book.worksheets[0]
             sheet.reset_dimensions()
-            return _parse_rows(group, sheet.iter_rows())
+            yield from sheet.iter_rows()
         finally:
             book.close()
-    except (
-        BadZipFile,
-        InvalidFileException,
-        IllegalCharacterError,
-        DecompressionError,
-        OSError,
-        SyntaxError,
-        ValueError,
-        TypeError,
-        KeyError,
-        IndexError,
-        OverflowError,
-        RuntimeError,
-        EOFError,
-    ):
-        # Malformed ZIP, workbook XML and unsupported cell types have different library exceptions.
-        return _issue("invalid")
+    except (BadZipFile, InvalidFileException, DecompressionError, OSError, SyntaxError,
+            ValueError, KeyError, IndexError, EOFError) as exc:
+        raise _InvalidWorkbook("invalid") from exc
+
+
+def preview_workbook(group: str, raw: bytes) -> dict:
+    """Reject the whole sheet on any invalid row; never submit a partial preview."""
+    if len(raw) > MAX_FILE_BYTES:
+        return _issue("large")
+    rows = _read_rows(raw)
+    try:
+        return _parse_rows(group, rows)
+    except _InvalidWorkbook as exc:
+        return _issue(str(exc))
+    finally:
+        rows.close()
+
+
+def _header(columns: tuple[Column, ...], rows: Iterator) -> dict[int, Column]:
+    names = {name.casefold(): col for col in columns for name in (col.zh, col.en)}
+    for _ in range(2):
+        line, row = next(rows, (0, ()))
+        labels = {
+            i: str(cell.value).strip().rstrip("*").strip().casefold()
+            for i, cell in enumerate(row) if cell.value is not None and str(cell.value).strip()
+        }
+        header = {i: names[name] for i, name in labels.items() if name in names}
+        if line == 1 and not header:
+            continue  # Optional instructions above the column labels.
+        found = set(header.values())
+        if len(found) != len(labels) or any(col.required and col not in found for col in columns):
+            raise _InvalidWorkbook("headers")
+        return header
+    raise _InvalidWorkbook("headers")
+
+
+def _parse_row(row, header: dict[int, Column], values: dict[int, str]) -> tuple[dict, dict | None]:
+    item = {}
+    for index, column in header.items():
+        text = values.get(index)
+        if not text:
+            if column.required:
+                return {}, {"code": "missing", "field": column.path}
+            continue
+        cell = row[index]
+        # Formulas and formatted numbers can change identifiers during conversion.
+        plain_number = cell.data_type == "n" and cell.number_format in ("General", "0", "@") and len(text) <= 15
+        if cell.data_type not in ("s", "inlineStr") and not plain_number:
+            return {}, {"code": "cell", "field": column.path}
+        parent, key = column.keys
+        fields = item.setdefault(parent, {}) if parent else item
+        fields[key] = text
+    if item["source"]["term"] == item["target"].get("term", item["target"].get("alias")):
+        return {}, {"code": "same"}
+    if item.get("relation") == "alias_of":
+        return {}, {"code": "alias"}
+    return item, None
 
 
 def _parse_rows(group: str, rows: Iterable) -> dict:
-    columns = _COLUMNS[group]
-    names = {name.casefold(): col for col in columns for name in (col.zh, col.en)}
-    header = {}
+    numbered = enumerate(rows, 1)
+    header = _header(_COLUMNS[group], numbered)
     items, lines, errors = [], [], []
     seen = {}
     count = 0
-    for line, row in enumerate(rows, 1):
-        if not header:
-            for index, cell in enumerate(row):
-                name = str(cell.value or "").strip().rstrip("*").strip().casefold()
-                if column := names.get(name):
-                    if column in header.values():
-                        return _issue("headers")
-                    header[index] = column
-            if not header and line == 1:
-                continue
-            if any(col.required and col not in header.values() for col in columns) or any(
-                index not in header and cell.value is not None and str(cell.value).strip()
-                for index, cell in enumerate(row)
-            ):
-                return _issue("headers")
+    for line, row in numbered:
+        values = {
+            i: text for i, cell in enumerate(row)
+            if cell.value is not None and (text := str(cell.value).strip())
+        }
+        if not values:
             continue
-        filled = {i for i, cell in enumerate(row) if cell.value is not None and str(cell.value).strip()}
-        if not filled:
-            continue
-        if not filled.issubset(header):
+        if not values.keys() <= header.keys():
             return _issue("headers")
-        if len(items) + count >= MAX_ROWS:
+        if len(items) + count >= MAX_IMPORT_ROWS:
             return _issue("limit")
-        item, issue = {}, None
-        for index, column in header.items():
-            cell = row[index] if index < len(row) else None
-            value = cell.value if cell is not None else None
-            text = str(value).strip() if value is not None else ""
-            if not text:
-                if column.required:
-                    issue = {"code": "missing", "field": column.path}
-                    break
-                continue
-            # Formatting and precision loss can change identifiers during Excel's numeric conversion.
-            is_text = cell.data_type in ("s", "inlineStr")
-            plain_number = cell.data_type == "n" and cell.number_format in ("General", "0", "@") and len(text) <= 15
-            if not (is_text or plain_number):
-                issue = {"code": "cell", "field": column.path}
-                break
-            parent, _, key = column.path.rpartition(".")
-            fields = item.setdefault(parent, {}) if parent else item
-            fields[key] = text
+        item, issue = _parse_row(row, header, values)
         if not issue:
-            key = tuple(_value(item, col) for col in columns)
-            if item["source"]["term"] == item["target"].get("term", item["target"].get("alias")):
-                issue = {"code": "same"}
-            elif item.get("relation") == "alias_of":
-                issue = {"code": "alias"}
-            elif key in seen:
+            key = tuple(values.get(i, "") for i in header)
+            if key in seen:
                 issue = {"code": "duplicate", "first": seen[key]}
             else:
                 seen[key] = line

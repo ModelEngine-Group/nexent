@@ -20,7 +20,7 @@ import json
 import logging
 import time
 from http import HTTPStatus
-from typing import Annotated, Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, List, Literal, Optional
 from urllib.parse import quote
 
 import httpx
@@ -34,7 +34,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from nexent.core.concurrency import run_blocking
 from pydantic import (
     BaseModel,
@@ -65,13 +65,13 @@ from ext_components.aidp.apps.aidp_sensitive_word_routes import (
     aidp_sensitive_word_router,
 )
 from ext_components.aidp.apps.aidp_summary_routes import aidp_summary_router
+from ext_components.aidp.apps.aidp_triple_routes import aidp_triple_router
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbNotFoundError,
 )
 from ext_components.aidp.database import aidp_permission_db
 from ext_components.aidp.services import aidp_permission_service as perms
-from ext_components.aidp.services import aidp_triple_spreadsheet as spreadsheet
 from ext_components.aidp.services.aidp_access_service import (
     get_cached_aidp_channels,
     get_cached_aidp_doc_count,
@@ -80,14 +80,6 @@ from ext_components.aidp.services.aidp_access_service import (
     invalidate_aidp_doc_count_cache,
     invalidate_aidp_kb_detail_cache,
     resolve_current_aidp_access,
-)
-from ext_components.aidp.services.aidp_graph_service import (
-    GraphValidationError,
-    add_graph_triples_impl,
-    delete_graph_triples_impl,
-    query_graph_alias_mappings_impl,
-    query_graph_triples_impl,
-    update_graph_alias_mapping_impl,
 )
 from ext_components.aidp.services.aidp_kb_update_service import save_kb_settings
 from ext_components.aidp.services.aidp_permission_service import (
@@ -127,6 +119,7 @@ aidp_mgmt_router.include_router(aidp_folder_router)
 aidp_mgmt_router.include_router(aidp_sensitive_word_router)
 aidp_mgmt_router.include_router(aidp_chunk_router)
 aidp_mgmt_router.include_router(aidp_summary_router)
+aidp_mgmt_router.include_router(aidp_triple_router)
 logger = logging.getLogger("aidp_mgmt_app")
 
 AIDP_MAX_UPLOAD_FILE_COUNT = 50
@@ -421,79 +414,6 @@ class DownloadAidpDocumentRequest(BaseModel):
     """AIDP file selected for download."""
 
     file_uuid: AidpFileUuid = Field(..., description="AIDP file UUID")
-
-
-class GraphTripleQueryRequest(BaseModel):
-    """Select a single edge page. Omitted group keeps legacy mixed-page reads."""
-
-    group: Optional[Literal["ordinary", "terminology", "mappings"]] = None
-    relation: str | Annotated[List[str], Field(min_length=1, max_length=50)] | None = None
-
-    page: int = Field(1, ge=1)
-    page_size: int = Field(20, ge=1, le=1000)
-    entity_name: Optional[str] = None
-    standard_name: Optional[str] = None
-    is_confirmed: Optional[bool] = None
-
-
-class GraphExportRequest(BaseModel):
-    group: Literal["terminology", "mappings"]
-    scope: Literal["template", "all", "rows"]
-    language: Literal["zh", "en"] = "zh"
-    items: list[dict[str, Any]] | None = Field(None, min_length=1, max_length=spreadsheet.MAX_ROWS)
-
-    @model_validator(mode="after")
-    def validate_scope(self):
-        if (self.scope == "rows") != (self.items is not None):
-            raise ValueError("Only row exports require items")
-        return self
-
-
-class GraphAddTriplesRequest(BaseModel):
-    """One atomic terminology/alias triple batch."""
-
-    type: Literal["terminology", "alias"]
-    items: List[Dict[str, Any]] = Field(..., min_length=1)
-    is_import: bool = Field(False, strict=True, description="Batch from a validated Excel workbook")
-
-
-class GraphDeleteTriplesRequest(BaseModel):
-    """Terminology triples matched exactly by source term + relation + target term."""
-
-    type: Literal["terminology"] = "terminology"
-    items: List[Dict[str, Any]] = Field(..., min_length=1)
-
-
-class GraphAliasQueryRequest(BaseModel):
-    entity: Optional[str] = None
-    term: Optional[str] = None
-    confirmed: Optional[bool] = None
-    limit_offset: int = Field(0, ge=0)
-    limit_count: int = Field(20, ge=0)
-
-    @model_validator(mode="after")
-    def require_filter(self):
-        if not ((self.entity or "").strip() or (self.term or "").strip()):
-            raise ValueError("An entity or a standard term is required")
-        return self
-
-
-class GraphAliasItem(BaseModel):
-    entity: str = Field(..., min_length=1, max_length=200)
-    standard: str = Field(..., min_length=1, max_length=200)
-    new_standard: Optional[str] = Field(None, min_length=1, max_length=200)
-
-
-class GraphAliasMappingRequest(BaseModel):
-    action: Literal["confirm", "reject", "edit"]
-    items: List[GraphAliasItem] = Field(min_length=1, max_length=1500)
-
-    @model_validator(mode="before")
-    @classmethod
-    def single_mapping(cls, value):
-        if isinstance(value, dict) and "items" not in value:
-            return {"action": value.get("action"), "items": [value]}
-        return value
 
 
 def _validate_summary_update(model) -> None:
@@ -807,149 +727,6 @@ async def get_graph_template(
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-graph-template", get_aidp_graph_template_impl, server_url, api_key, language,
-        lane="control-io", owner="config",
-    )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
-
-
-# ---------------------------------------------------------------------------
-# Triple management
-#
-# Graph reads require KB READ; triple writes require KB EDIT.
-# ---------------------------------------------------------------------------
-
-
-@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/query")
-async def query_graph_triples(
-    request: Request,
-    kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    body: GraphTripleQueryRequest,
-) -> JSONResponse:
-    """Project a page of AIDP edges into management records."""
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
-    server_url, api_key = _credentials()
-    try:
-        result = await run_blocking(
-            "aidp-graph-triples-query", query_graph_triples_impl,
-            server_url, api_key, kds_id, body.page, body.page_size, body.group, body.relation,
-            **body.model_dump(include={"entity_name", "standard_name", "is_confirmed"}, exclude_none=True),
-            lane="control-io", owner="config",
-        )
-    except GraphValidationError as exc:
-        return JSONResponse(status_code=422, content={"detail": exc.detail})
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
-
-
-@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/export")
-async def export_graph_triples(request: Request, kds_id: str, body: GraphExportRequest) -> Response:
-    """Download a blank template, supplied selection or the complete provider list."""
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
-    rows = body.items or []
-    if body.scope == "all":
-        rows = spreadsheet.iter_export_items(*_credentials(), kds_id, body.group)
-    try:
-        content = await run_blocking(
-            "aidp-triples-export", spreadsheet.build_workbook, body.group, body.language, rows,
-            lane="control-io", owner="config",
-        )
-    except GraphValidationError as exc:
-        return JSONResponse(status_code=422, content={"detail": exc.detail})
-    return Response(
-        content=content,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{body.group}.xlsx"', "Cache-Control": "no-store"},
-    )
-
-
-@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/preview")
-async def preview_graph_triples(
-    request: Request, kds_id: str, group: Literal["terminology", "mappings"], file: UploadFile,
-) -> JSONResponse:
-    """Validate the entire workbook before the client submits any Add batches."""
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
-    if not (file.filename or "").lower().endswith(".xlsx"):
-        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Expected an .xlsx workbook")
-    raw = await file.read(spreadsheet.MAX_FILE_BYTES + 1)
-    result = await run_blocking(
-        "aidp-triples-preview", spreadsheet.preview_workbook, group, raw, lane="control-io", owner="config",
-    )
-    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
-
-
-@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples")
-async def add_graph_triples(
-    request: Request,
-    kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    body: GraphAddTriplesRequest,
-) -> JSONResponse:
-    """Add terminology or alias triples; the batch is atomic upstream."""
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
-    server_url, api_key = _credentials()
-    result = await run_blocking(
-        "aidp-graph-triples-add", add_graph_triples_impl,
-        server_url, api_key, kds_id,
-        body.type, body.items, is_import=body.is_import,
-        lane="control-io", owner="config",
-    )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
-
-
-@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/delete")
-async def delete_graph_triples(
-    request: Request,
-    kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    body: GraphDeleteTriplesRequest,
-) -> JSONResponse:
-    """Delete terminology triples by exact source/relation/target match."""
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
-    server_url, api_key = _credentials()
-    result = await run_blocking(
-        "aidp-graph-triples-delete", delete_graph_triples_impl,
-        server_url, api_key, kds_id,
-        body.items,
-        lane="control-io", owner="config",
-    )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
-
-
-@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/alias-mappings/query")
-async def query_graph_alias_mappings(
-    request: Request,
-    kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    body: GraphAliasQueryRequest,
-) -> JSONResponse:
-    """Read matching alias mappings within one knowledge base."""
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
-    server_url, api_key = _credentials()
-    result = await run_blocking(
-        "aidp-graph-alias-query", query_graph_alias_mappings_impl,
-        server_url, api_key, kds_id,
-        body.entity, body.term, body.confirmed, body.limit_offset, body.limit_count,
-        lane="control-io", owner="config",
-    )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
-
-
-@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/alias-mappings")
-async def update_graph_alias_mapping(
-    request: Request,
-    kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    body: GraphAliasMappingRequest,
-) -> JSONResponse:
-    """Confirm, reject or re-point one alias mapping."""
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
-    server_url, api_key = _credentials()
-    result = await run_blocking(
-        "aidp-graph-alias-update", update_graph_alias_mapping_impl,
-        server_url, api_key, kds_id,
-        body.action, items=[item.model_dump() for item in body.items],
         lane="control-io", owner="config",
     )
     return JSONResponse(status_code=HTTPStatus.OK, content=result)
