@@ -36,22 +36,33 @@ export function getTagValueDisplayName(
   return displayValue;
 }
 
+// The backend falls back to "custom_" + uuid4().hex when a definition is
+// created without an explicit key. That random hex matches nearly any short
+// keyword (every hex digit is a search hit) while the table never renders the
+// key, so auto-generated keys must stay out of the searchable texts. Stable
+// keys, whether system ("keywords") or caller-supplied, remain searchable.
+const AUTO_GENERATED_DEFINITION_KEY_PATTERN = /^custom_[0-9a-f]{32}$/;
+
 /**
  * Searchable text of a definition row: the localized name rendered in the
- * management table plus the raw key stored by the backend.
+ * management table plus the raw key stored by the backend, unless that key is
+ * an auto-generated opaque identifier.
  */
 function getDefinitionSearchTexts(
   definition: TagDefinition,
   t: TFunction
 ): string[] {
-  return [
+  const texts = [
     getTagDefinitionDisplayName(
       definition.definition_key,
       definition.definition_name,
       t
     ),
-    definition.definition_key,
   ];
+  if (!AUTO_GENERATED_DEFINITION_KEY_PATTERN.test(definition.definition_key)) {
+    texts.push(definition.definition_key);
+  }
+  return texts;
 }
 
 /**
