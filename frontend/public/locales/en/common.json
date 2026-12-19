@@ -8389,6 +8389,8 @@
   "aidpKnowledge.validation.reserved": "This field name is reserved. Choose another name.",
   "aidpKnowledge.validation.duplicateField": "This field name is already in use. Choose another name.",
   "aidpKnowledge.validation.propertyLabel": "Enter a property name of up to 64 bytes.",
+  "aidpKnowledge.validation.propertyDuplicate": "This API name is already used by another property.",
+  "aidpKnowledge.metadataWillClear": "This field will be cleared.",
   "aidpKnowledge.validation.propertyName": "Start with an English letter. Use only English letters, digits and underscores, up to 64 bytes.",
   "aidpKnowledge.validation.listBytes": "The combined values and separators cannot exceed 8192 bytes.",
   "aidpKnowledge.validation.propertyBytes": "Enter up to 8192 bytes.",

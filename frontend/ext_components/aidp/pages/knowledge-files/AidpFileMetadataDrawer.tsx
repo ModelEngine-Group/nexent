@@ -24,7 +24,9 @@ interface AidpFileMetadataDrawerProps {
   submitting: boolean;
   onClose: () => void;
   /** Values apply to every chunk of the file (AIDP file_uuid_list variant). */
-  onSave: (metadataJson: Record<string, string | number>) => Promise<void>;
+  onSave: (
+    metadataJson: Record<string, string | number | null>
+  ) => Promise<void>;
 }
 
 export interface AidpMetadataTargetFile {
@@ -38,7 +40,9 @@ export interface AidpMetadataFormProps {
   metadataFields: AidpOntologyMetadataField[];
   submitting: boolean;
   onClose: () => void;
-  onSave: (metadataJson: Record<string, string | number>) => Promise<void>;
+  onSave: (
+    metadataJson: Record<string, string | number | null>
+  ) => Promise<void>;
   /** Batch-file mode only; omit for chunk batches. */
   files?: AidpMetadataTargetFile[];
 }
@@ -57,11 +61,15 @@ export const AidpMetadataForm: React.FC<AidpMetadataFormProps> = ({
   const [touched, setTouched] = useState(false);
 
   const metadataJson = metadataFromRows(rows);
+  const overlongFields = new Set(
+    rows
+      .filter((row) => metadataTextTooLong(row, metadataFields))
+      .map((row) => row.fieldName)
+  );
   const canSubmit =
     !submitting &&
-    !rows.some(
-      (row) => row.invalidNumber || metadataTextTooLong(row, metadataFields)
-    ) &&
+    !overlongFields.size &&
+    !rows.some((row) => row.invalidNumber) &&
     Object.keys(metadataJson).length > 0;
 
   const handleRowsChange = (next: AidpMetadataRow[]) => {
@@ -124,6 +132,7 @@ export const AidpMetadataForm: React.FC<AidpMetadataFormProps> = ({
           ) : (
             <AidpMetadataEditor
               batch
+              overlongFields={overlongFields}
               fields={metadataFields}
               rows={rows}
               onChange={handleRowsChange}

@@ -31,7 +31,6 @@ from ext_components.aidp.services.aidp_client import (
     _AIDP_READ_TIMEOUT_SECONDS,
     _aidp_headers,
     _build_list_query,
-    _extract_upstream_error,
     _get_channels_path,
     _get_doc_history_path,
     _get_knowledge_files_path,
@@ -43,6 +42,7 @@ from ext_components.aidp.services.aidp_client import (
     _request_with_retry,
     _resolve_aidp_folder_id,
     _resolve_tenant_id,
+    _response_error,
     _validate_params,
 )
 
@@ -1187,7 +1187,7 @@ def upload_aidp_docs_impl(
                 "failed_list": upload_failures,
             }
 
-        upstream_reason = _extract_upstream_error(e.response)
+        upstream_reason = _response_error(e.response).reason
         if upstream_reason is None:
             # Upload keeps AIDP's bilingual `detail.reason_zh/reason_en`
             # contract instead of the generic `error` envelope.

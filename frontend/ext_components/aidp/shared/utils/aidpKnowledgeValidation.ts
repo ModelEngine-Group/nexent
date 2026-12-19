@@ -21,9 +21,12 @@ export const validTopK = (value: unknown) =>
   value >= 1 &&
   value <= 100;
 
+export const kbFieldChanged = (value = "", original?: string) =>
+  value.trim() !== original?.trim();
+
 export const kbNameRule = (t: TFunction, original?: string) => ({
   validator: async (_: unknown, value = "") => {
-    if (value.trim() !== original?.trim() && !validKbName(value))
+    if (kbFieldChanged(value, original) && !validKbName(value))
       throw new Error(t("aidpKnowledge.kbNameInvalid"));
   },
 });
@@ -33,10 +36,7 @@ export const kbDescriptionRule = (
   original?: string
 ) => ({
   validator: async (_: unknown, value = "") => {
-    if (
-      value.trim() !== original?.trim() &&
-      !validKbDescription(value, creating)
-    )
+    if (kbFieldChanged(value, original) && !validKbDescription(value, creating))
       throw new Error(
         t("aidpKnowledge.validation.kbDescription", {
           max: descriptionLimit(creating),

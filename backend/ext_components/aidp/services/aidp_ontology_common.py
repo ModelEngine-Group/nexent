@@ -20,10 +20,9 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.services.aidp_client import (
     _aidp_headers,
-    _extract_upstream_code,
+    _response_error,
 )
 from ext_components.aidp.services.aidp_service import (
-    _extract_upstream_error,
     _raise_aidp_http_error,
     _request_with_retry,
     _resolve_tenant_id,
@@ -108,8 +107,8 @@ def _ontology_request(
         response.raise_for_status()
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
-        upstream_code = _extract_upstream_code(error.response)
-        upstream_reason = _extract_upstream_error(error.response)
+        fields = _response_error(error.response)
+        upstream_code, upstream_reason = fields.code, fields.reason
         reason = upstream_reason or (
             f"AIDP rejected the request (HTTP {status})"
         )
@@ -151,7 +150,7 @@ def _ontology_request(
                 reason,
                 details=details,
             ) from error
-        _raise_aidp_http_error(error, operation)
+        _raise_aidp_http_error(error, operation, fields=fields)
     except httpx.RequestError as error:
         logger.error(
             "AIDP %s connection error: [%s] %s", operation, type(error).__name__, error

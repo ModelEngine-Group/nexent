@@ -8,7 +8,7 @@ import logging
 import re
 import time
 from contextvars import ContextVar
-from typing import Any, Callable, Dict, NoReturn
+from typing import Any, Callable, Dict, NamedTuple, NoReturn
 from urllib.parse import quote, urljoin
 
 import httpx
@@ -101,47 +101,58 @@ def _display_reason(value: Any) -> str | None:
     return value.strip()[:_MAX_UPSTREAM_ERROR_REASON_LENGTH]
 
 
-def _aidp_error_fields(payload: Any) -> tuple[int | None, str | None]:
-    """Read business messages from the nested and flat AIDP envelopes."""
+class _AidpError(NamedTuple):
+    code: int | None = None
+    reason: str | None = None
+    failed: bool = False
+
+
+def _aidp_error_fields(payload: Any) -> _AidpError:
+    """Distinguish error envelopes from direct exports keyed by a domain name."""
     if not isinstance(payload, dict):
-        return None, None
+        return _AidpError()
     error = payload.get("error")
     nested = error if isinstance(error, dict) else {}
-    raw_code = nested.get("code", payload.get("error_code", payload.get("code")))
+    raw_code = nested.get("error_code", nested.get("code", payload.get("error_code", payload.get("code"))))
     code = None
     if isinstance(raw_code, int) and not isinstance(raw_code, bool):
         code = raw_code
     elif isinstance(raw_code, str) and raw_code.isascii() and raw_code.isdecimal() and len(raw_code) <= 10:
         code = int(raw_code)
+    keys = ("error_msg", "error_message", "message", "msg", "detail")
+    failed = (
+        code not in (None, 0, 200)
+        or (isinstance(raw_code, str) and bool(raw_code.strip()) and code is None)
+        or payload.get("success") is False
+        or (isinstance(error, str) and bool(error.strip()))
+    )
+    reason = None
     for source in (nested, payload):
-        for key in ("message", "error_msg", "error_message", "msg", "detail"):
-            if reason := _display_reason(source.get(key)):
-                return code, reason
-    return code, _display_reason(error)
+        for key in keys:
+            text = source.get(key)
+            if isinstance(text, str) and text.strip():
+                if source is nested or (raw_code is None and key in ("error_msg", "error_message")):
+                    failed = True
+                reason = reason or _display_reason(text)
+    return _AidpError(code, reason or _display_reason(error), failed)
 
 
-def _extract_upstream_error(response: httpx.Response) -> str | None:
+def _response_error(response: httpx.Response) -> _AidpError:
     try:
-        _, reason = _aidp_error_fields(response.json())
+        return _aidp_error_fields(response.json())
     except (TypeError, ValueError):
-        reason = None
-    if not reason and "text/plain" in response.headers.get("content-type", "").lower():
-        return _display_reason(response.text)
-    return reason
+        if "text/plain" in response.headers.get("content-type", "").lower():
+            return _AidpError(reason=_display_reason(response.text))
+        return _AidpError()
 
 
-def _extract_upstream_code(response: httpx.Response) -> int | None:
-    try:
-        return _aidp_error_fields(response.json())[0]
-    except (TypeError, ValueError):
-        return None
-
-
-def _raise_aidp_http_error(error: httpx.HTTPStatusError, operation: str) -> NoReturn:
+def _raise_aidp_http_error(
+    error: httpx.HTTPStatusError, operation: str, *, fields: _AidpError | None = None
+) -> NoReturn:
     """Map an AIDP HTTP error to the common application exception format."""
     response = error.response
-    upstream_reason = _extract_upstream_error(response)
-    upstream_code = _extract_upstream_code(response)
+    fields = fields or _response_error(response)
+    upstream_code, upstream_reason = fields.code, fields.reason
     logger.exception(
         "AIDP %s HTTP error: status_code=%s upstream_code=%s upstream_reason=%s",
         operation,

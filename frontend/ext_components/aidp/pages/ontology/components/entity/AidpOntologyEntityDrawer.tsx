@@ -4,16 +4,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  App,
-  Button,
-  DatePicker,
-  Drawer,
-  Form,
-  Input,
-  InputNumber,
-  Select,
-} from "antd";
+import { App, Button, DatePicker, Drawer, Form, Input, Select } from "antd";
 import {
   DeleteOutlined,
   DownOutlined,
@@ -61,6 +52,7 @@ interface AidpOntologyEntityDrawerProps {
 type PropertyDataType = "str" | "string" | "float" | "datetime" | "list[str]";
 
 interface PropertyFormValue {
+  originalApiName?: string;
   display_name: string;
   api_name: string;
   data_type: PropertyDataType;
@@ -141,6 +133,22 @@ const propertyValueToText = (
   return String(value);
 };
 
+function toPropertyPayload(
+  property: PropertyFormValue
+): AidpOntologyEntityProperty {
+  const range = property.range?.trim();
+  return {
+    api_name:
+      property.api_name === property.originalApiName
+        ? property.api_name
+        : property.api_name.trim(),
+    display_name: property.display_name.trim(),
+    data_type: toDataType(property.data_type),
+    value: propertyValueToText(property.value),
+    ...(range ? { range } : {}),
+  };
+}
+
 // Normalize the legacy "string" alias to the AIDP text option.
 const toDataType = (value: unknown): PropertyDataType =>
   DATA_TYPE_OPTIONS.includes(value as PropertyDataType)
@@ -163,7 +171,7 @@ const validRange = (value = "") =>
 
 interface PropertyValueInputProps {
   name: number;
-  value?: unknown;
+  value?: PropertyFormValue["value"];
   onChange?: (value: unknown) => void;
   id?: string;
   disabled?: boolean;
@@ -202,6 +210,7 @@ const PropertyValueInput: React.FC<PropertyValueInputProps> = ({
       );
     }
     case "datetime":
+      if (value && !parseAidpDateTime(value)?.isValid()) break;
       return (
         <DatePicker
           id={id}
@@ -216,34 +225,17 @@ const PropertyValueInput: React.FC<PropertyValueInputProps> = ({
           onChange={onChange}
         />
       );
-    case "float": {
-      const numberValue =
-        value === null || value === undefined || value === ""
-          ? undefined
-          : typeof value === "number"
-            ? value
-            : Number(value);
-      return (
-        <InputNumber
-          id={id}
-          disabled={disabled}
-          className={styles.valueControl}
-          precision={3}
-          value={Number.isFinite(numberValue) ? numberValue : undefined}
-          onChange={onChange}
-        />
-      );
-    }
-    default:
-      return (
-        <Input
-          id={id}
-          disabled={disabled}
-          value={value === null || value === undefined ? "" : String(value)}
-          onChange={onChange}
-        />
-      );
   }
+  // AIDP accepts arbitrary strings, including for numeric and date attributes.
+  return (
+    <Input
+      id={id}
+      disabled={disabled}
+      inputMode={dataType === "float" ? "decimal" : undefined}
+      value={propertyValueToText(value)}
+      onChange={onChange}
+    />
+  );
 };
 
 const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
@@ -268,16 +260,46 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
 
   const apiName = Form.useWatch("api_name", form);
   const description = Form.useWatch("description", form);
-  const properties = Form.useWatch("properties", form);
+  const properties = Form.useWatch("properties", { form, preserve: true }) as
+    | PropertyFormValue[]
+    | undefined;
   const parents = Form.useWatch("demo_parents", form);
   const children = Form.useWatch("demo_children", form);
-  const propertiesInvalid = properties?.some(
-    (row) =>
-      !validPropertyLabel(row?.display_name) ||
-      !validPropertyApiName(row?.api_name) ||
-      !validPropertyValue(row?.value) ||
-      !validRange(row?.range)
+  const seenApiNames = new Set<string>();
+  const propertyErrors = (properties ?? []).map((row) => {
+    const name = row.api_name?.trim();
+    const duplicate = !editing && seenApiNames.has(name);
+    seenApiNames.add(name);
+    return {
+      display_name:
+        !validPropertyLabel(row.display_name) &&
+        t("aidpKnowledge.validation.propertyLabel"),
+      api_name:
+        row.api_name !== row.originalApiName && !validPropertyApiName(name)
+          ? t("aidpKnowledge.validation.propertyName")
+          : duplicate && t("aidpKnowledge.validation.propertyDuplicate"),
+      value:
+        !validPropertyValue(row.value) &&
+        t(
+          row.data_type === "list[str]"
+            ? "aidpKnowledge.validation.listBytes"
+            : "aidpKnowledge.validation.propertyBytes"
+        ),
+      range:
+        !validRange(row.range) && t("aidpKnowledge.validation.propertyBytes"),
+    };
+  });
+  const propertiesInvalid = propertyErrors.some((errors) =>
+    Object.values(errors).some(Boolean)
   );
+  const showProperties = propertiesOpen || propertiesInvalid;
+  const propertyFeedback = (
+    index: number,
+    key: keyof (typeof propertyErrors)[number]
+  ) => {
+    const error = propertyErrors[index]?.[key];
+    return error ? { validateStatus: "error" as const, help: error } : {};
+  };
   const invalid =
     !!validateEntityName(displayName ?? "", t) ||
     (!editing && !validApiName(apiName)) ||
@@ -319,6 +341,8 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
   const initialProperties = useMemo<PropertyFormValue[]>(
     () =>
       (entity?.properties ?? []).map((property) => ({
+        // Keep the original identifier with its row when earlier rows are removed.
+        originalApiName: property.api_name,
         display_name: property.display_name || property.api_name,
         api_name: property.api_name,
         data_type: toDataType(property.data_type),
@@ -347,11 +371,6 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
         .map((item) => aidpRelationId(item))
         .filter(Boolean),
     });
-    if (initialProperties.length) {
-      void form
-        .validateFields([["properties"]], { recursive: true })
-        .catch(() => undefined);
-    }
   }, [entity, form, initialProperties, open]);
 
   // Fill the API name from the display name while the user has not edited it.
@@ -370,6 +389,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
   }, [apiNameTouched, displayName, editing, form]);
 
   const handleSubmit = async () => {
+    if (invalid) return;
     let values: EntityFormValues;
     try {
       values = await form.validateFields();
@@ -378,17 +398,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
     }
     const displayNameValue = values.display_name.trim();
     const apiNameValue = values.api_name.trim();
-    const properties: AidpOntologyEntityProperty[] = (
-      values.properties ?? []
-    ).map((property) => ({
-      api_name: property.api_name.trim(),
-      display_name: property.display_name.trim(),
-      data_type: toDataType(property.data_type),
-      value: propertyValueToText(property.value) || "",
-      ...((property.range ?? "").trim()
-        ? { range: (property.range ?? "").trim() }
-        : {}),
-    }));
+    const properties = (values.properties ?? []).map(toPropertyPayload);
     const parentIds = (values.demo_parents ?? []).filter(Boolean);
     const synonymIds = (values.demo_synonyms ?? []).filter(Boolean);
     const childIds = (values.demo_children ?? []).filter(Boolean);
@@ -443,7 +453,10 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
           {
             display_name: displayNameValue,
             description: values.description?.trim() ?? "",
-            properties,
+            ...(JSON.stringify(properties) !==
+            JSON.stringify(initialProperties.map(toPropertyPayload))
+              ? { properties }
+              : {}),
             ...(relationAdditions.length
               ? { relation_additions: relationAdditions }
               : {}),
@@ -698,25 +711,18 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
           <button
             type="button"
             className={styles.propertyToggle}
-            aria-expanded={propertiesOpen || propertiesInvalid}
+            aria-expanded={showProperties}
             onClick={() => setPanelExpanded(!propertiesOpen)}
           >
             <AidpOntologyFieldLabel
               label={t("aidpKnowledge.ontologyEntityPropertiesOptional")}
               help={t("aidpKnowledge.ontologyEntityPropertiesHelp")}
             />
-            {propertiesOpen || propertiesInvalid ? (
-              <UpOutlined />
-            ) : (
-              <DownOutlined />
-            )}
+            {showProperties ? <UpOutlined /> : <DownOutlined />}
           </button>
           <Form.List name="properties">
             {(fields, { add, remove }) => (
-              <div
-                className={styles.propertyList}
-                hidden={!propertiesOpen && !propertiesInvalid}
-              >
+              <div className={styles.propertyList} hidden={!showProperties}>
                 {fields.length > 0 && (
                   <div className={styles.propertyHeader}>
                     <span>
@@ -759,16 +765,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
                     <Form.Item
                       {...field}
                       name={[field.name, "display_name"]}
-                      rules={[
-                        {
-                          validator: async (_, value) => {
-                            if (!validPropertyLabel(value))
-                              throw new Error(
-                                t("aidpKnowledge.validation.propertyLabel")
-                              );
-                          },
-                        },
-                      ]}
+                      {...propertyFeedback(field.name, "display_name")}
                       className={styles.propertyDense}
                     >
                       <Input
@@ -780,16 +777,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
                     <Form.Item
                       {...field}
                       name={[field.name, "api_name"]}
-                      rules={[
-                        {
-                          validator: async (_, value) => {
-                            if (!validPropertyApiName(value))
-                              throw new Error(
-                                t("aidpKnowledge.validation.propertyName")
-                              );
-                          },
-                        },
-                      ]}
+                      {...propertyFeedback(field.name, "api_name")}
                       className={styles.propertyDense}
                     >
                       <Input
@@ -811,23 +799,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
                     <Form.Item
                       {...field}
                       name={[field.name, "value"]}
-                      dependencies={[["properties", field.name, "data_type"]]}
-                      rules={[
-                        {
-                          validator: async (_, value) => {
-                            if (!validPropertyValue(value))
-                              throw new Error(
-                                form.getFieldValue([
-                                  "properties",
-                                  field.name,
-                                  "data_type",
-                                ]) === "list[str]"
-                                  ? t("aidpKnowledge.validation.listBytes")
-                                  : t("aidpKnowledge.validation.propertyBytes")
-                              );
-                          },
-                        },
-                      ]}
+                      {...propertyFeedback(field.name, "value")}
                       className={styles.propertyDense}
                     >
                       <PropertyValueInput name={field.name} />
@@ -835,16 +807,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
                     <Form.Item
                       {...field}
                       name={[field.name, "range"]}
-                      rules={[
-                        {
-                          validator: async (_, value) => {
-                            if (!validRange(value))
-                              throw new Error(
-                                t("aidpKnowledge.validation.propertyBytes")
-                              );
-                          },
-                        },
-                      ]}
+                      {...propertyFeedback(field.name, "range")}
                       className={styles.propertyDense}
                     >
                       <Input.TextArea

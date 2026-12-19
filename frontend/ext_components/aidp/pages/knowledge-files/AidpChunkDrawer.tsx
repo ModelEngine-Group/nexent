@@ -282,12 +282,12 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
     !submitting &&
     !effectiveRows.some((row) => row.invalidNumber);
   // UCD values: 1px border, 4px radius, #DFDFDF default and #0067D1 focus.
-  const textAreaBorderColor =
-    isTooLong || (touched && isEmpty)
-      ? "#e02128"
-      : focused
-        ? "#0067d1"
-        : "#dfdfdf";
+  const showTextError = isTooLong || (touched && isEmpty);
+  const textAreaBorderColor = showTextError
+    ? "#e02128"
+    : focused
+      ? "#0067d1"
+      : "#dfdfdf";
 
   const handleSubmit = useCallback(async () => {
     if (!canSubmit) return;
@@ -440,7 +440,7 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
                 }
                 autoSize={{ minRows: 6, maxRows: 14 }}
                 aria-label={t("aidpKnowledge.chunkText")}
-                aria-invalid={isTooLong || (touched && isEmpty)}
+                aria-invalid={showTextError}
                 aria-required="true"
                 disabled={submitting}
               />
@@ -458,7 +458,7 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
                 {effectiveLength}/{AIDP_CHUNK_TEXT_MAX_LENGTH}
               </span>
             </div>
-            {(isTooLong || (touched && isEmpty)) && (
+            {showTextError && (
               <p role="alert" className={styles.errorText}>
                 {t("aidpKnowledge.validation.chunk", {
                   max: AIDP_CHUNK_TEXT_MAX_LENGTH,

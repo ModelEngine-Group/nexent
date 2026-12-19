@@ -8377,6 +8377,8 @@
   "aidpKnowledge.validation.reserved": "这是系统保留的字段名，请换一个名称。",
   "aidpKnowledge.validation.duplicateField": "该字段名已存在，请换一个名称。",
   "aidpKnowledge.validation.propertyLabel": "请输入不超过 64 字节的属性名称。",
+  "aidpKnowledge.validation.propertyDuplicate": "该英文标识已被其他扩展属性使用，请更换。",
+  "aidpKnowledge.metadataWillClear": "保存后将清空该字段。",
   "aidpKnowledge.validation.propertyName": "请以英文字母开头，仅支持英文字母、数字和下划线，最多 64 字节。",
   "aidpKnowledge.validation.listBytes": "所有值和分隔符合计不能超过 8192 字节。",
   "aidpKnowledge.validation.propertyBytes": "最多可输入 8192 字节。",

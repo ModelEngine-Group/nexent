@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, Modal, Form, Input, message } from "antd";
 
 import {
+  kbFieldChanged,
   validKbName,
   validKbDescription,
 } from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
@@ -59,9 +60,9 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
   const descriptionValue = Form.useWatch("description", form);
   const invalidInputs =
     mode === "metadata" &&
-    ((nameValue?.trim() !== knowledgeBase?.kds_name.trim() &&
+    ((kbFieldChanged(nameValue, knowledgeBase?.kds_name) &&
       !validKbName(nameValue)) ||
-      (descriptionValue?.trim() !== (knowledgeBase?.description ?? "").trim() &&
+      (kbFieldChanged(descriptionValue, knowledgeBase?.description ?? "") &&
         !validKbDescription(descriptionValue)));
   const ingroupPermission = Form.useWatch("ingroup_permission", form);
 
@@ -101,10 +102,10 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
           ? (values.description || "").trim()
           : (knowledgeBase.description || "").trim();
       const nameChanged =
-        mode === "metadata" && name !== knowledgeBase.kds_name.trim();
+        mode === "metadata" && kbFieldChanged(name, knowledgeBase.kds_name);
       const descriptionChanged =
         mode === "metadata" &&
-        description !== (knowledgeBase.description || "").trim();
+        kbFieldChanged(description, knowledgeBase.description ?? "");
 
       // Permission fields are hidden for USER accounts. Keep a form-level
       // fallback so metadata-only edits still submit a valid permission.

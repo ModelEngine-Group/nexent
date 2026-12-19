@@ -526,7 +526,7 @@ export const useAidpFileMenus = (
   };
 
   const handleSaveFileMetadata = (
-    metadataJson: Record<string, string | number>
+    metadataJson: Record<string, string | number | null>
   ) =>
     updateFileMetadata(
       metadataFile ? [metadataFile] : null,
@@ -537,7 +537,7 @@ export const useAidpFileMenus = (
     );
 
   const handleSaveBatchFileMetadata = (
-    metadataJson: Record<string, string | number>
+    metadataJson: Record<string, string | number | null>
   ) =>
     updateFileMetadata(
       batchMetadataFiles,
