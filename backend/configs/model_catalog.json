@@ -810,6 +810,27 @@
           }
         }
       }
+    },
+    "atlascloud": {
+      "display_name": "Atlas Cloud",
+      "base_url": "https://api.atlascloud.ai/v1/",
+      "model_factory": "atlascloud",
+      "models": {
+        "deepseek-ai/deepseek-v4-flash": {
+          "model_type": "llm",
+          "display_name": "DeepSeek V4 Flash (Atlas Cloud)",
+          "context_window_tokens": 1048576,
+          "tokenizer_family": "deepseek",
+          "capability_profile_version": "atlascloud/deepseek-v4-flash@1"
+        },
+        "qwen/qwen3.6-plus": {
+          "model_type": "llm",
+          "display_name": "Qwen3.6 Plus (Atlas Cloud)",
+          "context_window_tokens": 1000000,
+          "tokenizer_family": "qwen",
+          "capability_profile_version": "atlascloud/qwen3.6-plus@1"
+        }
+      }
     }
   }
 }
