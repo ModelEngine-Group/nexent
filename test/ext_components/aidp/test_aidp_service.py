@@ -378,17 +378,47 @@ class TestFetchAllAidpKnowledgeBasesImpl:
         client.get.assert_called_once()
         aidp_service_module.count_aidp_kbs_impl.assert_called_once()
 
-    def test_per_page_total_with_next_link_keeps_configured_tenant(self, aidp_service_module):
+    @pytest.mark.parametrize("total", [9, 100, 101, 200])
+    def test_list_total_bounds_requests_even_when_every_page_has_next_link(self, aidp_service_module, total):
+        rows = [{"kds_id": str(index)} for index in range(total)]
         pages = [
-            _make_success_response({"value": [{"kds_id": "a"}], "total_count": 1, "next_link": "/wrong-tenant"}),
-            _make_success_response({"value": [{"kds_id": "b"}], "total_count": 1}),
+            _make_success_response({
+                "value": rows[offset:offset + 100],
+                "total_count": total,
+                "next_link": "/wrong-tenant/KnowledgeBases?page=999",
+            })
+            for offset in range(0, total, 100)
         ]
         client = _setup_mock_client(aidp_service_module, side_effect=pages)
+
         result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
-        assert result["total_count"] == 2
-        assert client.get.call_count == 2
-        assert client.get.call_args.args[0].endswith("/aidp/KnowledgeBases?page=2&page_size=100")
+
+        assert result == {"value": rows, "total_count": total, "next_link": None}
+        assert [call.args[0] for call in client.get.call_args_list] == [
+            f"https://aidp.example/KnowledgeBase/Tenants/aidp/KnowledgeBases?page={page}&page_size=100"
+            for page in range(1, len(pages) + 1)
+        ]
         aidp_service_module.count_aidp_kbs_impl.assert_not_called()
+
+    @pytest.mark.parametrize("legacy", [False, True])
+    @pytest.mark.parametrize("first_page_empty", [False, True])
+    def test_empty_page_stops_catalog_despite_stale_total_and_next_link(
+        self, aidp_service_module, legacy, first_page_empty
+    ):
+        rows = [] if first_page_empty else [{"kds_id": str(index)} for index in range(100)]
+        total = {} if legacy else {"total_count": 301}
+        aidp_service_module.count_aidp_kbs_impl.return_value = 301
+        pages = [
+            _make_success_response({"value": rows, "next_link": "/next", **total}),
+            _make_success_response({"value": [], "next_link": "/still-next"}),
+        ]
+        client = _setup_mock_client(aidp_service_module, side_effect=pages)
+
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+
+        assert result == {"value": rows, "total_count": len(rows), "next_link": None}
+        assert client.get.call_count == (1 if first_page_empty else 2)
+        assert aidp_service_module.count_aidp_kbs_impl.call_count == int(legacy)
 
     @pytest.mark.parametrize("extra", [{}, {"count": 1}, {"total_count": None}, {"total_count": -1},
                                       {"total_count": False}, {"total_count": "invalid"}])

@@ -494,27 +494,25 @@ def fetch_all_aidp_knowledge_bases_impl(
 
     total_pages = (total_count + page_size - 1) // page_size
     max_pages = 1000
+    if total_pages > max_pages:
+        raise AppException(
+            ErrorCode.AIDP_RESPONSE_ERROR,
+            f"AIDP knowledge base pagination exceeded {max_pages} pages",
+        )
+
+    # AIDP may return next_link even on the last or an empty page.
+    # Bound requests by the reported total and stop at the first empty page.
     all_items: list[Any] = []
     seen_kds_ids: set[str] = set()
-    current_page = 0
-    while current_page < total_pages:
-        if total_pages > max_pages:
-            raise AppException(
-                ErrorCode.AIDP_RESPONSE_ERROR,
-                f"AIDP knowledge base pagination exceeded {max_pages} pages",
-            )
-        current_page += 1
+    pages_fetched = 1
+    for current_page in range(1, total_pages + 1):
         page = first_page if current_page == 1 else _fetch_kb_page(
             server_url, api_key, current_page, page_size, normalized_keyword
         )
-        normalized = _normalize_response(page)
-        # Older builds report the page length. Use next_link only as a hint,
-        # keeping the configured tenant and keyword when building the next URL.
-        if has_list_total and normalized["next_link"] and current_page == total_pages:
-            total_pages += 1
-        page_items = normalized["value"]
-        if not isinstance(page_items, list):
-            continue
+        pages_fetched = current_page
+        page_items = _normalize_response(page)["value"]
+        if not isinstance(page_items, list) or not page_items:
+            break
         for item in page_items:
             if not isinstance(item, dict):
                 all_items.append(item)
@@ -558,7 +556,7 @@ def fetch_all_aidp_knowledge_bases_impl(
         count_ms,
         list_ms,
         total_count,
-        total_pages,
+        pages_fetched,
         accumulated_count,
     )
 
