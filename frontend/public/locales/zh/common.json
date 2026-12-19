@@ -8497,7 +8497,7 @@
   "aidpKnowledge.ontologyEntityParent": "上位实体",
   "aidpKnowledge.ontologyEntityParentHelp": "选择当前实体所属的上级实体。",
   "aidpKnowledge.ontologyEntityParentHint": "上位实体：当前实体所属的上级概念。",
-  "aidpKnowledge.ontologyEntityPropertiesHelp": "实体自定义的附加字段，可设置名称、类型、值和范围。",
+  "aidpKnowledge.ontologyEntityPropertiesHelp": "将实体的不同特征分别记录为属性，便于清晰、完整地描述实体。例如，为「智能手机」添加「品牌」「屏幕尺寸」「电池容量」等属性，并填写对应的属性值。",
   "aidpKnowledge.ontologyEntityPropertiesOptional": "扩展属性",
   "aidpKnowledge.ontologyEntityPropertyName": "属性名称",
   "aidpKnowledge.ontologyEntityPropertyNameHelp": "属性的名称，用于区分同一实体下的不同属性。",

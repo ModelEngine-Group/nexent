@@ -8509,7 +8509,7 @@
   "aidpKnowledge.ontologyEntityParent": "Parent entities",
   "aidpKnowledge.ontologyEntityParentHelp": "Select the broader entities this entity belongs to.",
   "aidpKnowledge.ontologyEntityParentHint": "Parent entity: the broader concept this entity belongs to.",
-  "aidpKnowledge.ontologyEntityPropertiesHelp": "Custom fields with name, type, value and range.",
+  "aidpKnowledge.ontologyEntityPropertiesHelp": "Record each characteristic as a separate property to describe the entity clearly and fully. For example, add brand, screen size, and battery capacity as properties of a smartphone, then enter a value for each.",
   "aidpKnowledge.ontologyEntityPropertiesOptional": "Extended properties",
   "aidpKnowledge.ontologyEntityPropertyName": "Property name",
   "aidpKnowledge.ontologyEntityPropertyNameHelp": "Name of the property, used to distinguish fields on the same entity.",
