@@ -114,14 +114,16 @@ async def export_ontology(
         owner="config",
     )
     # AIDP can return an error envelope with HTTP 200, even with a task id.
+    code, reason = _aidp_error_fields(payload)
     if isinstance(payload, dict):
-        code, reason = _aidp_error_fields(payload)
         status = payload.get("error_code", payload.get("code"))
+        error_body = payload.get("error")
         if (
             code not in (None, 0, 200)
             or (isinstance(status, str) and status not in ("", "0", "200"))
             or payload.get("success") is False
-            or (payload.get("error") and reason)
+            or (isinstance(error_body, str) and error_body.strip())
+            or (isinstance(error_body, dict) and ("code" in error_body or "message" in error_body))
             or (status is None and (payload.get("error_msg") or payload.get("error_message")))
         ):
             raise AppException(
@@ -134,7 +136,7 @@ async def export_ontology(
     except ValueError as error:
         raise AppException(
             ErrorCode.AIDP_RESPONSE_ERROR,
-            "AIDP export response is missing ontology data",
+            reason or "AIDP export response is missing ontology data",
             details={"operation": "export-ontology"},
         ) from error
     if normalized.get("accepted"):

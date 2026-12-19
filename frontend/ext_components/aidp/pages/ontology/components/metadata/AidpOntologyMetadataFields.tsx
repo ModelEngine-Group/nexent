@@ -2,7 +2,6 @@
 
 "use client";
 
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React, { useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
@@ -19,6 +18,7 @@ import {
 } from "antd";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";

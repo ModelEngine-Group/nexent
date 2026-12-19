@@ -2,7 +2,6 @@
 
 "use client";
 
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React, { useMemo, useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
@@ -28,6 +27,7 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";

@@ -88,7 +88,9 @@ export default function AidpEntityRelationSelect({
       labelInValue
       allowClear
       maxCount={maxCount}
-      suffixIcon={
+      className="group/relation"
+      styles={{ suffix: { opacity: 1, pointerEvents: "none" } }}
+      suffix={
         <span className="inline-flex items-center gap-2">
           <span
             aria-live="polite"
@@ -98,7 +100,13 @@ export default function AidpEntityRelationSelect({
           >
             {value.length}/{maxCount}
           </span>
-          <DownOutlined />
+          <DownOutlined
+            className={
+              value.length
+                ? "group-hover/relation:invisible group-focus-within/relation:invisible"
+                : undefined
+            }
+          />
         </span>
       }
       maxTagCount={2}

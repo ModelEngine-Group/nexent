@@ -2,7 +2,6 @@
 
 "use client";
 
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -17,6 +16,7 @@ import {
 import { InfoCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import { useParams } from "next/navigation";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";

@@ -2,7 +2,6 @@
 
 "use client";
 
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React, { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button, Dropdown, Tooltip } from "antd";
@@ -20,6 +19,7 @@ import {
   ReloadOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type {
   AidpDocumentItem,
   AidpFolderFileItem,

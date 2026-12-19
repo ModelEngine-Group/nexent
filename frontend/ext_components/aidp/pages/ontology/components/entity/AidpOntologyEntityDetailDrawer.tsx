@@ -2,12 +2,12 @@
 
 "use client";
 
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
 import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpOntologyEntity } from "@/ext_components/aidp/shared/types/ontology";
 import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
