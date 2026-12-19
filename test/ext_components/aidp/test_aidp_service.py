@@ -335,12 +335,10 @@ class TestFetchAllAidpKnowledgeBasesImpl:
         assert [item["kds_id"] for item in result["value"]] == ["kb-faq"]
         assert result["total_count"] == 1
 
-    def test_zero_count_skips_list_requests(self, aidp_service_module):
-        aidp_service_module.count_aidp_kbs_impl.return_value = 0
-        mock_client = MagicMock()
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
+    @pytest.mark.parametrize("total", [0, "0"])
+    def test_zero_list_total_skips_count(self, aidp_service_module, total):
+        page = _make_success_response({"value": [], "total_count": total})
+        mock_client = _setup_mock_client(aidp_service_module, response=page)
 
         result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
             server_url="http://127.0.0.1:30081",
@@ -352,7 +350,55 @@ class TestFetchAllAidpKnowledgeBasesImpl:
             "total_count": 0,
             "next_link": None,
         }
-        mock_client.get.assert_not_called()
+        mock_client.get.assert_called_once()
+        aidp_service_module.count_aidp_kbs_impl.assert_not_called()
+
+    @pytest.mark.parametrize("total", [101, "101"])
+    def test_list_total_reuses_page_one(self, aidp_service_module, total):
+        pages = [
+            _make_success_response({"value": [{"kds_id": "a"}], "total_count": total}),
+            _make_success_response({"value": [{"kds_id": "a"}, {"kds_id": "b"}]}),
+        ]
+        client = _setup_mock_client(aidp_service_module, side_effect=pages)
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+        assert [call.args[0].split("?")[1] for call in client.get.call_args_list] == [
+            "page=1&page_size=100", "page=2&page_size=100",
+        ]
+        aidp_service_module.count_aidp_kbs_impl.assert_not_called()
+        assert result["value"] == [{"kds_id": "a"}, {"kds_id": "b"}]
+        assert result["total_count"] == 2
+
+    def test_legacy_count_failure_propagates_after_one_list_call(self, aidp_service_module):
+        client = _setup_mock_client(aidp_service_module, response=_make_success_response({"value": []}))
+        error = AppException(ErrorCode.AIDP_SERVICE_ERROR, "Count returned 404")
+        aidp_service_module.count_aidp_kbs_impl.side_effect = error
+        with pytest.raises(AppException) as exc_info:
+            aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+        assert exc_info.value is error
+        client.get.assert_called_once()
+        aidp_service_module.count_aidp_kbs_impl.assert_called_once()
+
+    def test_per_page_total_with_next_link_keeps_configured_tenant(self, aidp_service_module):
+        pages = [
+            _make_success_response({"value": [{"kds_id": "a"}], "total_count": 1, "next_link": "/wrong-tenant"}),
+            _make_success_response({"value": [{"kds_id": "b"}], "total_count": 1}),
+        ]
+        client = _setup_mock_client(aidp_service_module, side_effect=pages)
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+        assert result["total_count"] == 2
+        assert client.get.call_count == 2
+        assert client.get.call_args.args[0].endswith("/aidp/KnowledgeBases?page=2&page_size=100")
+        aidp_service_module.count_aidp_kbs_impl.assert_not_called()
+
+    @pytest.mark.parametrize("extra", [{}, {"count": 1}, {"total_count": None}, {"total_count": -1},
+                                      {"total_count": False}, {"total_count": "invalid"}])
+    def test_missing_list_total_uses_legacy_count_once(self, aidp_service_module, extra):
+        page = _make_success_response({"value": [{"kds_id": "kb"}], **extra})
+        client = _setup_mock_client(aidp_service_module, response=page)
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+        client.get.assert_called_once()
+        aidp_service_module.count_aidp_kbs_impl.assert_called_once_with("https://aidp.example", "token")
+        assert result["value"] == [{"kds_id": "kb"}]
 
     @pytest.mark.parametrize("status_code", [401, 403])
     def test_auth_error(self, aidp_service_module, status_code: int):
@@ -2818,7 +2864,7 @@ class TestFetchAllAidpKnowledgeBasesImplEdgeCases:
 
     def test_rejects_catalogues_beyond_the_pagination_limit(self, aidp_service_module):
         aidp_service_module.count_aidp_kbs_impl.return_value = 100_001
-        mock_client = _setup_mock_client(aidp_service_module)
+        mock_client = _setup_mock_client(aidp_service_module, response=_make_success_response({"value": []}))
 
         with pytest.raises(AppException) as exc_info:
             aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
@@ -2826,7 +2872,7 @@ class TestFetchAllAidpKnowledgeBasesImplEdgeCases:
                 api_key="jwt-token",
             )
         assert exc_info.value.error_code == ErrorCode.AIDP_RESPONSE_ERROR
-        mock_client.get.assert_not_called()
+        mock_client.get.assert_called_once()
 
     def test_keeps_items_without_a_usable_kds_id(self, aidp_service_module):
         page = _make_success_response(

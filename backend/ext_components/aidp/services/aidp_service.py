@@ -363,6 +363,17 @@ def fetch_aidp_knowledge_bases_impl(
 
     ``keyword`` is forwarded to AIDP as an optional server-side filter.
     """
+    return _normalize_response(_fetch_kb_page(server_url, api_key, page, page_size, keyword))
+
+
+def _fetch_kb_page(
+    server_url: str,
+    api_key: str,
+    page: int,
+    page_size: int,
+    keyword: str | None,
+) -> dict[str, Any]:
+    """Read one page without interpreting legacy counts as a global total."""
     normalized_url = _validate_params(server_url, api_key)
 
     headers = _aidp_headers(api_key)
@@ -388,7 +399,7 @@ def fetch_aidp_knowledge_bases_impl(
                 ErrorCode.AIDP_SERVICE_ERROR,
                 "Unexpected AIDP knowledge base response format",
             )
-        return _normalize_response(result)
+        return result
     except httpx.RequestError as e:
         logger.exception("AIDP request failed: %s", e)
         raise AppException(
@@ -461,192 +472,108 @@ def fetch_all_aidp_knowledge_bases_impl(
     api_key: str,
     keyword: str | None = None,
 ) -> Dict[str, Any]:
-    """Fetch every AIDP knowledge-base page using the dedicated Count API.
-
-    The list response does not expose a reliable global count and its
-    ``next_link`` may contain a sentinel tenant. The Count endpoint determines
-    the number of pages, and every list request uses the configured tenant.
-    Duplicate resources are removed by ``kds_id`` while preserving their
-    first-seen order.
-
-    ``keyword`` is forwarded to every list call so AIDP filters server-side.
-    The Count API has no keyword support, so the page count is deliberately
-    derived from the unfiltered total: AIDP returns the matching subset on the
-    earliest pages and empty pages afterwards, which this loop tolerates. The
-    caller therefore still receives every match.
-
-    A build that ignores ``keyword`` answers with the whole catalog instead. That
-    is detected after the loop (the collected set is not narrower than the
-    reported total) and the keyword is then applied locally, so a search cannot
-    silently return the unfiltered list.
-    """
-    normalized_url = _validate_params(server_url, api_key)
+    """Reuse page one, falling back to the legacy Count endpoint only when needed."""
     normalized_keyword = (keyword or "").strip()
     page_size = 100
     started_at = time.perf_counter()
-    count_started_at = time.perf_counter()
-    total_count = count_aidp_kbs_impl(normalized_url, api_key)
-    count_ms = (time.perf_counter() - count_started_at) * 1000
-    if total_count <= 0:
-        logger.info(
-            "AIDP KB catalog timing: total_ms=%.1f count_ms=%.1f list_ms=0.0 "
-            "reported_total=0 pages=0 accumulated=0",
-            (time.perf_counter() - started_at) * 1000,
-            count_ms,
-        )
-        return {"value": [], "total_count": 0, "next_link": None}
+    first_page = _fetch_kb_page(server_url, api_key, 1, page_size, normalized_keyword)
+    total_count = first_page.get("total_count")
+    if (
+        isinstance(total_count, str)
+        and total_count.isascii()
+        and total_count.isdecimal()
+        and len(total_count) <= 10
+    ):
+        total_count = int(total_count)
+    count_ms = 0.0
+    has_list_total = isinstance(total_count, int) and not isinstance(total_count, bool) and total_count >= 0
+    if not has_list_total:
+        count_started_at = time.perf_counter()
+        total_count = count_aidp_kbs_impl(server_url, api_key)
+        count_ms = (time.perf_counter() - count_started_at) * 1000
 
     total_pages = (total_count + page_size - 1) // page_size
     max_pages = 1000
-    if total_pages > max_pages:
-        raise AppException(
-            ErrorCode.AIDP_RESPONSE_ERROR,
-            f"AIDP knowledge base pagination exceeded {max_pages} pages",
-        )
-
-    headers = _aidp_headers(api_key)
-
-    try:
-        client = http_client_manager.get_sync_client(
-            base_url=normalized_url,
-            timeout=_AIDP_READ_TIMEOUT_SECONDS,
-            verify_ssl=False,
-        )
-
-        all_items: List[Any] = []
-        seen_kds_ids: set[str] = set()
-        list_started_at = time.perf_counter()
-
-        for current_page in range(1, total_pages + 1):
-            page_path = (
-                f"{_get_list_path()}"
-                f"{_build_list_query(current_page, page_size, keyword)}"
-            )
-            current_url = urljoin(f"{normalized_url}/", page_path)
-
-            logger.info(
-                "Fetching AIDP KBs — page %d/%d from %s",
-                current_page,
-                total_pages,
-                current_url,
-            )
-
-            response = _request_with_retry(
-                lambda: client.get(current_url, headers=headers),
-                context=f"list-kbs-all:page{current_page}",
-            )
-            response.raise_for_status()
-            result = response.json()
-            if not isinstance(result, dict):
-                raise AppException(
-                    ErrorCode.AIDP_SERVICE_ERROR,
-                    "Unexpected AIDP knowledge base response format",
-                )
-
-            page_items = (
-                result.get("value")
-                if result.get("value") is not None
-                else result.get("data")
-                if result.get("data") is not None
-                else result.get("items")
-                if result.get("items") is not None
-                else result.get("knowledge_bases")
-                if result.get("knowledge_bases") is not None
-                else []
-            )
-            if not isinstance(page_items, list):
-                page_items = []
-
-            for item in page_items:
-                if not isinstance(item, dict):
-                    all_items.append(item)
-                    continue
-                raw_kds_id = item.get("kds_id") or item.get("id")
-                if raw_kds_id is None:
-                    all_items.append(item)
-                    continue
-                kds_id = str(raw_kds_id)
-                if kds_id in seen_kds_ids:
-                    continue
-                seen_kds_ids.add(kds_id)
-                all_items.append(item)
-
-        accumulated_count = len(all_items)
-        result_count = accumulated_count
-        if normalized_keyword and accumulated_count >= total_count:
-            # The upstream answered a keyword request with the entire catalog, so
-            # this AIDP build ignores the parameter. Narrow locally instead of
-            # reporting an unfiltered list as a search result: every KB has
-            # already been fetched above, so the match set stays complete.
-            all_items = [
-                item
-                for item in all_items
-                if _kb_matches_keyword(item, normalized_keyword)
-            ]
-            result_count = len(all_items)
-            logger.info(
-                "AIDP returned the full catalog (%d of %d reported KBs) for keyword %r; "
-                "applied the local name/description filter -> %d match(es)",
-                accumulated_count,
-                total_count,
-                normalized_keyword,
-                result_count,
-            )
-        list_ms = (time.perf_counter() - list_started_at) * 1000
-        logger.info(
-            "AIDP KB catalog timing: total_ms=%.1f count_ms=%.1f list_ms=%.1f "
-            "reported_total=%d pages=%d accumulated=%d",
-            (time.perf_counter() - started_at) * 1000,
-            count_ms,
-            list_ms,
-            total_count,
-            total_pages,
-            accumulated_count,
-        )
-
-        return {
-            "value": all_items,
-            "total_count": result_count,
-            "next_link": None,
-        }
-    except httpx.RequestError as e:
-        logger.exception("AIDP request failed: %s", e)
-        raise AppException(
-            ErrorCode.AIDP_CONNECTION_ERROR,
-            f"AIDP API request failed: {str(e)}",
-        )
-    except httpx.HTTPStatusError as e:
-        logger.exception(
-            "AIDP API HTTP error: %s, status_code: %s",
-            e,
-            e.response.status_code,
-        )
-        if e.response.status_code in (401, 403):
+    all_items: list[Any] = []
+    seen_kds_ids: set[str] = set()
+    current_page = 0
+    while current_page < total_pages:
+        if total_pages > max_pages:
             raise AppException(
-                ErrorCode.AIDP_AUTH_ERROR,
-                f"AIDP authentication failed: {str(e)}",
+                ErrorCode.AIDP_RESPONSE_ERROR,
+                f"AIDP knowledge base pagination exceeded {max_pages} pages",
             )
-        raise AppException(
-            ErrorCode.AIDP_SERVICE_ERROR,
-            f"AIDP API HTTP error {e.response.status_code}: {str(e)}",
+        current_page += 1
+        page = first_page if current_page == 1 else _fetch_kb_page(
+            server_url, api_key, current_page, page_size, normalized_keyword
         )
-    except ValueError as e:
-        logger.exception("Failed to parse AIDP API response: %s", e)
-        raise AppException(
-            ErrorCode.AIDP_SERVICE_ERROR,
-            f"Failed to parse AIDP API response: {str(e)}",
+        normalized = _normalize_response(page)
+        # Older builds report the page length. Use next_link only as a hint,
+        # keeping the configured tenant and keyword when building the next URL.
+        if has_list_total and normalized["next_link"] and current_page == total_pages:
+            total_pages += 1
+        page_items = normalized["value"]
+        if not isinstance(page_items, list):
+            continue
+        for item in page_items:
+            if not isinstance(item, dict):
+                all_items.append(item)
+                continue
+            raw_kds_id = item.get("kds_id") or item.get("id")
+            if raw_kds_id is None:
+                all_items.append(item)
+                continue
+            kds_id = str(raw_kds_id)
+            if kds_id in seen_kds_ids:
+                continue
+            seen_kds_ids.add(kds_id)
+            all_items.append(item)
+
+    accumulated_count = len(all_items)
+    result_count = accumulated_count
+    if normalized_keyword and not has_list_total and accumulated_count >= total_count:
+        # The upstream answered a keyword request with the entire catalog, so
+        # this AIDP build ignores the parameter. Narrow locally instead of
+        # reporting an unfiltered list as a search result: every KB has
+        # already been fetched above, so the match set stays complete.
+        all_items = [
+            item
+            for item in all_items
+            if isinstance(item, dict) and _kb_matches_keyword(item, normalized_keyword)
+        ]
+        result_count = len(all_items)
+        logger.info(
+            "AIDP returned the full catalog (%d of %d reported KBs) for keyword %r; "
+            "applied the local name/description filter -> %d match(es)",
+            accumulated_count,
+            total_count,
+            normalized_keyword,
+            result_count,
         )
+    list_ms = (time.perf_counter() - started_at) * 1000 - count_ms
+    logger.info(
+        "AIDP KB catalog timing: total_ms=%.1f count_ms=%.1f list_ms=%.1f "
+        "reported_total=%d pages=%d accumulated=%d",
+        (time.perf_counter() - started_at) * 1000,
+        count_ms,
+        list_ms,
+        total_count,
+        total_pages,
+        accumulated_count,
+    )
+
+    return {
+        "value": all_items,
+        "total_count": result_count,
+        "next_link": None,
+    }
 
 
 # ==================== New CRUD Service Functions ====================
 
 
 def count_aidp_kbs_impl(server_url: str, api_key: str) -> int:
-    """Get total count of knowledge bases via AIDP POST .../Count endpoint.
-
-    AIDP's list endpoint does NOT return a total count, so we must call the
-    dedicated Count API: POST /KnowledgeBases/0/Count with {"is_personal": 0}.
-    """
+    """Request a global count from legacy AIDP versions that omit total_count."""
     normalized_url = _validate_params(server_url, api_key)
 
     headers = _aidp_headers(api_key)
