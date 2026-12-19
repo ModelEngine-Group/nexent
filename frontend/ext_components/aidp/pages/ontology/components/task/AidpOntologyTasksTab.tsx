@@ -139,12 +139,15 @@ const AidpOntologyTasksTab: React.FC = () => {
       title: t("aidpKnowledge.ontologyTaskColumnName"),
       dataIndex: "name",
       key: "name",
-      filters: TASK_TYPES.map((value) => ({
-        text: taskNameLabel(value),
-        value,
-      })),
+      filters: [
+        { value: "", text: t("aidpKnowledge.taskAll") },
+        ...TASK_TYPES.map((value) => ({
+          text: taskNameLabel(value),
+          value,
+        })),
+      ],
       filterMultiple: false,
-      filteredValue: taskType ? [taskType] : null,
+      filteredValue: [taskType ?? ""],
       render: taskNameLabel,
     },
     {
@@ -268,7 +271,7 @@ const AidpOntologyTasksTab: React.FC = () => {
           columns={resizableColumns}
           onChange={(_, filters) => {
             const type = filters.name?.[0];
-            setTaskType(typeof type === "string" ? type : undefined);
+            setTaskType(typeof type === "string" && type ? type : undefined);
             setPagination({ page: 1 });
           }}
           dataSource={rows}

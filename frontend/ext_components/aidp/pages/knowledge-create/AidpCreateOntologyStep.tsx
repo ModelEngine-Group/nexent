@@ -3,6 +3,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { validOntologySearch } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -16,6 +17,7 @@ import {
 import { InfoCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import { useParams } from "next/navigation";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
@@ -53,14 +55,16 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
   const [search, setSearch] = useState("");
   const [previewDomainId, setPreviewDomainId] = useState<string | null>(null);
 
+  const invalidSearch = !validOntologySearch(searchInput);
   useEffect(() => {
+    if (invalidSearch) return;
     const timer = window.setTimeout(() => {
       const next = searchInput.trim();
       setSearch((current) => (current === next ? current : next));
       setPage(1);
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, invalidSearch]);
 
   const query = useQuery({
     queryKey: [...scope.key, "create-ontology-options", { page, search }],
@@ -79,7 +83,7 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
       dataIndex: "name",
       key: "name",
       width: 180,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (value: string, record) => (
         <button
           type="button"
@@ -89,7 +93,7 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
             setPreviewDomainId(record.domain_id);
           }}
         >
-          {value}
+          <AidpOverflowText>{value}</AidpOverflowText>
         </button>
       ),
     },
@@ -117,18 +121,27 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
         <span>{t("aidpKnowledge.createOntologyBanner")}</span>
       </div>
       <div className={styles.toolbar}>
-        <Input
-          allowClear
-          className={styles.search}
-          prefix={<SearchOutlined />}
-          placeholder={t("aidpKnowledge.createOntologySearch")}
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
-          onPressEnter={() => {
-            setSearch(searchInput.trim());
-            setPage(1);
-          }}
-        />
+        <div className={styles.search}>
+          <Input
+            allowClear
+            status={invalidSearch ? "error" : undefined}
+            aria-invalid={invalidSearch}
+            prefix={<SearchOutlined />}
+            placeholder={t("aidpKnowledge.createOntologySearch")}
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            onPressEnter={() => {
+              if (invalidSearch) return;
+              setSearch(searchInput.trim());
+              setPage(1);
+            }}
+          />
+          {invalidSearch && (
+            <div className="text-sm text-red-600" role="alert">
+              {t("aidpKnowledge.validation.search")}
+            </div>
+          )}
+        </div>
         {selectedDomainId && (
           <Button type="link" onClick={() => onSelect(null)}>
             {t("aidpKnowledge.createOntologyClear")}

@@ -18,6 +18,7 @@ import {
 } from "antd";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -381,7 +382,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           className={styles.nameLink}
           onClick={() => setDetailField(record)}
         >
-          {value}
+          <AidpOverflowText>{value}</AidpOverflowText>
         </button>
       ),
     },
@@ -612,6 +613,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       <AidpMetadataCreateDrawer
         open={createOpen}
         form={createForm}
+        otherNames={allFields.map((item) => item.field_name)}
         saving={saving}
         errorMessage={createError}
         onClose={() => setCreateOpen(false)}
@@ -621,6 +623,9 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       <AidpMetadataEditDrawer
         field={editing}
         form={editForm}
+        otherNames={allFields
+          .filter((item) => item.field_name !== editing?.field_name)
+          .map((item) => item.field_name)}
         saving={saving}
         errorMessage={errorMessage}
         onClose={closeEdit}

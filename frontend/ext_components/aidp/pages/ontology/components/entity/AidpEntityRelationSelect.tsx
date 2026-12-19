@@ -4,6 +4,7 @@
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { DownOutlined } from "@ant-design/icons";
 import { Select, Tooltip } from "antd";
 
 import { useAidpEntityOptions } from "@/ext_components/aidp/shared/hooks/useAidpEntityOptions";
@@ -87,6 +88,27 @@ export default function AidpEntityRelationSelect({
       labelInValue
       allowClear
       maxCount={maxCount}
+      className="group/relation"
+      styles={{ suffix: { opacity: 1, pointerEvents: "none" } }}
+      suffix={
+        <span className="inline-flex items-center gap-2">
+          <span
+            aria-live="polite"
+            className={
+              value.length >= maxCount ? "text-amber-700" : "text-gray-500"
+            }
+          >
+            {value.length}/{maxCount}
+          </span>
+          <DownOutlined
+            className={
+              value.length
+                ? "group-hover/relation:invisible group-focus-within/relation:invisible"
+                : undefined
+            }
+          />
+        </span>
+      }
       maxTagCount={2}
       maxTagTextLength={12}
       maxTagPlaceholder={(omitted) => (

@@ -290,7 +290,9 @@ const AidpOntologyImportDrawer: React.FC<AidpOntologyImportDrawerProps> = ({
         {preview && !result && (
           <div className={styles.preview}>
             <div className={styles.previewHeader}>
-              <span className={styles.fileName}>{fileName}</span>
+              <span className={styles.fileName} title={fileName}>
+                {fileName}
+              </span>
               <Button
                 type="link"
                 size="small"

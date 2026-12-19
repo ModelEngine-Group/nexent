@@ -24,6 +24,7 @@ from ext_components.aidp.apps.aidp_ontology_validation import (
     _domain_id_path,
     _require_ontology_manager,
 )
+from ext_components.aidp.services.aidp_client import _aidp_error_fields
 from ext_components.aidp.services.aidp_ontology_common import (
     _domain_id_value,
     _get_ontology_path,
@@ -112,12 +113,20 @@ async def export_ontology(
         lane="control-io",
         owner="config",
     )
+    # AIDP can return an error envelope with HTTP 200, even with a task id.
+    fields = _aidp_error_fields(payload)
+    if fields.failed:
+        raise AppException(
+            ErrorCode.AIDP_RESPONSE_ERROR,
+            fields.reason or "AIDP rejected the ontology export",
+            details={"operation": "export-ontology", "upstream_code": fields.code, "upstream_reason": fields.reason},
+        )
     try:
         normalized = normalize_export_result(payload)
     except ValueError as error:
         raise AppException(
             ErrorCode.AIDP_RESPONSE_ERROR,
-            "AIDP export response is missing ontology data",
+            fields.reason or "AIDP export response is missing ontology data",
             details={"operation": "export-ontology"},
         ) from error
     if normalized.get("accepted"):

@@ -42,10 +42,24 @@ def test_upstream_error_and_code_extraction(client):
         400,
         json_body={"error": {"code": 1056, "message": " missing "}},
     )
-    assert module._extract_upstream_error(response) == "missing"
-    assert module._extract_upstream_code(response) == 1056
-    assert module._extract_upstream_error(_response(500, content=b"plain", headers={"content-type": "text/plain"})) == "plain"
-    assert module._extract_upstream_code(_response(500, content=b"not json")) is None
+    assert module._response_error(response).reason == "missing"
+    assert module._response_error(response).code == 1056
+    assert module._response_error(_response(500, content=b"plain", headers={"content-type": "text/plain"})).reason == "plain"
+    assert module._response_error(_response(500, content=b"not json")).code is None
+
+
+@pytest.mark.parametrize("field", ["message", "error_msg", "error_message", "msg", "detail"])
+def test_flat_business_error_preserves_task_name(client, field):
+    module, _ = client
+    response = _response(409, json_body={"error_code": "1774", field: "Task 42 is running"})
+    assert module._response_error(response).reason == "Task 42 is running"
+    assert module._response_error(response).code == 1774
+
+
+@pytest.mark.parametrize("message", ["Traceback (most recent call last):", "Authorization: Bearer example"])
+def test_error_diagnostics_are_not_displayed(client, message):
+    module, _ = client
+    assert module._response_error(_response(500, json_body={"message": message})).reason is None
 
 
 def test_request_json_success_and_empty(client):
@@ -133,7 +147,7 @@ def test_http_error_mapping(client, status):
 
 def test_remaining_path_and_extraction_branches(client):
     module, _ = client
-    assert module._extract_upstream_code(_response(200, json_body=["bad"])) is None
+    assert module._response_error(_response(200, json_body=["bad"])).code is None
     assert module._get_folders_path("kb", "t1").endswith("/Tenants/t1/KnowledgeBases/kb/Folders")
     assert module._get_view_image_path("kb", "f", "t1").endswith("/ViewImage/f")
     assert module._join_folder_path("/a/", "b") == "/a/b"

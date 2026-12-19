@@ -4,21 +4,16 @@
 
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { App, Button, Drawer, Form, Input } from "antd";
+import { App, Button, Drawer, Form } from "antd";
 
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
-  ONTOLOGY_DESCRIPTION_MAX_BYTES,
-  ONTOLOGY_NAME_MAX_BYTES,
-  ONTOLOGY_NAME_MAX_CHARS,
-  byteCountText,
   validateOntologyDescription,
   validateOntologyName,
 } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import type { AidpOntologyDomain } from "@/ext_components/aidp/shared/types/ontology";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import styles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
-import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
 import AidpOntologyDomainFields from "./AidpOntologyDomainFields";
 
 interface AidpOntologyDomainDrawerProps {
@@ -121,6 +116,10 @@ const AidpOntologyDomainDrawer: React.FC<AidpOntologyDomainDrawerProps> = ({
           <Button
             type="primary"
             loading={saving}
+            disabled={
+              !!validateOntologyName(nameValue, t) ||
+              !!validateOntologyDescription(descriptionValue, t)
+            }
             onClick={() => void handleSubmit()}
           >
             {t("common.confirm")}

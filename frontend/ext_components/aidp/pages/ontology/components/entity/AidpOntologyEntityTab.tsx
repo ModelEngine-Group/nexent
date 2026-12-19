@@ -15,7 +15,6 @@ import {
   Input,
   Skeleton,
   Table,
-  Tag,
   Tooltip,
   type TableColumnsType,
 } from "antd";
@@ -27,6 +26,7 @@ import {
   TagsOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
@@ -73,7 +73,6 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [visibleColumns, setVisibleColumns] = useState({
     api_name: true,
-    kind: true,
     description: true,
     parent: true,
     synonym: true,
@@ -302,7 +301,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
           className={entityStyles.nameButton}
           onClick={() => void openDetail(record)}
         >
-          {value || record.api_name}
+          <AidpOverflowText>{value || record.api_name}</AidpOverflowText>
         </button>
       ),
     },
@@ -313,30 +312,11 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             dataIndex: "api_name",
             key: "api_name",
             width: 160,
-            ellipsis: true,
+            ellipsis: { showTitle: false },
             render: (value: string) => (
               <Tooltip title={value || undefined} placement="topLeft">
                 <span className={styles.ellipsis}>{value || "—"}</span>
               </Tooltip>
-            ),
-          },
-        ]
-      : []),
-    ...(visibleColumns.kind
-      ? [
-          {
-            title: t("aidpKnowledge.ontologyEntityObjectKind"),
-            key: "kind",
-            width: 100,
-            render: (_value: unknown, record: AidpOntologyEntity) => (
-              <Tag
-                className={entityStyles.kindTag}
-                color={record.kind === "type" ? "blue" : "default"}
-              >
-                {record.kind === "type"
-                  ? t("aidpKnowledge.ontologyEntityKindType")
-                  : t("aidpKnowledge.ontologyEntityKindEntity")}
-              </Tag>
             ),
           },
         ]
@@ -348,7 +328,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             dataIndex: "description",
             key: "description",
             width: 160,
-            ellipsis: true,
+            ellipsis: { showTitle: false },
             render: (value: string) => (
               <Tooltip title={value || undefined} placement="topLeft">
                 <span className={styles.ellipsis}>{value || "—"}</span>
@@ -464,7 +444,6 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
       {
         display_name: 1.3,
         api_name: 1.5,
-        kind: 1.3,
         description: 1.8,
         parents: 1,
         synonyms: 1,
@@ -626,22 +605,6 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
                       }
                     >
                       {t("aidpKnowledge.ontologyEntityApiName")}
-                    </Checkbox>
-                  ),
-                },
-                {
-                  key: "kind",
-                  label: (
-                    <Checkbox
-                      checked={visibleColumns.kind}
-                      onChange={(event) =>
-                        setVisibleColumns((previous) => ({
-                          ...previous,
-                          kind: event.target.checked,
-                        }))
-                      }
-                    >
-                      {t("aidpKnowledge.ontologyEntityObjectKind")}
                     </Checkbox>
                   ),
                 },

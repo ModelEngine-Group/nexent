@@ -27,6 +27,7 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -299,14 +300,14 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       dataIndex: "name",
       key: "name",
       width: 180,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (value: string, record) => (
         <button
           type="button"
           className={ruleStyles.nameLink}
           onClick={() => setDetailRule(record)}
         >
-          {value || "—"}
+          <AidpOverflowText>{value || "—"}</AidpOverflowText>
         </button>
       ),
     },

@@ -39,13 +39,10 @@ const typeOptions = (t: TFunction) =>
     label: t(AIDP_METADATA_TYPE_LABEL_KEYS[value]),
   }));
 
-const nameRules = (t: TFunction) => [
+const nameRules = (t: TFunction, otherNames: string[]) => [
   {
     validator: async (_rule: unknown, value: string) => {
-      if (!(value ?? "").trim()) {
-        throw new Error(t("aidpKnowledge.ontologyMetadataNameRequired"));
-      }
-      const error = validateFieldName(value ?? "", t);
+      const error = validateFieldName(value ?? "", t, otherNames);
       if (error) throw new Error(error);
     },
   },
@@ -54,12 +51,15 @@ const nameRules = (t: TFunction) => [
 export const AidpMetadataCreateDrawer: React.FC<{
   open: boolean;
   form: FormInstance<MetadataFieldFormValues>;
+  otherNames: string[];
   saving: boolean;
   errorMessage: string | null;
   onClose: () => void;
   onCreate: () => void;
-}> = ({ open, form, saving, errorMessage, onClose, onCreate }) => {
+}> = ({ open, form, otherNames, saving, errorMessage, onClose, onCreate }) => {
   const { t } = useTranslation();
+  const name = Form.useWatch("field_name", form) ?? "";
+  const invalid = !!validateFieldName(name, t, otherNames);
   return (
     <Drawer
       rootClassName={drawerStyles.drawer}
@@ -71,7 +71,12 @@ export const AidpMetadataCreateDrawer: React.FC<{
       footer={
         <div className={drawerStyles.footer}>
           <Button onClick={onClose}>{t("common.cancel")}</Button>
-          <Button type="primary" loading={saving} onClick={onCreate}>
+          <Button
+            type="primary"
+            loading={saving}
+            disabled={invalid}
+            onClick={onCreate}
+          >
             {t("common.confirm")}
           </Button>
         </div>
@@ -92,9 +97,9 @@ export const AidpMetadataCreateDrawer: React.FC<{
             />
           }
           required
-          rules={nameRules(t)}
+          rules={nameRules(t, otherNames)}
         >
-          <Input maxLength={63} showCount />
+          <Input />
         </Form.Item>
         <Form.Item
           name="field_type"
@@ -126,12 +131,15 @@ export const AidpMetadataCreateDrawer: React.FC<{
 export const AidpMetadataEditDrawer: React.FC<{
   field: AidpOntologyMetadataField | null;
   form: FormInstance<MetadataFieldFormValues>;
+  otherNames: string[];
   saving: boolean;
   errorMessage: string | null;
   onClose: () => void;
   onSave: () => void;
-}> = ({ field, form, saving, errorMessage, onClose, onSave }) => {
+}> = ({ field, form, otherNames, saving, errorMessage, onClose, onSave }) => {
   const { t } = useTranslation();
+  const name = Form.useWatch("field_name", form) ?? "";
+  const invalid = !!validateFieldName(name, t, otherNames);
   return (
     <Drawer
       rootClassName={drawerStyles.drawer}
@@ -143,7 +151,12 @@ export const AidpMetadataEditDrawer: React.FC<{
       footer={
         <div className={drawerStyles.footer}>
           <Button onClick={onClose}>{t("common.cancel")}</Button>
-          <Button type="primary" loading={saving} onClick={onSave}>
+          <Button
+            type="primary"
+            loading={saving}
+            disabled={invalid}
+            onClick={onSave}
+          >
             {t("aidpKnowledge.ontologyMetadataSave")}
           </Button>
         </div>
@@ -167,9 +180,9 @@ export const AidpMetadataEditDrawer: React.FC<{
               help={t("aidpKnowledge.ontologyMetadataFieldNameHelp")}
             />
           }
-          rules={nameRules(t)}
+          rules={nameRules(t, otherNames)}
         >
-          <Input maxLength={63} />
+          <Input />
         </Form.Item>
         <Form.Item
           name="field_type"
@@ -209,7 +222,9 @@ export const AidpMetadataDetailDrawer: React.FC<{
       mask={false}
       onClose={onClose}
       destroyOnHidden
-      title={field?.field_name ?? t("aidpKnowledge.ontologyMetadataDetailTitle")}
+      title={
+        field?.field_name ?? t("aidpKnowledge.ontologyMetadataDetailTitle")
+      }
       extra={
         field ? (
           <div className={styles.headerActions}>

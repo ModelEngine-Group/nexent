@@ -5,6 +5,7 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Drawer, Input } from "antd";
+import { characterCount } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import AidpOntologyTagSelect from "@/ext_components/aidp/shared/components/AidpOntologyTagSelect";
 
 import {
@@ -140,7 +141,7 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
   }, [preview]);
 
   const refreshPreviewLength = useCallback(() => {
-    setPreviewLength(serializePreview().length);
+    setPreviewLength(characterCount(serializePreview().trim()));
   }, [serializePreview]);
 
   // Mount the sanitized DOM directly instead of injecting an HTML string.
@@ -232,7 +233,9 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
   // While previewing, the textarea is hidden and its state intentionally stays
   // untouched; the serialized preview length keeps the counter live.
   const effectiveLength =
-    previewing && previewLength !== null ? previewLength : text.length;
+    previewing && previewLength !== null
+      ? previewLength
+      : characterCount(trimmed);
   const isTooLong = effectiveLength > AIDP_CHUNK_TEXT_MAX_LENGTH;
 
   const metadataJson = useMemo(() => {
@@ -279,7 +282,8 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
     !submitting &&
     !effectiveRows.some((row) => row.invalidNumber);
   // UCD values: 1px border, 4px radius, #DFDFDF default and #0067D1 focus.
-  const textAreaBorderColor = isTooLong
+  const showTextError = isTooLong || (touched && isEmpty);
+  const textAreaBorderColor = showTextError
     ? "#e02128"
     : focused
       ? "#0067d1"
@@ -290,7 +294,10 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
     const nextText =
       previewing && previewDirtyRef.current ? serializePreview() : text;
     const nextTrimmed = nextText.trim();
-    if (!nextTrimmed || nextText.length > AIDP_CHUNK_TEXT_MAX_LENGTH) {
+    if (
+      !nextTrimmed ||
+      characterCount(nextTrimmed) > AIDP_CHUNK_TEXT_MAX_LENGTH
+    ) {
       setText(nextText);
       setPreviewing(false);
       setPreviewLength(null);
@@ -433,7 +440,7 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
                 }
                 autoSize={{ minRows: 6, maxRows: 14 }}
                 aria-label={t("aidpKnowledge.chunkText")}
-                aria-invalid={isTooLong || isEmpty}
+                aria-invalid={showTextError}
                 aria-required="true"
                 disabled={submitting}
               />
@@ -451,16 +458,11 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
                 {effectiveLength}/{AIDP_CHUNK_TEXT_MAX_LENGTH}
               </span>
             </div>
-            {isTooLong && (
-              <p className={styles.errorText}>
-                {t("aidpKnowledge.chunkTextTooLong", {
+            {showTextError && (
+              <p role="alert" className={styles.errorText}>
+                {t("aidpKnowledge.validation.chunk", {
                   max: AIDP_CHUNK_TEXT_MAX_LENGTH,
                 })}
-              </p>
-            )}
-            {!isTooLong && touched && isEmpty && (
-              <p className={styles.errorText}>
-                {t("aidpKnowledge.chunkTextRequired")}
               </p>
             )}
           </div>

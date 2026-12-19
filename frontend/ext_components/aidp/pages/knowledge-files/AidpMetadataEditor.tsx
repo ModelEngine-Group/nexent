@@ -3,6 +3,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   Button,
@@ -15,9 +16,11 @@ import {
 } from "antd";
 import { DeleteOutlined, InfoCircleOutlined } from "@ant-design/icons";
 
+import { utf8ByteLength } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import {
   formatAidpMetadataDate,
+  validMetadataDate,
   parseAidpMetadataDate,
 } from "./utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
@@ -26,7 +29,7 @@ export const AIDP_METADATA_ROW_LIMIT = 20;
 
 export interface AidpMetadataRow {
   fieldName: string;
-  value: string | number;
+  value: string | number | null;
   invalidNumber?: boolean;
 }
 
@@ -46,7 +49,7 @@ export function parseMetadataValue(
 }
 
 export function metadataFromRows(rows: AidpMetadataRow[]) {
-  const values: Record<string, string | number> = {};
+  const values: Record<string, string | number | null> = {};
   for (const row of rows) {
     const value = typeof row.value === "string" ? row.value.trim() : row.value;
     if (row.fieldName && value !== "") values[row.fieldName] = value;
@@ -54,7 +57,73 @@ export function metadataFromRows(rows: AidpMetadataRow[]) {
   return values;
 }
 
+export const metadataTextTooLong = (
+  row: AidpMetadataRow,
+  fields: AidpOntologyMetadataField[]
+) =>
+  typeof row.value === "string" &&
+  utf8ByteLength(row.value.trim()) > 256 &&
+  fields.some(
+    (field) =>
+      field.field_name === row.fieldName && field.field_type === "string"
+  );
+
+function parseMetadataDraft(
+  jsonDraft: string,
+  fields: AidpOntologyMetadataField[],
+  batch: boolean,
+  t: TFunction
+): AidpMetadataRow[] | string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonDraft);
+  } catch {
+    return t("aidpKnowledge.chunkMetadataJsonInvalid");
+  }
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object")
+    return t("aidpKnowledge.chunkMetadataJsonInvalid");
+  const entries = Object.entries(parsed);
+  if (batch && !entries.length)
+    return t("aidpKnowledge.chunkMetadataAtLeastOne");
+  if (entries.length > AIDP_METADATA_ROW_LIMIT)
+    return t("aidpKnowledge.chunkMetadataRowLimit", {
+      limit: AIDP_METADATA_ROW_LIMIT,
+    });
+  const matched: AidpMetadataRow[] = [];
+  for (const [key, raw] of entries) {
+    const field = fields.find((item) => item.field_name === key);
+    if (
+      !field ||
+      (raw !== null && typeof raw !== "string" && typeof raw !== "number")
+    )
+      return t("aidpKnowledge.chunkMetadataJsonUnmatched");
+    if (
+      batch &&
+      field.field_type === "date" &&
+      raw !== null &&
+      raw !== "" &&
+      !validMetadataDate(raw)
+    ) {
+      return t("aidpKnowledge.validation.metadataDate", { field: key });
+    }
+    // Explicit null clears a field. Preserve time and epoch seconds from batch JSON.
+    const value =
+      batch && (raw === null || field.field_type === "date")
+        ? raw
+        : parseMetadataValue(field, raw);
+    if (value === undefined)
+      return t("aidpKnowledge.chunkMetadataInvalidNumber", { field: key });
+    const row = { fieldName: key, value };
+    if (batch && metadataTextTooLong(row, fields))
+      return t("aidpKnowledge.validation.metadataBytes", { field: key });
+    matched.push(row);
+  }
+  return matched;
+}
+
 interface AidpMetadataEditorProps {
+  batch?: boolean;
+  overlongFields?: ReadonlySet<string>;
   /** Metadata fields defined by the bound ontology domain. */
   fields: AidpOntologyMetadataField[];
   rows: AidpMetadataRow[];
@@ -69,7 +138,7 @@ interface AidpMetadataEditorProps {
  *
  * Each row picks one ontology field, shows its declared type and edits a
  * value with the matching control. The JSON dialog is generated from the
- * current rows, validates syntax plus ontology keys on confirm, and then
+ * current rows, validates syntax and ontology keys while typing, and then
  * renders the parsed map back into the rows.
  */
 const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
@@ -78,11 +147,12 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
   onChange,
   submitting = false,
   showEmptyError = false,
+  batch = false,
+  overlongFields,
 }) => {
   const { t } = useTranslation();
   const [jsonOpen, setJsonOpen] = useState(false);
   const [jsonDraft, setJsonDraft] = useState("");
-  const [jsonError, setJsonError] = useState<string | null>(null);
 
   const usedFields = useMemo(
     () => new Set(rows.map((row) => row.fieldName)),
@@ -120,69 +190,33 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
     );
   };
 
+  const draft = jsonOpen
+    ? parseMetadataDraft(jsonDraft, fields, batch, t)
+    : null;
+  const jsonError = typeof draft === "string" ? draft : null;
   const handleApplyJson = () => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(jsonDraft || "{}");
-    } catch {
-      setJsonError(t("aidpKnowledge.chunkMetadataJsonInvalid"));
-      return;
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setJsonError(t("aidpKnowledge.chunkMetadataJsonInvalid"));
-      return;
-    }
-    const entries = Object.entries(parsed as Record<string, unknown>);
-    const matched: AidpMetadataRow[] = [];
-    for (const [key, raw] of entries) {
-      const field = fields.find((item) => item.field_name === key);
-      if (
-        !field ||
-        (raw !== null && typeof raw !== "string" && typeof raw !== "number")
-      )
-        continue;
-      const value = parseMetadataValue(field, raw);
-      if (value === undefined) {
-        setJsonError(
-          t("aidpKnowledge.chunkMetadataInvalidNumber", { field: key })
-        );
-        return;
-      }
-      matched.push({ fieldName: key, value });
-    }
-    // Every key must be an ontology field with a scalar value; silently
-    // dropping part of the user's JSON would hide the mistake.
-    if (matched.length !== entries.length) {
-      setJsonError(t("aidpKnowledge.chunkMetadataJsonUnmatched"));
-      return;
-    }
-    if (matched.length > AIDP_METADATA_ROW_LIMIT) {
-      setJsonError(
-        t("aidpKnowledge.chunkMetadataRowLimit", {
-          limit: AIDP_METADATA_ROW_LIMIT,
-        })
-      );
-      return;
-    }
-    // The JSON is the metadata map itself: render exactly those fields back
-    // into the form, in its order.
-    onChange(matched);
+    if (!Array.isArray(draft)) return;
+    onChange(draft);
     setJsonOpen(false);
     setJsonDraft("");
-    setJsonError(null);
   };
 
   const renderValueControl = (row: AidpMetadataRow, index: number) => {
     const field = fields.find((item) => item.field_name === row.fieldName);
     if (field?.field_type === "date") {
+      const showTime =
+        typeof row.value === "number" || row.value?.includes(":");
       return (
         <DatePicker
           className={styles.metadataFieldControl}
+          showTime={showTime}
           value={parseAidpMetadataDate(row.value)}
           onChange={(date) =>
             handleRowValueChange(
               index,
-              date ? formatAidpMetadataDate(date) : ""
+              date
+                ? date.format(showTime ? "YYYY-MM-DD HH:mm:ss" : "YYYY-MM-DD")
+                : ""
             )
           }
           placeholder={t("aidpKnowledge.chunkMetadataDatePlaceholder")}
@@ -196,7 +230,9 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
           className={styles.metadataFieldControl}
           stringMode
           status={row.invalidNumber ? "error" : undefined}
-          value={row.value === "" ? null : String(row.value)}
+          value={
+            row.value == null || row.value === "" ? null : String(row.value)
+          }
           onChange={(raw) => {
             const value = parseMetadataValue(field, raw);
             handleRowValueChange(
@@ -212,8 +248,9 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
     }
     return (
       <Input
+        status={overlongFields?.has(row.fieldName) ? "error" : undefined}
         className={styles.metadataFieldControl}
-        value={row.value}
+        value={row.value ?? ""}
         onChange={(event) => handleRowValueChange(index, event.target.value)}
         placeholder={t("aidpKnowledge.chunkMetadataTextPlaceholder")}
         disabled={submitting}
@@ -236,14 +273,14 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
           className={styles.jsonButton}
           disabled={submitting}
           onClick={() => {
-            const current: Record<string, string | number> = {};
+            const current: Record<string, string | number | null> = {};
             for (const row of rows) {
               if (!row.fieldName) continue;
               current[row.fieldName] =
                 typeof row.value === "string" ? row.value.trim() : row.value;
             }
             setJsonDraft(JSON.stringify(current, null, 2));
-            setJsonError(null);
+
             setJsonOpen(true);
           }}
         >
@@ -288,7 +325,27 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
             <span className={styles.metadataTypeCell}>
               {field?.field_type ?? "—"}
             </span>
-            {renderValueControl(row, index)}
+            <div className="flex min-w-0 flex-col">
+              {renderValueControl(row, index)}
+              {row.value === null && (
+                <span>{t("aidpKnowledge.metadataWillClear")}</span>
+              )}
+              {row.invalidNumber ? (
+                <p role="alert" className={styles.errorText}>
+                  {t("aidpKnowledge.chunkMetadataInvalidNumber", {
+                    field: row.fieldName,
+                  })}
+                </p>
+              ) : (
+                overlongFields?.has(row.fieldName) && (
+                  <p role="alert" className={styles.errorText}>
+                    {t("aidpKnowledge.validation.metadataBytes", {
+                      field: row.fieldName,
+                    })}
+                  </p>
+                )
+              )}
+            </div>
             <Button
               type="text"
               size="small"
@@ -316,15 +373,6 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
           limit: AIDP_METADATA_ROW_LIMIT,
         })}
       </Button>
-      {rows
-        .filter((row) => row.invalidNumber)
-        .map((row) => (
-          <p key={row.fieldName} className={styles.errorText}>
-            {t("aidpKnowledge.chunkMetadataInvalidNumber", {
-              field: row.fieldName,
-            })}
-          </p>
-        ))}
       {showEmptyError && (
         <p className={styles.errorText}>
           {t("aidpKnowledge.chunkMetadataAtLeastOne")}
@@ -337,6 +385,7 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
         okText={t("aidpKnowledge.chunkMetadataJsonApply")}
         cancelText={t("common.cancel")}
         onOk={handleApplyJson}
+        okButtonProps={{ disabled: !!jsonError }}
         onCancel={() => setJsonOpen(false)}
         destroyOnHidden
       >
@@ -345,10 +394,11 @@ const AidpMetadataEditor: React.FC<AidpMetadataEditorProps> = ({
         </p>
         <Input.TextArea
           rows={8}
+          status={jsonError ? "error" : undefined}
+          aria-invalid={!!jsonError}
           value={jsonDraft}
           onChange={(event) => {
             setJsonDraft(event.target.value);
-            setJsonError(null);
           }}
           placeholder='{"field_name": "value"}'
         />
