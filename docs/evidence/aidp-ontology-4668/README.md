@@ -1,6 +1,22 @@
 # AIDP ontology and knowledge management · PR [#4668](https://github.com/ModelEngine-Group/nexent/pull/4668)
 
-The catalog and task screenshots come from [e4712120c](https://github.com/ModelEngine-Group/nexent/commit/e4712120cabba4bcef0f399de731a37f788abb27). Other Chromium screenshots come from [d52a3f8ae](https://github.com/ModelEngine-Group/nexent/commit/d52a3f8ae7bd08356cb8cf0a89a807010ebde24e). The Windows frontend and WSL services ran from the same checkout with isolated PostgreSQL and Redis. A local AIDP simulator supplied test data and controlled export responses.
+The pagination comparison below uses two revisions. The original catalog and task screenshots come from [e4712120c](https://github.com/ModelEngine-Group/nexent/commit/e4712120cabba4bcef0f399de731a37f788abb27). Other Chromium screenshots come from [d52a3f8ae](https://github.com/ModelEngine-Group/nexent/commit/d52a3f8ae7bd08356cb8cf0a89a807010ebde24e). The Windows frontend and WSL services ran from the same checkout with isolated PostgreSQL and Redis. A local AIDP simulator supplied test data and controlled export responses.
+
+## Pagination when the last page still has a link
+
+The simulator returned nine accessible knowledge bases, a total of nine and a nonempty `next_link` on page 1. Every subsequent page was empty and still had a link. Chromium made a single request to Nexent in both runs. The rows below count the calls that Nexent made to AIDP.
+
+| Revision | List requests | Legacy Count calls | Browser result |
+| --- | ---: | ---: | --- |
+| [Before](https://github.com/ModelEngine-Group/nexent/commit/e4712120cabba4bcef0f399de731a37f788abb27) | 1,000 | 0 | HTTP 502 with application code 130506 |
+| [Fixed](https://github.com/ModelEngine-Group/nexent/commit/1cde84be87bff0e9d1ce46ae44cb97347a887bc2) | 1 | 0 | HTTP 200 with nine distinct knowledge bases |
+| [Integration](https://github.com/ModelEngine-Group/nexent/commit/c9a61930b8ac0a19affa04127058e95837084b06) | 1 | 0 | HTTP 200 with nine distinct knowledge bases |
+
+Both corrected builds also stopped on the first empty page when the reported total was 301. Each made two list calls and retained all nine rows from page 1. The legacy variant made one additional Count call because page 1 omitted the total.
+
+| Before the fix | After the fix |
+| --- | --- |
+| ![The list fails after reaching the 1,000-page limit](catalog-before.png) | ![All nine knowledge bases load after one upstream request](catalog-after.png) |
 
 ## Knowledge base totals
 
