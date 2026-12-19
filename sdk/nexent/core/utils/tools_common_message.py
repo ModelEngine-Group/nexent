@@ -264,6 +264,8 @@ def build_knowledge_search_response(
     unavailable_scope: List[str],
     fallback_to_all: bool,
     scope_was_specified: bool,
+    *,
+    trace_graph: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Build a concise model-facing response for a knowledge-base search."""
 
@@ -312,13 +314,10 @@ def build_knowledge_search_response(
             "using the agent's configured accessible knowledge bases."
         )
 
-    if not results and used_scope:
+    if not results and used_scope and not trace_graph:
         notice += " No relevant information was found."
 
-    return json.dumps(
-        {
-            "notice": notice,
-            "results": results,
-        },
-        ensure_ascii=False,
-    )
+    response = {"notice": notice, "results": results}
+    if trace_graph and used_scope:
+        response["trace_graph"] = trace_graph
+    return json.dumps(response, ensure_ascii=False, separators=(",", ":") if "trace_graph" in response else None)

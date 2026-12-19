@@ -329,6 +329,10 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         payload = await request.json()
         searches.append((request.headers.get("authorization"), payload["kds_list"]))
         retrieval_payloads.append(payload)
+        if payload.get("graph_search_config", {}).get("with_logic_chain"):
+            return {"result": [], "trace_graph": {"nodes": [
+                {"graph_id": "entity:private-id", "label": "entity", "text": "Allowed evidence"}
+            ]}}
         return {"result": []}
 
     observed_whitelists = []
@@ -340,6 +344,12 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         tool = build_sdk_local_tool(configured)
         result = await asyncio.to_thread(tool.forward, "fixture query", ["Private", "Allowed"])
         assert "Private" in result
+        trace = json.loads(result).get("trace_graph")
+        if expected and "graph_search" in tool.search_method:
+            assert trace["nodes"]["E1"]["text"] == "Allowed evidence"
+            assert "private-id" not in result
+        else:
+            assert trace is None
         observed_whitelists.append(expected)
         yield json.dumps({"type": "thought", "content": "scope checked"})
         yield json.dumps({"type": "final_answer", "content": "done"})
@@ -504,7 +514,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0,
     }
     assert retrieval_payloads[-1]["graph_search_config"] == {
-        "graph_score_threshold": 0.0, "graph_reranking_enable": True,
+        "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": True,
     }
     assert retrieval_payloads[-1]["query_expansion_enable"] is False
     assert len(scoped_runs) == 5 and all(events[-1]["content"] == "done" for events in scoped_runs)
@@ -522,6 +532,9 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     from management.services.knowledge_base import mount, scope
     from management.services.model import run_controls
     from nexent.core.agents.contracts.config import AgentConfig
+
+    # This fixture owns the AIDP catalog only. Avoid the external monitoring database.
+    monkeypatch.setattr(environment, "OPS_MONITORING_ENABLED", False)
 
     async def inline(_name, function, *args, lane=None, owner=None, **kwargs):
         return function(*args, **kwargs)
@@ -627,6 +640,7 @@ def _published_workbench_aidp_catalog(row):
             )
             connection.exec_driver_sql(
                 "CREATE TABLE nexent.ag_tool_instance_t (tool_instance_id INT, agent_id INT, version_no INT, "
+                "is_skill_dependency_only BOOLEAN NOT NULL DEFAULT false, "
                 "tenant_id TEXT, enabled BOOLEAN, delete_flag TEXT, tool_id INT, params JSON, "
                 "is_skill_dependency_only BOOLEAN DEFAULT FALSE, "
                 "user_id TEXT, create_time TIMESTAMP, update_time TIMESTAMP, created_by TEXT, updated_by TEXT)"

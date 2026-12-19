@@ -39,7 +39,12 @@ import {
   normalizeAidpMetadataFilter,
   withAidpMetadataFilter,
 } from "@/types/knowledgeScope";
-import { AdvancedMetadataFilter } from "./advanced-metadata-filter";
+import { useCommonMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
+import {
+  AdvancedMetadataFilter,
+  isValidFilterCondition,
+  MAX_CONDITIONS,
+} from "./advanced-metadata-filter";
 import { ResourceCard } from "@/features/workbench";
 import { KnowledgeSelectionList } from "@/components/resource-picker/KnowledgeSelectionList";
 import { ResourceTagFilterControl } from "@/components/resource-picker/ResourceTagFilterControl";
@@ -350,8 +355,6 @@ export const ConversationKnowledgeScopeModal: FC<
             ),
           }))
         );
-        if (initializedCatalogRequest.current === catalogRequest) return;
-        initializedCatalogRequest.current = catalogRequest;
         const availableIds = new Set(
           configuredSource === "local"
             ? localItems.map((kb: KnowledgeBase) => String(kb.knowledge_id))
@@ -362,6 +365,31 @@ export const ConversationKnowledgeScopeModal: FC<
             ? capabilities?.sources[configuredSource].default_knowledge_ids
             : []
           )?.filter((id) => availableIds.has(String(id))) ?? [];
+        setDefaultSelectedIds(defaults.map(String));
+        if (initializedCatalogRequest.current === catalogRequest) {
+          // Refresh the full catalog without resetting edits or applying the search text.
+          setDraft((current) => {
+            const keep = (ids: string[]) =>
+              ids.filter((id) => availableIds.has(id));
+            return configuredSource === "local"
+              ? {
+                  ...current,
+                  local: {
+                    ...current.local,
+                    knowledge_ids: keep(current.local.knowledge_ids),
+                  },
+                }
+              : {
+                  ...current,
+                  aidp: {
+                    ...current.aidp,
+                    kds_ids: keep(current.aidp.kds_ids),
+                  },
+                };
+          });
+          return;
+        }
+        initializedCatalogRequest.current = catalogRequest;
         const selected =
           configuredSource === "local"
             ? normalized.local.mode === "override"
@@ -379,7 +407,6 @@ export const ConversationKnowledgeScopeModal: FC<
         const visibleSelected = selected.filter((id) =>
           availableIds.has(String(id))
         );
-        setDefaultSelectedIds(defaults.map(String));
         setInitialSelectedIds(visibleSelected.map(String));
         setInitialSelectionWasFiltered(
           selected.length !== visibleSelected.length
@@ -466,12 +493,13 @@ export const ConversationKnowledgeScopeModal: FC<
   const updateSelectedValues = (source: "local" | "aidp", values: string[]) => {
     setSelectionTouched(true);
     setRestoreDefaultClicked(false);
-    setDraft((current) =>
-      withAidpMetadataFilter(
-        scopeForSource(source, "override", values),
-        current.aidp.metadata_filter
-      )
-    );
+    setDraft((current) => {
+      const next = scopeForSource(source, "override", values);
+      if (source === "aidp" && current.aidp.metadata_filter) {
+        next.aidp.metadata_filter = current.aidp.metadata_filter;
+      }
+      return next;
+    });
   };
 
   const toggleKnowledgeBase = (source: "local" | "aidp", id: string) => {
@@ -516,14 +544,7 @@ export const ConversationKnowledgeScopeModal: FC<
 
   const handleConfirm = async () => {
     if (!configuredSource || loading || saving || resourceError) return;
-    const draftFilter = draft.aidp.metadata_filter;
-    if (
-      configuredSource === "aidp" &&
-      !graphSearchEnabled &&
-      draftFilter?.enabled &&
-      (draftFilter.conditions.length === 0 ||
-        draftFilter.conditions.some((condition) => !condition.value.trim()))
-    ) {
+    if (filterIncomplete) {
       message.warning(t("chat.knowledgeScope.advancedFilterNeedsValue"));
       return;
     }
@@ -926,39 +947,56 @@ export const ConversationKnowledgeScopeModal: FC<
   );
   const drawerSelection = source ? getSourceSelection(source) : null;
   const draftFilter = draft.aidp.metadata_filter;
-  const aidpCapabilities = capabilities?.sources.aidp;
-  const graphSearchEnabled = Boolean(aidpCapabilities?.graph_search_enabled);
-  const filterAvailable = source === "aidp" && !graphSearchEnabled;
+  const filterSearchTargets = aidpKnowledgeBases
+    .filter((kb) => draft.aidp.kds_ids.includes(String(kb.id)))
+    .map((kb) => ({
+      id: String(kb.id),
+      name: kb.display_name || kb.name,
+      domain: kb.ontologyDomainId,
+    }));
+  const filterEnabled = source === "aidp" && !!draftFilter?.enabled;
+  const metadata = useCommonMetadataFields(
+    open && !loading && !listError && filterEnabled
+      ? filterSearchTargets.map((target) => target.domain)
+      : []
+  );
+  const missingField = draftFilter?.conditions.some(
+    (condition) =>
+      condition.field_name !== undefined &&
+      !metadata.fields.some(
+        (field) =>
+          field.field_name === condition.field_name &&
+          field.field_type === condition.field_type
+      )
+  );
   const filterIncomplete = Boolean(
-    filterAvailable &&
-    draftFilter?.enabled &&
-    (draftFilter.conditions.length === 0 ||
-      draftFilter.conditions.some((condition) => !condition.value.trim()))
+    filterEnabled &&
+    draftFilter &&
+    (!filterSearchTargets.length ||
+      missingField ||
+      !draftFilter.conditions.length ||
+      draftFilter.conditions.length > MAX_CONDITIONS ||
+      "condition_groups" in draftFilter ||
+      draftFilter.conditions.some(
+        (condition) => !isValidFilterCondition(condition)
+      ))
   );
-  const aidpLabelById = new Map(
-    aidpOptions.map((option) => [String(option.value), String(option.label)])
-  );
-  const filterSearchTargets = Array.from(
-    new Set(
-      (draft.aidp.mode === "override"
-        ? draft.aidp.kds_ids
-        : (aidpCapabilities?.default_knowledge_ids ?? [])
-      ).map(String)
-    )
-  ).map((id) => ({ id, name: aidpLabelById.get(id) ?? id }));
-  const filterContent = filterAvailable ? (
-    <AdvancedMetadataFilter
-      value={draftFilter ?? EMPTY_AIDP_METADATA_FILTER}
-      targets={filterSearchTargets}
-      disabled={disabled || saving}
-      onChange={(nextFilter) =>
-        setDraft((current) => ({
-          ...current,
-          aidp: { ...current.aidp, metadata_filter: nextFilter },
-        }))
-      }
-    />
-  ) : undefined;
+  const filterContent =
+    source === "aidp" ? (
+      <AdvancedMetadataFilter
+        value={draftFilter ?? EMPTY_AIDP_METADATA_FILTER}
+        targets={filterSearchTargets}
+        metadata={metadata}
+        missingField={!!missingField}
+        disabled={disabled || saving}
+        onChange={(nextFilter) =>
+          setDraft((current) => ({
+            ...current,
+            aidp: { ...current.aidp, metadata_filter: nextFilter },
+          }))
+        }
+      />
+    ) : undefined;
   const scopeDrawer = (
     <WorkbenchResourceDrawer
       open={open}
