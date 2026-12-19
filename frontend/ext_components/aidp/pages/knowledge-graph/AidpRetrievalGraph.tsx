@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 
+import log from "@/lib/logger";
+import { useGraphRoutes } from "./hooks/useGraphRoutes";
 import AidpGraphCanvas, { type AidpGraphSelection } from "./AidpGraphCanvas";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 import { graphNodeColor } from "./utils/graphColors";
@@ -27,6 +29,15 @@ function useTraceLayout({ nodes, edges }: RetrievalTrace) {
       return;
     }
     let worker: Worker | undefined;
+    const onFailure = (error: unknown) => {
+      worker?.terminate();
+      log.warn("AIDP graph layout worker failed", {
+        nodes: nodes.length,
+        edges: edges.length,
+        reason: error instanceof Error ? error.name : "worker error",
+      });
+      fallback();
+    };
     try {
       worker = new Worker(
         new URL("./utils/graphLayout.worker.ts", import.meta.url),
@@ -36,17 +47,13 @@ function useTraceLayout({ nodes, edges }: RetrievalTrace) {
         worker?.terminate();
         setLayout(data);
       };
-      worker.onerror = worker.onmessageerror = () => {
-        worker?.terminate();
-        fallback();
-      };
+      worker.onerror = worker.onmessageerror = onFailure;
       worker.postMessage({
         nodes: nodes.map(({ id }) => ({ id })),
         edges: edges.map(({ source, target }) => ({ source, target })),
       } satisfies LayoutInput);
-    } catch {
-      worker?.terminate();
-      fallback();
+    } catch (error) {
+      onFailure(error);
     }
     return () => worker?.terminate();
   }, [nodes, edges]);
@@ -64,6 +71,7 @@ export default function AidpRetrievalGraph({
   const [selection, select] = useState<AidpGraphSelection | null>(null);
   const layout = useTraceLayout(trace);
   const { nodes, edges } = trace;
+  const routes = useGraphRoutes(nodes.length, edges, layout);
   const colors = useMemo(
     () =>
       Object.fromEntries(
@@ -96,7 +104,7 @@ export default function AidpRetrievalGraph({
         ].join(" → ")
       : "";
   const title = t("chat.sources.traceGraph");
-  if (!layout) return <Spin className="block py-6" />;
+  if (!layout || !routes) return <Spin className="block py-6" />;
   const view = (
     <div className="overflow-hidden rounded-lg border border-slate-200">
       <div
@@ -114,7 +122,7 @@ export default function AidpRetrievalGraph({
           isFullscreen={fullscreen}
           onToggleFullscreen={() => setFullscreen(!fullscreen)}
           insets={insets}
-          fitSignal={0}
+          routes={routes}
           nodeColors={colors}
           labels={{
             canvasLabel: title,

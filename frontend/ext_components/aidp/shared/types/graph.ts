@@ -53,7 +53,7 @@ export interface AidpGraphTripleMutationResult {
 }
 
 interface DirectedEdge {
-  edge_id?: string;
+  edge_id: string;
   relation: string | null;
 }
 

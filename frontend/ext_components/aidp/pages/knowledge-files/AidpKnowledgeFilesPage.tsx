@@ -311,6 +311,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
       {activeTab === "triples" &&
         (detail.is_exist_graph ? (
           <AidpGraphManagementTab
+            pollingPaused={pollingPaused || editingKbMode !== null}
             key={knowledgeBase.kds_id}
             knowledgeBaseName={detail.kds_name}
             knowledgeBaseId={knowledgeBase.kds_id}

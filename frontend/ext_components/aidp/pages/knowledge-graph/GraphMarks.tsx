@@ -25,6 +25,7 @@ interface MarkProps {
   active: Set<string> | null;
   nodeColors: Record<string, string>;
   dense: boolean;
+  bounds?: Parameters<typeof placeLabels>[7];
 }
 
 function GraphMarks({
@@ -38,6 +39,7 @@ function GraphMarks({
   active,
   nodeColors,
   dense,
+  bounds,
 }: MarkProps) {
   const relations = useGraphRelationNames();
   const labels = useMemo(
@@ -49,9 +51,10 @@ function GraphMarks({
         labelScale,
         selection,
         focused,
-        relations.label
+        relations.label,
+        bounds
       ),
-    [nodes, routes, layout, labelScale, selection, focused, relations]
+    [nodes, routes, layout, labelScale, selection, focused, relations, bounds]
   );
   const text = new Map(labels.map((l) => [l.kind + ":" + l.id, l]));
   const renderText = (

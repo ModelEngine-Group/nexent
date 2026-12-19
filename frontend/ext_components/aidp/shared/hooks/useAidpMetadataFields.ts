@@ -4,20 +4,29 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import aidpOntologyService from "../services/aidpOntologyService";
 import { useAidpQueryScope } from "./useAidpQueryScope";
 
-// An ontology has at most 20 fields. Share the full list across all its editors.
+function metadataQuery(
+  key: readonly unknown[],
+  domainId: string,
+  enabled: boolean
+) {
+  return {
+    queryKey: [...key, "ontology-metadata-fields", domainId],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      aidpOntologyService.listMetadataFields(domainId, signal),
+    enabled: enabled && !!domainId,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  };
+}
+
 export function useAidpMetadataFields(
   domainId: string | null | undefined,
   options?: { refetchOnReconnect?: boolean }
 ) {
   const scope = useAidpQueryScope();
   return useQuery({
-    queryKey: [...scope.key, "ontology-metadata-fields", domainId],
-    queryFn: ({ signal }) =>
-      aidpOntologyService.listMetadataFields(domainId!, signal),
-    enabled: scope.enabled && !!domainId,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-    retry: false,
+    ...metadataQuery(scope.key, domainId ?? "", scope.enabled),
     ...options,
   });
 }
@@ -37,31 +46,27 @@ export function useCommonMetadataFields(bindings: (string | undefined)[]) {
     ? Array.from(new Set(bindings as string[]))
     : [];
   const results = useQueries({
-    queries: ids.map((domain) => ({
-      queryKey: [...scope.key, "ontology-metadata-fields", domain],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        aidpOntologyService.listMetadataFields(domain, signal),
-      enabled: scope.enabled,
-      refetchOnWindowFocus: false,
-      retry: false,
-    })),
+    queries: ids.map((domain) =>
+      metadataQuery(scope.key, domain, scope.enabled)
+    ),
   });
   const failed = results.some((result) => result.isError);
   const loading = results.some((result) => result.isFetching);
-  const fields = failed
-    ? []
-    : (results[0]?.data?.value ?? []).filter(
-        (field) =>
-          field.field_name &&
-          !builtInFields.has(field.field_name) &&
-          ["string", "number", "date"].includes(field.field_type) &&
-          results.every((result) =>
-            result.data?.value.some(
-              (item) =>
-                item.field_name === field.field_name &&
-                item.field_type === field.field_type
+  const fields =
+    failed || loading
+      ? []
+      : (results[0]?.data?.value ?? []).filter(
+          (field) =>
+            field.field_name &&
+            !builtInFields.has(field.field_name) &&
+            ["string", "number", "date"].includes(field.field_type) &&
+            results.every((result) =>
+              result.data?.value.some(
+                (item) =>
+                  item.field_name === field.field_name &&
+                  item.field_type === field.field_type
+              )
             )
-          )
-      );
+        );
   return { fields, failed, loading };
 }

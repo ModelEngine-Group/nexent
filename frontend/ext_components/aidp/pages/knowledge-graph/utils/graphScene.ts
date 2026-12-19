@@ -7,7 +7,7 @@ import type {
 import type { GraphLayout, GraphPoint } from "./graphLayout";
 import { GraphGrid } from "./graphGrid";
 import type { EdgeRoute } from "./graphRouting";
-export { routeEdges, createEdgeRouter, type EdgeRoute } from "./graphRouting";
+export type { EdgeRoute } from "./graphRouting";
 
 /** Degree of each node in the current edge set. */
 const nodeDegrees = (edges: AidpGraphEdge[]): Record<string, number> => {
@@ -46,7 +46,8 @@ export function placeLabels(
   scale: number,
   selection: { kind: "node" | "edge"; id: string } | null,
   focus: Set<string>,
-  relationLabel: (raw: string) => string
+  relationLabel: (raw: string) => string,
+  bounds?: { left: number; right: number; top: number; bottom: number }
 ) {
   const labels: SceneLabel[] = [];
   if (!nodes.length || typeof document === "undefined") return labels;
@@ -94,6 +95,14 @@ export function placeLabels(
     const hw = fitted.width / 2 + gap,
       hh = size * 0.65 + gap;
     for (const { x, y } of positions(hw, hh)) {
+      if (
+        bounds &&
+        (x - hw < bounds.left ||
+          x + hw > bounds.right ||
+          y - hh < bounds.top ||
+          y + hh > bounds.bottom)
+      )
+        continue;
       if (grid.overlaps(x, y, hw, hh)) continue;
       grid.add(x, y, hw, hh);
       labels.push({
@@ -109,6 +118,10 @@ export function placeLabels(
     }
   };
   const candidates = [];
+  const hub = nodes.reduce((best, node) =>
+    (degree[node.id] ?? 0) > (degree[best.id] ?? 0) ? node : best
+  );
+
   for (const { id, name } of nodes) {
     const p = layout.positions[id];
     if (!p) continue;
@@ -119,7 +132,7 @@ export function placeLabels(
     grid.add(x, y, r, r);
     const priority = selected
       ? 6
-      : focus.has(id)
+      : focus.has(id) || (!selection && id === hub.id)
         ? 3
         : (degree[id] || 0) >= 4
           ? 2
@@ -200,7 +213,7 @@ export function placeLabels(
       );
     if (place(12, priority >= 3 ? 152 : 112)) continue;
     if (priority < 3 || place(5, 68)) continue;
-    if (priority < 4) continue;
+    if (priority < 4 && id !== hub.id) continue;
     // A short callout can reach a free patch outside a crowded hub.
     reserve(
       "node",

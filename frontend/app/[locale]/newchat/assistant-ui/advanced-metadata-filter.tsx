@@ -2,15 +2,17 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button, Input, Radio, Select, Switch, Tooltip } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { CircleHelp, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
+import {
+  useFilenameSearch,
+  type FileSearchTarget,
+} from "./use-filename-search";
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
-import type { AidpDocumentItem } from "@/ext_components/aidp/shared/types/management";
 import type {
   AidpFilterCondition,
   AidpMetadataFilter,
@@ -88,17 +90,7 @@ export function isValidFilterCondition(condition: AidpFilterCondition) {
   return true;
 }
 
-/** One KB the file-name search may query. */
-export interface FileSearchTarget {
-  id: string;
-  name: string;
-}
-
-interface FileSearchResult {
-  name: string;
-  knowledgeBases: string[];
-}
-
+export type { FileSearchTarget } from "./use-filename-search";
 interface AdvancedMetadataFilterProps {
   value: AidpMetadataFilter;
   targets: FileSearchTarget[];
@@ -112,15 +104,8 @@ interface AdvancedMetadataFilterProps {
   onChange: (value: AidpMetadataFilter) => void;
 }
 
-const MAX_CONDITIONS = 20;
-const SEARCH_PAGE_SIZE = 20;
-const SEARCH_CONCURRENCY = 3;
-const SEARCH_TIMEOUT_MS = 8000;
+export const MAX_CONDITIONS = 20;
 const SEARCH_DISPLAY_LIMIT = 50;
-
-function searchableFileName(item: AidpDocumentItem): string {
-  return (item.original_file_name || item.file_name).trim();
-}
 
 function FilterConditionRow({
   condition,
@@ -140,115 +125,29 @@ function FilterConditionRow({
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
-  const [results, setResults] = useState<FileSearchResult[] | null>(null);
-  const [searching, setSearching] = useState(false);
-  const generationRef = useRef(0);
-  const controllersRef = useRef<Set<AbortController>>(new Set());
-
-  const abortSearches = () => {
-    generationRef.current += 1;
-    controllersRef.current.forEach((controller) => controller.abort());
-    controllersRef.current.clear();
-    setSearching(false);
-  };
-
-  useEffect(() => () => abortSearches(), []);
-
-  const updateCondition = (next: AidpFilterCondition) => {
-    setResults(null);
-    onChange(next);
-  };
-
-  const runSearch = () => {
-    const keyword = singleValue.trim();
-    if (!keyword || disabled) return;
-    abortSearches();
-    const generation = generationRef.current;
-    setResults([]);
-    if (targets.length === 0) {
-      setSearching(false);
-      return;
-    }
-    setSearching(true);
-
-    const aggregated = new Map<string, FileSearchResult>();
-    const queue = [...targets];
-    const worker = async () => {
-      while (queue.length > 0) {
-        if (generation !== generationRef.current) return;
-        const target = queue.shift();
-        if (!target) return;
-        const controller = new AbortController();
-        controllersRef.current.add(controller);
-        const timeout = window.setTimeout(
-          () => controller.abort(),
-          SEARCH_TIMEOUT_MS
-        );
-        try {
-          const items = await aidpKnowledgeService.listIngestedFiles(
-            target.id,
-            1,
-            SEARCH_PAGE_SIZE,
-            keyword,
-            controller.signal
-          );
-          if (
-            controller.signal.aborted ||
-            generation !== generationRef.current
-          ) {
-            return;
-          }
-          items.forEach((item) => {
-            const name = searchableFileName(item);
-            if (!name) return;
-            const existing = aggregated.get(name);
-            if (existing) {
-              if (!existing.knowledgeBases.includes(target.name)) {
-                existing.knowledgeBases.push(target.name);
-              }
-              return;
-            }
-            aggregated.set(name, { name, knowledgeBases: [target.name] });
-          });
-          setResults(
-            Array.from(aggregated.values()).sort((left, right) =>
-              left.name.localeCompare(right.name)
-            )
-          );
-        } catch {
-          // A failed KB stays silent; other KBs still contribute results.
-        } finally {
-          window.clearTimeout(timeout);
-          controllersRef.current.delete(controller);
-        }
-      }
-    };
-
-    const workers = Array.from(
-      { length: Math.min(SEARCH_CONCURRENCY, targets.length) },
-      () => worker()
-    );
-    void Promise.all(workers).then(() => {
-      if (generation !== generationRef.current) return;
-      setSearching(false);
-      setResults(
-        Array.from(aggregated.values()).sort((left, right) =>
-          left.name.localeCompare(right.name)
-        )
-      );
-    });
-  };
-
-  const pickResult = (name: string) => {
-    setResults(null);
-    onChange({ operator: condition.operator, value: name });
-  };
-
   const isFilename = !condition.field_name;
   const isText = isFilename || condition.field_type === "string";
   const singleValue =
     typeof condition.value === "string" ? condition.value : "";
+  const { results, searching, failed, runSearch, abortSearches } =
+    useFilenameSearch(singleValue, targets, disabled);
+  const updateCondition = (next: AidpFilterCondition) => {
+    abortSearches();
+    onChange(next);
+  };
+  const [touched, setTouched] = useState(false);
   const mode = inputMode(condition.operator);
+  const fieldKey = (name: string, type?: string) =>
+    JSON.stringify([name, type]);
+  const valid = isValidFilterCondition(condition);
+  const issue =
+    mode === "list"
+      ? "filterListInvalid"
+      : condition.field_type === "number"
+        ? "filterNumber"
+        : condition.field_type === "date"
+          ? "filterDateInvalid"
+          : "filterValue";
   const operators: AidpMetadataFilterOperator[] = [
     ...FIELD_OPERATORS[condition.field_type ?? "string"],
     "empty",
@@ -261,18 +160,25 @@ function FilterConditionRow({
       <Select
         className="w-[28%] shrink-0"
         aria-label={t("chat.knowledgeScope.filterField")}
-        value={condition.field_name ?? ""}
+        value={
+          condition.field_name
+            ? fieldKey(condition.field_name, condition.field_type)
+            : ""
+        }
+        labelRender={({ label }) => label ?? condition.field_name}
         options={[
           { value: "", label: t("chat.knowledgeScope.filterFilename") },
           ...fields.map((field) => ({
-            value: field.field_name,
+            value: fieldKey(field.field_name, field.field_type),
             label: field.field_name,
           })),
         ]}
         disabled={disabled}
         onChange={(name) => {
-          abortSearches();
-          const field = fields.find((item) => item.field_name === name);
+          setTouched(false);
+          const field = fields.find(
+            (item) => fieldKey(item.field_name, item.field_type) === name
+          );
           updateCondition(
             field
               ? {
@@ -296,7 +202,7 @@ function FilterConditionRow({
             : operator,
         }))}
         onChange={(operator) => {
-          abortSearches();
+          setTouched(false);
           const nextMode = inputMode(operator);
           updateCondition({
             ...condition,
@@ -312,7 +218,7 @@ function FilterConditionRow({
           });
         }}
       />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1" onBlur={() => setTouched(true)}>
         {mode === "none" ? null : mode === "list" ? (
           <Select
             mode="tags"
@@ -373,7 +279,19 @@ function FilterConditionRow({
             }
           />
         )}
-        {searching ? (
+        {!valid &&
+          (touched ||
+            singleValue ||
+            (Array.isArray(condition.value) && condition.value.length > 0)) && (
+            <div role="alert" className="mt-1 text-xs text-red-600">
+              {t("chat.knowledgeScope." + issue)}
+            </div>
+          )}
+        {failed ? (
+          <div role="alert" className="mt-2 text-xs text-red-600">
+            {t("chat.knowledgeScope.filterSearchFailed")}
+          </div>
+        ) : searching ? (
           <div className="mt-2 text-xs text-muted-foreground">
             {t("chat.knowledgeScope.filterSearching")}
           </div>
@@ -395,7 +313,12 @@ function FilterConditionRow({
                     type="button"
                     disabled={disabled}
                     className="flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2 text-left last:border-0 hover:bg-accent disabled:cursor-not-allowed"
-                    onClick={() => pickResult(result.name)}
+                    onClick={() =>
+                      updateCondition({
+                        operator: condition.operator,
+                        value: result.name,
+                      })
+                    }
                   >
                     <span className="min-w-0 truncate text-[13px]">
                       {result.name}

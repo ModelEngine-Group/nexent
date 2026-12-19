@@ -43,6 +43,7 @@ import { useCommonMetadataFields } from "@/ext_components/aidp/shared/hooks/useA
 import {
   AdvancedMetadataFilter,
   isValidFilterCondition,
+  MAX_CONDITIONS,
 } from "./advanced-metadata-filter";
 import { ResourceCard } from "@/features/workbench";
 import { KnowledgeSelectionList } from "@/components/resource-picker/KnowledgeSelectionList";
@@ -354,8 +355,6 @@ export const ConversationKnowledgeScopeModal: FC<
             ),
           }))
         );
-        if (initializedCatalogRequest.current === catalogRequest) return;
-        initializedCatalogRequest.current = catalogRequest;
         const availableIds = new Set(
           configuredSource === "local"
             ? localItems.map((kb: KnowledgeBase) => String(kb.knowledge_id))
@@ -366,6 +365,31 @@ export const ConversationKnowledgeScopeModal: FC<
             ? capabilities?.sources[configuredSource].default_knowledge_ids
             : []
           )?.filter((id) => availableIds.has(String(id))) ?? [];
+        setDefaultSelectedIds(defaults.map(String));
+        if (initializedCatalogRequest.current === catalogRequest) {
+          // Refresh the full catalog without resetting edits or applying the search text.
+          setDraft((current) => {
+            const keep = (ids: string[]) =>
+              ids.filter((id) => availableIds.has(id));
+            return configuredSource === "local"
+              ? {
+                  ...current,
+                  local: {
+                    ...current.local,
+                    knowledge_ids: keep(current.local.knowledge_ids),
+                  },
+                }
+              : {
+                  ...current,
+                  aidp: {
+                    ...current.aidp,
+                    kds_ids: keep(current.aidp.kds_ids),
+                  },
+                };
+          });
+          return;
+        }
+        initializedCatalogRequest.current = catalogRequest;
         const selected =
           configuredSource === "local"
             ? normalized.local.mode === "override"
@@ -383,7 +407,6 @@ export const ConversationKnowledgeScopeModal: FC<
         const visibleSelected = selected.filter((id) =>
           availableIds.has(String(id))
         );
-        setDefaultSelectedIds(defaults.map(String));
         setInitialSelectedIds(visibleSelected.map(String));
         setInitialSelectionWasFiltered(
           selected.length !== visibleSelected.length
@@ -933,7 +956,7 @@ export const ConversationKnowledgeScopeModal: FC<
     }));
   const filterEnabled = source === "aidp" && !!draftFilter?.enabled;
   const metadata = useCommonMetadataFields(
-    open && filterEnabled
+    open && !loading && !listError && filterEnabled
       ? filterSearchTargets.map((target) => target.domain)
       : []
   );
@@ -952,7 +975,7 @@ export const ConversationKnowledgeScopeModal: FC<
     (!filterSearchTargets.length ||
       missingField ||
       !draftFilter.conditions.length ||
-      draftFilter.conditions.length > 20 ||
+      draftFilter.conditions.length > MAX_CONDITIONS ||
       "condition_groups" in draftFilter ||
       draftFilter.conditions.some(
         (condition) => !isValidFilterCondition(condition)

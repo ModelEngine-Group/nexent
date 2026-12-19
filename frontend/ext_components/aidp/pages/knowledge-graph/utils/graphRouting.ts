@@ -21,7 +21,6 @@ export interface EdgeRoute<T extends Link = AidpGraphEdge> {
   path: string;
 }
 export interface RoutingInput extends Geometry {
-  ids: string[];
   edges: Link[];
 }
 
@@ -319,7 +318,7 @@ function connect<T extends Link>(
   return route(edge, from, detour(edge, grid, from, to));
 }
 
-// Cached arcs still determine which side is free for a newly added edge.
+// Route adjacent arcs on opposite sides of shared obstacles.
 function rememberBend(
   grid: GraphGrid<Obstacle>,
   a: Obstacle,
@@ -355,114 +354,49 @@ function rememberBend(
   );
 }
 
-function affected(changed: GraphGrid, { start, segments }: EdgeRoute<Link>) {
-  let left = start.x,
-    right = start.x,
-    top = start.y,
-    bottom = start.y;
-  for (const { control, end } of segments) {
-    left = Math.min(left, control.x, end.x);
-    right = Math.max(right, control.x, end.x);
-    top = Math.min(top, control.y, end.y);
-    bottom = Math.max(bottom, control.y, end.y);
+export function routeEdges<T extends Link>(
+  edges: T[],
+  layout: Geometry
+): EdgeRoute<T>[] {
+  const visibleIds = Object.keys(layout.positions);
+  const obstacles = new Map<string, Obstacle>();
+  const grid = new GraphGrid<Obstacle>();
+  for (const id of visibleIds) {
+    const p = layout.positions[id];
+    if (!p) continue;
+    const radius = layout.radius[id] || 14;
+    const node = { id, x: p.x, y: p.y, radius };
+    obstacles.set(id, node);
+    grid.add(p.x, p.y, radius + GAP, radius + GAP, node);
   }
-  return changed.overlaps(
-    (left + right) / 2,
-    (top + bottom) / 2,
-    (right - left) / 2,
-    (bottom - top) / 2
-  );
-}
-
-// One cache per canvas/worker. Compare visible geometry, including both the
-// old and new footprints of moved nodes. A new obstacle can block an old edge
-// even when neither endpoint changed.
-export function createEdgeRouter<T extends Link = AidpGraphEdge>() {
-  let previous = new Map<string, Obstacle>();
-  let cache = new Map<string, EdgeRoute<T>[]>();
-  return (
-    edges: T[],
-    layout: Geometry,
-    visibleIds = Object.keys(layout.positions)
-  ) => {
-    const obstacles = new Map<string, Obstacle>();
-    const grid = new GraphGrid<Obstacle>(),
-      changed = new GraphGrid();
-    const mark = (node: Obstacle) => {
-      const r = node.radius + GAP + 1;
-      changed.add(node.x, node.y, r, r);
-    };
-    for (const id of visibleIds) {
-      const p = layout.positions[id];
-      if (!p) continue;
-      const radius = layout.radius[id] || 14;
-      const node = { id, x: p.x, y: p.y, radius };
-      obstacles.set(id, node);
-      grid.add(p.x, p.y, radius + GAP, radius + GAP, node);
-      const old = previous.get(id);
-      if (
-        cache.size &&
-        (!old || old.x !== p.x || old.y !== p.y || old.radius !== radius)
-      ) {
-        mark(node);
-        if (old) mark(old);
-      }
-    }
-    for (const [id, node] of previous) if (!obstacles.has(id)) mark(node);
-
-    const pairs = new Map<string, T[]>();
-    for (const edge of edges) {
-      const key = JSON.stringify([edge.source, edge.target].sort());
-      const group = pairs.get(key);
-      if (group) group.push(edge);
-      else pairs.set(key, [edge]);
-    }
-    const next = new Map<string, EdgeRoute<T>[]>();
-    const sideHints = new Map<string, GraphPoint>();
-    const routes: EdgeRoute<T>[] = [];
-    for (const [key, group] of pairs) {
-      const prior = cache.get(key);
-      const reuse = prior?.length === group.length;
-      const result: EdgeRoute<T>[] = [];
-      group.forEach((edge, index) => {
-        const a = obstacles.get(edge.source),
-          b = obstacles.get(edge.target);
-        if (!a || !b) return;
-        const old = reuse ? prior[index] : undefined;
-        if (
-          old &&
-          old.edge.source === edge.source &&
-          old.edge.id === edge.id &&
-          !affected(changed, old)
-        ) {
-          result.push(old.edge === edge ? old : { ...old, edge });
-        } else {
-          const lane =
-            (index - (group.length - 1) / 2) *
-            50 *
-            (edge.source > edge.target ? -1 : 1);
-          result.push(
-            a.x === b.x && a.y === b.y
-              ? loop(edge, grid, a, index)
-              : connect(edge, grid, a, b, lane, group.length > 1, sideHints)
-          );
-        }
-        if (group.length === 1)
-          rememberBend(grid, a, b, result[0].segments, sideHints);
-      });
-      next.set(key, result);
-      routes.push(...result);
-    }
-    previous = obstacles;
-    cache = next;
-    return routes;
-  };
-}
-
-export function routeEdges(
-  edges: AidpGraphEdge[],
-  layout: Geometry,
-  visibleIds?: string[]
-) {
-  return createEdgeRouter()(edges, layout, visibleIds);
+  const pairs = new Map<string, T[]>();
+  for (const edge of edges) {
+    const key = JSON.stringify([edge.source, edge.target].sort());
+    const group = pairs.get(key);
+    if (group) group.push(edge);
+    else pairs.set(key, [edge]);
+  }
+  const sideHints = new Map<string, GraphPoint>();
+  const routes: EdgeRoute<T>[] = [];
+  for (const group of pairs.values()) {
+    const result: EdgeRoute<T>[] = [];
+    group.forEach((edge, index) => {
+      const a = obstacles.get(edge.source),
+        b = obstacles.get(edge.target);
+      if (!a || !b) return;
+      const lane =
+        (index - (group.length - 1) / 2) *
+        50 *
+        (edge.source > edge.target ? -1 : 1);
+      result.push(
+        a.x === b.x && a.y === b.y
+          ? loop(edge, grid, a, index)
+          : connect(edge, grid, a, b, lane, group.length > 1, sideHints)
+      );
+      if (group.length === 1)
+        rememberBend(grid, a, b, result[0].segments, sideHints);
+    });
+    routes.push(...result);
+  }
+  return routes;
 }

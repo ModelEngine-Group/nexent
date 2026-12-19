@@ -19,7 +19,8 @@ import {
   InboxOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
-import dayjs from "dayjs";
+import { useTripleDownload } from "./hooks/useTripleDownload";
+import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { ApiError } from "@/services/api";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import type {
@@ -52,9 +53,9 @@ interface Props {
   disabled: boolean;
   selected: AidpGraphTripleItem[];
   onChanged: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
-
-type Download = "template" | "all" | "selected" | "failed" | "remaining";
 
 export function TripleSpreadsheet({
   id,
@@ -64,10 +65,12 @@ export function TripleSpreadsheet({
   canEdit,
   disabled,
   onChanged,
+  open,
+  onOpenChange: setOpen,
 }: Props) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { message } = App.useApp();
-  const [open, setOpen] = useState(false);
+  const { confirm } = useConfirmModal();
   const [file, setFile] = useState<File>();
   const [preview, setPreview] = useState<TripleSheetPreview>();
   const [error, setError] = useState("");
@@ -75,7 +78,7 @@ export function TripleSpreadsheet({
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState(initialProgress);
   const { completed } = progress;
-  const [downloading, setDownloading] = useState<Download>();
+
   const add = useAddAidpGraphTriples(id);
   const mapping = group === "mappings";
   const label = t(
@@ -84,6 +87,8 @@ export function TripleSpreadsheet({
       : "aidpKnowledge.graphSubTabTerminology"
   );
   const items = preview?.items ?? [];
+  const { download, downloading } = useTripleDownload(id, name, group, label);
+  const batchEnd = Math.min(completed + BATCH_SIZE, items.length);
   const busy = checking || submitting || !!downloading;
   const canRecheck = !!error && !preview && !!file && isWorkbook(file);
   const canSubmit = !!items.length && !preview?.error_count;
@@ -111,57 +116,14 @@ export function TripleSpreadsheet({
     group_id: t("aidpKnowledge.graphTripleGroupId"),
   };
 
-  const download = async (kind: Download) => {
-    if (busy) return;
-    setDownloading(kind);
-    try {
-      const rows =
-        kind === "selected"
-          ? selected
-          : kind === "failed"
-            ? items.slice(completed, completed + BATCH_SIZE)
-            : kind === "remaining"
-              ? items.slice(completed + BATCH_SIZE)
-              : undefined;
-      const language = i18n.language?.startsWith("en") ? "en" : "zh";
-      const blob = await aidpKnowledgeService.exportGraphTriples(id, {
-        group,
-        language,
-        ...(kind === "all" || kind === "template"
-          ? { scope: kind }
-          : { scope: "rows", items: rows ?? [] }),
-      });
-      const filename =
-        kind === "template"
-          ? t("aidpKnowledge.graphSheetTemplateName", { type: label })
-          : [
-              name,
-              label,
-              kind === "failed" || kind === "remaining"
-                ? t("aidpKnowledge.graphSheetFile." + kind)
-                : "",
-              dayjs().format("YYYYMMDD"),
-            ]
-              .filter(Boolean)
-              .join("_");
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename.replace(/[\\/:*?"<>|]/g, "_") + ".xlsx";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-    } catch (e) {
-      const reason = e instanceof ApiError ? e.details?.reason : undefined;
-      message.error(
-        reason === "overflow" || reason === "incomplete"
-          ? t("aidpKnowledge.graphSheetError." + reason)
-          : getTripleErrorMessage(e, t("aidpKnowledge.graphSheetExportError"))
-      );
-    } finally {
-      setDownloading(undefined);
-    }
+  const discard = (action: () => void) => {
+    if (!error || !canSubmit) return action();
+    confirm({
+      title: t("aidpKnowledge.graphSheetDiscardTitle"),
+      content: t("aidpKnowledge.graphSheetDiscardBody"),
+      okText: t("aidpKnowledge.graphSheetDiscard"),
+      onOk: action,
+    });
   };
 
   const reset = () => {
@@ -270,7 +232,7 @@ export function TripleSpreadsheet({
             },
           ],
           onClick: ({ key }) =>
-            void download(key === "all" ? "all" : "selected"),
+            key === "all" ? download("all") : download("selected", selected),
         }}
       >
         <Button icon={<DownloadOutlined />} loading={!!downloading && !open}>
@@ -298,10 +260,12 @@ export function TripleSpreadsheet({
         disabled={busy || disabled || !canEdit || (!canSubmit && !canRecheck)}
         submitLabel={submitLabel}
         onSubmit={() => void submit()}
-        onClose={() => {
-          setOpen(false);
-          reset();
-        }}
+        onClose={() =>
+          discard(() => {
+            setOpen(false);
+            reset();
+          })
+        }
       >
         <div className="flex flex-col gap-5">
           <div className="flex items-center justify-between gap-4">
@@ -328,7 +292,7 @@ export function TripleSpreadsheet({
             showUploadList={false}
             disabled={busy}
             beforeUpload={(next) => {
-              void select(next);
+              discard(() => void select(next));
               return Upload.LIST_IGNORE;
             }}
           >
@@ -358,7 +322,11 @@ export function TripleSpreadsheet({
                       count: items.length,
                     })}
               </Typography.Text>
-              <Button type="link" disabled={busy} onClick={reset}>
+              <Button
+                type="link"
+                disabled={busy}
+                onClick={() => discard(reset)}
+              >
                 {t("aidpKnowledge.graphSheetRemove")}
               </Button>
             </div>
@@ -403,14 +371,18 @@ export function TripleSpreadsheet({
                     </p>
                     <Button
                       disabled={busy}
-                      onClick={() => void download("failed")}
+                      onClick={() =>
+                        download("failed", items.slice(completed, batchEnd))
+                      }
                     >
                       {t("aidpKnowledge.graphSheetFailedBatch")}
                     </Button>
-                    {completed + BATCH_SIZE < items.length && (
+                    {batchEnd < items.length && (
                       <Button
                         disabled={busy}
-                        onClick={() => void download("remaining")}
+                        onClick={() =>
+                          download("remaining", items.slice(batchEnd))
+                        }
                       >
                         {t("aidpKnowledge.graphSheetRemaining")}
                       </Button>

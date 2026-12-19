@@ -26,7 +26,8 @@ import type {
 
 import GraphEdgeLayer from "./GraphEdgeLayer";
 import GraphMarks from "./GraphMarks";
-import { useGraphRoutes } from "./hooks/useGraphRoutes";
+import type { EdgeRoute } from "./utils/graphRouting";
+import { closestGraphMark } from "./utils/graphHitTest";
 import type { GraphLayout } from "./utils/graphLayout";
 
 const MIN_SCALE = 0.04;
@@ -37,7 +38,6 @@ const EDGE_COLOR = "#94A3B8";
 const EDGE_SELECTED_COLOR = "#0067D1";
 
 export interface AidpGraphSelection {
-  reveal?: boolean;
   kind: "node" | "edge";
   id: string;
 }
@@ -59,8 +59,7 @@ interface AidpGraphCanvasProps {
   onToggleFullscreen: () => void;
   /** Viewport space covered by floating panels/toolbars, in CSS pixels. */
   insets: { left: number; right: number; top: number; bottom: number };
-  /** Increment to request a refit after a panel/fullscreen change. */
-  fitSignal: number;
+  routes: EdgeRoute[];
   /** Fill colour per node for the selected colour dimension. */
   nodeColors: Record<string, string>;
   labels: {
@@ -91,7 +90,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
   isFullscreen,
   onToggleFullscreen,
   insets,
-  fitSignal,
+  routes,
   nodeColors,
   labels,
 }) => {
@@ -114,7 +113,8 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
   const hideTip = useCallback(() => {
     if (tipRef.current) tipRef.current.hidden = true;
   }, []);
-  const fittedRef = useRef(false);
+  const [autoFit, setAutoFit] = useState(true);
+  const [ready, setReady] = useState(false);
   const dragFrame = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -125,47 +125,8 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
 
   const markUserInteraction = useCallback(() => {
     hideTip();
-    fittedRef.current = true;
+    setAutoFit(false);
   }, [hideTip]);
-  const lastFitSignalRef = useRef(fitSignal);
-  const revealed = useRef<AidpGraphSelection | null>(null);
-  // Preserve zoom and the user's camera while following links in the detail
-  // panel. Pan only if the new selection would be outside the visible area.
-  useEffect(() => {
-    if (
-      !selection?.reveal ||
-      selection.kind !== "node" ||
-      revealed.current === selection
-    )
-      return;
-    const point = layout.positions[selection.id];
-    if (!point || !viewport.width || !viewport.height) return;
-    const frame = requestAnimationFrame(() => {
-      revealed.current = selection;
-      const left = insets.left,
-        right = viewport.width - insets.right;
-      const top = insets.top,
-        bottom = viewport.height - insets.bottom;
-      setView((current) => {
-        const x = point.x * current.scale + current.tx;
-        const y = point.y * current.scale + current.ty;
-        const pad = (layout.radius[selection.id] || 14) * current.scale + 8;
-        if (
-          x >= left + pad &&
-          x <= right - pad &&
-          y >= top + pad &&
-          y <= bottom - pad
-        )
-          return current;
-        return {
-          ...current,
-          tx: current.tx + (left + right) / 2 - x,
-          ty: current.ty + (top + bottom) / 2 - y,
-        };
-      });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [selection, layout.positions, layout.radius, insets, viewport]);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -186,6 +147,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
 
   const zoomAt = useCallback(
     (viewportX: number, viewportY: number, factor: number) => {
+      setAutoFit(false);
       setView((current) => {
         const scale = clampScale(current.scale * factor);
         const worldX = (viewportX - current.tx) / current.scale;
@@ -200,7 +162,6 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     [clampScale]
   );
 
-  const { routes, pending } = useGraphRoutes(nodes, edges, layout);
   const fitView = useCallback(() => {
     if (nodes.length === 0 || viewport.width <= 0 || viewport.height <= 0) {
       return;
@@ -252,6 +213,8 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       insets.left + (viewport.width - insets.left - rightInset) / 2;
     const viewCenterY =
       insets.top + (viewport.height - insets.top - insets.bottom) / 2;
+    setReady(true);
+    setAutoFit(true);
     setView({
       scale,
       tx: viewCenterX - centerX * scale,
@@ -271,28 +234,10 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
   ]);
 
   useEffect(() => {
-    if (!nodes.length) {
-      fittedRef.current = false;
-      return;
-    }
-    if (!viewport.width || !viewport.height || pending) return;
-    // Keep the camera stable on expand, collapse and panel changes.
-    if (fittedRef.current && lastFitSignalRef.current === fitSignal) return;
-    const frame = requestAnimationFrame(() => {
-      if (fittedRef.current && lastFitSignalRef.current === fitSignal) return;
-      lastFitSignalRef.current = fitSignal;
-      fittedRef.current = true;
-      fitView();
-    });
+    if (!autoFit) return;
+    const frame = requestAnimationFrame(fitView);
     return () => cancelAnimationFrame(frame);
-  }, [
-    fitSignal,
-    fitView,
-    nodes.length,
-    pending,
-    viewport.height,
-    viewport.width,
-  ]);
+  }, [autoFit, fitView]);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -327,7 +272,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
-      markUserInteraction();
+      if (event.key.startsWith("Arrow")) markUserInteraction();
       const centerX = viewport.width / 2;
       const centerY = viewport.height / 2;
       if (event.key === "+" || event.key === "=") {
@@ -365,8 +310,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
 
   const handleBackgroundPointerDown = useCallback(
     (event: React.PointerEvent<SVGRectElement>) => {
-      // Clicking the canvas must focus it so +/-/0/arrow shortcuts work.
-      markUserInteraction();
+      hideTip();
       containerRef.current?.focus();
       event.currentTarget.setPointerCapture?.(event.pointerId);
       dragRef.current = {
@@ -377,13 +321,14 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         ty: view.ty,
       };
     },
-    [markUserInteraction, view.tx, view.ty]
+    [hideTip, view.tx, view.ty]
   );
 
   const handleBackgroundPointerMove = useCallback(
     (event: React.PointerEvent<SVGRectElement>) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
+      markUserInteraction();
       const tx = drag.tx + event.clientX - drag.startX;
       const ty = drag.ty + event.clientY - drag.startY;
       if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
@@ -392,7 +337,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         setView((current) => ({ ...current, tx, ty }));
       });
     },
-    []
+    [markUserInteraction]
   );
 
   const handleBackgroundPointerUp = useCallback(
@@ -441,15 +386,26 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     return { focused, active };
   }, [edges, selection, byNode, byEdge]);
   const dense = routes.length >= 500 || nodes.length >= 400;
-  const targetMark = (event: React.MouseEvent<SVGSVGElement>) =>
-    (event.target as Element).closest<SVGGElement>("[data-graph-name]");
+  const bounds = useMemo(
+    () =>
+      autoFit
+        ? {
+            left: insets.left - view.tx,
+            right: viewport.width - insets.right - view.tx,
+            top: insets.top - view.ty,
+            bottom: viewport.height - insets.bottom - view.ty,
+          }
+        : undefined,
+    [autoFit, insets, view.tx, view.ty, viewport.width, viewport.height]
+  );
   const showTip = (event: React.PointerEvent<SVGSVGElement>) => {
     const tip = tipRef.current;
-    const mark = targetMark(event);
+    const mark = closestGraphMark(event);
     if (!tip || !mark || dragRef.current) {
       hideTip();
       return;
     }
+    if (!tip.hidden && tip.textContent === mark.dataset.graphName) return;
     tip.textContent = mark.dataset.graphName || "";
     tip.hidden = false;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -473,6 +429,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     <div
       ref={containerRef}
       className="relative h-full w-full touch-none overflow-hidden bg-[#F8FAFD] outline-none"
+      style={{ visibility: ready ? "visible" : "hidden" }}
       tabIndex={0}
       role="application"
       aria-label={labels.canvasLabel}
@@ -489,12 +446,12 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       )}
       <svg
         className="relative h-full w-full select-none"
-        onPointerOver={showTip}
+        onPointerMove={showTip}
         onPointerLeave={hideTip}
         onClick={(event) => {
-          const mark = targetMark(event);
+          const mark = closestGraphMark(event);
           if (!mark) return;
-          markUserInteraction();
+          hideTip();
           const node = byNode.get(mark.dataset.node || "");
           const edge = byEdge.get(mark.dataset.edge || "");
           if (node) onSelectNode(node);
@@ -578,6 +535,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             active={active}
             nodeColors={nodeColors}
             dense={dense}
+            bounds={bounds}
           />
         </g>
       </svg>

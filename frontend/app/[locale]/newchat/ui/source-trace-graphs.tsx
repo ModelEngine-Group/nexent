@@ -17,15 +17,22 @@ const RetrievalGraph = lazy(
 export function SourceTraceGraphs({
   messageId,
   selectedCitationKey,
+  selectionToken,
+  toolSources,
 }: {
   messageId: string;
   selectedCitationKey?: string;
+  selectionToken?: object;
+  toolSources?: boolean;
 }) {
   const traces = useAuiState(
     (s) =>
       s.thread?.messages?.find((message) => message.id === messageId)?.metadata
         ?.custom?.aidpTraceGraphs
   ) as RetrievalTrace[] | undefined;
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const [manual, choose] = useState<{ token?: object; index: number }>();
   if (!traces?.length) return null;
   const matching = selectedCitationKey
     ? traces.findIndex((trace) =>
@@ -33,20 +40,9 @@ export function SourceTraceGraphs({
       )
     : 0;
   if (matching < 0) return null;
-  return <TraceSection key={matching} traces={traces} initial={matching} />;
-}
-
-function TraceSection({
-  traces,
-  initial,
-}: {
-  traces: RetrievalTrace[];
-  initial: number;
-}) {
-  const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const [index, setIndex] = useState(initial);
-  const current = traces[index] ?? traces[initial];
+  const index =
+    manual && manual.token === selectionToken ? manual.index : matching;
+  const current = traces[index];
   return (
     <section className="shrink-0 border-b border-slate-200">
       <button
@@ -70,12 +66,12 @@ function TraceSection({
       </button>
       {expanded && (
         <div className="px-3 pb-3">
-          {traces.length > 1 && (
+          {!toolSources && traces.length > 1 && (
             <Select
               aria-label={t("chat.sources.traceSelect")}
               className="mb-2 w-full"
               value={index}
-              onChange={setIndex}
+              onChange={(index) => choose({ token: selectionToken, index })}
               options={traces.map((trace, i) => ({
                 value: i,
                 label:

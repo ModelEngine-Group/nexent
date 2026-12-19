@@ -40,11 +40,7 @@ function NameCell({
   );
 }
 
-export function useTripleColumns(
-  terminologyRows: AidpGraphTerminologyRecord[],
-  ordinaryRows: AidpGraphOrdinaryTripleRecord[],
-  mappingRows: AidpGraphMappingRecord[]
-) {
+export function useTripleColumns() {
   const { t } = useTranslation();
   const relations = useGraphRelationNames();
   const standardLabel = t("aidpKnowledge.graphMappingStandard");
@@ -78,16 +74,6 @@ export function useTripleColumns(
     termColumn("target", t("aidpKnowledge.graphTripleTargetTerm")),
   ];
 
-  if (terminologyRows.some((row) => row.group_id)) {
-    terminology.push({
-      title: t("aidpKnowledge.graphTripleGroupId"),
-      key: "group_id",
-      dataIndex: "group_id",
-      width: 130,
-      ellipsis: true,
-      render: (group: string | null) => group || DASH,
-    });
-  }
   const chunk = { label: t("aidpKnowledge.graphNodeChunk"), color: "purple" };
   const nodeTypes = new Map([
     ["entity", { label: t("aidpKnowledge.graphNodeEntity"), color: "blue" }],
@@ -113,9 +99,7 @@ export function useTripleColumns(
     nodeColumn("source", t("aidpKnowledge.graphSourceObject")),
     relationColumn,
     nodeColumn("target", t("aidpKnowledge.graphTargetObject")),
-  ];
-  if (ordinaryRows.some((row) => row.weight != null)) {
-    ordinary.push({
+    {
       title: t("aidpKnowledge.graphWeight"),
       dataIndex: "weight",
       key: "weight",
@@ -128,10 +112,8 @@ export function useTripleColumns(
             {weight}
           </span>
         ),
-    });
-  }
-  if (ordinaryRows.some((row) => row.chunk_ids?.length)) {
-    ordinary.push({
+    },
+    {
       title: t("aidpKnowledge.graphTripleChunkIds"),
       key: "chunks",
       width: 200,
@@ -148,8 +130,8 @@ export function useTripleColumns(
             </span>
           </Tooltip>
         ),
-    });
-  }
+    },
+  ];
 
   const mappings: ColumnsType<AidpGraphMappingRecord> = [
     {
@@ -164,15 +146,13 @@ export function useTripleColumns(
       width: 240,
       render: (_, row) => <NameCell name={row.standard} />,
     },
-  ];
-  if (mappingRows.some((row) => row.score != null)) {
-    mappings.push({
+    {
       title: t("aidpKnowledge.graphMappingScore"),
       key: "score",
       dataIndex: "score",
       width: 100,
       render: (score: number | null) => score ?? DASH,
-    });
-  }
-  return { terminology, ordinary, mappings, renderRelation };
+    },
+  ];
+  return { terminology, ordinary, mappings };
 }

@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import log from "@/lib/logger";
 import type {
   AidpGraphNode,
   AidpGraphEdge,
@@ -63,11 +64,7 @@ function parseTrace(content: string): RetrievalTrace | null {
       properties: typeof weight === "number" ? { weight } : {},
     });
   }
-  const keys = Array.isArray(data.citation_keys)
-    ? data.citation_keys
-    : Array.isArray(data.results)
-      ? data.results.map((r) => (isObject(r) ? r.index : null))
-      : [];
+  const keys = Array.isArray(data.citation_keys) ? data.citation_keys : [];
   return {
     nodes,
     edges,
@@ -90,46 +87,10 @@ export function collectTrace(
   const key = part.tool_call_id || "unit-" + (part.unit_index ?? traces.size);
   if (traces.has(key)) return;
   const trace = parseTrace(part.content);
-  if (trace) traces.set(key, trace);
-}
-
-export function readTraceHistory(
-  traces: Map<string, RetrievalTrace>,
-  parts: readonly {
-    type: string;
-    content: string;
-    tool_call_id?: string | null;
-  }[],
-  sources: readonly unknown[]
-) {
-  // Some older logs have null tool_call_id. Correlate a complete payload only
-  // with its own AIDP sources. Never guess the most recent parallel tool.
-  if (traces.size) return;
-  const keys = new Set<string>();
-  for (const item of sources) {
-    if (
-      !isObject(item) ||
-      (item.search_type !== "aidp_search" &&
-        item.search_type !== "ind_aidp_search")
-    )
-      continue;
-    if (typeof item.tool_sign === "string" && item.cite_index != null)
-      keys.add((item.tool_sign + String(item.cite_index)).toLowerCase());
+  if (!trace) {
+    log.warn("Invalid AIDP trace graph payload", { callId: key });
+    return;
   }
-  if (!keys.size) return;
-  for (const part of parts) {
-    if (
-      part.type !== "execution_logs" ||
-      typeof part.content !== "string" ||
-      !part.content.includes('"trace_graph"')
-    )
-      continue;
-    const trace = parseTrace(part.content);
-    if (
-      !trace?.citationKeys.length ||
-      !trace.citationKeys.every((key) => keys.has(key))
-    )
-      continue;
-    traces.set(part.tool_call_id || trace.citationKeys.join(","), trace);
-  }
+  traces.set(key, trace);
+  return trace;
 }

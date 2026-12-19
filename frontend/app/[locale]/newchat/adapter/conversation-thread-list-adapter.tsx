@@ -6,7 +6,6 @@ import { parseReviewPlan } from "@/lib/planning";
 import type { ReviewPlan } from "@/types/planning";
 import {
   collectTrace,
-  readTraceHistory,
   type RetrievalTrace,
 } from "@/ext_components/aidp/pages/knowledge-graph/utils/traceGraph";
 import {
@@ -1514,9 +1513,6 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         });
       }
 
-      if (msg.role === "assistant" && Array.isArray(msg.search)) {
-        readTraceHistory(traces, messageParts, msg.search);
-      }
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (

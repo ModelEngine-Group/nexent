@@ -71,7 +71,7 @@ export function TripleTable<T extends object>({
     >
       <Table<T>
         {...props}
-        rowKey="key"
+        rowKey="edge_id"
         columns={columns}
         rowSelection={
           rowSelection && { ...rowSelection, columnWidth: SELECTION_WIDTH }

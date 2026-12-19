@@ -2,49 +2,31 @@
 
 "use client";
 
-import { useCallback, useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-
+import { useMutation, useQuery } from "@tanstack/react-query";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import type {
   AidpGraphAddTriplesRequest,
   AidpGraphTriplePage,
+  AidpGraphTerminologyTriple,
   AidpGraphAliasChange,
 } from "@/ext_components/aidp/shared/types/graph";
 import log from "@/lib/logger";
 
-// Keep repeated clicks and tab switches cheap while bounding the lifetime of
-// cached triple pages. Explicit refresh and writes invalidate this KB immediately.
-const graphReadOptions = {
-  staleTime: 30_000,
-  gcTime: 60_000,
-  refetchOnWindowFocus: false,
-  retry: false,
-};
-
-const useGraphKey = (id: string) => {
-  const { key } = useAidpQueryScope();
-  return useMemo(() => [...key, "graph", id], [key, id]);
-};
-
-export const useGraphInvalidation = (id: string) => {
-  const queryClient = useQueryClient();
-  const queryKey = useGraphKey(id);
-  return useCallback(
-    (refetchType: "active" | "none" = "active") =>
-      queryClient.invalidateQueries({ queryKey, refetchType }),
-    [queryClient, queryKey]
-  );
-};
-
 export const useAidpGraphTriples = (
   id: string,
-  request: AidpGraphTriplePage
+  request: AidpGraphTriplePage,
+  paused: boolean
 ) => {
   const scope = useAidpQueryScope();
   return useQuery({
-    ...graphReadOptions,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchInterval: paused ? false : 30000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: !paused,
+    refetchOnReconnect: !paused,
     queryKey: [...scope.key, "graph", id, "triples", request],
     queryFn: async () => {
       try {
@@ -58,8 +40,6 @@ export const useAidpGraphTriples = (
   });
 };
 
-// The management page invalidates once per user action, including partial
-// successes, instead of fetching the list after each item of a batch.
 export const useAddAidpGraphTriples = (id: string) => {
   return useMutation({
     retry: false,
@@ -70,13 +50,8 @@ export const useAddAidpGraphTriples = (id: string) => {
 
 export const useDeleteAidpGraphTriples = (id: string) => {
   return useMutation({
-    mutationFn: (
-      items: {
-        source: { term: string };
-        relation: string;
-        target: { term: string };
-      }[]
-    ) => aidpKnowledgeService.deleteGraphTriples(id, items),
+    mutationFn: (items: AidpGraphTerminologyTriple[]) =>
+      aidpKnowledgeService.deleteGraphTriples(id, items),
   });
 };
 

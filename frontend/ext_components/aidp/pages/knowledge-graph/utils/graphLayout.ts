@@ -24,8 +24,6 @@ export interface GraphLayout {
   height: number;
   positions: Record<string, GraphPoint>;
   radius: Record<string, number>;
-  /** Community membership used for layout and the grouped view. */
-  communities: Record<string, number>;
 }
 
 const WORLD_WIDTH = 2400;
@@ -40,15 +38,14 @@ function placeNear(
   grid: GraphGrid,
   point: GraphPoint,
   radius: number,
-  id: string,
-  start = 0
+  id: string
 ) {
   const size = radius + 5;
   let x = point.x,
     y = point.y;
-  if (start || grid.overlaps(x, y, size, size)) {
+  if (grid.overlaps(x, y, size, size)) {
     const angle = seeded(id) * Math.PI * 2;
-    for (let distance = start || size; ; distance += size * 1.5) {
+    for (let distance = size; ; distance += size * 1.5) {
       const slots = Math.max(12, Math.ceil((Math.PI * distance) / size));
       let found = false;
       for (let i = 0; i < slots; i++) {
@@ -150,7 +147,6 @@ const detectCommunities = (
   return communities;
 };
 
-// Components are independent of the communities used by the grouped view.
 // Traverse both directions, keeping the input order within each component.
 export const layoutGraph = (
   nodes: LayoutInput["nodes"],
@@ -219,13 +215,11 @@ export const layoutGraph = (
     ...boxes.map((b) => b.width)
   );
   const positions: GraphLayout["positions"] = {},
-    radius: GraphLayout["radius"] = {},
-    communities: GraphLayout["communities"] = {};
+    radius: GraphLayout["radius"] = {};
   let x = 0,
     y = 0,
     height = 0,
-    width = 0,
-    communityOffset = 0;
+    width = 0;
   for (const box of boxes) {
     if (x && x + box.width > rowWidth) {
       y += height;
@@ -234,9 +228,7 @@ export const layoutGraph = (
     for (const [id, p] of Object.entries(box.layout.positions)) {
       positions[id] = { x: x + p.x - box.left, y: y + p.y - box.top };
       radius[id] = box.layout.radius[id];
-      communities[id] = communityOffset + box.layout.communities[id];
     }
-    communityOffset += 1 + Math.max(...Object.values(box.layout.communities));
     x += box.width;
     width = Math.max(width, x);
     height = Math.max(height, box.height);
@@ -250,7 +242,6 @@ export const layoutGraph = (
     height: WORLD_HEIGHT,
     positions,
     radius,
-    communities,
   };
 };
 
@@ -262,14 +253,12 @@ function layoutComponent(
   const count = nodes.length;
   const positions: Record<string, GraphPoint> = {};
   const radius: Record<string, number> = {};
-  const communities: Record<string, number> = {};
   if (count === 0) {
     return {
       width: WORLD_WIDTH,
       height: WORLD_HEIGHT,
       positions,
       radius,
-      communities,
     };
   }
 
@@ -282,7 +271,6 @@ function layoutComponent(
   }
 
   const communityOf = detectCommunities(nodes, edges);
-  Object.assign(communities, communityOf);
   const communityIds = Array.from(new Set(Object.values(communityOf))).sort(
     (first, second) => first - second
   );
@@ -329,7 +317,6 @@ function layoutComponent(
       height: WORLD_HEIGHT,
       positions,
       radius,
-      communities,
     };
   }
 
@@ -519,6 +506,5 @@ function layoutComponent(
     height: WORLD_HEIGHT,
     positions,
     radius,
-    communities,
   };
 }

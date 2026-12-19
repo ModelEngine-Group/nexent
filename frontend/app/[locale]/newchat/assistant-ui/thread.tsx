@@ -1321,6 +1321,7 @@ const ThreadView: FC<ThreadViewProps> = ({
         images={selection?.images ?? []}
         open={selection !== null && !artifactPreview.selected}
         selectedCitationKey={selection?.selectedCitationKey}
+        toolSources={selection?.groupId.startsWith("tool-search-")}
         citationContext={selection?.citationContext}
         selectionToken={selection ?? undefined}
         onClose={onPanelClose}
@@ -1565,6 +1566,7 @@ export const ReadOnlyConversation: FC<{
           images={selection?.images ?? []}
           open={selection !== null}
           selectedCitationKey={selection?.selectedCitationKey}
+          toolSources={selection?.groupId.startsWith("tool-search-")}
           citationContext={selection?.citationContext}
           selectionToken={selection ?? undefined}
           onClose={close}
@@ -2765,7 +2767,8 @@ const SearchResultsButton: FC = () => {
   const { t } = useTranslation();
   const { messageId, sources, images } = useMessageSources();
   const hasTrace = useAuiState((s) =>
-    Boolean(s.message.metadata?.custom?.aidpTraceGraphs)
+    s.message.status?.type !== "running" &&
+      Boolean(s.message.metadata?.custom?.aidpTraceGraphs)
   );
   const total = sources.length + images.length;
 
