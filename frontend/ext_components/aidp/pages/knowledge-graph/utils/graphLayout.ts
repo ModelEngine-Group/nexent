@@ -264,6 +264,17 @@ function layoutComponent(
 
   const centerX = WORLD_WIDTH / 2;
   const centerY = WORLD_HEIGHT / 2;
+  if (count === 1) {
+    positions[nodes[0].id] = { x: centerX, y: centerY };
+    radius[nodes[0].id] = 18;
+    return {
+      width: WORLD_WIDTH,
+      height: WORLD_HEIGHT,
+      positions,
+      radius,
+    };
+  }
+
   const degree: Record<string, number> = {};
   for (const edge of edges) {
     degree[edge.source] = (degree[edge.source] || 0) + 1;
@@ -294,48 +305,36 @@ function layoutComponent(
     });
   }
 
-  nodes.forEach((node, index) => {
-    const communityId = communityOf[node.id] ?? 0;
+  // Each particle owns its coordinates. Edges look up those same points by ID.
+  const displacement: Record<string, GraphPoint> = {};
+  const baseRadius = Math.max(7.5, 15 - Math.log2(total) * 0.9);
+  const particles = nodes.map(({ id }, index) => {
+    const communityId = communityOf[id] ?? 0;
     const center = centers[communityId] || { x: centerX, y: centerY };
-    const angle = (2 * Math.PI * index) / count + seeded(node.id) * 0.55;
-    const distance = 30 + seeded(`${node.id}:r`) * 95;
-    positions[node.id] = {
+    const angle = (2 * Math.PI * index) / count + seeded(id) * 0.55;
+    const distance = 30 + seeded(`${id}:r`) * 95;
+    const position = {
       x: center.x + Math.cos(angle) * distance,
       y: center.y + Math.sin(angle) * distance,
     };
-    // Base radius shrinks as the graph grows; degree adds emphasis so hubs
-    // remain readable when several hundred nodes are loaded.
-    const baseRadius = Math.max(7.5, 15 - Math.log2(total) * 0.9);
-    radius[node.id] = baseRadius + Math.min(degree[node.id] || 0, 10) * 1.05;
-  });
-
-  if (count === 1) {
-    positions[nodes[0].id] = { x: centerX, y: centerY };
-    radius[nodes[0].id] = 18;
+    const move = { x: 0, y: 0 };
+    const nodeDegree = degree[id] || 0;
+    const nodeRadius = baseRadius + Math.min(nodeDegree, 10) * 1.05;
+    positions[id] = position;
+    displacement[id] = move;
+    radius[id] = nodeRadius;
     return {
-      width: WORLD_WIDTH,
-      height: WORLD_HEIGHT,
-      positions,
-      radius,
+      id,
+      position,
+      move,
+      center,
+      degree: nodeDegree,
+      radius: nodeRadius,
     };
-  }
+  });
 
   const ideal = Math.sqrt((CONTENT_WIDTH * CONTENT_HEIGHT) / count) * 0.9;
   let temperature = 70;
-
-  // Resolve string IDs once, outside the O(iterations * nodes²) loop.
-  const displacement: Record<string, GraphPoint> = {};
-  const particles = nodes.map(({ id }) => {
-    const move = { x: 0, y: 0 };
-    displacement[id] = move;
-    return {
-      id,
-      move,
-      position: positions[id],
-      degree: degree[id] || 0,
-      radius: radius[id] || 12,
-    };
-  });
   const iterations = Math.min(
     MAX_ITERATIONS,
     Math.max(48, Math.round(90000 / count))
@@ -396,25 +395,21 @@ function layoutComponent(
     }
 
     // Community gravity keeps related nodes close to their community centre.
-    for (const node of nodes) {
-      const communityId = communityOf[node.id] ?? 0;
-      const center = centers[communityId] || { x: centerX, y: centerY };
-      displacement[node.id].x += (center.x - positions[node.id].x) * 0.07;
-      displacement[node.id].y += (center.y - positions[node.id].y) * 0.07;
-      displacement[node.id].x += (centerX - positions[node.id].x) * 0.004;
-      displacement[node.id].y += (centerY - positions[node.id].y) * 0.004;
+    for (const { position, move, center } of particles) {
+      move.x += (center.x - position.x) * 0.07;
+      move.y += (center.y - position.y) * 0.07;
+      move.x += (centerX - position.x) * 0.004;
+      move.y += (centerY - position.y) * 0.004;
     }
 
-    for (const node of nodes) {
-      const move = displacement[node.id];
+    for (const { position, move } of particles) {
       const length = Math.max(
         0.01,
         Math.sqrt(move.x * move.x + move.y * move.y)
       );
       const stepLength = Math.min(length, temperature);
-      const next = positions[node.id];
-      next.x += (move.x / length) * stepLength;
-      next.y += (move.y / length) * stepLength;
+      position.x += (move.x / length) * stepLength;
+      position.y += (move.y / length) * stepLength;
       // Gravity keeps the simulation centred. Clipping here flattens
       // unrelated particles onto a shared line along the boundary.
     }
@@ -427,9 +422,7 @@ function layoutComponent(
   let maxX = Number.NEGATIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
-  for (const node of nodes) {
-    const position = positions[node.id];
-    const nodeRadius = radius[node.id] || 14;
+  for (const { position, radius: nodeRadius } of particles) {
     minX = Math.min(minX, position.x - nodeRadius);
     maxX = Math.max(maxX, position.x + nodeRadius);
     minY = Math.min(minY, position.y - nodeRadius);
