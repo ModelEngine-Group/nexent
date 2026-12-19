@@ -27,6 +27,26 @@ export default function AssetOwnerResourcesComp() {
 
   return (
     <div className="w-full h-full">
+      {/* Rendered inside the tree: a module-level <style> element is never
+          mounted, so these rules must live inside the returned JSX. */}
+      <style>{`
+  /* antd 6 renamed the pane element: every tab panel is now an
+     .ant-tabs-content child of .ant-tabs-body (there is no .ant-tabs-tabpane),
+     and neither .ant-tabs-body nor the panes carry a height by default.
+     .ant-tabs-body is stretched by the classNames={{ body: "h-full" }} prop;
+     these rules complete the height chain so each pane fills and clips the
+     tab body and the h-full/min-h-0 scroll containers inside the resource
+     tabs scroll internally instead of overflowing the tab area. */
+  .asset-owner-tabs .ant-tabs-content {
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+  .asset-owner-tabs .ant-tabs-nav {
+    flex-shrink: 0;
+  }
+`}</style>
       <div className="w-full px-10 pt-10">
         <motion.div
           initial={{ opacity: 0, y: -8 }}
@@ -132,17 +152,3 @@ export default function AssetOwnerResourcesComp() {
     </div>
   );
 }
-
-<style>{`
-  .asset-owner-tabs .ant-tabs-content {
-    width: 100%;
-    height: 100%;
-  }
-  .asset-owner-tabs .ant-tabs-tabpane {
-    height: 100%;
-    overflow: hidden;
-  }
-  .asset-owner-tabs .ant-tabs-nav {
-    flex-shrink: 0;
-  }
-`}</style>;
