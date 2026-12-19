@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 import { hasRole } from "@/lib/roles";
+import { PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 
@@ -57,7 +58,10 @@ const PERSONAL_CAPACITY_TABLE_THEME = {
 };
 
 type SortField =
-  "kb_count" | "total_bytes" | "quota_limit_bytes" | "usage_rate";
+  | "kb_count"
+  | "total_bytes"
+  | "quota_limit_bytes"
+  | "usage_rate";
 type SortOrder = "asc" | "desc";
 
 const SORT_FIELDS: SortField[] = [
@@ -1139,7 +1143,7 @@ export default function PersonalKnowledgeBaseCapacity({
               current: page,
               pageSize,
               total,
-              showSizeChanger: true,
+              showSizeChanger: PAGE_SIZE_SELECT_PROPS,
               showTotal: (value) =>
                 t("tenantResources.personalCapacity.total", {
                   total: value,
