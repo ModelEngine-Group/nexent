@@ -375,7 +375,10 @@ export function TenantList({
         try {
           await onTenantsRefetch();
         } catch (refreshError) {
-          console.error("Failed to refresh tenant list after update:", refreshError);
+          console.error(
+            "Failed to refresh tenant list after update:",
+            refreshError
+          );
           message.warning(t("tenantResources.tenants.refreshFailed"));
         }
         message.success(t("tenantResources.tenants.updated"));
@@ -397,7 +400,10 @@ export function TenantList({
         try {
           await onTenantsRefetch();
         } catch (refreshError) {
-          console.error("Failed to refresh tenant list after create:", refreshError);
+          console.error(
+            "Failed to refresh tenant list after create:",
+            refreshError
+          );
           message.warning(t("tenantResources.tenants.refreshFailed"));
         }
         onSelect(newTenant.tenant_id);
@@ -1125,7 +1131,8 @@ export default function UserManageComp() {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { user } = useAuthorizationContext();
-  const { isSpeedMode, enableAidpKnowledge, enableInvitation } = useDeployment();
+  const { isSpeedMode, enableAidpKnowledge, enableInvitation } =
+    useDeployment();
   const params = useParams();
   const locale = (params as { locale?: string })?.locale || "en";
 
@@ -1571,6 +1578,17 @@ export default function UserManageComp() {
   .tenant-resource-tabs .ant-tabs-content {
     width: 100%;
     max-width: 100%;
+    height: 100%;
+  }
+  /* antd 6 ships no height on the tab body chain, so without these rules the
+     h-full/min-h-0 scroll containers inside resource tabs (e.g. the MCP
+     server/container/openapi tables) collapse to auto and get clipped by
+     the overflow above without any scrollbar. Mirrors asset-owner-tabs. */
+  .tenant-resource-tabs .ant-tabs-tabpane {
+    height: 100%;
     overflow: hidden;
+  }
+  .tenant-resource-tabs .ant-tabs-nav {
+    flex-shrink: 0;
   }
 `}</style>;
