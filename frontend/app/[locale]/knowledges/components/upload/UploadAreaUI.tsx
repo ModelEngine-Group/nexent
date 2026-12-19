@@ -241,7 +241,10 @@ const UploadedFilesPanel = ({
                 <div className="flex items-center justify-between px-3 py-2 transition-colors hover:bg-gray-50">
                   <div className="flex min-w-0 flex-1 items-center">
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium text-gray-700">
+                      <div
+                        title={file.name}
+                        className="truncate text-xs font-medium text-gray-700"
+                      >
                         {file.name}
                       </div>
                       <UploadFileProgress file={file} />

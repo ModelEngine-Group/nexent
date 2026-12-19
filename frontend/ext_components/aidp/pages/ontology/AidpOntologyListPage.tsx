@@ -59,11 +59,17 @@ const GUIDE_STORAGE_KEY = "aidpOntology.guideExpanded";
 const VIEW_MODE_STORAGE_KEY = "aidpOntology.viewMode";
 
 type ListView = "table" | "cards";
-type ColumnKey = "name" | "description" | "update_time" | "actions";
+type ColumnKey =
+  | "name"
+  | "description"
+  | "create_time"
+  | "update_time"
+  | "actions";
 
 const BASE_COLUMN_WEIGHTS: Record<ColumnKey, number> = {
   name: 2,
   description: 4,
+  create_time: 1.6,
   update_time: 1.6,
   actions: 3,
 };
@@ -100,8 +106,8 @@ const AidpOntologyListPage: React.FC = () => {
   const activeColumnKeys = useMemo<ColumnKey[]>(
     () =>
       canManage
-        ? ["name", "description", "update_time", "actions"]
-        : ["name", "description", "update_time"],
+        ? ["name", "description", "create_time", "update_time", "actions"]
+        : ["name", "description", "create_time", "update_time"],
     [canManage]
   );
   const {
@@ -292,13 +298,20 @@ const AidpOntologyListPage: React.FC = () => {
       title: t("aidpKnowledge.ontologyDomainColumnDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       responsive: ["md"],
       render: (description: string) => (
         <Tooltip title={description || undefined} placement="topLeft">
           <span className={styles.ellipsis}>{description || "—"}</span>
         </Tooltip>
       ),
+    }),
+    makeColumn("create_time", {
+      title: t("aidpKnowledge.ontologyDomainColumnCreateTime"),
+      dataIndex: "create_time",
+      key: "create_time",
+      render: (value: AidpOntologyDomain["create_time"]) =>
+        formatAidpDate(value),
     }),
     makeColumn("update_time", {
       title: t("aidpKnowledge.ontologyDomainColumnUpdateTime"),
@@ -396,6 +409,12 @@ const AidpOntologyListPage: React.FC = () => {
         {domain.description || "—"}
       </p>
       <div className={styles.cardFooter}>
+        <span className={styles.cardUpdated}>
+          <ClockCircleOutlined />
+          {t("aidpKnowledge.ontologyCardCreatedAt", {
+            time: formatAidpDate(domain.create_time),
+          })}
+        </span>
         <span className={styles.cardUpdated}>
           <ClockCircleOutlined />
           {t("aidpKnowledge.ontologyCardUpdatedAt", {

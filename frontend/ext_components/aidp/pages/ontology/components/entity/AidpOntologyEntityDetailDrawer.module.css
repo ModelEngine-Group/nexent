@@ -21,8 +21,8 @@
   grid-template-columns: minmax(0, 1.1fr) 92px minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
-  font-size: 12px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
 }
 
 .propertyTableHeader {

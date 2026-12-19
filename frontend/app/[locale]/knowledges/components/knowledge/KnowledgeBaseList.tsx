@@ -923,7 +923,10 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                         )}
                       </div>
 
-                      <p className="line-clamp-2 min-h-10 text-sm leading-5 text-[var(--color-text-secondary)]">
+                      <p
+                        title={description}
+                        className="line-clamp-2 min-h-10 text-sm leading-5 text-[var(--color-text-secondary)]"
+                      >
                         {description}
                       </p>
 

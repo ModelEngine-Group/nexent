@@ -102,7 +102,9 @@ export const AidpMetadataForm: React.FC<AidpMetadataFormProps> = ({
                   className={styles.batchFileRow}
                   key={`${file.name}-${index}`}
                 >
-                  <span className={styles.batchFileName}>{file.name}</span>
+                  <span className={styles.batchFileName} title={file.name}>
+                    {file.name}
+                  </span>
                   {file.type && (
                     <span className={styles.batchFileType}>/{file.type}</span>
                   )}

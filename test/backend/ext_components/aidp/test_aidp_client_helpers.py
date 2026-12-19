@@ -48,6 +48,20 @@ def test_upstream_error_and_code_extraction(client):
     assert module._extract_upstream_code(_response(500, content=b"not json")) is None
 
 
+@pytest.mark.parametrize("field", ["message", "error_msg", "error_message", "msg", "detail"])
+def test_flat_business_error_preserves_task_name(client, field):
+    module, _ = client
+    response = _response(409, json_body={"error_code": "1774", field: "Task 42 is running"})
+    assert module._extract_upstream_error(response) == "Task 42 is running"
+    assert module._extract_upstream_code(response) == 1774
+
+
+@pytest.mark.parametrize("message", ["Traceback (most recent call last):", "Authorization: Bearer example"])
+def test_error_diagnostics_are_not_displayed(client, message):
+    module, _ = client
+    assert module._extract_upstream_error(_response(500, json_body={"message": message})) is None
+
+
 def test_request_json_success_and_empty(client):
     module, http = client
     http.request.return_value = _response(200, json_body={"ok": True})

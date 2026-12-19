@@ -45,12 +45,7 @@ const AIDP_BINDING_REASON_KEYS: Record<string, string> = {
 export const isAidpDuplicateError = (error: unknown): boolean =>
   error instanceof ApiError && error.details?.upstream_code === 1022;
 
-/** Resolve errors for a caller-owned inline state or notification.
- *
- * Only upstream AIDP business codes are translated. Without one, the backend
- * message is authoritative; the Nexent transport code (for example 130501)
- * must not replace the upstream reason with a generic label.
- */
+/** Prefer the server's human-readable reason over generic code translations. */
 export const getAidpErrorMessage = (
   error: unknown,
   translate: (key: string, options: { defaultValue: string }) => string,
@@ -59,6 +54,9 @@ export const getAidpErrorMessage = (
   const message =
     error instanceof Error && error.message ? error.message : fallbackMessage;
   if (!(error instanceof ApiError)) return message;
+
+  const upstream = error.details?.upstream_reason;
+  if (typeof upstream === "string" && upstream.trim()) return upstream;
 
   const reason = error.details?.reason;
   const reasonKey =

@@ -12,7 +12,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Segmented,
   Select,
 } from "antd";
 import {
@@ -72,7 +71,6 @@ interface PropertyFormValue {
 }
 
 interface EntityFormValues {
-  kind: "entity" | "type";
   display_name: string;
   api_name: string;
   description?: string;
@@ -251,7 +249,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
   const [apiNameTouched, setApiNameTouched] = useState(!!entity);
   const editing = !!entity;
 
-  const kind = (Form.useWatch("kind", form) as "entity" | "type") ?? "entity";
+  const kind = entity?.kind ?? "entity";
   const displayName = Form.useWatch("display_name", form) as string | undefined;
 
   const handleClose = () => {
@@ -302,7 +300,6 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
     if (!open) return;
     form.resetFields();
     form.setFieldsValue({
-      kind: entity?.kind ?? "entity",
       display_name: entity?.display_name ?? "",
       api_name: entity?.api_name ?? "",
       description: entity?.description ?? "",
@@ -497,7 +494,6 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
         layout="vertical"
         className={drawerStyles.form}
         initialValues={{
-          kind: entity?.kind ?? "entity",
           display_name: entity?.display_name ?? "",
           api_name: entity?.api_name ?? "",
           description: entity?.description ?? "",
@@ -513,34 +509,6 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
             .filter(Boolean),
         }}
       >
-        {editing && (
-          <Form.Item
-            name="kind"
-            label={
-              <AidpOntologyFieldLabel
-                label={t("aidpKnowledge.ontologyEntityObjectKind")}
-                help={t("aidpKnowledge.ontologyEntityKindHint")}
-              />
-            }
-          >
-            <Segmented
-              block
-              className={styles.kindControl}
-              disabled
-              options={[
-                {
-                  value: "entity",
-                  label: t("aidpKnowledge.ontologyEntityKindEntity"),
-                },
-                {
-                  value: "type",
-                  label: t("aidpKnowledge.ontologyEntityKindType"),
-                },
-              ]}
-            />
-          </Form.Item>
-        )}
-
         <Form.Item
           name="display_name"
           label={
@@ -649,9 +617,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
               label={
                 <AidpOntologyFieldLabel
                   label={t("aidpKnowledge.ontologyEntityParent")}
-                  help={t("aidpKnowledge.ontologyEntityParentHelp", {
-                    max: RELATION_LIMIT.parent,
-                  })}
+                  help={t("aidpKnowledge.ontologyEntityParentHelp")}
                 />
               }
               rules={[relationConflictRule("demo_children")]}
@@ -669,9 +635,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
               label={
                 <AidpOntologyFieldLabel
                   label={t("aidpKnowledge.ontologyEntitySynonym")}
-                  help={t("aidpKnowledge.ontologyEntitySynonymHelp", {
-                    max: RELATION_LIMIT.synonym,
-                  })}
+                  help={t("aidpKnowledge.ontologyEntitySynonymHelp")}
                 />
               }
             >
@@ -687,9 +651,7 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
               label={
                 <AidpOntologyFieldLabel
                   label={t("aidpKnowledge.ontologyEntityChild")}
-                  help={t("aidpKnowledge.ontologyEntityChildHelp", {
-                    max: RELATION_LIMIT.child,
-                  })}
+                  help={t("aidpKnowledge.ontologyEntityChildHelp")}
                 />
               }
               rules={[relationConflictRule("demo_parents")]}

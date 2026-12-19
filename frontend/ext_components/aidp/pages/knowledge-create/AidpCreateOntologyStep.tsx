@@ -2,6 +2,7 @@
 
 "use client";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -79,7 +80,7 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
       dataIndex: "name",
       key: "name",
       width: 180,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (value: string, record) => (
         <button
           type="button"
@@ -89,7 +90,7 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
             setPreviewDomainId(record.domain_id);
           }}
         >
-          {value}
+          <AidpOverflowText>{value}</AidpOverflowText>
         </button>
       ),
     },

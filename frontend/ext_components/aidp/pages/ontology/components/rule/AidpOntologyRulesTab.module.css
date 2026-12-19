@@ -43,6 +43,7 @@
 }
 
 .nameLink {
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;

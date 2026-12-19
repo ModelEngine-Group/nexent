@@ -2,6 +2,7 @@
 
 "use client";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React, { useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
@@ -381,7 +382,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           className={styles.nameLink}
           onClick={() => setDetailField(record)}
         >
-          {value}
+          <AidpOverflowText>{value}</AidpOverflowText>
         </button>
       ),
     },

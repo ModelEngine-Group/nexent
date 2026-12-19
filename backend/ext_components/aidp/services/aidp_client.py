@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, NoReturn
@@ -86,46 +87,54 @@ def _normalize_upstream_error(value: Any) -> str | None:
     return None
 
 
-def _extract_upstream_error(response: httpx.Response) -> str | None:
-    """Read a bounded error reason from AIDP's fixed error envelope."""
-    try:
-        payload = response.json()
-    except (TypeError, ValueError):
-        payload = None
-
-    reason = None
-    if isinstance(payload, dict):
-        error = payload.get("error")
-        if isinstance(error, dict):
-            message = error.get("message")
-            if isinstance(message, str):
-                reason = _normalize_upstream_error(message)
-
-    if not reason:
-        content_type = response.headers.get("content-type", "").lower()
-        if "text/plain" in content_type:
-            reason = _normalize_upstream_error(response.text)
-
-    if not reason:
+def _display_reason(value: Any) -> str | None:
+    """Keep business messages, never relay diagnostics or embedded credentials."""
+    if not isinstance(value, str) or not value.strip():
         return None
-    return reason[:_MAX_UPSTREAM_ERROR_REASON_LENGTH]
+    if re.search(
+        r"traceback \(most recent call last\)|\n\s*at \S+\(|<html|<!doctype|"
+        r"\bbearer\s+\S+|(?:password|api[_-]?key|token|authorization)[\"']?\s*[:=]",
+        value,
+        re.IGNORECASE,
+    ):
+        return None
+    return value.strip()[:_MAX_UPSTREAM_ERROR_REASON_LENGTH]
+
+
+def _aidp_error_fields(payload: Any) -> tuple[int | None, str | None]:
+    """Read business messages from the nested and flat AIDP envelopes."""
+    if not isinstance(payload, dict):
+        return None, None
+    error = payload.get("error")
+    nested = error if isinstance(error, dict) else {}
+    raw_code = nested.get("code", payload.get("error_code", payload.get("code")))
+    code = None
+    if isinstance(raw_code, int) and not isinstance(raw_code, bool):
+        code = raw_code
+    elif isinstance(raw_code, str) and raw_code.isascii() and raw_code.isdecimal() and len(raw_code) <= 10:
+        code = int(raw_code)
+    for source in (nested, payload):
+        for key in ("message", "error_msg", "error_message", "msg", "detail"):
+            if reason := _display_reason(source.get(key)):
+                return code, reason
+    return code, _display_reason(error)
+
+
+def _extract_upstream_error(response: httpx.Response) -> str | None:
+    try:
+        _, reason = _aidp_error_fields(response.json())
+    except (TypeError, ValueError):
+        reason = None
+    if not reason and "text/plain" in response.headers.get("content-type", "").lower():
+        return _display_reason(response.text)
+    return reason
 
 
 def _extract_upstream_code(response: httpx.Response) -> int | None:
-    """Read AIDP's business code from ``{"error": {"code": <int>}}``."""
     try:
-        payload = response.json()
+        return _aidp_error_fields(response.json())[0]
     except (TypeError, ValueError):
         return None
-    if not isinstance(payload, dict):
-        return None
-    error = payload.get("error")
-    if not isinstance(error, dict):
-        return None
-    code = error.get("code")
-    if isinstance(code, bool) or not isinstance(code, int):
-        return None
-    return code
 
 
 def _raise_aidp_http_error(error: httpx.HTTPStatusError, operation: str) -> NoReturn:
@@ -152,11 +161,11 @@ def _raise_aidp_http_error(error: httpx.HTTPStatusError, operation: str) -> NoRe
         429: ErrorCode.AIDP_RATE_LIMIT,
     }.get(response.status_code, ErrorCode.AIDP_SERVICE_ERROR)
     fallback_message = {
-        ErrorCode.AIDP_AUTH_ERROR: f"AIDP authentication failed: {str(error)}",
-        ErrorCode.AIDP_RATE_LIMIT: f"AIDP rate limit exceeded: {str(error)}",
+        ErrorCode.AIDP_AUTH_ERROR: "AIDP authentication failed",
+        ErrorCode.AIDP_RATE_LIMIT: "AIDP rate limit exceeded",
     }.get(
         error_code,
-        f"AIDP API HTTP error {response.status_code}: {str(error)}",
+        f"AIDP API HTTP error {response.status_code}",
     )
     raise AppException(
         error_code,

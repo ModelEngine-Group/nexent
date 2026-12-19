@@ -89,13 +89,16 @@ def _ontology_request(
     client = http_client_manager.get_sync_client(
         base_url=base_url, timeout=timeout, verify_ssl=False
     )
-    request_fn = lambda: client.request(
-        method,
-        url,
-        headers=headers,
-        params=params,
-        json=json_body,
-    )
+
+    def request_fn():
+        return client.request(
+            method,
+            url,
+            headers=headers,
+            params=params,
+            json=json_body,
+        )
+
     try:
         response = (
             _request_with_retry(request_fn, context=operation)
@@ -106,7 +109,8 @@ def _ontology_request(
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
         upstream_code = _extract_upstream_code(error.response)
-        reason = _extract_upstream_error(error.response) or (
+        upstream_reason = _extract_upstream_error(error.response)
+        reason = upstream_reason or (
             f"AIDP rejected the request (HTTP {status})"
         )
         business_error = _ONTOLOGY_BUSINESS_ERRORS.get(upstream_code)
@@ -123,6 +127,7 @@ def _ontology_request(
                 reason,
                 details={
                     "upstream_status": status,
+                    "upstream_reason": upstream_reason,
                     "upstream_code": upstream_code,
                     "operation": operation,
                 },
@@ -136,7 +141,7 @@ def _ontology_request(
                 status,
                 reason,
             )
-            details = {"upstream_status": status, "operation": operation}
+            details = {"upstream_status": status, "upstream_reason": upstream_reason, "operation": operation}
             if upstream_code is not None:
                 details["upstream_code"] = upstream_code
             raise AppException(

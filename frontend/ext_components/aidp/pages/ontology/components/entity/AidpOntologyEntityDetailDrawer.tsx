@@ -2,6 +2,7 @@
 
 "use client";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
@@ -167,14 +168,18 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                           key={`${property.api_name}-${index}`}
                           className={styles.propertyTableRow}
                         >
-                          <span>
+                          <AidpOverflowText>
                             {property.display_name || property.api_name}
-                          </span>
+                          </AidpOverflowText>
                           <span>
                             {propertyTypeLabel(property.data_type, t)}
                           </span>
-                          <span>{property.value || "—"}</span>
-                          <span>{property.range || "—"}</span>
+                          <AidpOverflowText>
+                            {property.value || "—"}
+                          </AidpOverflowText>
+                          <AidpOverflowText>
+                            {property.range || "—"}
+                          </AidpOverflowText>
                         </div>
                       ))}
                     </div>

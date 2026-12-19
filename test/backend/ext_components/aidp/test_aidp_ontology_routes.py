@@ -393,6 +393,26 @@ def test_rule_and_task_routes(monkeypatch):
     ).status_code == 200
 
 
+@pytest.mark.parametrize("payload", [
+    {"error": {"code": 1774, "message": "Tagging task 42 is running"}},
+    {"error_code": 1774, "error_msg": "Tagging task 42 is running"},
+    {"code": "Conflict", "message": "Tagging task 42 is running", "data": {"task_id": "42"}},
+    {"success": False, "msg": "Tagging task 42 is running"},
+])
+def test_export_rejects_http_success_with_business_error(monkeypatch, payload):
+    from ext_components.aidp.apps import aidp_ontology_batch_routes as routes
+
+    _allow_manager(monkeypatch)
+    monkeypatch.setattr(routes, "export_ontology_impl", lambda *a, **kw: payload)
+    response = _client().post(
+        "/aidp-mgmt/ontology/domains/1/export",
+        headers=_bearer(),
+        json={"include_properties": True, "include_relations": True},
+    )
+    assert response.status_code != 200
+    assert "Tagging task 42 is running" in response.text
+
+
 def test_batch_routes(monkeypatch):
     from ext_components.aidp.apps import aidp_ontology_batch_routes as routes
 

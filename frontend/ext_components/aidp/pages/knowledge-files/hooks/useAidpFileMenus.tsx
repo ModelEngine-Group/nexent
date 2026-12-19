@@ -2,6 +2,7 @@
 
 "use client";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React, { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button, Dropdown, Tooltip } from "antd";
@@ -304,7 +305,7 @@ export const useAidpFileMenus = (
       key: "file_name",
       fixed: "left",
       width: 230,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
         record.kind === "folder" ? (
           <button
@@ -313,26 +314,22 @@ export const useAidpFileMenus = (
             onClick={() => openFolder(record.path)}
           >
             <FolderOutlined className="shrink-0 text-[#1677ff]" />
-            <span className="truncate">{record.name}</span>
+            <AidpOverflowText>{record.name}</AidpOverflowText>
           </button>
         ) : (
-          <Tooltip title={t("aidpKnowledge.fileDetailTitle")}>
-            <button
-              type="button"
-              disabled={
-                !record.file.file_uuid ||
-                !permissionsForFile(record.file)?.canPreview
-              }
-              data-aidp-file-name="true"
-              className="flex max-w-full items-center gap-2 truncate text-left text-blue-600 hover:text-blue-700 hover:underline disabled:cursor-default disabled:text-gray-500 disabled:no-underline"
-              onClick={() =>
-                onOpenFile(toDocumentItem(record.file), currentPath)
-              }
-            >
-              <FileTextOutlined className="shrink-0 text-blue-500" />
-              <span className="truncate">{record.name || "-"}</span>
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            disabled={
+              !record.file.file_uuid ||
+              !permissionsForFile(record.file)?.canPreview
+            }
+            data-aidp-file-name="true"
+            className="flex max-w-full items-center gap-2 truncate text-left text-blue-600 hover:text-blue-700 hover:underline disabled:cursor-default disabled:text-gray-500 disabled:no-underline"
+            onClick={() => onOpenFile(toDocumentItem(record.file), currentPath)}
+          >
+            <FileTextOutlined className="shrink-0 text-blue-500" />
+            <AidpOverflowText>{record.name || "-"}</AidpOverflowText>
+          </button>
         ),
     },
     {

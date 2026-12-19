@@ -2,6 +2,7 @@
 
 "use client";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import React, { useMemo, useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
@@ -299,14 +300,14 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       dataIndex: "name",
       key: "name",
       width: 180,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (value: string, record) => (
         <button
           type="button"
           className={ruleStyles.nameLink}
           onClick={() => setDetailRule(record)}
         >
-          {value || "—"}
+          <AidpOverflowText>{value || "—"}</AidpOverflowText>
         </button>
       ),
     },
