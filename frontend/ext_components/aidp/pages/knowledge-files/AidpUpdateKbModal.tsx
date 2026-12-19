@@ -7,6 +7,10 @@ import { useTranslation } from "react-i18next";
 
 import { Alert, Modal, Form, Input, message } from "antd";
 
+import {
+  validKbName,
+  validKbDescription,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import log from "@/lib/logger";
 
 import type { AidpKnowledgeBaseItem } from "@/ext_components/aidp/shared/types/knowledge";
@@ -51,6 +55,14 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
     groupsLoading,
     groupsError,
   } = useAidpGroupOptions();
+  const nameValue = Form.useWatch("name", form);
+  const descriptionValue = Form.useWatch("description", form);
+  const invalidInputs =
+    mode === "metadata" &&
+    ((nameValue?.trim() !== knowledgeBase?.kds_name.trim() &&
+      !validKbName(nameValue)) ||
+      (descriptionValue?.trim() !== (knowledgeBase?.description ?? "").trim() &&
+        !validKbDescription(descriptionValue)));
   const ingroupPermission = Form.useWatch("ingroup_permission", form);
 
   // Pre-fill form when opening. ``group_ids`` may be null/undefined on rows
@@ -228,9 +240,10 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
           onSubmit={handleOk}
           loading={loading}
           submitDisabled={
-            canConfigureGroupPermissions &&
-            ingroupPermission !== "PRIVATE" &&
-            (groupsLoading || !!groupsError || !canReadGroups)
+            invalidInputs ||
+            (canConfigureGroupPermissions &&
+              ingroupPermission !== "PRIVATE" &&
+              (groupsLoading || !!groupsError || !canReadGroups))
           }
           cancelText={t("common.cancel")}
           submitText={t("common.confirm")}
@@ -253,7 +266,13 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
           layout="vertical"
           style={{ padding: "20px 24px 8px" }}
         >
-          {mode === "metadata" && <AidpKnowledgeBaseBasicFields t={t} />}
+          {mode === "metadata" && (
+            <AidpKnowledgeBaseBasicFields
+              t={t}
+              originalName={knowledgeBase?.kds_name}
+              originalDescription={knowledgeBase?.description ?? ""}
+            />
+          )}
           {canConfigureGroupPermissions &&
             (groupsError || (!canReadGroups && !groupsLoading)) && (
               <Alert

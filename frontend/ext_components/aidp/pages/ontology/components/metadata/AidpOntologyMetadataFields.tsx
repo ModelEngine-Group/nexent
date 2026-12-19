@@ -613,6 +613,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       <AidpMetadataCreateDrawer
         open={createOpen}
         form={createForm}
+        otherNames={allFields.map((item) => item.field_name)}
         saving={saving}
         errorMessage={createError}
         onClose={() => setCreateOpen(false)}
@@ -622,6 +623,9 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       <AidpMetadataEditDrawer
         field={editing}
         form={editForm}
+        otherNames={allFields
+          .filter((item) => item.field_name !== editing?.field_name)
+          .map((item) => item.field_name)}
         saving={saving}
         errorMessage={errorMessage}
         onClose={closeEdit}

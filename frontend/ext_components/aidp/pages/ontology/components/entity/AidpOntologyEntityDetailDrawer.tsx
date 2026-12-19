@@ -67,7 +67,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
     <Drawer
       rootClassName={drawerStyles.drawer}
       open={open}
-      width={560}
+      width={properties.length ? 760 : 560}
       onClose={onClose}
       destroyOnHidden
       mask={false}
@@ -153,6 +153,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                         <span>
                           {t("aidpKnowledge.ontologyEntityPropertyName")}
                         </span>
+                        <span>{t("aidpKnowledge.ontologyEntityApiName")}</span>
                         <span>
                           {t("aidpKnowledge.ontologyEntityPropertyType")}
                         </span>
@@ -169,7 +170,10 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                           className={styles.propertyTableRow}
                         >
                           <AidpOverflowText>
-                            {property.display_name || property.api_name}
+                            {property.display_name || "—"}
+                          </AidpOverflowText>
+                          <AidpOverflowText>
+                            {property.api_name || "—"}
                           </AidpOverflowText>
                           <span>
                             {propertyTypeLabel(property.data_type, t)}

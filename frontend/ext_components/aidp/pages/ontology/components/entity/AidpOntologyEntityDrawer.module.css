@@ -1,26 +1,29 @@
+.propertyList[hidden] {
+  display: none;
+}
+
 .propertyList {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow-x: auto;
 }
 
+.propertyHeader,
 .propertyRow {
   display: grid;
-  grid-template-columns:
-    minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr)
-    auto;
+  grid-template-columns: minmax(112px, 1fr) minmax(112px, 1fr) 105px minmax(
+      138px,
+      1.3fr
+    ) minmax(110px, 1fr) 32px;
   align-items: start;
   gap: 8px;
 }
 
-.propertyDense {
+.propertyRow .propertyDense {
+  min-width: 0;
   margin-bottom: 0;
-}
-
-@media (max-width: 767px) {
-  .propertyRow {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
+  overflow-wrap: anywhere;
 }
 
 .relationPanel {
@@ -65,11 +68,6 @@
 }
 
 .propertyHeader {
-  display: grid;
-  grid-template-columns:
-    minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr)
-    auto;
-  gap: 8px;
   color: #191919;
   font-size: 14px;
   line-height: 22px;
