@@ -447,16 +447,17 @@ class TestAidpGraphRoutes:
         assert response.status_code == 422
 
     @pytest.mark.parametrize("action", ["edit", "reject"])
-    def test_alias_route_requires_edit(self, monkeypatch, action):
+    @pytest.mark.parametrize("suffix", ["", "甲" * 201], ids=["short", "long"])
+    def test_alias_route_requires_edit(self, monkeypatch, action, suffix):
         from ext_components.aidp.apps import aidp_triple_routes as module
 
         required = MagicMock()
         lookup = MagicMock(return_value={"status": "success", "action": action})
         monkeypatch.setattr(module.perms, "require_permission", required)
         monkeypatch.setattr(module.graph, "update_graph_alias_mapping_impl", lookup)
-        item = {"entity": "UPS", "standard": "Power"}
+        item = {"entity": "UPS" + suffix, "standard": "Power" + suffix}
         if action == "edit":
-            item["new_standard"] = "Backup"
+            item["new_standard"] = "Backup" + suffix
         response = _client().post(
             "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings", headers=_bearer(),
             json={"action": action, "items": [item]},

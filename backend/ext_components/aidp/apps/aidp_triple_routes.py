@@ -24,7 +24,6 @@ from ext_components.aidp.services import aidp_triple_spreadsheet as spreadsheet
 logger = logging.getLogger(__name__)
 aidp_triple_router = APIRouter(prefix="/knowledge-bases/{kds_id}/graph")
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-MappingName = Annotated[Text, Field(max_length=200)]
 SheetGroup = Literal["terminology", "mappings"]
 Batch = Field(min_length=1, max_length=graph.MAX_TRIPLES_PER_BATCH)
 
@@ -114,9 +113,9 @@ class GraphDeleteTriplesRequest(TripleModel):
 
 
 class GraphAliasItem(TripleModel):
-    entity: MappingName
-    standard: MappingName
-    new_standard: MappingName | None = None
+    entity: Text
+    standard: Text
+    new_standard: Text | None = None
 
 
 class GraphAliasMappingRequest(TripleModel):

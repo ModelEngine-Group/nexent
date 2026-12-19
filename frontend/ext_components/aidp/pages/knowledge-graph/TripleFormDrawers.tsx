@@ -2,8 +2,9 @@
 
 "use client";
 
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Descriptions, Form, Input } from "antd";
+import { Descriptions, Form, Input, type FormInstance } from "antd";
 
 import type {
   AidpGraphAliasTriple,
@@ -21,10 +22,72 @@ interface DrawerProps<T> {
   onSubmit: (value: T) => void;
 }
 
-interface TerminologyFields {
-  source: string;
-  relation: string;
-  target: string;
+function TripleFormDrawer({
+  form,
+  valid,
+  children,
+  onSubmit,
+  ...drawer
+}: DrawerProps<void> & {
+  form: FormInstance;
+  valid: boolean;
+  title: string;
+  submitLabel: string;
+  children: ReactNode;
+}) {
+  const disabled = drawer.busy || drawer.disabled || !valid;
+  return (
+    <Form
+      form={form}
+      component={false}
+      layout="vertical"
+      preserve={false}
+      disabled={drawer.busy || drawer.disabled}
+      onFinish={() => {
+        if (!disabled) onSubmit();
+      }}
+    >
+      <TripleDrawer {...drawer} disabled={disabled} onSubmit={form.submit}>
+        <div className={drawerStyles.form}>{children}</div>
+      </TripleDrawer>
+    </Form>
+  );
+}
+
+function TripleField({
+  name,
+  label,
+  tooltip,
+  placeholder,
+  input,
+  error,
+  onPressEnter,
+}: {
+  name: string;
+  label: string;
+  tooltip: string;
+  placeholder: string;
+  input?: string;
+  error?: string;
+  onPressEnter?: () => void;
+}) {
+  const help = input === undefined ? undefined : error;
+  return (
+    <Form.Item
+      name={name}
+      label={label}
+      tooltip={tooltip}
+      required
+      validateStatus={help ? "error" : undefined}
+      help={help && <span>{help}</span>}
+    >
+      <Input
+        aria-invalid={!!help}
+        placeholder={placeholder}
+        onPressEnter={onPressEnter}
+      />
+    </Form.Item>
+  );
 }
 
 export function AddTerminologyDrawer({
@@ -32,103 +95,68 @@ export function AddTerminologyDrawer({
   ...drawer
 }: DrawerProps<AidpGraphTerminologyTriple>) {
   const { t } = useTranslation();
-  const [form] = Form.useForm<TerminologyFields>();
+  const [form] = Form.useForm<{
+    source: string;
+    relation: string;
+    target: string;
+  }>();
+  const source = Form.useWatch("source", form)?.trim();
+  const relation = Form.useWatch("relation", form)?.trim();
+  const target = Form.useWatch("target", form)?.trim();
+  const sourceError = source
+    ? undefined
+    : t("aidpKnowledge.graphSourceRequired");
+  const relationError = !relation
+    ? t("aidpKnowledge.graphRelationRequired")
+    : relation === "alias_of"
+      ? t("aidpKnowledge.graphRelationAliasError")
+      : undefined;
+  const targetError = !target
+    ? t("aidpKnowledge.graphTargetRequired")
+    : target === source
+      ? t("aidpKnowledge.graphSelfLoopError")
+      : undefined;
+
   return (
-    <TripleDrawer
+    <TripleFormDrawer
       {...drawer}
+      form={form}
       title={t("aidpKnowledge.graphAddTermTitle")}
       submitLabel={t("aidpKnowledge.graphAdd")}
-      onSubmit={form.submit}
+      valid={!sourceError && !relationError && !targetError}
+      onSubmit={() =>
+        onSubmit({
+          source: { term: source },
+          relation,
+          target: { term: target },
+        })
+      }
     >
-      <Form
-        className={drawerStyles.form}
-        form={form}
-        layout="vertical"
-        clearOnDestroy
-        disabled={drawer.busy || drawer.disabled}
-        onFinish={({ source, relation, target }) =>
-          onSubmit({
-            source: { term: source.trim() },
-            relation: relation.trim(),
-            target: { term: target.trim() },
-          })
-        }
-      >
-        <div className="mb-5">
-          <Alert
-            type="info"
-            showIcon
-            title={t("aidpKnowledge.graphTerminologyScopeNote")}
-          />
-        </div>
-        <Form.Item
-          name="source"
-          label={t("aidpKnowledge.graphTripleSourceTerm")}
-          rules={[
-            {
-              required: true,
-              whitespace: true,
-              message: t("aidpKnowledge.graphSourceRequired"),
-            },
-          ]}
-        >
-          <Input
-            maxLength={200}
-            placeholder={t("aidpKnowledge.graphSourceExample")}
-          />
-        </Form.Item>
-        <Form.Item
-          name="relation"
-          label={t("aidpKnowledge.graphTripleRelation")}
-          rules={[
-            {
-              required: true,
-              whitespace: true,
-              message: t("aidpKnowledge.graphRelationRequired"),
-            },
-            {
-              validator: async (_, value?: string) => {
-                if (value?.trim() === "alias_of") {
-                  throw new Error(t("aidpKnowledge.graphRelationAliasError"));
-                }
-              },
-            },
-          ]}
-        >
-          <Input
-            maxLength={200}
-            placeholder={t("aidpKnowledge.graphRelationExample")}
-          />
-        </Form.Item>
-        <Form.Item
-          name="target"
-          label={t("aidpKnowledge.graphTripleTargetTerm")}
-          dependencies={["source"]}
-          rules={[
-            {
-              required: true,
-              whitespace: true,
-              message: t("aidpKnowledge.graphTargetRequired"),
-            },
-            ({ getFieldValue }) => ({
-              validator: async (_, value?: string) => {
-                if (
-                  value?.trim() &&
-                  value.trim() === getFieldValue("source")?.trim()
-                ) {
-                  throw new Error(t("aidpKnowledge.graphSelfLoopError"));
-                }
-              },
-            }),
-          ]}
-        >
-          <Input
-            maxLength={200}
-            placeholder={t("aidpKnowledge.graphTargetExample")}
-          />
-        </Form.Item>
-      </Form>
-    </TripleDrawer>
+      <TripleField
+        name="source"
+        label={t("aidpKnowledge.graphTripleSourceTerm")}
+        tooltip={t("aidpKnowledge.graphSourceHint")}
+        placeholder={t("aidpKnowledge.graphSourceExample")}
+        input={source}
+        error={sourceError}
+      />
+      <TripleField
+        name="relation"
+        label={t("aidpKnowledge.graphTripleRelation")}
+        tooltip={t("aidpKnowledge.graphRelationHint")}
+        placeholder={t("aidpKnowledge.graphRelationExample")}
+        input={relation}
+        error={relationError}
+      />
+      <TripleField
+        name="target"
+        label={t("aidpKnowledge.graphTripleTargetTerm")}
+        tooltip={t("aidpKnowledge.graphTargetHint")}
+        placeholder={t("aidpKnowledge.graphTargetExample")}
+        input={target}
+        error={targetError}
+      />
+    </TripleFormDrawer>
   );
 }
 
@@ -138,79 +166,43 @@ export function AddMappingDrawer({
 }: DrawerProps<AidpGraphAliasTriple>) {
   const { t } = useTranslation();
   const [form] = Form.useForm<{ alias: string; standard: string }>();
+  const alias = Form.useWatch("alias", form)?.trim();
+  const standard = Form.useWatch("standard", form)?.trim();
+  const aliasError = alias ? undefined : t("aidpKnowledge.graphAliasRequired");
+  const standardError = !standard
+    ? t("aidpKnowledge.graphStandardRequired")
+    : standard === alias
+      ? t("aidpKnowledge.graphAliasSameError")
+      : undefined;
+
   return (
-    <TripleDrawer
+    <TripleFormDrawer
       {...drawer}
+      form={form}
       title={t("aidpKnowledge.graphAddMappingTitle")}
       submitLabel={t("aidpKnowledge.graphAdd")}
-      onSubmit={form.submit}
+      valid={!aliasError && !standardError}
+      onSubmit={() =>
+        onSubmit({ source: { term: standard }, target: { alias } })
+      }
     >
-      <Form
-        className={drawerStyles.form}
-        form={form}
-        layout="vertical"
-        clearOnDestroy
-        disabled={drawer.busy || drawer.disabled}
-        onFinish={({ alias, standard }) =>
-          onSubmit({
-            source: { term: standard.trim() },
-            target: { alias: alias.trim() },
-          })
-        }
-      >
-        <div className="mb-5">
-          <Alert
-            type="info"
-            showIcon
-            title={t("aidpKnowledge.graphMappingScopeNote")}
-          />
-        </div>
-        <Form.Item
-          name="alias"
-          label={t("aidpKnowledge.graphMappingEntity")}
-          rules={[
-            {
-              required: true,
-              whitespace: true,
-              message: t("aidpKnowledge.graphAliasRequired"),
-            },
-          ]}
-        >
-          <Input
-            maxLength={200}
-            placeholder={t("aidpKnowledge.graphAliasExample")}
-          />
-        </Form.Item>
-        <Form.Item
-          name="standard"
-          label={t("aidpKnowledge.graphMappingStandard")}
-          extra={t("aidpKnowledge.graphAliasStandardHint")}
-          dependencies={["alias"]}
-          rules={[
-            {
-              required: true,
-              whitespace: true,
-              message: t("aidpKnowledge.graphStandardRequired"),
-            },
-            ({ getFieldValue }) => ({
-              validator: async (_, value?: string) => {
-                if (
-                  value?.trim() &&
-                  value.trim() === getFieldValue("alias")?.trim()
-                ) {
-                  throw new Error(t("aidpKnowledge.graphAliasSameError"));
-                }
-              },
-            }),
-          ]}
-        >
-          <Input
-            maxLength={200}
-            placeholder={t("aidpKnowledge.graphSourceExample")}
-          />
-        </Form.Item>
-      </Form>
-    </TripleDrawer>
+      <TripleField
+        name="alias"
+        label={t("aidpKnowledge.graphMappingEntity")}
+        tooltip={t("aidpKnowledge.graphAliasHint")}
+        placeholder={t("aidpKnowledge.graphAliasExample")}
+        input={alias}
+        error={aliasError}
+      />
+      <TripleField
+        name="standard"
+        label={t("aidpKnowledge.graphMappingStandard")}
+        tooltip={t("aidpKnowledge.graphAliasStandardHint")}
+        placeholder={t("aidpKnowledge.graphSourceExample")}
+        input={standard}
+        error={standardError}
+      />
+    </TripleFormDrawer>
   );
 }
 
@@ -221,8 +213,7 @@ export function EditMappingDrawer({
 }: DrawerProps<string> & { mapping: AidpGraphMappingRecord | null }) {
   const { t } = useTranslation();
   const [form] = Form.useForm<{ standard: string }>();
-  const input = Form.useWatch("standard", form);
-  const standard = input?.trim() ?? "";
+  const standard = Form.useWatch("standard", form)?.trim();
   const error = !standard
     ? t("aidpKnowledge.graphNewStandardRequired")
     : standard === mapping?.standard
@@ -230,64 +221,45 @@ export function EditMappingDrawer({
       : standard === mapping?.entity
         ? t("aidpKnowledge.graphAliasSameError")
         : undefined;
-  const visibleError = input === undefined ? undefined : error;
 
   return (
-    <Form
+    <TripleFormDrawer
+      {...drawer}
       form={form}
-      component={false}
-      layout="vertical"
-      preserve={false}
-      disabled={drawer.busy || drawer.disabled}
-      onFinish={() => {
-        if (!error && !drawer.disabled && !drawer.busy) onSubmit(standard);
-      }}
+      title={t("aidpKnowledge.graphEditMapping")}
+      submitLabel={t("common.save")}
+      valid={!error}
+      onSubmit={() => onSubmit(standard)}
     >
-      <TripleDrawer
-        {...drawer}
-        title={t("aidpKnowledge.graphEditMapping")}
-        submitLabel={t("common.save")}
-        disabled={drawer.disabled || !!error}
-        onSubmit={form.submit}
-      >
-        <div className="mb-5 break-words">
-          <Descriptions
-            size="small"
-            column={1}
-            colon={false}
-            styles={{ label: { width: 116 } }}
-            items={[
-              {
-                key: "alias",
-                label: t("aidpKnowledge.graphMappingEntity"),
-                children: mapping?.entity,
-              },
-              {
-                key: "standard",
-                label: t("aidpKnowledge.graphCurrentStandard"),
-                children: mapping?.standard,
-              },
-            ]}
-          />
-        </div>
-        <div className={drawerStyles.form}>
-          <Form.Item
-            name="standard"
-            label={t("aidpKnowledge.graphNewStandardLabel")}
-            required
-            validateStatus={visibleError ? "error" : undefined}
-            help={visibleError}
-            extra={t("aidpKnowledge.graphAliasStandardHint")}
-          >
-            <Input
-              maxLength={200}
-              aria-invalid={!!visibleError}
-              placeholder={t("aidpKnowledge.graphNewStandard")}
-              onPressEnter={form.submit}
-            />
-          </Form.Item>
-        </div>
-      </TripleDrawer>
-    </Form>
+      <div className="mb-5 break-words">
+        <Descriptions
+          size="small"
+          column={1}
+          colon={false}
+          styles={{ label: { width: 116 } }}
+          items={[
+            {
+              key: "alias",
+              label: t("aidpKnowledge.graphMappingEntity"),
+              children: mapping?.entity,
+            },
+            {
+              key: "standard",
+              label: t("aidpKnowledge.graphCurrentStandard"),
+              children: mapping?.standard,
+            },
+          ]}
+        />
+      </div>
+      <TripleField
+        name="standard"
+        label={t("aidpKnowledge.graphNewStandardLabel")}
+        tooltip={t("aidpKnowledge.graphNewStandardHint")}
+        placeholder={t("aidpKnowledge.graphNewStandard")}
+        input={standard}
+        error={error}
+        onPressEnter={form.submit}
+      />
+    </TripleFormDrawer>
   );
 }
