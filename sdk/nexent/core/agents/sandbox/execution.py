@@ -37,7 +37,7 @@ from collections.abc import Callable
 from concurrent.futures import CancelledError as FuturesCancelledError
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextlib import closing, contextmanager
-from contextvars import Context, copy_context
+from contextvars import Context, ContextVar, copy_context
 from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1293,6 +1293,43 @@ class _ToolBridge:
         self._server.server_close()
 
 
+_task_launch = ContextVar("task_kernel_launch", default=None)
+_TASK_KERNEL_NAME = "nexent-task"
+
+
+def _kernel_policy(workspace, network_enabled, bridge, endpoint=None):
+    port = None
+    if bridge is not None or endpoint:
+        endpoint = endpoint or getattr(bridge, "_endpoint", None)
+        port = urlsplit(endpoint).port if endpoint else bridge.port
+        if type(port) is not int:
+            raise PermissionError("Invalid sandbox callback port")
+    return dict(root=str(workspace.container_root), callback_port=port, network_enabled=network_enabled)
+
+
+@contextmanager
+def _launch_task_kernel(config, environment, logger_, host_tools):
+    """Reserve the existing callback port before the kernel inherits its restrictions."""
+    if environment.task_workspace is None:
+        yield
+        return
+    bridge = None
+    if host_tools and config.level == SandboxLevel.DOCKER:
+        bridge = _ToolBridge(logger_, request_timeout_seconds=config.host_tool_timeout_seconds)
+    try:
+        endpoint = config.callback_endpoint if host_tools and config.level == SandboxLevel.KUBERNETES else None
+        policy = _kernel_policy(environment.task_workspace, config.network_disabled is False, bridge, endpoint)
+        token = _task_launch.set((policy, bridge))
+        try:
+            yield
+        finally:
+            _task_launch.reset(token)
+    except BaseException:
+        if bridge is not None:
+            bridge.close()
+        raise
+
+
 def _install_host_tool_bridge(
     executor: Any,
     logger_: logging.Logger,
@@ -1305,7 +1342,8 @@ def _install_host_tool_bridge(
 
     fixed_registry = (getattr(executor, '_callback_registry', None)
                       if getattr(executor, '_nexent_backend', None) == 'kubernetes' else None)
-    bridge = _ToolBridge(
+    launch = _task_launch.get()
+    bridge = (launch and launch[1]) or _ToolBridge(
         logger_, request_timeout_seconds=request_timeout_seconds,
         **({'registry': fixed_registry, 'endpoint': executor._callback_endpoint} if fixed_registry is not None else {}),
     )
@@ -1854,6 +1892,7 @@ class _JupyterKernelLease:
 
     _nexent_kernel_lease = True
     _task_workspace: SandboxWorkspace | None = None
+    _task_policy: dict | None = None
     _docker_references = None
     _task_state = None
     _task_network_enabled = False
@@ -1878,6 +1917,8 @@ class _JupyterKernelLease:
             raise ValueError("Sandbox WebSocket receive timeout must be positive")
         self._requests = container_executor.tls_client.http
         self._ssl_context = container_executor.tls_client.ssl_context
+        launch = _task_launch.get()
+        self._task_policy = launch[0] if launch else None
         self.kernel_id = self._create_kernel()
         self._channel_session_id = secrets.token_hex(16)
         self.ws_url = self._build_channels_url(self.kernel_id)
@@ -1890,26 +1931,22 @@ class _JupyterKernelLease:
         self._cancellation_scope: Optional[RunCancellationScope] = None
 
     def _confine_task(self, workspace: SandboxWorkspace) -> None:
-        """Apply the image policy before tools, variables or working directory setup."""
-        root = json.dumps(str(workspace.container_root))
-        bridge = getattr(self, "_nexent_tool_bridge", None)
-        port = None
-        if bridge is not None:
-            endpoint = getattr(bridge, "_endpoint", None)
-            port = urlsplit(endpoint).port if endpoint else bridge.port
-            if type(port) is not int:
-                raise PermissionError("Invalid sandbox callback port")
+        """Refuse a default or mismatched kernel before any application code runs."""
+        expected = _kernel_policy(workspace, self._task_network_enabled, getattr(self, "_nexent_tool_bridge", None))
         self.run_code_raise_errors(
-            "import runpy as _nexent_runpy\n"
-            f"_nexent_runpy.run_path('/usr/local/libexec/nexent/task_guard.py')['confine']("
-            f"{root}, callback_port={port}, network_enabled={self._task_network_enabled})"
+            "import sys as _nexent_sys\n"
+            f"if getattr(_nexent_sys, '_nexent_task_policy', None) != {expected!r}:\n"
+            "    raise PermissionError('Missing or incorrect sandbox kernel policy')\n"
         )
         self._task_workspace = workspace
 
     def _create_kernel(self) -> str:
         """Create kernels using this owner's pinned trust, including on recovery."""
+        options = {}
+        if self._task_policy is not None:
+            options["json"] = {"name": _TASK_KERNEL_NAME, "env": {"KERNEL_NEXENT_TASK": json.dumps(self._task_policy)}}
         response = self._requests.post(
-            f"{self.base_url}/api/kernels", timeout=self._receive_timeout_seconds,
+            f"{self.base_url}/api/kernels", timeout=self._receive_timeout_seconds, **options,
         )
         if response.status_code != 201:
             raise RuntimeError(f"Jupyter kernel creation failed (status={response.status_code})")
@@ -4264,7 +4301,7 @@ def build_python_executor(
             with pool.acquire_environment(
                 strict_config, logger_, session=session, cancellation_scope=cancellation_scope,
                 check_policy=check_policy, host_tools_exist=host_tools_exist,
-            ) as environment:
+            ) as environment, _launch_task_kernel(strict_config, environment, logger_, host_tools_exist):
                 if session is not None:
                     executor = pool.acquire(
                         strict_config, logger_, host_tools_exist,

@@ -2,6 +2,7 @@
 
 """Shared task bootstrap and Skill execution on an already verified lease."""
 
+import json
 from concurrent.futures import CancelledError
 from pathlib import PurePosixPath
 from threading import Event
@@ -19,7 +20,6 @@ def test_preopened_file_or_directory_refuses_dispatch(mocker, mode):
     mocker.patch.object(task_guard, "os")
     task_guard.os.listdir.return_value = ["0", "17"]
     task_guard.os.fstat.side_effect = [SimpleNamespace(st_mode=0o010600), SimpleNamespace(st_mode=mode)]
-    mocker.patch.dict(task_guard.sys.modules, {"IPython": None})
     with pytest.raises(PermissionError, match="open file or directory"):
         task_guard._check_descriptors()
     task_guard.os.close.assert_not_called()
@@ -54,7 +54,7 @@ def test_replayed_bootstrap_restricts_task_before_workspace_access(resources, ba
     kernel._confine_task(resources.workspace_mapping)
     resources._initialize_sandbox_workspaces_impl([kernel])
     code = "\n".join(call.args[0] for call in kernel.run_code_raise_errors.call_args_list)
-    assert code.index("task_guard.py") < code.index("chdir(")
+    assert code.index("_nexent_task_policy") < code.index("chdir(")
     assert str(resources.workspace_mapping.container_root) in code.split("chdir(")[0]
     compile(code, "<bootstrap>", "exec")
 
@@ -74,7 +74,7 @@ def test_kernel_replacement_confines_before_restoring_state(resources, mocker):
     kernel._cached_variables, kernel._cached_tools = {}, {}
     kernel._kernel_bootstrap_code = ["workspace"]
     order = []
-    kernel.run_code_raise_errors = lambda code: order.append("guard" if "task_guard.py" in code else code)
+    kernel.run_code_raise_errors = lambda code: order.append("guard" if "_nexent_task_policy" in code else code)
     for name in ("send_variables", "send_tools"):
         mocker.patch("nexent.core.agents.sandbox.compatibility.RemotePythonExecutor." + name,
                      side_effect=lambda *args, label=name: order.append(label))
@@ -121,7 +121,7 @@ def test_kernel_allows_only_existing_callback_port(resources, bridge, port):
     kernel._nexent_tool_bridge = bridge
     kernel._confine_task(resources.workspace_mapping)
     code = kernel.run_code_raise_errors.call_args.args[0]
-    assert f"callback_port={port}" in code
+    assert f"'callback_port': {port}" in code
 
 
 def test_docker_cancel_signals_only_the_live_exec_and_waits_for_exit(resources, mocker):
@@ -249,8 +249,6 @@ def test_task_policy_grants_only_pinned_paths_and_callback(resources, mocker, on
     libc = mocker.patch.object(ctypes, "CDLL").return_value
     libc.prctl.return_value = 0
     mocker.patch.object(launcher, "open", mock_open(read_data="CapEff: 0\nCapPrm: 0\n"), create=True)
-    history = Mock()
-    mocker.patch.dict(task_guard.sys.modules, {"IPython": Mock(get_ipython=lambda: SimpleNamespace(history_manager=history))})
     fs = mocker.patch.object(launcher, "os", wraps=os)
     mocker.patch.object(task_guard, "os", fs)
     for key in ("O_PATH", "O_DIRECTORY", "O_CLOEXEC", "O_NOFOLLOW"):
@@ -265,7 +263,7 @@ def test_task_policy_grants_only_pinned_paths_and_callback(resources, mocker, on
         return SimpleNamespace(st_uid=0, st_mode=0o40750)
 
     fs.fstat.side_effect = inspect_fd
-    fs.open.side_effect = [21, FileNotFoundError(), 22, 23, 24, 25, 26, FileNotFoundError(), 27]
+    fs.open.side_effect = [21, FileNotFoundError(), 22, 23, 24, 25, 26, FileNotFoundError(), 27, 28]
     fs.close = Mock()
     paths, rights, ports = {}, {}, []
 
@@ -295,15 +293,12 @@ def test_task_policy_grants_only_pinned_paths_and_callback(resources, mocker, on
 
     libc.syscall.side_effect = syscall
     task_guard.confine(str(resources.workspace_mapping.container_root), callback_port=5014, network_enabled=online)
-    history.save_thread.stop.assert_called_once()
-    history.db.close.assert_called_once()
-    assert not history.enabled
     assert set(ports) == ({5014, 80, 443} if online else {5014})
     assert rights[paths[b"inputs"]] == launcher._READ_FILE | launcher._READ_DIR
     assert all(rights[paths[name]] & launcher._WRITE_FILE for name in (b"outputs", b"tmp", b".cache"))
     assert rights[21] & launcher._EXECUTE and not rights[21] & launcher._WRITE_FILE
     assert not (set(paths.values()) - {paths[n] for n in (b"inputs", b"outputs", b"tmp", b".cache")}) & rights.keys()
-    network_files = [25, 26, 27] if online else []
+    network_files = [25, 26, 27, 28] if online else []
     assert all(not rights[fd] & launcher._WRITE_FILE for fd in network_files)
     assert sorted(c.args[0] for c in fs.close.call_args_list) == sorted([*paths.values(), 21, 22, 23, 24, 60, *network_files])
 
@@ -514,3 +509,90 @@ def test_supervisor_reaps_even_when_group_already_exited(mocker, exit_code):
     child.wait.assert_called_once()
     mocker.patch.object(task_guard.select, "select", return_value=([0], [], []))
     assert task_guard.supervise(["python"], 1) == 130
+
+
+@pytest.mark.parametrize("backend", ["docker", "kubernetes"])
+def test_task_kernel_request_survives_replacement_and_rejects_wrong_policy(resources, mocker, backend):
+    config = resources.sandbox_config
+    config.level = execution.SandboxLevel(backend)
+    config.callback_endpoint = "http://callback:5001/invoke"
+    config.network_disabled = False
+    env = SimpleNamespace(task_workspace=resources.workspace_mapping)
+    bridge = mocker.patch.object(execution, "_ToolBridge").return_value
+    bridge.port, bridge._endpoint = 5002, None
+    owner = Mock(host="localhost", port=8080, installed_packages=[], _nexent_backend=backend)
+    post = owner.tls_client.http.post
+    post.return_value.status_code = 201
+    post.return_value.json.return_value = {"id": "one"}
+    with execution._launch_task_kernel(config, env, Mock(), True):
+        kernel = execution._JupyterKernelLease(owner, Mock())
+    assert execution._task_launch.get() is None
+    kernel._create_kernel()
+    assert post.call_count == 2 and post.call_args_list[0] == post.call_args_list[1]
+    request = post.call_args.kwargs["json"]
+    assert request["name"] == "nexent-task"
+    expected = dict(root=str(env.task_workspace.container_root), network_enabled=True,
+                    callback_port=5002 if backend == "docker" else 5001)
+    assert json.loads(request["env"]["KERNEL_NEXENT_TASK"]) == expected
+    kernel._task_network_enabled = True
+    kernel._nexent_tool_bridge = SimpleNamespace(port=expected["callback_port"])
+    kernel.run_code_raise_errors = Mock()
+    kernel._confine_task(env.task_workspace)
+    code = kernel.run_code_raise_errors.call_args.args[0]
+    with pytest.raises(PermissionError):
+        exec(code, {})
+    mocker.patch.object(task_guard.sys, "_nexent_task_policy", expected, create=True)
+    exec(code, {})
+
+
+def test_callback_allocation_is_released_when_start_fails(resources, mocker):
+    bridge = mocker.patch.object(execution, "_ToolBridge").return_value
+    bridge.port, bridge._endpoint = None, None
+    env = SimpleNamespace(task_workspace=resources.workspace_mapping)
+    with pytest.raises(PermissionError, match="callback"):
+        with execution._launch_task_kernel(resources.sandbox_config, env, Mock(), True):
+            pytest.fail("invalid callback must prevent startup")
+    bridge.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_image_confines_before_ipykernel_initialization(tmp_path, mocker, online):
+    import os
+    import site
+    import sys
+
+    (tmp_path / "tmp").mkdir()
+    (tmp_path / "outputs").mkdir()
+    connection = tmp_path / "gateway.json"
+    connection.write_bytes(b"{}")
+    policy = dict(root=str(tmp_path), network_enabled=online, callback_port=None)
+    mocker.patch.dict(os.environ, KERNEL_NEXENT_TASK=json.dumps(policy))
+    mocker.patch.object(sys, "path", sys.path[:])
+    mocker.patch.object(sys, "_nexent_task_policy", None, create=True)
+    mocker.patch.object(site, "USER_BASE", "old")
+    mocker.patch.object(site, "USER_SITE", "old")
+    mocker.patch.object(task_guard.os, "chdir")
+    guard = mocker.patch.object(task_guard, "confine")
+    app = Mock()
+    mocker.patch.dict(sys.modules, {"ipykernel.kernelapp": SimpleNamespace(IPKernelApp=app)})
+    def instance():
+        guard.assert_called_once_with(**policy)
+        return app
+
+    app.instance.side_effect = instance
+    task_guard.start_kernel(connection)
+    assert sys._nexent_task_policy == policy
+    argv = app.initialize.call_args.args[0]
+    assert argv[1].startswith(os.environ["HOME"]) and "--HistoryManager.enabled=False" in argv
+    assert not os.path.exists(argv[1])
+    app.start.assert_called_once_with()
+    if online:
+        assert sys.path[0] == site.getusersitepackages()
+        assert os.environ["PYTHONUSERBASE"] == str(tmp_path) + "/tmp/python-user"
+        magic = app.shell.register_magic_function.call_args.args[0]
+        run = mocker.patch.object(task_guard.subprocess, "run")
+        magic('install --user "my package.whl"')
+        assert run.call_args.args[0] == [sys.executable, "-m", "pip", "install", "--user", "my package.whl"]
+        run.return_value.check_returncode.assert_called_once_with()
+    else:
+        app.shell.register_magic_function.assert_not_called()

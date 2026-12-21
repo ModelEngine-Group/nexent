@@ -132,7 +132,7 @@ class SandboxRuntimeRecovery:
                     or SandboxOwner(**record.owner) != owner):
                 continue
             if record.phase == 'ACTIVE' and not any(
-                    key.startswith('process:') and ref for key, ref in record.execution_refs.items()):
+                    key.startswith(('process:', 'kernel:')) and ref for key, ref in record.execution_refs.items()):
                 continue
             expected = workspace.run_path(record.tenant_id, record.user_id, record.run_id)
             if (Path(record.workspace_path) != expected or any(

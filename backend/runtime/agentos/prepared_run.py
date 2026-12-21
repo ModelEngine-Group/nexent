@@ -371,15 +371,27 @@ async def _finish_producer(runner, monitor, identity, journal, status, slot=None
         slot.cancel_worker()
         if slot.worker is not None and not slot.worker.done():
             await asyncio.gather(asyncio.wrap_future(slot.worker), return_exceptions=True)
+
+    started = False
+
+    def commit():
+        nonlocal started
+        started = True
+        return _commit_terminal(identity, status, slot)
+
     try:
-        finished, status = await run_blocking(
-            "agentos-prepared-finish", _commit_terminal, identity, status, slot,
-            lane="run-finalization", owner="runtime",
-        )
-    except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut) as exc:
-        if isinstance(exc, THREAD_CAPACITY_ERRORS):
-            # The worker has exited and finish_execution never started. Allow lease expiry.
-            untrack_execution(identity)
+        while True:
+            try:
+                finished, status = await run_blocking(
+                    "agentos-prepared-finish", commit, lane="run-finalization", owner="runtime",
+                )
+                break
+            except (ThreadCapacityExceeded, ThreadQueueTimedOut):
+                if started:
+                    raise
+                # Retain cleanup ownership until the managed lane admits this worker.
+                await asyncio.sleep(0.05)
+    except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut):
         logger.exception("Prepared AgentOS terminal will be reconciled run_id=%s", identity.run_id)
         return False
     if finished:

@@ -3,6 +3,7 @@
 """Image entry point for a shared task's kernel bootstrap and one-shot Skill."""
 
 import errno
+import json
 import os
 import select
 import signal
@@ -23,15 +24,6 @@ else:
 
 def _check_descriptors():
     """Landlock cannot revoke an open file. Reject the whole lease before user code."""
-    ipython = sys.modules.get("IPython")
-    shell = ipython.get_ipython() if ipython is not None else None
-    if shell is not None:
-        history = shell.history_manager
-        if history.save_thread is not None:
-            history.save_thread.stop()
-        history.enabled = False
-        history.db.close()
-        history.init_db()
     for name in os.listdir("/proc/self/fd"):
         try:
             mode = os.fstat(int(name)).st_mode
@@ -89,7 +81,8 @@ def confine(root: str, *, callback_port=None, network_enabled=False):
         if network_enabled is True:
             # Web downloads need DNS and CA roots, never the gateway or arbitrary local ports.
             ports += (80, 443)
-            for path in ("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ssl/certs"):
+            for path in ("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ssl/certs",
+                         "/etc/debian_version"):
                 try:
                     fd = os.open(path, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
                 except FileNotFoundError:
@@ -98,6 +91,54 @@ def confine(root: str, *, callback_port=None, network_enabled=False):
                 launcher._protected(fd)
                 rights[fd] = read if path.endswith("/certs") else launcher._READ_FILE
         launcher.restrict({}, abi, listing=False, rights=rights, tcp_ports=ports)
+
+
+def start_kernel(connection_file):
+    """Apply the policy before importing site packages or starting any IPython threads."""
+    import site
+    import tempfile
+    from pathlib import Path
+
+    policy = json.loads(os.environ.pop("KERNEL_NEXENT_TASK"))
+    root = policy["root"]
+    # Only the gateway-supplied connection file is needed from outside the task.
+    connection = Path(connection_file).read_bytes()
+    confine(**policy)
+    os.chdir(root + "/outputs")
+    tmp = root + "/tmp"
+    home = tempfile.mkdtemp(dir=tmp)
+    os.environ.update(HOME=home, TMPDIR=tmp, IPYTHONDIR=home, JUPYTER_RUNTIME_DIR=home)
+    path = Path(home, "kernel.json")
+    path.write_bytes(connection)
+    sys.path.extend(site.getsitepackages())
+    if policy["network_enabled"]:
+        os.environ["PYTHONUSERBASE"] = tmp + "/python-user"
+        site.USER_BASE = site.USER_SITE = None
+        sys.path.insert(0, site.getusersitepackages())
+
+    from ipykernel.kernelapp import IPKernelApp
+
+    sys._nexent_task_policy = policy
+    app = IPKernelApp.instance()
+    try:
+        app.initialize(["-f", str(path), "--HistoryManager.enabled=False"])
+    finally:
+        path.unlink(missing_ok=True)
+    if policy["network_enabled"]:
+        # IPython's default %pip uses a pseudo-terminal. Keep /dev/pts inaccessible.
+        app.shell.register_magic_function(_pip, "line", "pip")
+    app.start()
+
+
+def _pip(line):
+    import importlib
+    import shlex
+
+    result = subprocess.run([sys.executable, "-m", "pip", *shlex.split(line)],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(result.stdout)
+    result.check_returncode()
+    importlib.invalidate_caches()
 
 
 def supervise(argv, seconds):
@@ -135,6 +176,8 @@ def supervise(argv, seconds):
 if __name__ == "__main__":
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
         sys.exit(125)
+    if sys.argv[1] == "--kernel":
+        sys.exit(start_kernel(sys.argv[2]))
     workspace = sys.argv[1]
     confine(workspace, network_enabled=os.environ.pop("NEXENT_TASK_NETWORK", "") == "online")
     os.environ["TMPDIR"] = workspace + "/tmp"

@@ -536,3 +536,38 @@ async def test_summary_discovery_binds_the_signed_loaded_checkpoint(monkeypatch,
         assert summary["history_tokens_after"] == 4000
     else:
         discover.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("inside", [False, True])
+async def test_finalization_retains_cleanup_until_admitted(monkeypatch, inside):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    journal = AsyncMock()
+    slot = SimpleNamespace(cleanup=Mock(), cancel_worker=Mock(), worker=None)
+    full = ThreadCapacityExceeded("run-finalization", capacity=1, queued=0)
+    finish = Mock(return_value=True, side_effect=full if inside else None)
+    attempts = []
+
+    async def submit(task, fn, *args, lane, owner):
+        assert lane == "run-finalization" and owner == "runtime"
+        attempts.append(task)
+        if len(attempts) <= 2:
+            slot.cleanup.assert_not_called()
+            raise full if len(attempts) == 1 else ThreadQueueTimedOut(lane, timeout_seconds=1)
+        assert len(attempts) == 3
+        return fn(*args)
+
+    monkeypatch.setattr(prepared_run, "run_blocking", submit)
+    monkeypatch.setattr(prepared_run, "finish_execution", finish)
+    untrack = Mock()
+    monkeypatch.setattr(prepared_run, "untrack_execution", untrack)
+    runner, monitor = (asyncio.create_task(asyncio.sleep(10)) for _ in range(2))
+    result = await prepared_run._finish_producer(runner, monitor, identity, journal, "completed", slot)
+    assert result is not inside
+    slot.cleanup.assert_called_once_with()
+    finish.assert_called_once_with(identity, "completed")
+    untrack.assert_not_called()
+    if inside:
+        journal.repair_terminal.assert_not_awaited()
+    else:
+        journal.repair_terminal.assert_awaited_once_with("completed")

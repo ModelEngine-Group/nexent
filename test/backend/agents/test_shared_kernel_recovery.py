@@ -102,9 +102,11 @@ def test_standalone_skill_recovery_after_controller_exit(pair, monkeypatch, proo
     p.api.delete_namespaced_service.assert_not_called()
 
 
-def test_shared_recovery_is_scoped_and_idempotent(pair):
+@pytest.mark.parametrize("active", [True, False])
+def test_shared_recovery_is_scoped_and_idempotent(pair, active):
     p = pair
-    p.life.unknown(p.holder)
+    if not active:
+        p.life.unknown(p.holder)
     for index in range(2):
         result = p.engine.recover(startup=True)
         assert result["recovered_runs"] == 1 - index and not result["unknown_owners"]
@@ -130,12 +132,12 @@ def test_last_shared_run_does_not_retire_live_pod(pair):
     p.api.delete_namespaced_service.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["live", "active", "service", "restart", "absent", "mismatch", "lost", "process", "deleting", "still_running", "path", "owner"])
+@pytest.mark.parametrize("case", ["live", "service", "restart", "absent", "mismatch", "lost", "process", "deleting", "still_running", "path", "owner"])
 def test_unproved_recovery_keeps_task_and_peer(pair, case):
     p = pair
     if case == "process":
         p.life.begin("process")
-    if case != "active":
+    if case != "live":
         p.life.unknown(p.holder)
     if case == "live":
         p.observer.process_stopped.return_value = False
