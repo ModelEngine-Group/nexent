@@ -115,9 +115,17 @@ The JSON editor marked `doc_type` for clearing and retained seconds in `effectiv
 
 ## Task type filter
 
-The dropdown contained all 12 AIDP task types with one ontology import entry. Selecting the metadata indexing action requested page one with `task_type=metadata_index_create` and returned the matching task. A simulated JSON failure displayed its localized explanation and error code.
+The dropdown contained all 12 AIDP task types with one ontology import entry. Selecting the metadata indexing action requested page one with `task_type=metadata_index_create` and returned the matching task.
 
 ![Updated task labels and ontology counters](types.png)
+
+## Task failure messages
+
+Chromium checked the task list on [2faa7a887](https://github.com/ModelEngine-Group/nexent/commit/2faa7a887474e9b0ea54be6e7529e8b6d6163c78) with the Windows frontend, WSL services and the AIDP mock. Both a failed task and a partially successful import returned an error object with a message, code and detail. The popover displayed only `error_message.message`. The code, raw detail and copy control were absent.
+
+The partial import example reported 51 failures out of 300 items. Separate browser checks confirmed that blank messages, objects without a message and string payloads left the details action hidden.
+
+![Partially successful ontology import showing the message from AIDP](task-message.png)
 
 ## Export failures
 
