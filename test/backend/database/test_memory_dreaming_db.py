@@ -285,7 +285,7 @@ def test_ac076_update_audit_replaces_normalized_decisions(monkeypatch):
     decision_query.filter.return_value.delete.assert_called_once_with(
         synchronize_session=False
     )
-    session.commit.assert_called_once()
+    session.flush.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -500,4 +500,4 @@ def test_finishing_a_batch_records_checkpoint_and_enqueues_at_most_one_successor
         successor, = session.add.call_args.args
         assert (successor.tenant_id, successor.user_id, successor.agent_id) == ("t", "u", "a")
         assert (successor.trigger_source, successor.status) == ("schedule", "queued")
-    session.commit.assert_called_once()
+    session.flush.assert_called_once()

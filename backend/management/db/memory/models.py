@@ -15,7 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.sql import func
 
 from infrastructure.rdb.memory_provider_models import (
@@ -86,6 +86,9 @@ class MemoryDreamingAudit(TableBase):
     error = Column(Text)
     lock_owner = Column(String(100), nullable=True)
     lock_until = Column(TIMESTAMP(timezone=False), nullable=True)
+    available_at = Column(TIMESTAMP(timezone=False))
+    retry_count = Column(Integer, nullable=False, server_default="0")
+    draft = Column(JSONB(none_as_null=True))
 
 
 class MemoryDreamingDecision(TableBase):

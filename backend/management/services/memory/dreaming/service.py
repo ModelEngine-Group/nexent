@@ -27,7 +27,9 @@ from contracts.constants.environment import (
 from infrastructure.memory.telemetry import (
     TRACE_DETAIL_LIMIT, TRACE_PAYLOAD_ITEMS, memory_facts, memory_payload, memory_payload_enabled, memory_sample, memory_span, memory_text,
 )
+from infrastructure.rdb.client import bound_ambient_session, get_db_session
 from management.db.memory import dreaming as memory_dreaming_db
+from management.services.memory.dreaming import drafts
 from management.db.memory import long_term as memory_long_term_db
 from management.db.memory import record as memory_record_db
 from management.db.memory import retrieval_hit as memory_retrieval_hit_db
@@ -413,6 +415,7 @@ class MemoryDreamingService:
         run_id: Optional[int] = None,
         trigger_source: str = "manual",
         batch_limit: int | None = None,
+        scheduled: bool = False,
     ) -> Dict[str, Any]:
         # Yield the scheduler slot within one lease interval, across all model stages and retries.
         deadline = monotonic() + DREAMING_SCHEDULER_LEASE_SECONDS
@@ -438,6 +441,9 @@ class MemoryDreamingService:
         }) as run_span, memory_dreaming_db.try_scope_lock(tenant_id, user_id, agent_id) as acquired:
             if not acquired:
                 memory_facts(run_span, outcome="lock_busy")
+                if scheduled:
+                    status = memory_dreaming_db.requeue(run_id, retry_reason="lock_busy")
+                    return {"run_id": run_id, "status": status, "reason": "lock_busy"}
                 result = {
                     "run_id": run_id,
                     "status": "skipped",
@@ -447,12 +453,35 @@ class MemoryDreamingService:
                     run_id, status="skipped", reason="lock_busy"
                 )
                 return result
+            state = None
             try:
                 if not dreaming_allowed(tenant_id, user_id):
                     raise DreamingDisabledError
+                state = memory_dreaming_db.get_draft(run_id) if scheduled else None
+                if state:
+                    def authorize(source_ids):
+                        config = get_user_configs(user_id)
+                        if not dreaming_allowed(tenant_id, user_id) or any(
+                            not memory_allowed_for_config(config, source)
+                            or not source_agent_allows_memory(tenant_id, source)
+                            for source in source_ids
+                        ):
+                            raise DreamingDisabledError
+
+                    return drafts.advance(
+                        run_id=run_id, tenant_id=tenant_id, user_id=user_id, agent_id=agent_id,
+                        state=state, deadline=deadline, authorize=authorize,
+                        summarize=self.summarizer or self._tenant_summarizer(tenant_id, user_id),
+                        oversized=lambda content: is_oversized_evidence(content, estimate_tokens_text(content) + 24),
+                    )
+                if scheduled and memory_dreaming_db.has_other_draft(tenant_id, user_id, agent_id, run_id):
+                    memory_dreaming_db.requeue(run_id)
+                    return {"run_id": run_id, "status": "queued", "reason": "scope_has_draft"}
                 with memory_span("memory.dreaming.evidence_window") as evidence_span:
                     prior_boundary, pending_ids = memory_dreaming_db.read_evidence_checkpoint(tenant_id, user_id, agent_id)
-                    through = memory_dreaming_db.read_evidence_cutoff(tenant_id, user_id)
+                    through = memory_dreaming_db.read_evidence_cutoff(
+                        tenant_id, user_id, **({"deadline": deadline} if scheduled else {}),
+                    )
                     since = through - timedelta(days=7)
                     if prior_boundary is not None:
                         since = max(since, prior_boundary)
@@ -589,10 +618,31 @@ class MemoryDreamingService:
                     if decision.candidate.memory_id in pending_ids and not decision.candidate.noise:
                         decision.promote = True
                         decision.reason = "eligible"
+                if scheduled and any(decision.promote for decision in decisions):
+                    parent = memory_long_term_db.get_active(tenant_id, "user", user_id)
+                    units = units_from_decisions(decisions, excluded_evidence_ids=set((parent or {}).get("evidence_ids") or []))
+                    if units:
+                        units.sort(key=lambda unit: int(unit.evidence_ids[0]) not in pending_ids)
+                        state = drafts.plan(parent, _evidence_batches(units), config_snapshot, through)
+                        selected = {int(unit.evidence_ids[0]) for unit in units}
+                        results = [{
+                            "memory_id": d.candidate.memory_id, "score": d.score,
+                            "noise": d.candidate.noise, "signal_count": d.metrics.signal_count,
+                            "context_diversity": d.metrics.context_diversity,
+                            "evidence_ids": [str(d.candidate.memory_id)], "event": "DEFER",
+                            "reason": "processing_deferred" if d.candidate.memory_id in selected
+                                      else "already_consolidated" if d.promote else d.reason,
+                            "archive_suggested": d.archive_suggested,
+                        } for d in decisions]
+                        state["decision_count"] = len(results)
+                        with get_db_session() as session, bound_ambient_session(session):
+                            memory_dreaming_db.update_audit(run_id, {"draft": state, "decisions": results})
+                            memory_dreaming_db.requeue(run_id)
+                        return {"run_id": run_id, "status": "queued"}
                 publication = self._build_version(
                     tenant_id, user_id, agent_id, run_id, decisions, config_snapshot,
                     pending_ids=pending_ids, batch_limit=batch_limit, deadline=deadline,
-                ) if any(decision.promote for decision in decisions) else None
+                ) if not scheduled and any(decision.promote for decision in decisions) else None
                 version = publication.version if publication else None
                 published_ids = publication.published_ids if publication else set()
                 carried_ids = publication.pending_ids if publication else set()
@@ -670,9 +720,31 @@ class MemoryDreamingService:
                     ),
                 )
                 return result
+            except TimeoutError as exc:
+                reason = "timeline_busy" if not state and isinstance(exc, memory_dreaming_db.DreamingCutoffBusy) else "batch_timeout"
+                if not scheduled:
+                    memory_dreaming_db.finish_audit(run_id, status="failed", reason=reason)
+                    raise DreamingRunError(reason) from exc
+                with get_db_session() as session, bound_ambient_session(session):
+                    status = memory_dreaming_db.requeue(run_id, retry_reason=reason, retries=2 if state else 6)
+                    if status == "failed":
+                        if state and state["stage"] == 0:
+                            memory_facts(run_span, outcome="map_batch_deferred")
+                            return drafts.defer_map_batch(run_id, state)
+                        memory_dreaming_db.discard_draft(run_id, status="failed", reason=reason)
+                memory_facts(run_span, outcome=reason, status=status)
+                return {"run_id": run_id, "status": status, "reason": reason}
+            except drafts.DraftInvalidated as exc:
+                memory_dreaming_db.discard_draft(run_id, status="skipped", reason="draft_invalidated")
+                memory_facts(run_span, outcome="draft_invalidated")
+                logger.info("Dreaming draft invalidated: run_id=%s reason=%s", run_id, exc)
+                return {"run_id": run_id, "status": "skipped", "reason": "draft_invalidated"}
             except DreamingDisabledError:
                 memory_facts(run_span, outcome="memory_disabled")
-                memory_dreaming_db.finish_audit(run_id, status="skipped", reason="memory_disabled")
+                if scheduled:
+                    memory_dreaming_db.discard_draft(run_id, status="skipped", reason="memory_disabled")
+                else:
+                    memory_dreaming_db.finish_audit(run_id, status="skipped", reason="memory_disabled")
                 return {"run_id": run_id, "status": "skipped", "reason": "memory_disabled"}
             except Exception as exc:
                 logger.exception(
@@ -683,7 +755,10 @@ class MemoryDreamingService:
                     run_id,
                 )
                 error = f"{type(exc).__name__}: Dreaming phase failed"
-                memory_dreaming_db.finish_audit(run_id, status="failed", error=error)
+                if scheduled:
+                    memory_dreaming_db.discard_draft(run_id, status="failed", error=error)
+                else:
+                    memory_dreaming_db.finish_audit(run_id, status="failed", error=error)
                 raise DreamingRunError(error) from exc
 
     def list_audits(

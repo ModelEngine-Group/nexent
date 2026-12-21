@@ -1028,3 +1028,17 @@ def test_agent_short_term_insert_locks_before_stamping_and_commit(monkeypatch, m
         "memory_type": "short_term", "content": "hello", "idempotency_key": "key",
     }) == 42
     session.commit.assert_called_once()
+
+
+def test_dreaming_source_fingerprints_uses_scoped_sql_and_share_lock(monkeypatch, mock_session_ctx):
+    session, ctx = mock_session_ctx
+    monkeypatch.setattr(memory_record_db, "get_db_session", lambda: ctx)
+    query = session.query.return_value
+    filtered = query.filter.return_value.filter.return_value
+    locked = filtered.order_by.return_value.with_for_update.return_value
+    locked.all.return_value = [(7, "a", "fingerprint")]
+    assert memory_record_db.dreaming_source_fingerprints(
+        "t", "u", "a", [7], for_share=True,
+    ) == [(7, "a", "fingerprint")]
+    assert ("in_", "memory_id", [7]) in query.filter.call_args.args
+    filtered.order_by.return_value.with_for_update.assert_called_once_with(read=True)

@@ -3,11 +3,13 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from pathlib import Path
 from threading import Event
+from time import monotonic
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
@@ -21,11 +23,13 @@ from infrastructure.rdb.memory_prompt import record_prompt_memory_hits
 from management.db.memory import record as memory_db
 from management.db.memory import retrieval_hit as recall_db
 from management.db.memory import dreaming as audit_db
+from management.db.memory import long_term as version_db
 from management.db.models import (
     AgentInfo, ConversationRecord, MemoryDreamingAudit, MemoryDreamingDecision,
     MemoryLongTermVersion, MemoryRecord, MemoryRetrievalHit, MemoryUserConfig,
 )
 from management.services.memory.dreaming import service as dreaming
+from management.services.memory.long_term import LongTermMemoryConflict, LongTermMemoryService
 from nexent.memory.dreaming import DreamingSummarizationOutput
 from nexent.memory.models import MemoryLayer, MemorySearchRequest, MemorySearchResult
 
@@ -36,6 +40,11 @@ def storage(monkeypatch):
     base = db_client.engine
     engine = base.execution_options(schema_translate_map={"nexent": schema})
     factory = sessionmaker(bind=engine)
+
+    @event.listens_for(engine, "before_cursor_execute", retval=True)
+    def use_disposable_schema(_conn, _cursor, statement, params, _context, _many):
+        return statement.replace("nexent.", f"{schema}."), params
+
     try:
         with engine.begin() as connection:
             connection.execute(CreateSchema(schema))
@@ -44,6 +53,8 @@ def storage(monkeypatch):
                 MemoryDreamingAudit, MemoryDreamingDecision, MemoryLongTermVersion,
             ):
                 model.__table__.create(connection)
+            migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_005_memory_drafts.sql"
+            connection.exec_driver_sql(migration.read_text())
         monkeypatch.setattr(db_client, "session_maker", factory)
         yield factory
     finally:
@@ -225,3 +236,93 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
     assert {row["memory_id"] for row in recall_db.aggregate_dreaming_stats(
         tenant, user, agent, since=lower, through=upper,
     )} == {old_before, old_after}
+
+
+@pytest.mark.case_id("MEM-DREAMING-D3-001")
+@pytest.mark.stage("D3")
+def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch):
+    tenant, user, agent = "tenant", "owner", "7"
+    monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: True)
+    monkeypatch.setattr(dreaming, "source_agent_allows_memory", lambda *_: True)
+    monkeypatch.setattr(dreaming, "get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
+    monkeypatch.setattr(dreaming, "DREAMING_BATCH_EVIDENCE_TOKENS", 40)
+
+    def seed(content):
+        return memory_db.insert_memory_record({
+            "tenant_id": tenant, "user_id": user, "agent_id": agent, "layer": "agent",
+            "memory_type": "short_term", "content": content, "idempotency_key": uuid4().hex,
+        })
+
+    ids = {seed("Enjoys afternoon walks."), seed("Prefers a desk facing a window.")}
+    legacy = "用户喜欢记录每周散步路线。" * 450
+    legacy_id = seed(legacy)
+    assert None not in ids and legacy_id
+
+    def summarize(request):
+        if any(unit.content == legacy for unit in request.units):
+            raise TimeoutError("Controlled timeout")
+        return DreamingSummarizationOutput(markdown="\n\n".join(
+            [request.prior_markdown or "## Preferences", *(
+                unit.content.removeprefix("## Preferences").strip() for unit in request.units if unit.is_new
+            )],
+        ))
+
+    runner = dreaming.MemoryDreamingService(record_service=object(), summarizer=summarize)
+    manual = LongTermMemoryService()
+    parent = manual.create_manual(tenant, user, "user", "## Preferences\n\nReads in the evening.", None)
+    manual_draft = manual.save_draft(tenant, user, "user", "## Preferences\n\nReads outdoors.", None, parent["version_id"])
+    run_id = audit_db.create_audit(tenant, user, agent, status="queued")
+    other_id = audit_db.create_audit(tenant, "other", agent, status="queued")
+
+    def tick(expected_id):
+        job = audit_db.claim_queued("worker", 120)
+        assert job and job["run_id"] == expected_id
+        try:
+            return runner.run(
+                tenant_id=tenant, user_id=job["user_id"], agent_id=agent, run_id=expected_id, scheduled=True,
+                min_score=0, min_recall_count=0, min_unique_queries=0,
+            )
+        finally:
+            assert audit_db.release_lease(expected_id, "worker")
+
+    with storage.begin() as writer:
+        audit_db.lock_memory_timeline(writer, tenant, user, shared=True)
+        started = monotonic()
+        assert tick(run_id)["reason"] == "timeline_busy"
+        assert monotonic() - started < 1
+        assert tick(other_id)["status"] == "completed"
+    assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (None, set())
+
+    def make_due():
+        with storage.begin() as session:
+            session.execute(text("UPDATE nexent.memory_dreaming_audit_t SET available_at = now() WHERE run_id = :run_id"),
+                            {"run_id": run_id})
+
+    make_due()
+    assert tick(run_id)["status"] == "queued"  # Persist the map plan.
+    assert tick(run_id)["status"] == "queued"  # Persist the first batch.
+    assert audit_db.get_draft(run_id)["position"] == 1
+    assert audit_db.claim_queued("lost-worker", 120)["run_id"] == run_id
+    assert audit_db.recover_stale(include_unexpired=True) == 1
+    for _ in range(12):
+        assert version_db.get_active(tenant, "user", user)["version_id"] == parent["version_id"]
+        assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (None, set())
+        make_due()
+        result = tick(run_id)
+        if result["status"] == "completed":
+            break
+    assert result["status"] == "completed"
+    assert set(map(int, result["version"]["evidence_ids"])) == ids
+    assert len(version_db.list_versions(tenant, "user", user)) == 2
+    cutoff, deferred = audit_db.read_evidence_checkpoint(tenant, user, agent)
+    assert cutoff is not None and deferred == {legacy_id}
+    assert audit_db.get_draft(run_id) is None
+    assert manual.get_draft(tenant, user, "user") == manual_draft
+    assert manual.get_draft(tenant, "other", "user") is None
+    with pytest.raises(LongTermMemoryConflict):
+        manual.save_draft(tenant, user, "user", "stale edit", None, parent["version_id"])
+    with pytest.raises(LongTermMemoryConflict):
+        manual.publish_draft(tenant, user, "user", manual_draft["revision"], parent["version_id"])
+    published = manual.publish_draft(tenant, user, "user", manual_draft["revision"], result["version"]["version_id"])
+    assert published["content"] == manual_draft["content"]
+    assert manual.get_draft(tenant, user, "user") is None

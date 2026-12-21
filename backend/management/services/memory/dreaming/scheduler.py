@@ -89,7 +89,7 @@ async def execute_dreaming(
     trigger_source = payload.get("trigger_source", "scheduler")
 
     try:
-        await run_blocking(
+        result = await run_blocking(
             "dreaming-execute",
             get_memory_dreaming_service().run,
             tenant_id=tenant_id,
@@ -97,12 +97,13 @@ async def execute_dreaming(
             agent_id=agent_id,
             run_id=int(job.job_id),
             trigger_source=trigger_source,
-            batch_limit=1,
+            scheduled=True,
             lane="dreaming",
             owner="config",
         )
         logger.info(
-            "Dreaming job completed: run_id=%s tenant=%s user=%s agent=%s",
+            "Dreaming job yielded: status=%s run_id=%s tenant=%s user=%s agent=%s",
+            result["status"],
             job.job_id,
             tenant_id,
             user_id,

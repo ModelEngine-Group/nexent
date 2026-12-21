@@ -130,6 +130,7 @@ export function MemoryManager() {
   const { token } = theme.useToken();
   const { t } = useTranslation("common");
   const [activeTab, setActiveTab] = useState<TabKey>("base");
+  const [visitedLongTerm, setVisitedLongTerm] = useState({ tenant: false, user: false });
   const [recordsByScope, setRecordsByScope] = useState(emptyRecordsByScope);
   const [config, setConfig] = useState<MemoryConfig>(defaultConfig);
   const [query, setQuery] = useState("");
@@ -721,6 +722,9 @@ export function MemoryManager() {
         activeKey={activeTab}
         onChange={(key) => {
           setActiveTab(key as TabKey);
+          if (key === "tenant" || key === "user") {
+            setVisitedLongTerm((visited) => ({ ...visited, [key]: true }));
+          }
           setQuery("");
           setStatusFilter("all");
           setAgentFilter("all");
@@ -756,13 +760,13 @@ export function MemoryManager() {
           }),
         ]}
       />
-      {activeTab === "base" ? (
-        renderBaseSettings()
-      ) : activeTab === "tenant" || activeTab === "user" ? (
-        <LongTermMemoryPanel scope={activeTab} />
-      ) : (
-        renderRecordTable()
-      )}
+      {activeTab === "base" && renderBaseSettings()}
+      {activeTab === "agent" && renderRecordTable()}
+      {(["tenant", "user"] as const).map((scope) => visitedLongTerm[scope] && (
+        <div key={scope} hidden={activeTab !== scope}>
+          <LongTermMemoryPanel scope={scope} />
+        </div>
+      ))}
 
       <Modal
         open={editorOpen}

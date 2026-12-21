@@ -258,6 +258,7 @@ def list_memory_records(
     include_deleted: bool = False,
     evidence_window: tuple[datetime, datetime] | None = None,
     pending_memory_ids: Collection[int] = (),
+    memory_ids: Collection[int] | None = None,
 ) -> List[Dict[str, Any]]:
     """List memory records with the standard isolation filters.
 
@@ -337,6 +338,8 @@ def list_memory_records(
         if not include_deleted:
             query = query.filter(MemoryRecord.delete_flag == "N")
 
+        if memory_ids is not None:
+            query = query.filter(MemoryRecord.memory_id.in_(memory_ids))
         if evidence_window is not None:
             from sqlalchemy import func, or_, select
 
@@ -638,3 +641,23 @@ def _utcnow():
     from datetime import datetime
 
     return datetime.utcnow()
+
+
+def dreaming_source_fingerprints(tenant_id, user_id, agent_id, memory_ids, *, for_share=False):
+    """Read eligible source identities and text fingerprints without returning the text."""
+    from sqlalchemy import func
+
+    with get_db_session() as session:
+        query = session.query(
+            MemoryRecord.memory_id, MemoryRecord.agent_id, func.md5(MemoryRecord.content).label("fingerprint"),
+        ).filter(
+            MemoryRecord.tenant_id == tenant_id, MemoryRecord.user_id == user_id,
+            MemoryRecord.layer == "agent", MemoryRecord.memory_type == "short_term",
+            MemoryRecord.status == "active", MemoryRecord.delete_flag == "N",
+            MemoryRecord.memory_id.in_(memory_ids),
+        )
+        if agent_id is not None:
+            query = query.filter(MemoryRecord.agent_id == agent_id)
+        if for_share:
+            query = query.order_by(MemoryRecord.memory_id).with_for_update(read=True)
+        return query.all()

@@ -28,9 +28,17 @@ case:
   - order: 4
     action: Defer a legacy oversized record on a controlled model timeout, insert a normal record, and run the next batch.
     expected: The normal record is published first, the legacy record remains deferred, and its stored content is unchanged.
+  - order: 5
+    action: Hold the timeline lock, run two users, then restart the worker with a partly mapped draft.
+    expected: The locked user is requeued, the other user completes, and the restarted worker resumes the same draft.
+  - order: 6
+    action: Finish map and reduce, then publish a previously autosaved manual draft.
+    expected: Dreaming activates one version with the checkpoint. The manual draft survives and publication requires the current active version.
   expected_results:
   - Value selection and processing budgets are independent of record count.
   - The normal candidate publishes while oversized evidence stays deferred.
+  - Existing published memory stays active between batches and survives task interruptions.
+  - Manual drafts remain private to the owner and survive Dreaming publication.
   forbidden_side_effects:
   - Evidence outside the first window with no fresh recall is never published.
   - Dreaming never truncates or rewrites the stored oversized content.
@@ -53,3 +61,8 @@ case:
     steps: [4]
     expected_results: [2]
     forbidden_side_effects: [2]
+  - id: AC-03
+    description: A queued Dreaming run yields on lock contention, resumes from durable batches and publishes atomically without consuming a manual draft.
+    steps: [5, 6]
+    expected_results: [3, 4]
+    forbidden_side_effects: []

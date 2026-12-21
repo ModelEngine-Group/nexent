@@ -115,3 +115,44 @@ def test_startup_recovery_includes_unexpired_running_leases(monkeypatch):
     sql_text = str(session.execute.call_args[0][0])
     assert "status = 'running'" in sql_text
     assert "lock_until < now()" not in sql_text
+
+
+def test_timeline_lock_respects_remaining_budget(monkeypatch):
+    from types import SimpleNamespace
+    from sqlalchemy.exc import OperationalError
+
+    session = _mock_session(monkeypatch)
+    monkeypatch.setattr(memory_dreaming_db, "monotonic", lambda: 1.0)
+    monkeypatch.setattr(memory_dreaming_db, "lock_memory_timeline", MagicMock(
+        side_effect=OperationalError("lock", {}, SimpleNamespace(pgcode="55P03")),
+    ))
+    with pytest.raises(memory_dreaming_db.DreamingCutoffBusy):
+        memory_dreaming_db.read_evidence_cutoff("t", "u", deadline=1.0625)
+    assert session.execute.call_args.args[1] == {"timeout": "62ms"}
+    session.reset_mock()
+    with pytest.raises(memory_dreaming_db.DreamingCutoffBusy):
+        memory_dreaming_db.read_evidence_cutoff("t", "u", deadline=0.9)
+    session.execute.assert_not_called()
+
+
+def test_draft_queue_progress_uses_same_job(monkeypatch):
+    session = _mock_session(monkeypatch)
+    session.execute.return_value.scalar_one.return_value = "queued"
+    assert memory_dreaming_db.requeue(8, retry_reason="timeline_busy", retries=3) == "queued"
+    assert session.execute.call_args.args[1] == {"run_id": 8, "reason": "timeline_busy", "retries": 3}
+    query = session.query.return_value
+    query.filter_by.return_value.scalar.return_value = {"position": 1}
+    assert memory_dreaming_db.get_draft(8) == {"position": 1}
+    query.filter.return_value.first.return_value = (9,)
+    assert memory_dreaming_db.has_other_draft("t", "u", "a", 8)
+    session.execute.return_value.mappings.return_value = [{"content": "summary", "evidence_ids": [10]}]
+    assert memory_dreaming_db.read_draft_batches(8, 0, 0, 2)[0]["evidence_ids"] == [10]
+    memory_dreaming_db.save_draft_batch(8, 1, 0, "summary", [10])
+    assert session.execute.call_args.args[1]["stage"] == 1
+    query.filter.return_value.update.return_value = 1
+    assert memory_dreaming_db.mark_draft_promoted(8, [10]) == 1
+    row = MagicMock()
+    query.filter.return_value.first.return_value = row
+    memory_dreaming_db.discard_draft(8, status="skipped", reason="draft_invalidated")
+    assert row.status == "skipped" and row.draft is None
+    assert "DELETE" in str(session.execute.call_args.args[0])

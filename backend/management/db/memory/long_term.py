@@ -7,9 +7,11 @@ from __future__ import annotations
 from datetime import timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func
+from uuid import uuid4
 
-from infrastructure.rdb.client import get_db_session
+from sqlalchemy import func, text
+
+from infrastructure.rdb.client import bound_ambient_session, get_db_session
 from management.db.models import MemoryLongTermVersion
 
 
@@ -168,8 +170,6 @@ def create_and_activate(
         )
         session.add(row)
         session.flush()
-        session.commit()
-        session.refresh(row)
         return _serialize(row)
 
 
@@ -213,3 +213,50 @@ def activate(
         session.commit()
         session.refresh(target)
         return "ok", _serialize(target)
+
+
+_DRAFT_SCOPE = "tenant_id = :tenant AND scope = :scope AND subject_id = :subject"
+
+
+def get_draft(tenant_id, scope, subject_id):
+    with get_db_session() as session:
+        row = session.execute(text(
+            f"SELECT content, revision, parent_version_id FROM nexent.memory_long_term_draft_t WHERE {_DRAFT_SCOPE}"
+        ), {"tenant": tenant_id, "scope": scope, "subject": subject_id}).mappings().first()
+        return dict(row) if row else None
+
+
+def save_draft(tenant_id, scope, subject_id, content, expected_revision, parent_version_id):
+    # Callers hold the manual scope lock, including when there is no draft yet.
+    with get_db_session() as session, bound_ambient_session(session):
+        draft = get_draft(tenant_id, scope, subject_id)
+        if (draft or {}).get("revision") != expected_revision:
+            return None
+        if draft:
+            parent_version_id = draft["parent_version_id"]
+        revision = uuid4().hex
+        session.execute(text("""
+            INSERT INTO nexent.memory_long_term_draft_t
+                (tenant_id, scope, subject_id, content, revision, parent_version_id)
+            VALUES (:tenant, :scope, :subject, :content, :revision, :parent)
+            ON CONFLICT (tenant_id, scope, subject_id) DO UPDATE
+                SET content = EXCLUDED.content, revision = EXCLUDED.revision
+        """), {"tenant": tenant_id, "scope": scope, "subject": subject_id,
+               "content": content, "revision": revision, "parent": parent_version_id})
+        return {"content": content, "revision": revision, "parent_version_id": parent_version_id}
+
+
+def publish_draft(tenant_id, scope, subject_id, actor_user_id, revision, expected_active_version_id):
+    with get_db_session() as session, bound_ambient_session(session):
+        draft = get_draft(tenant_id, scope, subject_id)
+        if draft is None or draft["revision"] != revision:
+            return None
+        version = create_and_activate(
+            tenant_id=tenant_id, scope=scope, subject_id=subject_id, content=draft["content"],
+            source="manual", actor_user_id=actor_user_id,
+            expected_active_version_id=expected_active_version_id,
+        )
+        if version:
+            session.execute(text(f"DELETE FROM nexent.memory_long_term_draft_t WHERE {_DRAFT_SCOPE}"),
+                            {"tenant": tenant_id, "scope": scope, "subject": subject_id})
+        return version

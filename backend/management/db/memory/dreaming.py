@@ -4,13 +4,15 @@
 from __future__ import annotations
 
 import hashlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
+from time import monotonic
 from typing import Any, Dict, Iterator, List, Optional
 
 from sqlalchemy import func, text
+from sqlalchemy.exc import DBAPIError
 
-from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.client import bound_ambient_session, get_db_session
 from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
 from management.db.models import (
     MemoryDreamingAudit,
@@ -278,13 +280,103 @@ def materialize_due_schedules(limit: int = 10) -> int:
     return created
 
 
-def read_evidence_cutoff(tenant_id: str, user_id: str) -> datetime:
-    """Wait for earlier inserts to commit, then sample PostgreSQL time under the lock."""
+class DreamingCutoffBusy(TimeoutError):
+    """The timeline lock could not be acquired within this job's budget."""
+
+
+@contextmanager
+def bounded_lock_wait(session, deadline: float):
+    """Yield quickly on a contested row or advisory lock."""
+    remaining_ms = int((deadline - monotonic()) * 1000)
+    if remaining_ms <= 0:
+        raise DreamingCutoffBusy
+    try:
+        session.execute(text("SELECT set_config('lock_timeout', :timeout, true)"),
+                        {"timeout": f"{min(250, remaining_ms)}ms"})
+        yield
+    except DBAPIError as exc:
+        if getattr(exc.orig, "pgcode", None) == "55P03":
+            raise DreamingCutoffBusy from exc
+        raise
+
+
+def read_evidence_cutoff(tenant_id: str, user_id: str, *, deadline: float | None = None) -> datetime:
+    """Wait briefly for earlier inserts to commit, then read the database clock."""
     from sqlalchemy import select
 
     with get_db_session() as session:
-        lock_memory_timeline(session, tenant_id, user_id)
-        return session.scalar(select(memory_database_time()))
+        with bounded_lock_wait(session, deadline) if deadline is not None else nullcontext():
+            lock_memory_timeline(session, tenant_id, user_id)
+            return session.scalar(select(memory_database_time()))
+
+
+def requeue(run_id: int, *, retry_reason: str | None = None, retries: int = 6) -> str:
+    """Yield the current lease, with bounded backoff for transient failures."""
+    with get_db_session() as session:
+        return session.execute(text("""
+            UPDATE nexent.memory_dreaming_audit_t
+            SET status = CASE WHEN :reason IS NOT NULL AND retry_count >= :retries THEN 'failed' ELSE 'queued' END,
+                finished_at = CASE WHEN :reason IS NOT NULL AND retry_count >= :retries THEN now() END,
+                retry_count = CASE WHEN :reason IS NULL THEN 0 ELSE retry_count + 1 END,
+                available_at = now() + CASE WHEN :reason IS NULL THEN interval '0'
+                    ELSE power(2, least(retry_count, 5)) * interval '1 second' END,
+                reason = :reason
+            WHERE run_id = :run_id
+            RETURNING status
+        """), {"run_id": run_id, "reason": retry_reason, "retries": retries}).scalar_one()
+
+
+def get_draft(run_id: int) -> dict | None:
+    with get_db_session() as session:
+        return session.query(MemoryDreamingAudit.draft).filter_by(run_id=run_id).scalar()
+
+
+def has_other_draft(tenant_id: str, user_id: str, agent_id: str, run_id: int) -> bool:
+    with get_db_session() as session:
+        return session.query(MemoryDreamingAudit.run_id).filter(
+            MemoryDreamingAudit.tenant_id == tenant_id, MemoryDreamingAudit.user_id == user_id,
+            MemoryDreamingAudit.agent_id == agent_id, MemoryDreamingAudit.run_id != run_id,
+            MemoryDreamingAudit.delete_flag == "N", MemoryDreamingAudit.draft.isnot(None),
+            MemoryDreamingAudit.status.in_(("queued", "running")),
+        ).first() is not None
+
+
+def read_draft_batches(run_id: int, stage: int, position: int, limit: int) -> list[dict]:
+    with get_db_session() as session:
+        return [dict(row) for row in session.execute(text("""
+            SELECT position, content, evidence_ids FROM nexent.memory_dreaming_draft_batch_t
+            WHERE run_id = :run_id AND stage = :stage AND position >= :position
+            ORDER BY position LIMIT :limit
+        """), {"run_id": run_id, "stage": stage, "position": position, "limit": limit}).mappings()]
+
+
+def save_draft_batch(run_id: int, stage: int, position: int, content: str, evidence_ids: list[int]):
+    with get_db_session() as session:
+        session.execute(text("""
+            INSERT INTO nexent.memory_dreaming_draft_batch_t (run_id, stage, position, content, evidence_ids)
+            VALUES (:run_id, :stage, :position, :content, :evidence_ids)
+        """), {"run_id": run_id, "stage": stage, "position": position,
+               "content": content, "evidence_ids": evidence_ids})
+
+
+def clear_draft_batches(run_id: int):
+    with get_db_session() as session:
+        session.execute(text("DELETE FROM nexent.memory_dreaming_draft_batch_t WHERE run_id = :run_id"),
+                        {"run_id": run_id})
+
+
+def discard_draft(run_id: int, *, status: str, **values):
+    with get_db_session() as session, bound_ambient_session(session):
+        clear_draft_batches(run_id)
+        finish_audit(run_id, status=status, draft=None, **values)
+
+
+def mark_draft_promoted(run_id: int, memory_ids: list[int]) -> int:
+    with get_db_session() as session:
+        return session.query(MemoryDreamingDecision).filter(
+            MemoryDreamingDecision.run_id == run_id,
+            MemoryDreamingDecision.memory_id.in_(memory_ids),
+        ).update({"event": "SELECT", "reason": "eligible"}, synchronize_session=False)
 
 
 def read_evidence_checkpoint(
@@ -316,6 +408,7 @@ def update_audit(run_id: int, values: Dict[str, Any]) -> bool:
         "current_phase",
         "finished_at",
         "evidence_through",
+        "draft",
         "light_count",
         "rem_count",
         "promoted_count",
@@ -365,7 +458,7 @@ def update_audit(run_id: int, values: Dict[str, Any]) -> bool:
                     tenant_id=row.tenant_id, user_id=row.user_id, agent_id=row.agent_id,
                     trigger_source=row.trigger_source, status="queued",
                 ))
-        session.commit()
+        session.flush()
         return True
 
 
@@ -478,6 +571,14 @@ def claim_queued(owner_id: str, lease_seconds: float) -> Optional[Dict[str, Any]
             SELECT queued.run_id
             FROM nexent.memory_dreaming_audit_t AS queued
             WHERE queued.status = 'queued'
+              AND (queued.available_at IS NULL OR queued.available_at <= now())
+              AND NOT EXISTS (
+                  SELECT 1 FROM nexent.memory_dreaming_audit_t AS draft
+                  WHERE draft.tenant_id = queued.tenant_id AND draft.user_id = queued.user_id
+                    AND draft.agent_id = queued.agent_id AND draft.run_id <> queued.run_id
+                    AND draft.status IN ('queued', 'running') AND draft.draft IS NOT NULL
+                    AND draft.delete_flag = 'N'
+              )
               AND queued.delete_flag = 'N'
               AND NOT EXISTS (
                   SELECT 1 FROM nexent.memory_dreaming_audit_t AS owned
@@ -488,7 +589,7 @@ def claim_queued(owner_id: str, lease_seconds: float) -> Optional[Dict[str, Any]
                     AND owned.lock_owner IS NOT NULL
                     AND owned.lock_until > now()
               )
-            ORDER BY queued.started_at ASC
+            ORDER BY COALESCE(queued.available_at, queued.started_at), queued.run_id
             LIMIT 1
             FOR UPDATE SKIP LOCKED
         )
@@ -577,11 +678,12 @@ def recover_stale(include_unexpired: bool = False) -> int:
     sql = text(
         """
         UPDATE nexent.memory_dreaming_audit_t
-        SET status = 'failed',
-            error = 'Worker lost — reaped by startup recovery',
+        SET status = CASE WHEN draft IS NULL THEN 'failed' ELSE 'queued' END,
+            available_at = now(),
+            error = CASE WHEN draft IS NULL THEN 'Worker lost — reaped by startup recovery' END,
             lock_owner = NULL,
             lock_until = NULL,
-            finished_at = now(),
+            finished_at = CASE WHEN draft IS NULL THEN now() END,
             update_time = now()
         WHERE status = 'running'
           {lease_filter}
