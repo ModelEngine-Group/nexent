@@ -121,6 +121,7 @@ _consts_error_code_module = types.ModuleType("contracts.errors.codes")
 class _ErrorCode:
     COMMON_VALIDATION_ERROR = "COMMON_VALIDATION_ERROR"
     COMMON_RESOURCE_NOT_FOUND = "COMMON_RESOURCE_NOT_FOUND"
+    COMMON_RATE_LIMIT_EXCEEDED = "COMMON_RATE_LIMIT_EXCEEDED"
     AGENT_EVALUATION_GENERATION_BAD_FORMAT = "AGENT_EVALUATION_GENERATION_BAD_FORMAT"
     AGENT_EVALUATION_AGENT_NOT_FOUND = "AGENT_EVALUATION_AGENT_NOT_FOUND"
     AGENT_EVALUATION_SET_IN_USE = "AGENT_EVALUATION_SET_IN_USE"
@@ -140,6 +141,7 @@ _consts_pkg.error_code = _consts_error_code_module
 # ── contracts.constants.constants stub ──
 _consts_limits_module = types.ModuleType("contracts.constants.constants")
 _consts_limits_module.MAX_CASES_PER_SET = 10000
+_consts_limits_module.MAX_EVALUATION_SETS = 50
 install_shared_contract_stub(_consts_limits_module, 'evaluation_limits')
 _consts_pkg.evaluation_limits = _consts_limits_module
 
@@ -291,6 +293,9 @@ def service_module(monkeypatch):
     # mocked implementations.
     evaluation_set_service.get_db_session = MagicMock(return_value=_SessionCtx())
     evaluation_set_service.hard_delete_evaluation_set = MagicMock()
+    # Creation flows check the tenant quota before inserting; default to the
+    # "quota not reached" case so unrelated tests keep working.
+    evaluation_set_service.count_evaluation_sets = MagicMock(return_value=0)
     _evaluation_set_db_mock.soft_delete_evaluation_set.reset_mock()
     _evaluation_set_db_mock.hard_delete_evaluation_set.reset_mock()
     return evaluation_set_service, session_holder
@@ -903,6 +908,123 @@ class TestCheckSetNotInUse:
         )
         with pytest.raises(_AppException, match="referenced by 2"):
             service._check_set_not_in_use(1, "t1")
+
+
+# ---------------------------------------------------------------------------
+# evaluation-set quota (shared by create / upload / generate-cases paths)
+# ---------------------------------------------------------------------------
+
+
+class TestEvaluationSetQuota:
+    def test_create_empty_rejected_at_limit(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "count_evaluation_sets", MagicMock(return_value=50))
+        create_mock = MagicMock()
+        monkeypatch.setattr(service, "create_evaluation_set", create_mock)
+
+        with pytest.raises(_AppException, match="limit reached") as excinfo:
+            service.create_empty_evaluation_set(
+                tenant_id="t1", name="n", description=None,
+                source_filename=None, created_by="u1",
+            )
+        assert excinfo.value.error_code == "COMMON_RATE_LIMIT_EXCEEDED"
+        create_mock.assert_not_called()
+
+    def test_create_from_cases_rejected_at_limit(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "count_evaluation_sets", MagicMock(return_value=50))
+        create_mock = MagicMock()
+        monkeypatch.setattr(service, "create_evaluation_set", create_mock)
+
+        cases = [{"inputs": {"query": "q1"}, "label": {"answer": "a1"}}]
+        with pytest.raises(_AppException, match="limit reached"):
+            service.create_evaluation_set_from_cases(
+                tenant_id="t1", name="n", description=None,
+                source_filename="src", cases=cases, created_by="u1",
+            )
+        create_mock.assert_not_called()
+
+    def test_create_allowed_below_limit(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "count_evaluation_sets", MagicMock(return_value=49))
+        monkeypatch.setattr(
+            service, "create_evaluation_set",
+            MagicMock(return_value={"evaluation_set_id": 42}),
+        )
+
+        meta = service.create_empty_evaluation_set(
+            tenant_id="t1", name="n", description=None,
+            source_filename=None, created_by="u1",
+        )
+        assert meta["evaluation_set_id"] == 42
+        assert meta["case_count"] == 0
+
+
+# ---------------------------------------------------------------------------
+# tenant ownership gate for case writes and set deletion
+# ---------------------------------------------------------------------------
+
+
+class TestSetOwnershipGate:
+    def test_add_case_rejects_foreign_set(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "get_evaluation_set", MagicMock(return_value=None))
+        insert_mock = MagicMock()
+        monkeypatch.setattr(service, "insert_evaluation_set_cases", insert_mock)
+
+        with pytest.raises(_AppException, match="Evaluation set not found") as excinfo:
+            service.add_evaluation_set_case_impl(
+                1, "t1", {"query": "q"}, {"answer": "a"}, "u1"
+            )
+        assert excinfo.value.error_code == "COMMON_RESOURCE_NOT_FOUND"
+        insert_mock.assert_not_called()
+
+    def test_update_case_rejects_foreign_set(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "get_evaluation_set", MagicMock(return_value=None))
+        fetch_mock = MagicMock(return_value=[])
+        monkeypatch.setattr(service, "get_cases_by_ids", fetch_mock)
+
+        with pytest.raises(_AppException, match="Evaluation set not found"):
+            service.update_evaluation_set_case_impl(
+                1, 5, "t1", {"query": "q"}, {"answer": "a"}
+            )
+        fetch_mock.assert_not_called()
+
+    def test_batch_delete_rejects_foreign_set(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "get_evaluation_set", MagicMock(return_value=None))
+        delete_mock = MagicMock()
+        monkeypatch.setattr(service, "batch_delete_evaluation_set_cases", delete_mock)
+
+        with pytest.raises(_AppException, match="Evaluation set not found"):
+            service.batch_delete_evaluation_set_cases_impl(1, [5, 6], "t1")
+        delete_mock.assert_not_called()
+
+    def test_delete_set_rejects_foreign_set(self, service_module, monkeypatch):
+        # Regression: deleting another tenant's set used to return a silent
+        # success while hard-deleting nothing.
+        service, _ = service_module
+        monkeypatch.setattr(service, "get_evaluation_set", MagicMock(return_value=None))
+
+        with pytest.raises(_AppException, match="Evaluation set not found"):
+            service.delete_evaluation_set_impl(1, "t1", "u1")
+        service.hard_delete_evaluation_set.assert_not_called()
+
+    def test_owned_set_add_case_proceeds(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(
+            service, "get_evaluation_set",
+            MagicMock(return_value={"evaluation_set_id": 1}),
+        )
+        insert_mock = MagicMock(return_value=1)
+        monkeypatch.setattr(service, "insert_evaluation_set_cases", insert_mock)
+
+        n = service.add_evaluation_set_case_impl(
+            1, "t1", {"query": "q"}, {"answer": "a"}, "u1"
+        )
+        assert n == 1
+        insert_mock.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

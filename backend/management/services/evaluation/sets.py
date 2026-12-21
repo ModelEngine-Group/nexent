@@ -10,7 +10,7 @@ from typing import Any
 
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.codes import ErrorCode
-from contracts.constants.constants import MAX_CASES_PER_SET
+from contracts.constants.constants import MAX_CASES_PER_SET, MAX_EVALUATION_SETS
 from contracts.evaluation import EvalRunStatus
 from contracts.errors.exceptions import AppException
 from management.db.agent.version import query_version_list
@@ -33,6 +33,34 @@ logger = logging.getLogger(__name__)
 MAX_TURNS_PER_SESSION = 100
 
 
+def _check_evaluation_set_quota(tenant_id: str) -> None:
+    """Fail with the shared limit error when the tenant's visible sets are full.
+
+    Centralised in the service so the create, upload and generate-cases
+    creation paths enforce the same quota; ``count_evaluation_sets`` already
+    excludes hidden no-set virtual sets.
+    """
+    existing = count_evaluation_sets(tenant_id=tenant_id)
+    if existing >= MAX_EVALUATION_SETS:
+        raise AppException(
+            ErrorCode.COMMON_RATE_LIMIT_EXCEEDED,
+            f"Evaluation set limit reached: {MAX_EVALUATION_SETS}",
+        )
+
+
+def _ensure_evaluation_set_owned(evaluation_set_id: int, tenant_id: str) -> None:
+    """Fail with 404 unless the evaluation set exists and belongs to *tenant_id*.
+
+    Case writes and the generate-cases flow address a set by bare ID, so this
+    gate is what keeps one tenant from writing into another tenant's set.
+    """
+    row = get_evaluation_set(evaluation_set_id=evaluation_set_id, tenant_id=tenant_id)
+    if not row:
+        raise AppException(
+            ErrorCode.COMMON_RESOURCE_NOT_FOUND, "Evaluation set not found"
+        )
+
+
 def create_evaluation_set_from_cases(
     tenant_id: str,
     name: str,
@@ -41,6 +69,7 @@ def create_evaluation_set_from_cases(
     cases: list[dict[str, Any]],
     created_by: str | None,
 ) -> dict[str, Any]:
+    _check_evaluation_set_quota(tenant_id)
     # ── Multi-turn / count validations ────────────────────────────
     if not cases:
         raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "cases is empty")
@@ -108,6 +137,7 @@ def create_empty_evaluation_set(
     cases are provided up-front.  Cases are added later via
     :func:`insert_evaluation_set_cases`.
     """
+    _check_evaluation_set_quota(tenant_id)
     meta = create_evaluation_set(
         tenant_id=tenant_id,
         name=name,
@@ -227,12 +257,15 @@ def delete_evaluation_set_impl(
     tenant_id: str,
     user_id: str,  # reserved for future audit logging
 ) -> None:
-    """Hard-delete an evaluation set.
+    """Hard-delete an evaluation set owned by *tenant_id*.
 
+    Fails with 404 when the set does not exist for the tenant (including when
+    it belongs to another tenant) instead of reporting a silent success.
     Blocked when any active evaluation run still references the set, so historical
     runs never lose their context. Use ``count_active_runs_using_set`` first if
     the caller wants to surface the referenced count to the user before deletion.
     """
+    _ensure_evaluation_set_owned(evaluation_set_id, tenant_id)
     referenced = count_active_runs_using_set(evaluation_set_id, tenant_id)
     if referenced > 0:
         raise AppException(
@@ -254,6 +287,7 @@ def add_evaluation_set_case_impl(
     session_id=None,
     turn_order=None,
 ):
+    _ensure_evaluation_set_owned(evaluation_set_id, tenant_id)
     _check_set_not_in_use(evaluation_set_id, tenant_id)
 
     # Validate multi-turn session continuity (turn_order starts from 1)
@@ -336,6 +370,7 @@ def update_evaluation_set_case_impl(
     session_id=None,
     turn_order=None,
 ):
+    _ensure_evaluation_set_owned(evaluation_set_id, tenant_id)
     _check_set_not_in_use(evaluation_set_id, tenant_id)
 
     cases = get_cases_by_ids([case_id], tenant_id, evaluation_set_id)
@@ -421,6 +456,7 @@ def _recount_set_cases(evaluation_set_id):
 
 
 def batch_delete_evaluation_set_cases_impl(evaluation_set_id, case_ids, tenant_id):
+    _ensure_evaluation_set_owned(evaluation_set_id, tenant_id)
     _check_set_not_in_use(evaluation_set_id, tenant_id)
 
     # Fetch cases to delete and group by session
