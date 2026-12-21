@@ -6,6 +6,7 @@ implementations:
   selector: test_dreaming_carries_unprocessed_evidence
 acceptance_bindings:
   AC-01: [test_dreaming_carries_unprocessed_evidence]
+  AC-02: [test_dreaming_carries_unprocessed_evidence]
 preparation:
   families: []
   anchors: false

@@ -17,6 +17,7 @@ from contracts.agentos import (
 from contracts.constants import environment
 from fastapi import APIRouter, Request
 from nexent.memory.embedding_model import EmbeddingModelInfo
+from nexent.memory.length import AgentMemoryLengthError, validate_agent_memory_length
 from pydantic import ValidationError
 from runtime.model.service import ModelService
 from starlette.responses import JSONResponse
@@ -89,6 +90,7 @@ class AgentMemoryStoreService:
     async def store(
         self, payload: AgentMemoryStore, actor: ServicePrincipal, *, deadline: float | None = None,
     ) -> AgentMemoryReceipt:
+        validate_agent_memory_length(payload.content)
         limit = memory_write_deadline()
         deadline = min(deadline, limit) if deadline is not None else limit
         with memory_span("memory.store", **{"memory.agent_id": payload.agent_id}) as span:
@@ -182,6 +184,8 @@ def create_memory_store_router(model_service=None, index_service=None) -> APIRou
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
         try:
             return await service.store(payload, actor)
+        except AgentMemoryLengthError as exc:
+            return JSONResponse({"code": "MEMORY_CONTENT_TOO_LONG", "detail": str(exc)}, status_code=422)
         except MemoryStoreScopeError:
             return JSONResponse({"code": "MEMORY_SCOPE_NOT_FOUND"}, status_code=404)
         except MemoryStoreConflictError:

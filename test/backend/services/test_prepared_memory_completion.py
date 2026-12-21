@@ -194,3 +194,25 @@ async def test_missing_extraction_model_settles_without_inference_or_write(worke
     worker.settle.assert_called_once_with(JOB, retry=False)
     span = memory_trace()["memory.completion.final_answer"]
     assert span.attributes["memory.outcome"] == "no_extraction_model"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retry_result", ["<memory-item>Compact fact</memory-item>", TimeoutError()])
+async def test_extraction_retries_only_the_item_above_the_character_limit(retry_result):
+    accepted = "记" * 1050
+    oversized = "忆" * 1051
+    model = SimpleNamespace(chat=AsyncMock(side_effect=[
+        f"<memory-item>{accepted}</memory-item><memory-item>{oversized}</memory-item>",
+        retry_result,
+    ]))
+    extractor = FaMemoryExtractor(
+        tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42", model_client=model,
+    )
+
+    items = await extractor.select_items("answer", "question")
+
+    assert items == ([accepted] if isinstance(retry_result, Exception) else [accepted, "Compact fact"])
+    original_prompt = model.chat.await_args_list[0].args[0][1]["content"]
+    retry_prompt = model.chat.await_args_list[1].args[0][1]["content"]
+    assert "1000" in original_prompt and "1000" in retry_prompt
+    assert oversized in retry_prompt and accepted not in retry_prompt

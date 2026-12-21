@@ -17,6 +17,7 @@ from infrastructure.rdb import conversation_memory_completion as queue
 from infrastructure.rdb.conversation_memory_completion import get_units_by_message
 from infrastructure.rdb.memory_store import automatic_memory_allowed, read_memory_model_id
 from nexent.core.concurrency import run_blocking
+from nexent.memory.length import AGENT_MEMORY_MAX_CHARS
 from nexent.memory.models import MemoryIngestUnit
 from nexent.memory.service import MemoryService
 from runtime.agentos.memory import get_memory_store_service
@@ -123,9 +124,11 @@ async def _extract_answer(job, source, span):
             memory_facts(span, outcome="lease_lost")
             return
     memory_facts(span, selected_count=len(items))
-    for item in items:
+    accepted = [item for item in items if len(item) <= AGENT_MEMORY_MAX_CHARS]
+    for item in accepted:
         await extractor.store_item(item)
-    memory_facts(span, outcome="stored" if items else "no_memory")
+    memory_facts(span, outcome="stored" if accepted else "no_memory",
+                 oversized_checkpoint_count=len(items) - len(accepted))
 
 
 async def process_memory_job(job):

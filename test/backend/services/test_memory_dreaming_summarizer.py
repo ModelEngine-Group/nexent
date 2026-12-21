@@ -225,3 +225,35 @@ def test_provider_error_uses_timeout_only_for_timeout_category(managed_model_lan
 
     with pytest.raises(TimeoutError if timed_out else ModelInvocationTerminalError):
         _summarizer(model)(_request([]))
+
+
+def test_legacy_memory_is_split_without_losing_content_or_source_time():
+    unit = DreamingMemoryUnit(
+        unit_id="legacy", content=("一条独立事实。 " * 400), is_new=True,
+        source_turn_time="2026-12-18T16:54:14+08:00",
+    )
+    chunks = TenantDreamingSummarizer._chunk_units(_request([unit]), 2000, split_oversized=True)
+    parts = [chunk.split("Source turn time: 2026-12-18T16:54:14+08:00\n\n")[1] for chunk in chunks]
+
+    assert len(parts) > 1
+    assert all(len(part) <= 1000 for part in parts)
+    assert "".join(parts) == unit.content
+
+
+def test_legacy_reduce_receives_the_full_prior_markdown(managed_model_lane):
+    prior = "## Manual preferences\n\n- Do not change the previously agreed hours."
+    inputs = []
+
+    def model(messages, **_kwargs):
+        prompt = messages[1]["content"]
+        inputs.append(prompt)
+        return SimpleNamespace(content="<summary>## Hours\n\n- Do not change the previously agreed hours.</summary>")
+
+    unit = DreamingMemoryUnit(unit_id="legacy", content="User color notes. " * 120, is_new=True)
+    request = _request([unit]).model_copy(update={"prior_markdown": prior})
+    result = _summarizer(model)(request)
+
+    assert result.metadata["mode"] == "map_reduce"
+    assert len(inputs) > 2
+    assert all(prior not in value for value in inputs[:-1])
+    assert prior in inputs[-1] and "Task mode: reduce" in inputs[-1]

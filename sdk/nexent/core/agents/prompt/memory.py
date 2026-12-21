@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any
 
+from ....memory.length import AGENT_MEMORY_TARGET_CHARS
 from ...prompts import load_prompt
 from .auxiliary import AuxiliaryPrompt
 
@@ -32,6 +33,7 @@ def compose_memory_prompt(
     values = dict(values)
     if operation == "memory_extraction":
         values.setdefault("turn_time", "unknown")
+        values.setdefault("max_chars", AGENT_MEMORY_TARGET_CHARS)
     return AuxiliaryPrompt(
         system=template["system"],
         user=template["user"].format(**values),

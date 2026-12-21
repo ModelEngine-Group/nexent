@@ -333,6 +333,7 @@ def test_dreaming_rechecks_policy_after_summary_before_publish(monkeypatch, revo
         return SimpleNamespace(
             omitted_evidence_ids=[], mechanical_truncation=False, markdown="new memory",
             raw_content="new memory", summarization_audit=[], summarization_attempts=1,
+            summarization_status="summarized",
         )
 
     monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: active)

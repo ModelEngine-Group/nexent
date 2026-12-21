@@ -362,3 +362,13 @@ def test_provider_delivery_rechecks_scope_and_policy_before_loading_content(mock
         assert {"tenant", "user", "7", 19, "agent", "short_term", "active", "N"} <= set(statement.compile().params.values())
     else:
         session.scalar.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_oversized_runtime_memory_is_rejected_before_embedding(store):
+    from nexent.memory.length import AgentMemoryLengthError
+
+    payload = store.request.model_copy(update={"content": "记" * 1051})
+    with pytest.raises(AgentMemoryLengthError, match="1050"):
+        await store.service.store(payload, store.actor)
+    store.model.invoke.assert_not_awaited()

@@ -107,3 +107,35 @@ def test_model_timeout_leaves_candidates_deferred_without_publishing(monkeypatch
     assert result["version"] is None
     summarize.assert_called_once()
     assert "enqueue_continuation" not in dreaming.memory_dreaming_db.finish_audit.call_args.kwargs
+
+
+def test_oversized_pending_record_does_not_delay_an_ordinary_batch(monkeypatch):
+    now = datetime(2026, 12, 17, 12)
+    legacy = "记" * 5000
+    records = [
+        {"memory_id": 7, "content": legacy, "agent_id": "1", "tenant_id": "t", "user_id": "u", "create_time": now},
+        {"memory_id": 8, "content": "Prefers afternoon walks", "agent_id": "1", "tenant_id": "t", "user_id": "u", "create_time": now},
+    ]
+    checkpoint = iter([(now, {7}), (now, {7}), (now, {7})])
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_checkpoint", lambda *_: next(checkpoint))
+    monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: None)
+    publish = MagicMock(return_value={"version_id": 18})
+    monkeypatch.setattr(dreaming.memory_long_term_db, "create_and_activate", publish)
+    summarize = MagicMock(side_effect=[
+        TimeoutError,
+        DreamingSummarizationOutput(markdown="## Exercise\n\n- Prefers afternoon walks"),
+    ])
+    runner = dreaming.MemoryDreamingService(record_service=MagicMock(), summarizer=summarize)
+    monkeypatch.setattr(runner, "_eligible_source_records", MagicMock(side_effect=[records[:1], records]))
+    monkeypatch.setattr(runner, "_run_light", MagicMock(return_value={}))
+    monkeypatch.setattr(dreaming.memory_record_db, "update_memory_record", MagicMock())
+
+    def run(run_id):
+        return runner.run(tenant_id="t", user_id="u", agent_id="1", run_id=run_id, batch_limit=1,
+                          min_score=0, min_recall_count=0, min_unique_queries=0)
+
+    assert run(1)["reason"] == "processing_deferred"
+    assert run(2)["promoted_count"] == 1
+    assert publish.call_args.kwargs["evidence_ids"] == ["8"]
+    assert summarize.call_args_list[0].args[0].units[0].content == legacy
+    assert dreaming.memory_dreaming_db.finish_audit.call_args.kwargs["enqueue_continuation"]

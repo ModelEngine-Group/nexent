@@ -9,12 +9,14 @@ import time
 from concurrent.futures import as_completed
 
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
-from contracts.constants.environment import PROVIDER_REQUEST_TIMEOUT_SECONDS
+from contracts.constants.environment import DREAMING_BATCH_EVIDENCE_TOKENS, PROVIDER_REQUEST_TIMEOUT_SECONDS
+from nexent.core.agents.prompt.memory import compose_memory_prompt, format_dreaming_source, load_memory_template
 from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded
 from nexent.core.model_errors import ModelErrorCode, ModelInvocationTerminalError
 from nexent.core.models import OpenAIModel
 from nexent.core.models.retry import ModelRetryConfig
-from nexent.core.agents.prompt.memory import compose_memory_prompt, format_dreaming_source, load_memory_template
+from nexent.core.utils.token_estimation import estimate_tokens_text
+from nexent.memory.length import AGENT_MEMORY_TARGET_CHARS
 from nexent.memory.dreaming import (
     DreamingSummarizationOutput,
     DreamingSummarizationRequest,
@@ -33,6 +35,8 @@ from management.services.configuration.tenant.settings import (
     tenant_config_manager,
 )
 from management.services.monitor.identity import resolve_monitoring_user_email
+
+from .service import is_oversized_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -97,19 +101,38 @@ class TenantDreamingSummarizer:
         started = time.monotonic()
         with agent_monitoring_context(metadata):
             source = self._source_markdown(request)
-            if len(source) <= self.max_summarization_input_chars:
+            oversized = any(
+                unit.is_new and is_oversized_evidence(unit.content, estimate_tokens_text(unit.content) + 24)
+                for unit in request.units
+            )
+            if not oversized and len(source) <= self.max_summarization_input_chars:
                 markdown, = self._generate_stage([source], request, "dreaming_summarization")
                 return DreamingSummarizationOutput(
                     markdown=markdown,
                     metadata={"mode": "single", "input_chars": len(source), "duration_ms": int((time.monotonic() - started) * 1000)},
                 )
 
-            chunks = self._chunk_units(request, self.max_summarization_input_chars)
-            summaries = self._generate_stage(chunks, request, "dreaming_summarization_map")
+            chunks = self._chunk_units(request, self.max_summarization_input_chars, split_oversized=oversized)
+            map_request = request
+            if oversized:
+                map_request = request.model_copy(update={"max_chars": max(1, request.max_chars // len(chunks))})
+            summaries = []
+            for start in range(0, len(chunks), DREAMING_SUMMARIZATION_MAX_WORKERS):
+                summaries.extend(self._generate_stage(
+                    chunks[start:start + DREAMING_SUMMARIZATION_MAX_WORKERS],
+                    map_request, "dreaming_summarization_map",
+                ))
             reduce_source = "\n\n".join(
                 format_dreaming_source("map_summary", {"index": i + 1, "content": value})
                 for i, value in enumerate(summaries)
             )
+            if oversized:
+                # Keep all existing long-term memory available during the final merge.
+                reduce_source = format_dreaming_source("source_full", {
+                    "prior_source": request.prior_source,
+                    "prior": request.prior_markdown.strip() or "(none)",
+                    "evidence": reduce_source,
+                })
             markdown, = self._generate_stage([reduce_source], request, "dreaming_summarization_reduce")
             return DreamingSummarizationOutput(
                 markdown=markdown,
@@ -159,19 +182,40 @@ class TenantDreamingSummarizer:
         })
 
     @staticmethod
-    def _chunk_units(request: DreamingSummarizationRequest, limit: int) -> list[str]:
+    def _chunk_units(
+        request: DreamingSummarizationRequest, limit: int, *, split_oversized: bool = False,
+    ) -> list[str]:
         blocks = []
-        if request.prior_markdown.strip():
+        if not split_oversized and request.prior_markdown.strip():
             blocks.append(format_dreaming_source("source_prior", {
                 "prior_source": request.prior_source,
                 "prior": request.prior_markdown.strip(),
             }))
-        blocks.extend(
-            format_dreaming_source("source_evidence", {
-                "unit_id": unit.unit_id, "content": render_source_unit(unit),
-            })
-            for unit in request.units if unit.is_new
-        )
+        for unit in request.units:
+            if not unit.is_new:
+                continue
+            parts = [unit.content]
+            if split_oversized:
+                part_size = min(limit, AGENT_MEMORY_TARGET_CHARS, max(1, DREAMING_BATCH_EVIDENCE_TOKENS - 24))
+                parts = []
+                start = 0
+                while start < len(unit.content):
+                    end = min(len(unit.content), start + part_size)
+                    if end < len(unit.content):
+                        boundary = max(unit.content.rfind(char, start + part_size // 2, end)
+                                       for char in ("\n", " ", "。"))
+                        if boundary != -1:
+                            end = boundary + 1
+                    parts.append(unit.content[start:end])
+                    start = end
+            blocks.extend(
+                format_dreaming_source("source_evidence", {
+                    "unit_id": unit.unit_id, "content": render_source_unit(unit.model_copy(update={"content": part})),
+                })
+                for part in parts
+            )
+        if split_oversized:
+            return blocks
         if len(blocks) <= DREAMING_SUMMARIZATION_MAX_WORKERS:
             return blocks
         chunks: list[str] = []

@@ -30,6 +30,7 @@ from management.db.memory import long_term as memory_long_term_db
 from management.db.memory import record as memory_record_db
 from management.db.memory import retrieval_hit as memory_retrieval_hit_db
 from nexent.core.utils.token_estimation import estimate_tokens_text
+from nexent.memory.length import AGENT_MEMORY_MAX_CHARS
 from nexent.memory.dreaming import (
     DreamingMemoryUnit,
     DreamingThresholds,
@@ -92,11 +93,19 @@ class DreamingPublication:
     needs_continuation: bool = False
 
 
+def is_oversized_evidence(content: str, estimated_cost: int) -> bool:
+    return len(content) > AGENT_MEMORY_MAX_CHARS or estimated_cost > DREAMING_BATCH_EVIDENCE_TOKENS
+
+
 def _evidence_batches(units):
     batch = []
     tokens = 0
+    oversized = []
     for unit in units:
         cost = estimate_tokens_text(unit.content) + 24
+        if is_oversized_evidence(unit.content, cost):
+            oversized.append((unit, cost))
+            continue
         if batch and tokens + cost > DREAMING_BATCH_EVIDENCE_TOKENS:
             yield batch, tokens
             batch, tokens = [], 0
@@ -104,6 +113,9 @@ def _evidence_batches(units):
         tokens += cost
     if batch:
         yield batch, tokens
+    # Legacy records are compressed independently after ordinary batches.
+    for unit, cost in oversized:
+        yield [unit], cost
 
 
 class MemoryDreamingService:
@@ -294,6 +306,9 @@ class MemoryDreamingService:
             omitted = set(outcome.omitted_evidence_ids)
             draft_ids = {evidence_id for unit in draft for evidence_id in unit.evidence_ids}
             if outcome.mechanical_truncation or omitted & (draft_ids | parent_unit_ids):
+                continue
+            if (outcome.summarization_status == "mechanical_fallback" and len(batch) == 1
+                    and is_oversized_evidence(batch[0].content, tokens)):
                 continue
             included = {int(evidence_id) for unit in batch for evidence_id in unit.evidence_ids if evidence_id not in omitted}
             if not included:

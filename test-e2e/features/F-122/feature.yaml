@@ -11,7 +11,7 @@ feature:
   - rule_id: F-122-RULE-01
     description: dreaming job/history/status/delete 与配置联动
   - rule_id: F-122-RULE-02
-    description: Evaluate recent and deferred evidence with independent value criteria and bounded batches. Advance the evidence checkpoint only after completion.
+    description: Evaluate recent and deferred evidence with independent value criteria and bounded batches. Advance the evidence checkpoint only after completion. Process oversized legacy evidence independently so a failed batch cannot block ordinary evidence.
   required_test_stages:
   - D3
   source:

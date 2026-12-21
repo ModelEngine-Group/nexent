@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from management.db.memory import record as memory_record_db
 from nexent.memory.embedding_model import EmbeddingModelInfo
+from nexent.memory.length import validate_agent_memory_length
 from nexent.memory.models import MemoryLayer, MemoryType
 from nexent.memory.policy import MemoryAccessPolicy, MemoryStoragePolicy
 
@@ -262,6 +263,8 @@ class MemoryRecordService:
         """
         resolved_type = _resolve_memory_type(layer, memory_type)
         _validate_layer_policy(layer, resolved_type, actor)
+        if layer == MemoryLayer.AGENT.value:
+            validate_agent_memory_length(content)
 
         record: Dict[str, Any] = {
             # ``memory_id`` is intentionally omitted - PostgreSQL ``serial4``
@@ -419,13 +422,15 @@ class MemoryRecordService:
         if record is None:
             return False
 
+        layer = update_data.get("layer") or record.get("layer")
+        if layer == MemoryLayer.AGENT.value and "content" in update_data and update_data["content"] != record.get("content"):
+            validate_agent_memory_length(update_data["content"])
         ok = memory_record_db.update_memory_record(
             memory_id, tenant_id, update_data
         )
         if not ok:
             return False
 
-        layer = update_data.get("layer") or record.get("layer")
         if layer != MemoryLayer.AGENT.value:
             return True
 

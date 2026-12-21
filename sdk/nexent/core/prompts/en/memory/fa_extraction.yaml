@@ -17,4 +17,9 @@ user: |
   Final answer:
   {final_answer}
 
-  Extract the memory items in the requested format.
+  Extract the memory items in the requested format. Each memory item must be at most {max_chars} characters.
+
+retry: |
+  Rewrite only this memory. Split complete facts into separate <memory-item> tags or make the wording more concise. Each item must be at most {max_chars} characters. Preserve dates, qualifiers, and titles. Output tags only.
+
+  {content}

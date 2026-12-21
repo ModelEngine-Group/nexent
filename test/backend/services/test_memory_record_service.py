@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nexent.memory.length import AgentMemoryLengthError
+
 
 # Path setup
 sys.path.insert(
@@ -1003,3 +1005,17 @@ def test_now_iso_returns_isoformat_string():
     assert isinstance(iso, str)
     # ISO-8601 timestamp shape ``YYYY-MM-DDTHH:MM:SS.ffffff``.
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", iso)
+
+
+def test_oversized_agent_content_is_rejected_before_create_or_edit(monkeypatch):
+    service = memory_record_service.MemoryRecordService(index_service=MagicMock())
+    db = MagicMock()
+    db.get_memory_record.return_value = {"layer": "agent", "content": "legacy"}
+    monkeypatch.setattr(memory_record_service, "memory_record_db", db)
+
+    with pytest.raises(AgentMemoryLengthError, match="1050"):
+        service.create_memory(tenant_id="t", user_id="u", content="记" * 1051)
+    with pytest.raises(AgentMemoryLengthError, match="1050"):
+        service.update_memory(7, "t", {"content": "记" * 1051})
+    db.upsert_memory_record_by_idempotency.assert_not_called()
+    db.update_memory_record.assert_not_called()

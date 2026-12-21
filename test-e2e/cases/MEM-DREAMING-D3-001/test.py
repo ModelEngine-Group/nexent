@@ -67,11 +67,11 @@ def test_dreaming_carries_unprocessed_evidence(storage, monkeypatch):
     monkeypatch.setattr(audit_db, "read_evidence_cutoff", lambda *_: now)
     tenant, user, agent = "tenant", "owner", "7"
 
-    def seed(created):
+    def seed(created, content="I prefer working near a window.", owner=user):
         with storage.begin() as session:
             row = MemoryRecord(
-                tenant_id=tenant, user_id=user, agent_id=agent, layer="agent", memory_type="short_term",
-                status="active", content="I prefer working near a window.", create_time=created,
+                tenant_id=tenant, user_id=owner, agent_id=agent, layer="agent", memory_type="short_term",
+                status="active", content=content, create_time=created,
                 idempotency_key=uuid4().hex,
             )
             session.add(row)
@@ -124,6 +124,35 @@ def test_dreaming_carries_unprocessed_evidence(storage, monkeypatch):
     assert final["version"]["generation_audit"]["attempts"] > 1
     assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (now, set())
     _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, actual_cutoff)
+
+    legacy_owner = "legacy-owner"
+    legacy_content = "用户喜欢记录每周散步路线。" * 450
+    legacy_id = seed(now - timedelta(seconds=2), legacy_content, owner=legacy_owner)
+
+    def summarize_legacy(request):
+        if any(unit.content == legacy_content for unit in request.units):
+            raise TimeoutError("Controlled legacy summarization timeout")
+        return summarize(request)
+
+    service = dreaming.MemoryDreamingService(record_service=object(), summarizer=summarize_legacy)
+
+    def run_legacy():
+        return service.run(
+            tenant_id=tenant, user_id=legacy_owner, agent_id=agent,
+            min_score=0, min_recall_count=0, min_unique_queries=0, batch_limit=1,
+        )
+
+    now += timedelta(seconds=1)
+    deferred = run_legacy()
+    assert deferred["reason"] == "processing_deferred"
+    assert audit_db.read_evidence_checkpoint(tenant, legacy_owner, agent) == (now, {legacy_id})
+    normal = seed(now, "The user prefers afternoon walks.", owner=legacy_owner)
+    now += timedelta(seconds=1)
+    promoted = run_legacy()
+    assert promoted["version"]["evidence_ids"] == [str(normal)]
+    assert audit_db.read_evidence_checkpoint(tenant, legacy_owner, agent) == (now, {legacy_id})
+    with storage() as session:
+        assert session.get(MemoryRecord, legacy_id).content == legacy_content
 
 
 def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):

@@ -25,10 +25,15 @@ case:
   - order: 3
     action: Hold a short-term record and recall insert open while another connection takes a cutoff.
     expected: The cutoff waits for this user's inserts to commit without blocking a different user. Inserts before and after the cutoff each appear in their own window.
+  - order: 4
+    action: Defer a legacy oversized record on a controlled model timeout, insert a normal record, and run the next batch.
+    expected: The normal record is published first, the legacy record remains deferred, and its stored content is unchanged.
   expected_results:
   - Value selection and processing budgets are independent of record count.
+  - The normal candidate publishes while oversized evidence stays deferred.
   forbidden_side_effects:
   - Evidence outside the first window with no fresh recall is never published.
+  - Dreaming never truncates or rewrites the stored oversized content.
   observations: [Selected and deferred IDs, persisted processing boundary and final evidence IDs.]
   cleanup: [Drop and verify removal of the disposable PostgreSQL schema.]
   integration_boundary:
@@ -43,3 +48,8 @@ case:
     steps: [1, 2, 3]
     expected_results: [1]
     forbidden_side_effects: [1]
+  - id: AC-02
+    description: A deferred oversized record does not block later normal evidence.
+    steps: [4]
+    expected_results: [2]
+    forbidden_side_effects: [2]
