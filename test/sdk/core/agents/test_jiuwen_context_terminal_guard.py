@@ -13,7 +13,7 @@ from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 @pytest.fixture
 def adapter():
     return JiuwenAdapter(SimpleNamespace(
-        observer=SimpleNamespace(boundary_reached=False),
+        observer=SimpleNamespace(boundary_reached=False, lang="en"),
         agent_config=SimpleNamespace(name="terminal_guard", response_mode="chat"),
         parallel_child_mode=None,
     ))
@@ -27,7 +27,7 @@ async def test_healthy_model_preparation_preserves_messages_and_calls_cm_once(ad
     adapter.context_bridge = SimpleNamespace(
         prepare_messages=AsyncMock(return_value=prepared)
     )
-    source, tools = object(), object()
+    source, tools = [{"role": "user", "content": "ORIGINAL"}], []
     assert await adapter._prepare_model_messages(source, tools) is prepared
     adapter.context_bridge.prepare_messages.assert_awaited_once_with(source, tools)
 
