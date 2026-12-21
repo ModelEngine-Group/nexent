@@ -4,13 +4,7 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Button,
-  Popover,
-  Table,
-  Typography,
-  type TableColumnsType,
-} from "antd";
+import { Button, Popover, Table, type TableColumnsType } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 
@@ -70,59 +64,10 @@ const toTaskRow = (task: AidpOntologyTask): TaskRow => ({
   startTime: formatAidpDateTime(task.start_time),
   endTime: task.end_time ? formatAidpDateTime(task.end_time) : null,
   errorReason:
-    typeof task.error_message === "string"
-      ? task.error_message.trim()
+    typeof task.error_message?.message === "string"
+      ? task.error_message.message.trim()
       : undefined,
 });
-
-function TaskFailure({ raw }: { raw: string }) {
-  const { t, i18n } = useTranslation();
-  let failure: unknown;
-  try {
-    failure = JSON.parse(raw);
-  } catch {
-    // Older tasks store plain text instead of an error envelope.
-    return <>{raw}</>;
-  }
-  if (!failure || typeof failure !== "object") return <>{raw}</>;
-  const { message_zh, message_en, code, detail } = failure as Record<
-    string,
-    unknown
-  >;
-  const languages = i18n.language.startsWith("zh")
-    ? [message_zh, message_en]
-    : [message_en, message_zh];
-  const reason = languages.find(
-    (text): text is string => typeof text === "string" && !!text.trim()
-  );
-  const hasCode =
-    typeof code === "number" || (typeof code === "string" && code.trim());
-  const hasDetail =
-    typeof detail === "string"
-      ? !!detail.trim()
-      : detail != null &&
-        (typeof detail !== "object" || Object.keys(detail).length > 0);
-  if (!reason && !hasCode && !hasDetail) return <>{raw}</>;
-  return (
-    <>
-      {reason && <div>{reason}</div>}
-      {hasCode && (
-        <div>
-          {t("aidpKnowledge.ontologyTaskErrorCode")}{" "}
-          <Typography.Text copyable>{String(code)}</Typography.Text>
-        </div>
-      )}
-      {hasDetail && (
-        <details open={!reason}>
-          <summary>{t("aidpKnowledge.ontologyTaskRawDetail")}</summary>
-          {typeof detail === "string"
-            ? detail
-            : JSON.stringify(detail, null, 2)}
-        </details>
-      )}
-    </>
-  );
-}
 
 const TASK_TYPES = [
   "ontology_import",
@@ -270,9 +215,7 @@ const AidpOntologyTasksTab: React.FC = () => {
             placement="left"
             title={t("aidpKnowledge.ontologyTaskFailureTitle")}
             content={
-              <div className={styles.failureDetail}>
-                <TaskFailure raw={record.errorReason} />
-              </div>
+              <div className={styles.failureDetail}>{record.errorReason}</div>
             }
           >
             <Button type="link" size="small" className={styles.detailButton}>

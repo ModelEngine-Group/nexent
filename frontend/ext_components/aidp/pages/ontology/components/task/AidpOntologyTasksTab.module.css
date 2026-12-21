@@ -66,8 +66,3 @@
   color: #595959;
   line-height: 22px;
 }
-
-.failureDetail summary {
-  cursor: pointer;
-  color: var(--ant-color-primary);
-}

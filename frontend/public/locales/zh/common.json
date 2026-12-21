@@ -8939,8 +8939,6 @@
   "aidpKnowledge.ontologyTaskColumnStart": "任务开始时间",
   "aidpKnowledge.ontologyTaskColumnStatus": "状态",
   "aidpKnowledge.ontologyTaskEmpty": "暂无可查询的异步任务",
-  "aidpKnowledge.ontologyTaskErrorCode": "错误码",
-  "aidpKnowledge.ontologyTaskRawDetail": "查看失败明细",
   "aidpKnowledge.ontologyTaskFailureDetail": "失败详情",
   "aidpKnowledge.ontologyTaskFailureTitle": "失败详情",
   "aidpKnowledge.ontologyTaskLoadFailed": "本体任务加载失败",

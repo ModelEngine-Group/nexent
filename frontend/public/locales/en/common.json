@@ -8951,8 +8951,6 @@
   "aidpKnowledge.ontologyTaskColumnStart": "Started at",
   "aidpKnowledge.ontologyTaskColumnStatus": "Status",
   "aidpKnowledge.ontologyTaskEmpty": "No queryable async tasks",
-  "aidpKnowledge.ontologyTaskErrorCode": "Error code",
-  "aidpKnowledge.ontologyTaskRawDetail": "View failure details",
   "aidpKnowledge.ontologyTaskFailureDetail": "Failure details",
   "aidpKnowledge.ontologyTaskFailureTitle": "Failure details",
   "aidpKnowledge.ontologyTaskLoadFailed": "Failed to load ontology tasks",

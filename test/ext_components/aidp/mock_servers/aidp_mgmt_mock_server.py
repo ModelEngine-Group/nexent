@@ -6297,7 +6297,7 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "completed",
         "progress": 100,
         "description": "",
-        "error_message": "",
+        "error_message": None,
         "start_time": 1794901958,
         "end_time": 1794901958,
     },
@@ -6307,9 +6307,30 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "failed",
         "progress": 50,
         "description": "",
-        "error_message": "mock tag clear failure",
+        "error_message": {
+            "code": 1770,
+            "message": "清除切片本体标签失败，请稍后重试。",
+            "detail": {"task_type": "ontology_tag_clear"},
+        },
         "start_time": 1794902000,
         "end_time": 1794902300,
+    },
+    {
+        "id": "3",
+        "task_type": "ontology_import",
+        "status": "partial_success",
+        "progress": 100,
+        "description": "",
+        "error_message": {
+            "code": 1770,
+            "message": "共 300 项，51 项导入失败。",
+            "detail": {
+                "first_error": "覆盖更新实体 'EF051' 失败",
+                "error_code": 1768,
+            },
+        },
+        "start_time": 1794902400,
+        "end_time": 1794902500,
     },
 ]
 
