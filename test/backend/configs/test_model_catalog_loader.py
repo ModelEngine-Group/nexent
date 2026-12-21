@@ -192,6 +192,31 @@ class TestModelCatalogLoaderSmoke:
                 assert isinstance(prof, ModelCatalogProfile)
                 assert prof.model_type  # required field
 
+
+class TestAtlasCloudPreset:
+    """The Atlas Cloud preset is found from its base URL and lists served model ids."""
+
+    def test_atlascloud_base_url_presets_and_defaults(self):
+        from configs.model_catalog_loader import (
+            apply_catalog_defaults,
+            infer_provider_from_base_url,
+            list_models_by_provider,
+            load_model_catalog,
+        )
+
+        load_model_catalog(force_reload=True)
+        assert infer_provider_from_base_url("https://api.atlascloud.ai/v1") == "atlascloud"
+        assert {entry["model_name"] for entry in list_models_by_provider("atlascloud", "llm")} == {
+            "deepseek-ai/deepseek-v4-flash",
+            "qwen/qwen3.6-plus",
+        }
+
+        model_data: Dict[str, Any] = {"model_name": "deepseek-ai/deepseek-v4-flash"}
+        assert apply_catalog_defaults(model_data, "atlascloud") is True
+        assert model_data["base_url"] == "https://api.atlascloud.ai/v1/"
+        assert model_data["context_window_tokens"] == 1048576
+
+
 class TestModelCatalogLoaderDegradation:
     """Verify graceful handling when JSON catalog is missing / broken."""
 
