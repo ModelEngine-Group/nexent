@@ -9,10 +9,22 @@ from nexent.core.ext_components.aidp.metadata_filter import (
     AidpMetadataCondition,
     AidpMetadataFilterMatch,
 )
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    JsonValue,
+    PositiveInt,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from contracts.model import WorkbenchGenerationConfig
 from contracts.runtime_metadata import validate_runtime_metadata
+
 
 NAMESPACE = "/internal/agentos/"
 AGENTOS_PREPARATION_STOP = "agentos preparation stop"
@@ -480,6 +492,7 @@ class ScopedSharedAidpOptions(RunSpecModel):
     full_text_score_threshold: float | None = Field(default=None, ge=0, le=1)
     graph_score_threshold: float | None = Field(default=None, ge=0, le=1)
     graph_reranking_enable: bool | None = None
+    with_logic_chain: bool | None = None
     query_expansion_enable: bool | None = None
 
     @field_validator("search_method")

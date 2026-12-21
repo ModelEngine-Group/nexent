@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
 from nexent.core.ext_components.aidp.retrieval_config import (
     ALL_CHANNELS, CHANNELS, SEARCH_METHODS, active_channels, build_payload, merge_config, normalize_method, normalize_rerank_method, prepare_config, resolve_config, validate_config,
 )
@@ -38,7 +39,7 @@ def test_complete_payload_filters_channels(method):
         assert "hybrid_search_config" not in payload
     assert ("graph_search_config" in payload) == ("graph_search" in channels)
     if "graph_search" in channels:
-        assert payload["graph_search_config"] == {"graph_top_k": 2, "graph_score_threshold": 0, "graph_reranking_enable": True, "with_logic_chain": True}
+        assert payload["graph_search_config"] == {"graph_top_k": 2, "graph_score_threshold": 0, "graph_reranking_enable": True, "with_logic_chain": False}
 
     # Default caps are omitted from the payload; AIDP fills in its own values.
     default_payload = build_payload(validate_config({"search_method": method, "multi_modal": False}), "query", ["kb"])
@@ -189,3 +190,31 @@ def test_normalize_rerank_method_uses_canonical_order():
     assert normalize_rerank_method(
         "ontology_rule_enhance|doc_name|ontology_entity_enhance"
     ) == "doc_name|ontology_entity_enhance|ontology_rule_enhance"
+
+
+@pytest.mark.parametrize("method", sorted(SEARCH_METHODS))
+@pytest.mark.parametrize("enabled", [True, False])
+def test_trace_switch_is_independent_of_reranking(method, enabled):
+    inherited = {"search_method": method, "with_logic_chain": not enabled}
+    patch = prepare_config({"with_logic_chain": enabled, "reranking_enable": False}, inherited)
+    assert patch["with_logic_chain"] is enabled
+    payload = build_payload(validate_config(patch, inherited), "query", ["kb"])
+    assert "with_logic_chain" not in payload
+    if "graph_search" in active_channels(method):
+        assert payload["graph_search_config"]["with_logic_chain"] is enabled
+    else:
+        assert "graph_search_config" not in payload
+
+
+def test_second_precision_metadata_filter_keeps_the_requested_condition():
+    field = "中" * 21 + "a"
+    date = "2026-12-19 10:30:10"
+    condition = {"field_name": field, "field_type": "date", "operator": "before", "value": date}
+    config = {"enabled": True, "match": "any", "conditions": [condition]}
+    assert build_metadata_condition(normalize_metadata_filter(config)) == {
+        "logical_operator": "or",
+        "conditions": [{"name": field, "comparison_operator": "before", "value": date}],
+    }
+    for invalid in ({"field_name": field + "a"}, {"value": "2026-02-30 10:30:10"}, {"value": date + ".999"}):
+        with pytest.raises(ValueError):
+            normalize_metadata_filter({**config, "conditions": [{**condition, **invalid}]})

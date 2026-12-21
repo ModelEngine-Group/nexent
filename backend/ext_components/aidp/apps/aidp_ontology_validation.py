@@ -47,7 +47,7 @@ DomainDescription = Annotated[
 ]
 MetadataFieldName = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=63),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=64),
     AfterValidator(_utf8_max_bytes(64)),
 ]
 EntityApiName = Annotated[

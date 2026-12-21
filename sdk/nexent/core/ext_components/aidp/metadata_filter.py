@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date
+from datetime import datetime
 from typing import Annotated, Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator, model_validator
@@ -66,11 +66,13 @@ class _Comparison(BaseModel):
         if not isinstance(self.value, str):
             raise ValueError("Expected a single comparison value")
         if kind == "number":
-            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+            decimal = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
             if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
                 raise ValueError("Expected a finite number")
-        if kind == "date" and date.fromisoformat(self.value).isoformat() != self.value:
-            raise ValueError("Expected YYYY-MM-DD")
+        if kind == "date":
+            parsed = datetime.fromisoformat(self.value)
+            if self.value not in (parsed.date().isoformat(), parsed.isoformat(" ", timespec="seconds")):
+                raise ValueError("Expected YYYY-MM-DD or YYYY-MM-DD HH:mm:ss")
         return self
 
 
@@ -81,13 +83,13 @@ class AidpFileNameCondition(_Comparison):
 class AidpOntologyCondition(_Comparison):
     """A registered metadata field from the selected knowledge bases."""
 
-    field_name: str = Field(min_length=1, max_length=63)
+    field_name: str = Field(min_length=1, max_length=64)
     field_type: Literal["string", "number", "date"]
 
     @field_validator("field_name")
     @classmethod
     def validate_name(cls, name: str) -> str:
-        if name != name.strip() or name in {
+        if len(name.encode("utf-8")) > 64 or name != name.strip() or name in {
             "original_file_name", "uploader", "source", "upload_time", "last_update_time"
         }:
             raise ValueError("Invalid ontology field name")

@@ -3,7 +3,27 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Input, Radio, Select, Switch, Tooltip } from "antd";
+import {
+  metadataDatePickerProps,
+  parseAidpMetadataDate,
+  METADATA_DATE_FORMAT,
+} from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
+import {
+  byteCountText,
+  characterCount,
+  metadataTextTooLong,
+  METADATA_VALUE_MAX_BYTES,
+  numericInputError,
+} from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
+import {
+  Button,
+  DatePicker,
+  Input,
+  Radio,
+  Select,
+  Switch,
+  Tooltip,
+} from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { CircleHelp, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -59,8 +79,10 @@ function inputMode(operator: AidpMetadataFilterOperator) {
   return "single";
 }
 
-const exceedsFilterLength = (text: string) =>
-  Array.from(text.trim()).length > 256;
+const exceedsFilterLength = (condition: AidpFilterCondition, value: string) =>
+  !condition.field_name
+    ? characterCount(value.trim()) > 256
+    : metadataTextTooLong(value);
 
 export function isValidFilterCondition(condition: AidpFilterCondition) {
   const { operator, value, field_type: type } = condition;
@@ -72,25 +94,29 @@ export function isValidFilterCondition(condition: AidpFilterCondition) {
     return (
       Array.isArray(value) &&
       value.length > 0 &&
-      value.every((item) => item.trim().length > 0 && item.trim().length <= 256)
+      value.every(
+        (item) =>
+          typeof item === "string" &&
+          !!item.trim() &&
+          !exceedsFilterLength(condition, item)
+      )
     );
   }
-  if (typeof value !== "string" || !value.trim() || exceedsFilterLength(value))
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    characterCount(value.trim()) > 256
+  )
     return false;
-  if (type === "number")
+  if (type === "number") return !numericInputError(value, "metadata");
+  if (type === "date")
     return (
-      /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) &&
-      Number.isFinite(Number(value))
+      !!parseAidpMetadataDate(value) &&
+      (value.length === 10 || value.length === METADATA_DATE_FORMAT.length) &&
+      !value.includes("/") &&
+      !value.includes("T")
     );
-  if (type === "date") {
-    const date = new Date(value);
-    return (
-      /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-      !Number.isNaN(date.getTime()) &&
-      date.toISOString().slice(0, 10) === value
-    );
-  }
-  return true;
+  return !exceedsFilterLength(condition, value);
 }
 
 export type { FileSearchTarget } from "./use-filename-search";
@@ -143,7 +169,29 @@ function FilterConditionRow({
   const fieldKey = (name: string, type?: string) =>
     JSON.stringify([name, type]);
   const valid = isValidFilterCondition(condition);
-  const tooLong = isText && exceedsFilterLength(singleValue);
+  const badItem = Array.isArray(condition.value)
+    ? condition.value.findIndex((item) => exceedsFilterLength(condition, item))
+    : -1;
+  const tooLong =
+    badItem >= 0 ||
+    (isText
+      ? exceedsFilterLength(condition, singleValue)
+      : characterCount(singleValue.trim()) > 256);
+  const lengthError = t(
+    isFilename || !isText
+      ? "chat.knowledgeScope.filterTextTooLong"
+      : "aidpKnowledge.validation.textBytes"
+  );
+  const showError =
+    !valid &&
+    (touched ||
+      !!singleValue ||
+      (Array.isArray(condition.value) && condition.value.length > 0));
+  const status = showError ? "error" : undefined;
+  const numberError =
+    condition.field_type === "number"
+      ? numericInputError(singleValue, "metadata")
+      : null;
   const issue =
     mode === "list"
       ? "filterListInvalid"
@@ -226,6 +274,7 @@ function FilterConditionRow({
         {mode === "none" ? null : mode === "list" ? (
           <Select
             mode="tags"
+            status={status}
             className="w-full"
             open={false}
             disabled={disabled}
@@ -240,15 +289,38 @@ function FilterConditionRow({
               })
             }
           />
+        ) : condition.field_type === "date" ? (
+          <DatePicker
+            {...metadataDatePickerProps}
+            className="w-full"
+            aria-label={condition.field_name}
+            disabled={disabled}
+            status={status}
+            value={parseAidpMetadataDate(singleValue)}
+            onChange={(date) =>
+              updateCondition({
+                ...condition,
+                value: date?.format(METADATA_DATE_FORMAT) ?? "",
+              })
+            }
+          />
         ) : !isFilename ? (
           <Input
-            type={isText ? "text" : condition.field_type}
-            maxLength={isText ? undefined : 256}
-            step={condition.field_type === "number" ? "any" : undefined}
+            inputMode={isText ? undefined : "decimal"}
+            showCount={
+              isText && {
+                formatter: ({ value }) =>
+                  byteCountText(
+                    value,
+                    METADATA_VALUE_MAX_BYTES,
+                    t("aidpKnowledge.ontologyBytesUnit")
+                  ),
+              }
+            }
             aria-label={condition.field_name}
             value={singleValue}
             disabled={disabled}
-            status={tooLong ? "error" : undefined}
+            status={status}
             placeholder={t(
               condition.field_type === "number"
                 ? "chat.knowledgeScope.filterNumber"
@@ -263,7 +335,7 @@ function FilterConditionRow({
             value={singleValue}
             disabled={disabled}
             allowClear
-            status={tooLong ? "error" : undefined}
+            status={status}
             placeholder={t("chat.knowledgeScope.filterFileNamePlaceholder")}
             onChange={(event) =>
               updateCondition({
@@ -273,27 +345,31 @@ function FilterConditionRow({
             }
             onPressEnter={(event) => {
               event.preventDefault();
-              if (!tooLong) runSearch();
+              if (valid) runSearch();
             }}
             suffix={
               <Search
                 className="size-3.5 cursor-pointer text-muted-foreground"
                 aria-label={t("chat.knowledgeScope.filterSearchAction")}
-                onClick={tooLong ? undefined : runSearch}
+                onClick={valid ? runSearch : undefined}
               />
             }
           />
         )}
-        {!valid &&
-          (touched ||
-            singleValue ||
-            (Array.isArray(condition.value) && condition.value.length > 0)) && (
-            <div role="alert" className="mt-1 text-xs text-red-600">
-              {tooLong
-                ? t("chat.knowledgeScope.filterTextTooLong")
-                : t("chat.knowledgeScope." + issue)}
-            </div>
-          )}
+        {showError && (
+          <div role="alert" className="mt-1 text-xs text-red-600">
+            {badItem >= 0
+              ? t("chat.knowledgeScope.filterItemError", {
+                  index: badItem + 1,
+                  reason: lengthError,
+                })
+              : tooLong
+                ? lengthError
+                : numberError
+                  ? t(numberError)
+                  : t("chat.knowledgeScope." + issue)}
+          </div>
+        )}
         {failed ? (
           <div role="alert" className="mt-2 text-xs text-red-600">
             {t("chat.knowledgeScope.filterSearchFailed")}

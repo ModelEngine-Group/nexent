@@ -23,7 +23,11 @@ import type {
   AidpMetadataFieldType,
   AidpOntologyMetadataField,
 } from "@/ext_components/aidp/shared/types/ontology";
-import { validateFieldName } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
+import {
+  byteCountText,
+  METADATA_FIELD_NAME_MAX_BYTES,
+  validateFieldName,
+} from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
@@ -100,7 +104,16 @@ export const AidpMetadataCreateDrawer: React.FC<{
           required
           rules={nameRules(t, otherNames)}
         >
-          <Input />
+          <Input
+            showCount={{
+              formatter: ({ value }) =>
+                byteCountText(
+                  value,
+                  METADATA_FIELD_NAME_MAX_BYTES,
+                  t("aidpKnowledge.ontologyBytesUnit")
+                ),
+            }}
+          />
         </Form.Item>
         <Form.Item
           name="field_type"
@@ -183,7 +196,16 @@ export const AidpMetadataEditDrawer: React.FC<{
           }
           rules={nameRules(t, otherNames)}
         >
-          <Input />
+          <Input
+            showCount={{
+              formatter: ({ value }) =>
+                byteCountText(
+                  value,
+                  METADATA_FIELD_NAME_MAX_BYTES,
+                  t("aidpKnowledge.ontologyBytesUnit")
+                ),
+            }}
+          />
         </Form.Item>
         <Form.Item
           name="field_type"

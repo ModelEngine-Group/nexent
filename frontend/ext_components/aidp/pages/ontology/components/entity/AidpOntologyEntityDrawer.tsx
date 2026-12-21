@@ -189,7 +189,7 @@ function propertyValueError(row: PropertyFormValue) {
     return row.data_type === "list[str]"
       ? "aidpKnowledge.validation.listBytes"
       : "aidpKnowledge.validation.propertyBytes";
-  if (row.data_type === "float") return numericInputError(text);
+  if (row.data_type === "float") return numericInputError(text, "property");
   if (row.data_type === "datetime" && typeof row.value === "string")
     return "aidpKnowledge.validation.propertyDate";
   return null;

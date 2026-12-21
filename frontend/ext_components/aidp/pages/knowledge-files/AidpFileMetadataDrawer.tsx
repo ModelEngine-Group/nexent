@@ -10,7 +10,7 @@ import { CloseOutlined } from "@ant-design/icons";
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import AidpMetadataEditor, {
   metadataFromRows,
-  metadataTextTooLong,
+  metadataRowTooLong,
   type AidpMetadataRow,
 } from "./AidpMetadataEditor";
 import styles from "./AidpSemanticChunks.module.css";
@@ -61,15 +61,12 @@ export const AidpMetadataForm: React.FC<AidpMetadataFormProps> = ({
   const [touched, setTouched] = useState(false);
 
   const metadataJson = metadataFromRows(rows);
-  const overlongFields = new Set(
-    rows
-      .filter((row) => metadataTextTooLong(row, metadataFields))
-      .map((row) => row.fieldName)
-  );
+
   const canSubmit =
     !submitting &&
-    !overlongFields.size &&
-    !rows.some((row) => row.invalidNumber) &&
+    !rows.some(
+      (row) => row.numberError || metadataRowTooLong(row, metadataFields)
+    ) &&
     Object.keys(metadataJson).length > 0;
 
   const handleRowsChange = (next: AidpMetadataRow[]) => {
@@ -132,7 +129,6 @@ export const AidpMetadataForm: React.FC<AidpMetadataFormProps> = ({
           ) : (
             <AidpMetadataEditor
               batch
-              overlongFields={overlongFields}
               fields={metadataFields}
               rows={rows}
               onChange={handleRowsChange}

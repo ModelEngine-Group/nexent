@@ -2,7 +2,17 @@
 
 import dayjs, { type Dayjs } from "dayjs";
 
-import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
+import utc from "dayjs/plugin/utc";
+
+dayjs.extend(utc);
+
+export const METADATA_DATE_FORMAT = "YYYY-MM-DD HH:mm:ss";
+const AIDP_OFFSET_MINUTES = 8 * 60;
+export const metadataDatePickerProps = {
+  format: METADATA_DATE_FORMAT,
+  showTime: { defaultOpenValue: dayjs().startOf("day") },
+  showNow: false,
+};
 
 /** Validate the original JSON value before Day.js can normalize invalid dates. */
 export function validMetadataDate(raw: string | number) {
@@ -16,36 +26,35 @@ export function validMetadataDate(raw: string | number) {
     "YYYY-MM-DD HH:mm:ss",
     "YYYY-MM-DDTHH:mm:ss",
   ];
-  const parsed = dayjs(value);
+  const parsed = dayjs.utc(value);
   return (
     parsed.isValid() &&
     formats.some((format) => parsed.format(format) === value)
   );
 }
 
-const EPOCH_SECONDS_LIMIT = 1_000_000_000_000;
+/** AIDP returns seconds on chunks and wall-clock strings on rule conditions. */
+export function parseAidpMetadataDate(value: unknown): Dayjs | null {
+  if (dayjs.isDayjs(value)) return value.isValid() ? value : null;
+  if (
+    (typeof value !== "number" && typeof value !== "string") ||
+    !validMetadataDate(value)
+  )
+    return null;
+  return typeof value === "number"
+    ? dayjs.utc(value * 1000).utcOffset(AIDP_OFFSET_MINUTES)
+    : dayjs.utc(value.trim()).utcOffset(AIDP_OFFSET_MINUTES, true);
+}
 
-/** Parse AIDP date metadata without letting Day.js treat numeric strings as years. */
-export const parseAidpMetadataDate = (value: unknown): Dayjs | null => {
-  if (dayjs.isDayjs(value)) return value;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return dayjs(value < EPOCH_SECONDS_LIMIT ? value * 1000 : value);
-  }
-  if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (!text) return null;
-  if (/^\d+(?:\.\d+)?$/.test(text)) {
-    const numeric = Number(text);
-    if (!Number.isFinite(numeric)) return null;
-    return dayjs(numeric < EPOCH_SECONDS_LIMIT ? numeric * 1000 : numeric);
-  }
-  const parsed = dayjs(text);
-  return parsed.isValid() ? parsed : null;
-};
-
-/** Empty metadata must stay empty when editing a chunk. */
 export const formatAidpMetadataDate = (value: unknown): string =>
-  formatAidpDateTime(value, "");
+  parseAidpMetadataDate(value)?.format(METADATA_DATE_FORMAT) ?? "";
+
+/** A picker selection is a wall time, even when the browser is outside UTC+8. */
+export const metadataDateSeconds = (date: Dayjs): number =>
+  dayjs
+    .utc(date.format(METADATA_DATE_FORMAT))
+    .utcOffset(AIDP_OFFSET_MINUTES, true)
+    .unix();
 
 /** Format a metadata value according to its ontology field type. */
 export const formatAidpMetadataValue = (

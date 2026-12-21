@@ -34,12 +34,19 @@ import {
   ruleOperatorLabel,
   NO_VALUE_OPERATORS,
 } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
-import { parseAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
+import {
+  parseAidpMetadataDate,
+  metadataDateSeconds,
+  formatAidpMetadataDate,
+  metadataDatePickerProps,
+} from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
 import {
   RULE_DESCRIPTION_MAX_BYTES,
   RULE_NAME_MAX_BYTES,
   byteCountText,
   numericInputError,
+  metadataTextTooLong,
+  METADATA_VALUE_MAX_BYTES,
   utf8ByteLength,
   validateRuleDescription,
   validateRuleName,
@@ -114,15 +121,27 @@ const numericError = (value: unknown) =>
       : "aidpKnowledge.validation.number"
     : numericInputError(String(value ?? ""));
 
-const conditionValueValid = (
-  field_type: FieldType,
+function conditionValueError(
+  type: FieldType,
   operator: string,
   value: unknown
-) =>
-  NO_VALUE_OPERATORS.has(operator) ||
-  (field_type === "number"
-    ? !numericError(value)
-    : value != null && String(value).trim() !== "");
+) {
+  if (NO_VALUE_OPERATORS.has(operator)) return null;
+  if (type === "number")
+    return numericInputError(String(value ?? ""), "metadata");
+  if (type === "date")
+    return parseAidpMetadataDate(value)
+      ? null
+      : "chat.knowledgeScope.filterDateInvalid";
+  if (!String(value ?? "").trim())
+    return "aidpKnowledge.ontologyRulesValueRequired";
+  return metadataTextTooLong(String(value))
+    ? "aidpKnowledge.validation.textBytes"
+    : null;
+}
+
+const rangeNumber = (value: unknown) =>
+  dayjs.isDayjs(value) ? metadataDateSeconds(value) : Number(value);
 
 const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
   const conditions: AidpOntologyRuleCondition[] = values.conditions.map(
@@ -133,11 +152,11 @@ const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
         ? ""
         : condition.value === undefined || condition.value === null
           ? ""
-          : dayjs.isDayjs(condition.value)
-            ? condition.value.format("YYYY-MM-DD HH:mm")
+          : condition.field_type === "date"
+            ? formatAidpMetadataDate(condition.value)
             : condition.field_type === "number"
               ? Number(condition.value)
-              : condition.value,
+              : String(condition.value).trim(),
     })
   );
   const group: AidpOntologyRuleConditionGroup = {
@@ -151,10 +170,14 @@ const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
           field: values.field?.trim() || null,
           field_scale: Number(values.field_scale),
           field_transform: values.field_transform ?? "none",
-          field_range:
-            values.field_transform === "linear"
-              ? [Number(values.range_start), Number(values.range_end)]
-              : null,
+          ...(values.field_transform === "linear"
+            ? {
+                field_range: [
+                  rangeNumber(values.range_start),
+                  rangeNumber(values.range_end),
+                ] as [number, number],
+              }
+            : {}),
         }
       : {
           effect_mode: values.effect_mode,
@@ -183,6 +206,7 @@ const ConditionValueInput: React.FC<ConditionValueInputProps> = ({
   value,
   onChange,
 }) => {
+  const { t } = useTranslation();
   const operator = Form.useWatch(["conditions", name, "operator"]) as
     | string
     | undefined;
@@ -190,12 +214,12 @@ const ConditionValueInput: React.FC<ConditionValueInputProps> = ({
   if (fieldType === "date") {
     return (
       <DatePicker
-        showTime
+        {...metadataDatePickerProps}
         className={styles.fullWidth}
         value={
           value === null || value === undefined || value === ""
             ? null
-            : parseAidpDateTime(value)
+            : parseAidpMetadataDate(value)
         }
         onChange={onChange}
       />
@@ -203,6 +227,16 @@ const ConditionValueInput: React.FC<ConditionValueInputProps> = ({
   }
   return (
     <Input
+      showCount={
+        fieldType === "string" && {
+          formatter: ({ value }) =>
+            byteCountText(
+              value,
+              METADATA_VALUE_MAX_BYTES,
+              t("aidpKnowledge.ontologyBytesUnit")
+            ),
+        }
+      }
       inputMode={fieldType === "number" ? "decimal" : undefined}
       value={value === null || value === undefined ? "" : String(value)}
       onChange={onChange}
@@ -312,11 +346,11 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
       field_transform: action?.field_transform ?? "linear",
       range_start:
         rangeFieldType === "date"
-          ? (parseAidpDateTime(action?.field_range?.[0]) ?? undefined)
+          ? (parseAidpMetadataDate(action?.field_range?.[0]) ?? undefined)
           : action?.field_range?.[0],
       range_end:
         rangeFieldType === "date"
-          ? (parseAidpDateTime(action?.field_range?.[1]) ?? undefined)
+          ? (parseAidpMetadataDate(action?.field_range?.[1]) ?? undefined)
           : action?.field_range?.[1],
     };
   }, [fieldTypeByName, rule]);
@@ -377,7 +411,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
       return (
         type &&
         OPERATORS_BY_TYPE[type].includes(row.operator) &&
-        conditionValueValid(type, row.operator, row.value)
+        !conditionValueError(type, row.operator, row.value)
       );
     });
   const validAction =
@@ -388,7 +422,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
         (transform !== "linear" ||
           (!numericError(draft?.range_start) &&
             !numericError(draft?.range_end) &&
-            Number(draft?.range_end) > Number(draft?.range_start)))
+            rangeNumber(draft?.range_end) > rangeNumber(draft?.range_start)))
       : !numericError(draft?.coefficient);
   const payload = draft?.conditions ? buildPayload(draft) : null;
   const conditionBytes = payload
@@ -640,24 +674,12 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                                       field.name,
                                       "operator",
                                     ]);
-                                    if (NO_VALUE_OPERATORS.has(operator))
-                                      return;
-                                    if (fieldType === "number") {
-                                      const error = numericError(value);
-                                      if (error) throw new Error(t(error));
-                                    } else if (
-                                      !conditionValueValid(
-                                        fieldType,
-                                        operator,
-                                        value
-                                      )
-                                    ) {
-                                      throw new Error(
-                                        t(
-                                          "aidpKnowledge.ontologyRulesValueRequired"
-                                        )
-                                      );
-                                    }
+                                    const error = conditionValueError(
+                                      fieldType,
+                                      operator,
+                                      value
+                                    );
+                                    if (error) throw new Error(t(error));
                                   },
                                 },
                               ]}
@@ -846,7 +868,10 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                         className={styles.rangeItem}
                       >
                         {scaleFieldType === "date" ? (
-                          <DatePicker className={styles.fullWidth} />
+                          <DatePicker
+                            {...metadataDatePickerProps}
+                            className={styles.fullWidth}
+                          />
                         ) : (
                           <Input
                             inputMode="decimal"
@@ -866,7 +891,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                               if (
                                 minimum != null &&
                                 maximum != null &&
-                                Number(maximum) <= Number(minimum)
+                                rangeNumber(maximum) <= rangeNumber(minimum)
                               ) {
                                 throw new Error(
                                   t("aidpKnowledge.ontologyRulesRangeOrder")
@@ -879,7 +904,10 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                         className={styles.rangeItem}
                       >
                         {scaleFieldType === "date" ? (
-                          <DatePicker className={styles.fullWidth} />
+                          <DatePicker
+                            {...metadataDatePickerProps}
+                            className={styles.fullWidth}
+                          />
                         ) : (
                           <Input
                             inputMode="decimal"

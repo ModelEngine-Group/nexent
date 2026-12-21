@@ -6059,10 +6059,10 @@ def create_ontology_metadata(
     field_type = str(body.get("fieldType") or "")
     if not field_name:
         raise HTTPException(status_code=400, detail="fieldName is required")
-    if len(field_name) > 63 or len(field_name.encode("utf-8")) > 64:
+    if len(field_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="fieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="fieldName must not exceed 64 UTF-8 bytes",
         )
     if field_type not in ("string", "number", "date"):
         raise HTTPException(status_code=422, detail="fieldType must be string, number or date")
@@ -6186,10 +6186,10 @@ def rename_ontology_metadata_by_id(
     new_name = str(body.get("fieldName") or "").strip()
     if not new_name:
         raise HTTPException(status_code=400, detail="fieldName is required")
-    if len(new_name) > 63 or len(new_name.encode("utf-8")) > 64:
+    if len(new_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="fieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="fieldName must not exceed 64 UTF-8 bytes",
         )
     fields = _ONTOLOGY_METADATA.get(domain_id, [])
     current = _mock_metadata_field(domain_id, metadata_id)
@@ -6239,10 +6239,10 @@ def rename_ontology_metadata(
     new_name = str(body.get("newFieldName") or "").strip()
     if not field_name or not new_name:
         raise HTTPException(status_code=400, detail="fieldName and newFieldName are required")
-    if len(new_name) > 63 or len(new_name.encode("utf-8")) > 64:
+    if len(new_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="newFieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="newFieldName must not exceed 64 UTF-8 bytes",
         )
     fields = _ONTOLOGY_METADATA.get(domain_id, [])
     if any(item["fieldName"] == new_name for item in fields):
@@ -6672,7 +6672,7 @@ def import_ontology(
         return {
             "execution_mode": "async",
             "task_id": 12345,
-            "task_type": "ontology_batch_import",
+            "task_type": "ontology_import",
             "status": "pending",
             "progress": 0,
             "result": None,

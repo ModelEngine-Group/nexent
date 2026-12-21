@@ -345,7 +345,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         result = await asyncio.to_thread(tool.forward, "fixture query", ["Private", "Allowed"])
         assert "Private" in result
         trace = json.loads(result).get("trace_graph")
-        if expected and "graph_search" in tool.search_method:
+        if expected and "graph_search" in tool.search_method and tool.with_logic_chain:
             assert trace["nodes"]["E1"]["text"] == "Allowed evidence"
             assert "private-id" not in result
         else:
@@ -463,7 +463,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
             "search_method": "vector_search|full_text_search|graph_search",
             "vector_candidates": 10, "full_text_candidates": 10, "hybrid_top_k": 0, "graph_top_k": 0,
             "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0, "graph_score_threshold": 0.0,
-            "graph_reranking_enable": True, "query_expansion_enable": False, "kwargs": None,
+            "graph_reranking_enable": True, "with_logic_chain": True, "query_expansion_enable": False, "kwargs": None,
         }
         platform_row = {
             **row, "tool_id": 110, "inputs": '{"query":{"type":"string"}}',
@@ -513,6 +513,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         "vector_candidates": 10, "full_text_candidates": 10,
         "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0,
     }
+    assert retrieval_payloads[0]["graph_search_config"]["with_logic_chain"] is False
     assert retrieval_payloads[-1]["graph_search_config"] == {
         "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": True,
     }

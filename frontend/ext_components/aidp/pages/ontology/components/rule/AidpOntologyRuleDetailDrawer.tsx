@@ -3,6 +3,8 @@
 "use client";
 
 import React from "react";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
+import { formatAidpMetadataDate } from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
 import { useTranslation } from "react-i18next";
 import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
 import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
@@ -19,6 +21,7 @@ import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer
 import styles from "./AidpOntologyRuleDetailDrawer.module.css";
 
 interface AidpOntologyRuleDetailDrawerProps {
+  domainId: string;
   open: boolean;
   rule: AidpOntologyRule | null;
   onClose: () => void;
@@ -28,10 +31,19 @@ interface AidpOntologyRuleDetailDrawerProps {
 
 const AidpOntologyRuleDetailDrawer: React.FC<
   AidpOntologyRuleDetailDrawerProps
-> = ({ open, rule, onClose, onEdit, onDelete }) => {
+> = ({ domainId, open, rule, onClose, onEdit, onDelete }) => {
   const { t } = useTranslation();
   const conditions = rule?.condition?.value?.conditions ?? [];
   const action = rule?.action?.value;
+  const metadata = useAidpMetadataFields(
+    open && action?.field_range ? domainId : null,
+    { refetchOnReconnect: false }
+  );
+  const isDateRange = metadata.data?.value.some(
+    (field) =>
+      "metadata_json." + field.field_name === action?.field &&
+      field.field_type === "date"
+  );
   const dynamic = !!action?.field;
   const logicOperator =
     rule?.condition?.value?.logical_operator === "or" ? "or" : "and";
@@ -183,7 +195,11 @@ const AidpOntologyRuleDetailDrawer: React.FC<
                         {
                           key: "range",
                           label: t("aidpKnowledge.ontologyRulesLinearRange"),
-                          children: action.field_range.join(" ~ "),
+                          children: isDateRange
+                            ? action.field_range
+                                .map(formatAidpMetadataDate)
+                                .join(" ~ ")
+                            : action.field_range.join(" ~ "),
                         },
                       ]
                     : []),

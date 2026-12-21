@@ -125,13 +125,17 @@ function TaskFailure({ raw }: { raw: string }) {
 }
 
 const TASK_TYPES = [
-  "kg_chunk_orthogonal",
+  "ontology_import",
+  "ontology_edit",
+  "ontology_delete",
+  "ontology_auto_extract",
+  "metadata_import",
   "metadata_edit",
+  "metadata_delete",
   "metadata_index_create",
   "metadata_unbind",
-  "ontology_auto_extract",
-  "ontology_batch_import",
-  "ontology_import",
+  "kg_chunk_orthogonal",
+  "ontology_chunk_unbind",
   "ontology_tag_clear",
 ];
 

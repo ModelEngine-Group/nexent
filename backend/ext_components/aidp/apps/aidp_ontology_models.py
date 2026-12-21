@@ -136,7 +136,7 @@ class OntologyMetadataFieldRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     field_name: MetadataFieldName = Field(
-        ..., description="Field name, at most 63 characters and 64 UTF-8 bytes"
+        ..., description="Field name, at most 64 UTF-8 bytes"
     )
     field_type: Literal["string", "number", "date"]
 
@@ -168,7 +168,7 @@ class OntologyMetadataFieldRenameRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     new_field_name: MetadataFieldName = Field(
-        ..., description="New field name, at most 63 characters and 64 UTF-8 bytes"
+        ..., description="New field name, at most 64 UTF-8 bytes"
     )
 
 

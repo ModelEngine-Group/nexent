@@ -8,7 +8,6 @@ export const ONTOLOGY_NAME_MAX_CHARS = 64;
 export const ONTOLOGY_NAME_MAX_BYTES = 64;
 export const ONTOLOGY_DESCRIPTION_MAX_CHARS = 512;
 export const ONTOLOGY_DESCRIPTION_MAX_BYTES = 512;
-export const METADATA_FIELD_NAME_MAX_CHARS = 63;
 export const METADATA_FIELD_NAME_MAX_BYTES = 64;
 export const METADATA_FIELD_LIMIT = 20;
 export const ENTITY_API_NAME_MAX_CHARS = 64;
@@ -113,8 +112,7 @@ const nameError = (
   const invalidLength =
     !name ||
     (field
-      ? characterCount(name) > METADATA_FIELD_NAME_MAX_CHARS ||
-        utf8ByteLength(name) > METADATA_FIELD_NAME_MAX_BYTES
+      ? utf8ByteLength(name) > METADATA_FIELD_NAME_MAX_BYTES
       : utf8ByteLength(name) > RULE_NAME_MAX_BYTES);
   if (invalidLength) {
     const limit = field
@@ -188,12 +186,26 @@ function decimalParts(text: string) {
   );
 }
 
-export function numericInputError(value: string) {
+export const METADATA_VALUE_MAX_BYTES = 256;
+export const metadataTextTooLong = (value: string) =>
+  utf8ByteLength(value.trim()) > METADATA_VALUE_MAX_BYTES;
+
+export function numericInputError(
+  value: string,
+  kind: "action" | "metadata" | "property" = "action"
+) {
   const text = value.trim();
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text))
     return "aidpKnowledge.validation.number";
   const parsed = Number(text);
   if (!Number.isFinite(parsed)) return "aidpKnowledge.validation.numberRange";
+  if (kind === "property") return null;
+  if (
+    kind === "metadata" &&
+    Number.isInteger(parsed) &&
+    !Number.isSafeInteger(parsed)
+  )
+    return "aidpKnowledge.validation.integerRange";
   if (decimalParts(text) !== decimalParts(String(parsed)))
     return "aidpKnowledge.validation.numberPrecision";
   return null;

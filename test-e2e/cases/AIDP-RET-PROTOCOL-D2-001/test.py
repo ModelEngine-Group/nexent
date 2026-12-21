@@ -72,7 +72,7 @@ def test_wire_channels_and_sources(provider, method):
         assert ("graph_search_config" in payload) == ("graph_search" in enabled)
         assert ("hybrid_search_config" in payload) == bool(enabled & {"vector_search","full_text_search"})
         if "graph_search_config" in payload:
-            assert payload["graph_search_config"] == {"graph_score_threshold":0,"graph_reranking_enable":False,"with_logic_chain":True}
+            assert payload["graph_search_config"] == {"graph_score_threshold":0,"graph_reranking_enable":False,"with_logic_chain":False}
         if "hybrid_search_config" in payload:
             h=payload["hybrid_search_config"]
             assert "hybrid_top_k" not in h
@@ -134,7 +134,7 @@ def test_model_trace_graph_and_legacy_fallback(provider, method):
             {"source": "entity:a", "relation": "text_conclude", "target": "original_text:x", "weight": 1},
         ],
     }
-    for tool in tools(url, search_method=method, top_k=5):
+    for tool in tools(url, search_method=method, top_k=5, with_logic_chain=True):
         if isinstance(tool, AidpSearchTool):
             tool.set_allowed_kds(["kb"])
         with httpx.Client() as client:
@@ -178,7 +178,7 @@ def test_metadata_and_trace_share_one_search(provider, method):
     url, state = provider
     tool = AidpSearchTool(
         server_url=url, api_key="fixture-token", tenant_id="fixture", kds_list=["kb"],
-        search_method=method, metadata_filter={"enabled": True, "match": "all", "conditions": [
+        search_method=method, with_logic_chain=True, metadata_filter={"enabled": True, "match": "all", "conditions": [
             {"operator": "ends_with", "value": ".pdf"},
             {"field_name": "dept", "field_type": "string", "operator": "is", "value": "B"},
         ]},

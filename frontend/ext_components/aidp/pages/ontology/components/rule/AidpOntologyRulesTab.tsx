@@ -694,6 +694,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
         }}
       />
       <AidpOntologyRuleDetailDrawer
+        domainId={domainId}
         open={!!detailRule}
         rule={detailRule}
         onClose={() => setDetailRule(null)}

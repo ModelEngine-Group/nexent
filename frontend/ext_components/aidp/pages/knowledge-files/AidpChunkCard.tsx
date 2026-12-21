@@ -17,7 +17,7 @@ import {
   isAidpChunkEditable,
   normalizeAidpChunkType,
 } from "@/ext_components/aidp/shared/utils/aidpChunkType";
-import { formatAidpMetadataValue } from "./utils/aidpMetadataDate";
+import { formatAidpMetadataValue } from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface AidpChunkCardProps {

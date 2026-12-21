@@ -18,6 +18,7 @@ const CHANNEL_FIELDS: Record<string, string[]> = {
     "graph_top_k",
     "graph_score_threshold",
     "graph_reranking_enable",
+    "with_logic_chain",
   ],
 };
 export const aidpDefaults: Record<string, unknown> = {
@@ -39,6 +40,7 @@ export const aidpDefaults: Record<string, unknown> = {
   full_text_score_threshold: 0,
   graph_score_threshold: 0,
   graph_reranking_enable: true,
+  with_logic_chain: false,
 };
 export const isAidpTool = (name?: string | null) =>
   name === "aidp_search" || name === "ind_aidp_search";

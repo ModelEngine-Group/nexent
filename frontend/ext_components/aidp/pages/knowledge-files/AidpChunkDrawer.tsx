@@ -20,6 +20,7 @@ import { normalizeAidpChunkType } from "@/ext_components/aidp/shared/utils/aidpC
 import { sanitizeAidpTableHtml } from "@/ext_components/aidp/shared/utils/aidpTableHtml";
 import AidpMetadataEditor, {
   metadataFromRows,
+  metadataRowTooLong,
   parseMetadataValue,
   type AidpMetadataRow,
 } from "./AidpMetadataEditor";
@@ -280,7 +281,9 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
     !isEmpty &&
     !isTooLong &&
     !submitting &&
-    !effectiveRows.some((row) => row.invalidNumber);
+    !effectiveRows.some(
+      (row) => row.numberError || metadataRowTooLong(row, metadataFields)
+    );
   // UCD values: 1px border, 4px radius, #DFDFDF default and #0067D1 focus.
   const showTextError = isTooLong || (touched && isEmpty);
   const textAreaBorderColor = showTextError
