@@ -334,6 +334,9 @@ def test_projection_schema_only_has_approved_business_fields():
         "trajectory_id",
         "conversation_id",
         "source_run_id",
+        "legacy_tenant_id",
+        "legacy_user_message_id",
+        "legacy_assistant_message_id",
         "turn_no",
         "agent_id",
         "agent_version_no",
@@ -346,6 +349,8 @@ def test_projection_schema_only_has_approved_business_fields():
         "output_tokens",
         "total_tokens",
     }
+    for key in ("legacy_tenant_id", "legacy_user_message_id", "legacy_assistant_message_id"):
+        assert TrajectoryExecution.__table__.columns[key].nullable
     assert TrajectoryExecution.__table__.columns.source_run_id.nullable
     assert len(TrajectoryExecution.__table__.primary_key.columns) == 1
     assert "ttft_sample_count" in TrajectoryStatistics.__table__.columns
@@ -372,7 +377,7 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
     mocker.patch("ops.db.trajectory.queries._session", scoped)
     result = ExecutionCatalog().list_records(
         ["t"],
-        {"id_query": " 12 ", "agent_id": "7", "model": "m", "status": status},
+        {"id_query": " 12 ", "conversation_query": r"月报_10%\x", "agent_id": "7", "model": "m", "status": status},
         view="conversation",
         limit=20,
         offset=40,
@@ -384,6 +389,9 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
     statement, params = session.execute.call_args.args
     sql = str(statement)
     assert "CAST(b.conversation_id AS varchar) LIKE :id_query" in sql
+    assert "b.conversation_title ILIKE :conversation_query" in sql
+    assert "CAST(b.conversation_id AS varchar) LIKE :conversation_query" in sql
+    assert params["conversation_query"] == r"%月报\_10\%\\x%"
     assert "l.status = ANY(CAST(:status AS varchar[]))" in sql and "AND EXISTS" in sql
     assert params["status"] == (status if isinstance(status, list) else [status])
     assert "b.agent_id = :agent_id AND b.models && CAST(:model AS varchar[])" in sql

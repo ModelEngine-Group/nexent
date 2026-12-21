@@ -1,32 +1,18 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useId } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { useOptionalDiagnosis } from "@/hooks/evolution/diagnosis";
-import {
-  Button,
-  Checkbox,
-  DatePicker,
-  Select,
-  Flex,
-  App,
-  Tag,
-  Tooltip,
-} from "antd";
+import { Button, Drawer, DatePicker, Select, Flex, App } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import {
   useEvolutionText,
   useEvolutionAccess,
 } from "@/hooks/evolution/useEvolution";
 import { trajectoryService } from "@/services/trajectoryService";
-import { sourceKey, mergeSelection } from "@/lib/evolution";
-import type {
-  TraceSegment,
-  TraceSource,
-  TraceSelection,
-  Source,
-} from "@/types/evolution";
+import { sourceKey } from "@/lib/evolution";
+import type { TraceSource, TraceSelection, Source } from "@/types/evolution";
 import type {
   RecordsPage,
   RecordsRequest,
@@ -36,6 +22,15 @@ import type {
 } from "@/types/trajectory";
 import { TraceImport, downloadJson } from "@/components/evolution/TraceImport";
 import { AgentVersion } from "./AgentVersion";
+import { ConversationRounds, RoundCheckbox } from "./ConversationRounds";
+import {
+  changeRounds,
+  conversationRounds,
+  execution,
+  readable,
+  selectable,
+  type TrajectoryRound,
+} from "@/lib/trajectoryRounds";
 
 export function ReplyFilters({
   value,
@@ -49,15 +44,26 @@ export function ReplyFilters({
   const e = useEvolutionText();
   const { message } = App.useApp();
   const { t } = useTranslation();
+  const rangeId = useId();
   const start = value.reply_started_from
     ? dayjs(value.reply_started_from)
     : null;
   const end = value.reply_started_to ? dayjs(value.reply_started_to) : null;
+  // RangePicker waits for both fields before onChange. A confirmed single bound is also a filter.
+  const draft = useRef<[Dayjs | null, Dayjs | null]>([start, end]);
+  const [reset, setReset] = useState(0);
   const setTime = (from: Dayjs | null, to: Dayjs | null) => {
     if (from && to && from.isAfter(to)) {
       message.warning(e("invalidReplyRange"));
+      draft.current = [start, end];
+      setReset((key) => key + 1);
       return;
     }
+    if (
+      from?.valueOf() === start?.valueOf() &&
+      to?.valueOf() === end?.valueOf()
+    )
+      return;
     change({
       ...value,
       reply_started_from: from?.toISOString(),
@@ -67,12 +73,13 @@ export function ReplyFilters({
   return (
     <>
       <label>
-        <span>{e("executionVersion")}</span>
+        <span className="sr-only">{e("executionVersion")}</span>
         <Select
           allowClear
           aria-label={e("executionVersion")}
           disabled={!value.agent_id}
-          placeholder={value.agent_id ? e("allVersions") : e("pickAgent")}
+          placeholder={e("executionVersion")}
+          title={!value.agent_id ? e("pickAgent") : undefined}
           value={value.agent_version_no}
           options={versions.map((v) => ({
             value: v,
@@ -84,11 +91,11 @@ export function ReplyFilters({
         />
       </label>
       <label>
-        <span>{e("replyStatus")}</span>
+        <span className="sr-only">{e("replyStatus")}</span>
         <Select
           allowClear
           aria-label={e("replyStatus")}
-          placeholder={e("allReplyStatuses")}
+          placeholder={e("replyStatus")}
           value={value.reply_status}
           options={["success", "error", "cancelled", "partial"].map(
             (status) => ({
@@ -100,7 +107,7 @@ export function ReplyFilters({
         />
       </label>
       <label>
-        <span>{e("opinion")}</span>
+        <span className="sr-only">{e("opinion")}</span>
         <Select
           allowClear
           aria-label={e("opinion")}
@@ -114,7 +121,7 @@ export function ReplyFilters({
         />
       </label>
       <label>
-        <span>{e("comment")}</span>
+        <span className="sr-only">{e("comment")}</span>
         <Select
           allowClear
           aria-label={e("comment")}
@@ -127,51 +134,39 @@ export function ReplyFilters({
           onChange={(has_comment) => change({ ...value, has_comment })}
         />
       </label>
-      <label>
-        <span>{e("replyFrom")}</span>
-        <DatePicker
-          aria-label={e("replyFrom")}
+      <div className="trajectory-reply-time">
+        <label className="sr-only" htmlFor={rangeId + "-start"}>
+          {e("replyFrom")}
+        </label>
+        <label className="sr-only" htmlFor={rangeId + "-end"}>
+          {e("replyTo")}
+        </label>
+        <DatePicker.RangePicker
+          key={reset}
+          id={{ start: rangeId + "-start", end: rangeId + "-end" }}
           showTime
-          value={start}
-          maxDate={end ?? undefined}
-          onChange={(date) => setTime(date, end)}
+          order={false}
+          allowEmpty={[true, true]}
+          placeholder={[e("replyFrom"), e("replyTo")]}
+          value={[start, end]}
+          onOpenChange={(open) => {
+            if (open) draft.current = [start, end];
+          }}
+          onCalendarChange={(dates) => {
+            draft.current = [dates[0] ?? null, dates[1] ?? null];
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing)
+              setTime(...draft.current);
+          }}
+          onOk={(dates) => setTime(dates[0] ?? null, dates[1] ?? null)}
+          onChange={(dates) => {
+            if (!dates) setTime(null, null);
+          }}
         />
-      </label>
-      <label>
-        <span>{e("replyTo")}</span>
-        <DatePicker
-          aria-label={e("replyTo")}
-          showTime
-          value={end}
-          minDate={start ?? undefined}
-          onChange={(date) => setTime(start, date)}
-        />
-      </label>
+      </div>
     </>
   );
-}
-
-function execution(row: TrajectoryRecord, segment: TraceSegment) {
-  return {
-    ...segment,
-    source: {
-      conversation_id: Number(row.conversation_id),
-      trajectory_id: segment.trajectory_id,
-    },
-  };
-}
-function readable(segment: TraceSegment) {
-  return ["success", "error", "cancelled", "partial"].includes(segment.status);
-}
-function selectable(row: TrajectoryRecord): TraceSelection[] {
-  return [
-    ...(row.matched_replies ?? []).filter(
-      (reply) => !reply.segments || reply.segments.every(readable)
-    ),
-    ...(row.independent_executions ?? [])
-      .filter(readable)
-      .map((segment) => execution(row, segment)),
-  ];
 }
 
 export function useReplySelection(
@@ -181,7 +176,7 @@ export function useReplySelection(
 ) {
   // A return trip restores the table position, never a submitted batch.
   const [chosen, choose] = useState<TrajectoryListState["chosen"]>([]);
-  const { t } = useTranslation();
+  const [preview, setPreview] = useState<TraceSelection[]>();
   const filtered = [
     params.opinion,
     params.has_comment,
@@ -199,35 +194,13 @@ export function useReplySelection(
   const count = page?.matched_reply_count ?? 0;
   const total = count + (page?.independent_execution_count ?? 0);
   const selected = new Set(chosen.map((r) => sourceKey(r.source)));
-  function reference(row: TraceSelection) {
-    const record = page?.items.find(r => String(r.conversation_id) === String(row.source.conversation_id));
-    return {source: row.source, title: record?.conversation_title || record?.root_agent_name || undefined,
-      startedAt: row.started_at};
-  }
-  const toggle = (rows: TraceSelection[], checked: boolean) =>
-    choose((prev) =>
-      mergeSelection(
-        prev,
-        rows.map(reference),
-        checked
-      )
-    );
-  const check = (rows: TraceSelection[], label: string) => {
-    const checked = rows.filter((row) =>
-      selected.has(sourceKey(row.source))
-    ).length;
-    return (
-      <Checkbox
-        aria-label={label}
-        onClick={(e) => e.stopPropagation()}
-        disabled={!rows.length || busy}
-        checked={!!checked && checked === rows.length}
-        indeterminate={checked > 0 && checked < rows.length}
-        onChange={(ev) => toggle(rows, ev.target.checked)}
-      />
-    );
-  };
-  const collect = async (exportFile: boolean) => {
+  const toggle = (rounds: TrajectoryRound[], checked: boolean) =>
+    choose((prev) => changeRounds(prev, rounds, checked));
+  const selection = { toggle, selected, busy };
+  const check = (rounds: TrajectoryRound[], label: string) => (
+    <RoundCheckbox {...selection} rounds={rounds} label={label} />
+  );
+  const collect = async (action: "export" | "select" | "preview") => {
     controller.current?.abort();
     const request = new AbortController();
     controller.current = request;
@@ -235,6 +208,8 @@ export function useReplySelection(
     try {
       // Keep only references across navigation. Re-read authorized summaries for export.
       const summaries = new Map<string, TraceSelection>();
+      const allRounds: TrajectoryRound[] = [];
+      const selectedOnly = action !== "select" && selected.size > 0;
       let offset = 0;
       for (let i = 1; i === 1 || offset < (page?.total || 0); i++) {
         const result = await trajectoryService.records(
@@ -246,8 +221,12 @@ export function useReplySelection(
           throw new Error("snapshot_reset");
         offset += result.items.length;
         for (const item of result.items) {
+          if (action === "select") {
+            allRounds.push(...conversationRounds(item));
+            continue;
+          }
           const candidates = selectable(item);
-          if (exportFile && selected.size) {
+          if (selectedOnly) {
             for (const reply of item.matched_replies ?? []) {
               for (const segment of reply.segments ?? []) {
                 if (readable(segment))
@@ -257,27 +236,21 @@ export function useReplySelection(
           }
           for (const entry of candidates) {
             const key = sourceKey(entry.source);
-            if (!exportFile || !selected.size || selected.has(key))
-              summaries.set(key, entry);
+            if (!selectedOnly || selected.has(key)) summaries.set(key, entry);
           }
         }
-        if (exportFile && selected.size && summaries.size === selected.size)
-          break;
+        if (selectedOnly && summaries.size === selected.size) break;
       }
       if (request.signal.aborted) return;
+      if (action === "select") {
+        toggle(allRounds, true);
+        return;
+      }
       const rows = [...summaries.values()];
-      if (exportFile) {
-        if (selected.size && rows.length !== selected.size)
-          throw new Error("snapshot_reset");
-        downloadJson("trace-replies", rows);
-      } else
-        choose((prev) =>
-          mergeSelection(
-            prev,
-            rows.map(reference),
-            true
-          )
-        );
+      if (selectedOnly && rows.length !== selected.size)
+        throw new Error("snapshot_reset");
+      if (action === "preview") setPreview(rows);
+      else downloadJson("trace-replies", rows);
     } catch {
       if (!request.signal.aborted) message.error(e("failed"));
     } finally {
@@ -288,17 +261,69 @@ export function useReplySelection(
     <Flex align="center" justify="end" gap={8} wrap>
       <span>
         {filtered
-          ? e("replies", { count, selected: chosen.length })
+          ? total > count
+            ? e("matchedSources", { count: total, selected: chosen.length })
+            : e("replies", { count, selected: chosen.length })
           : e("selectedCount", { count: chosen.length })}
       </span>
       <Button
         type="link"
         size="small"
         disabled={!total || busy}
-        onClick={() => collect(false)}
+        onClick={() => collect("select")}
       >
         {e("selectAll")}
       </Button>
+      {!!chosen.length && (
+        <Button size="small" disabled={busy} onClick={() => collect("preview")}>
+          {e("viewSelection")}
+        </Button>
+      )}
+      <Drawer
+        title={e("viewSelection")}
+        open={!!preview}
+        onClose={() => setPreview(undefined)}
+        size="min(560px, 100vw)"
+      >
+        {preview?.map((entry) => (
+          <div
+            className="trajectory-selection-preview"
+            key={sourceKey(entry.source)}
+          >
+            <div>
+              <small>
+                {e("previewConversation", { id: entry.source.conversation_id })}
+              </small>
+              {"question_preview" in entry ? (
+                <>
+                  <p>{entry.question_preview}</p>
+                  <small>{entry.answer_preview}</small>
+                </>
+              ) : (
+                <p>
+                  {e("singleExecution", { number: entry.turn_no })} ·{" "}
+                  <code>{entry.trajectory_id}</code>
+                </p>
+              )}
+            </div>
+            <Button
+              size="small"
+              onClick={() => {
+                const key = sourceKey(entry.source);
+                choose((prev) =>
+                  prev.filter((row) => sourceKey(row.source) !== key)
+                );
+                const rest = preview.filter(
+                  (row) => sourceKey(row.source) !== key
+                );
+                setPreview(rest.length ? rest : undefined);
+              }}
+            >
+              {e("removeSelection")}
+            </Button>
+          </div>
+        ))}
+      </Drawer>
       {!!chosen.length && (
         <Button
           type="link"
@@ -318,7 +343,7 @@ export function useReplySelection(
             title: e(chosen.length ? "exportSelected" : "exportAll", {
               count: chosen.length || total,
             }),
-            onOk: () => collect(true),
+            onOk: () => collect("export"),
           })
         }
       >
@@ -331,98 +356,20 @@ export function useReplySelection(
       />
     </Flex>
   );
-  const segmentRow = (
-    row: TrajectoryRecord,
-    segment: TraceSegment,
-    independent: boolean,
-    open: (source: TraceSource) => void
-  ) => {
-    const entry = execution(row, segment);
-    const label = e(independent ? "independentExecution" : "singleExecution", {
-      number: segment.turn_no,
-    });
-    return (
-      <Flex
-        key={segment.trajectory_id}
-        gap="small"
-        align="center"
-        wrap
-        className="py-1"
-      >
-        {check(readable(segment) ? [entry] : [], label)}
-        <button
-          className="trajectory-link"
-          disabled={!readable(segment)}
-          onClick={() => open(entry.source)}
-        >
-          {label}
-        </button>
-        <span>#{segment.agent_id ?? "?"}</span>
-        <AgentVersion version={segment.agent_version_no} />
-        <Tag>{t("trajectory.availability." + segment.status)}</Tag>
-        <code className="text-xs">{segment.trajectory_id}</code>
-      </Flex>
-    );
-  };
   const renderRows = (
     row: TrajectoryRecord,
-    open: (source: TraceSource) => void
+    open: (source: TraceSource) => void,
+    roundPage: number,
+    changePage: (page: number) => void
   ) => (
-    <div className="max-w-[1100px] px-3">
-      {row.matched_replies?.map((r) => (
-        <div key={sourceKey(r.source)}>
-          <div className="flex items-center gap-4 border-b border-[var(--color-border)] py-3">
-            {check(
-              r.segments && !r.segments.every(readable) ? [] : [r],
-              r.question_preview
-            )}
-            <button
-              className="min-w-0 flex-1 cursor-pointer text-left"
-              onClick={() => open(r.source)}
-            >
-              <div className="truncate font-medium text-[var(--color-brand)]">
-                {r.question_preview}
-              </div>
-              <div className="truncate text-[var(--color-text-secondary)]">
-                {r.answer_preview}
-              </div>
-            </button>
-            {!r.segments?.length && (
-              <AgentVersion version={r.agent_version_no} />
-            )}
-            <div className="w-52 truncate">
-              <Tag
-                color={
-                  r.opinion_flag === "N"
-                    ? "error"
-                    : r.opinion_flag === "Y"
-                      ? "success"
-                      : undefined
-                }
-              >
-                {e(r.opinion_flag || "noneFeedback")}
-              </Tag>
-              <Tooltip title={r.comment_preview}>{r.comment_preview}</Tooltip>
-            </div>
-            <div>
-              {dayjs(r.started_at).format("YYYY-MM-DD HH:mm:ss")}
-              <div className="text-xs text-[var(--color-text-secondary)]">
-                #{r.source.assistant_message_id} ·{" "}
-                {e("segment", { count: r.execution_count })}
-              </div>
-            </div>
-          </div>
-          <div className="ms-8">
-            {r.segments?.map((segment) =>
-              segmentRow(row, segment, false, open)
-            )}
-          </div>
-        </div>
-      ))}
-      {row.independent_executions?.map((segment) =>
-        segmentRow(row, segment, true, open)
-      )}
-    </div>
+    <ConversationRounds
+      {...selection}
+      row={row}
+      rounds={conversationRounds(row)}
+      page={roundPage}
+      changePage={changePage}
+      open={open}
+    />
   );
   return {
     toolbar,
@@ -430,14 +377,18 @@ export function useReplySelection(
     renderRows,
     clear: () => {
       controller.current?.abort();
+      setPreview(undefined);
       choose([]);
     },
     column: {
       width: 44,
       key: "replies",
-      title: check(page?.items.flatMap(selectable) ?? [], e("selectPage")),
+      title: check(
+        page?.items.flatMap(conversationRounds) ?? [],
+        e("selectPage")
+      ),
       render: (_: unknown, row: TrajectoryRecord) =>
-        check(selectable(row), e("selectConversation")),
+        check(conversationRounds(row), e("selectConversation")),
     },
   };
 }
@@ -484,10 +435,7 @@ export function TraceActions({
         </Button>
       )}
       {review && !mixed && (
-        <TraceImport
-          sources={replies}
-          onClose={() => setReview(false)}
-        />
+        <TraceImport sources={replies} onClose={() => setReview(false)} />
       )}
     </>
   );

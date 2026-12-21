@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-ROUND-DETAIL-20261221
+  requirement_id: CHAT-TRAJECTORY-ROUND-DETAIL-20261221
+  change_type: requirement
+  title: 执行记录的问题、模型和单次指标
+  description: 按执行身份补齐问题及单次统计，统一状态样式，展示版本。
+  feature_contract_changed: true
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-EVOLUTION-D4-001, CHAT-TRAJECTORY-QUERY-D2-001]
+    modified: [AGENT-EVOLUTION-D2-002, CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 原测试只检查会话级汇总和选择，未核对独立执行问题、分段指标或显示样式。
+    behaviors:
+    - 按授权来源恢复独立执行问题，跳过无效、已删除和缺失来源，校验归档清理与权限。
+    - 校验每轮指标、空值和零值、版本和状态及前端请求范围。
+    test_selectors:
+    - test/backend/services/trajectory/test_round_inputs.py
+    - frontend/tests/component/trajectoryRounds.test.tsx
+    - frontend/tests/component/trajectoryService.test.tsx
+  notes: 可观测性负责。使用自有临时数据库、归档和浏览器上下文，结束时按用例回收。

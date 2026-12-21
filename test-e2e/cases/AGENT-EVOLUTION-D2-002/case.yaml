@@ -5,6 +5,9 @@ case:
   case_id: AGENT-EVOLUTION-D2-002
   feature_id: MGMT-AGENT-EVOLUTION
   requirement_ids:
+  - CHAT-TRAJECTORY-REPLY-LINKS-20261221
+  - CHAT-TRAJECTORY-ROUND-DETAIL-20261221
+  - CHAT-TRAJECTORY-SEARCH-20261221
   - MGMT-AGENT-EVOLUTION-V29
   - CHAT-REPLY-FEEDBACK-V34
   - CHAT-TRAJECTORY-DIAGNOSIS-V34
@@ -43,8 +46,11 @@ case:
     action: 检查旧 POST /api/evolution/tasks/from-trace 的 OpenAPI 声明，以已登录运营身份分别提交一条可读回复、不可用来源及多条合法来源。
     expected: 旧路径和 sources 结构保留，操作标记为 deprecated。均返回 HTTP 422、code 160601 和 details.reason=manual_online_retired，提示改走离线流程。
   - order: 6
-    action: 让同一回复先失败再换版本成功。组合查询版本、执行状态和评价，并预览同会话后续问题的任务输入。
-    expected: 条件只匹配同一次执行与对应的回复，返回全部段，独立执行不伪造回复。任务预览含授权上文，原回答不作为预期。
+    action: 分别对保留来源消息和只保留根运行 ID 的旧执行预演、回填和重跑，再禁止读取归档。为缺少运行编号但保留来源消息的历史问答点踩、补评论、改赞和撤回，核对分页和歧义隔离。让同一回复先失败再换版本成功。组合查询版本、执行状态和评价，并预览同会话后续问题的任务输入。
+    expected: 预演不写，仅凭运行 ID 时核对同租户、同用户的已保存回复回执，缺失或冲突时跳过，第二次回填无新增，消息和真实运行来源不变。历史评价只绑定同会话唯一问答，跨会话和多回复时不匹配，过滤后分页，保留独立执行身份。分段与独立执行均携带各自模型、耗时和总 Token，问题只关联授权来源。条件只匹配同一次执行与对应的回复，返回全部段，独立执行不伪造回复。任务预览含授权上文，原回答不作为预期。
+  - order: 7
+    action: 按会话名称、部分 ID 和含特殊符号的名称分页搜索，再按会话 ID 精确查询。
+    expected: 授权范围内先过滤再分页，匹配回复数和会话数覆盖全部命中项，统计快照不变。
   expected_results:
   - 评价作用于指定回复版本，编辑和撤回不污染其他回复。
   - 执行版本依赖单个智能体，所有回复条件须命中同一条逻辑回复，保留会话最近版本并区分会话数与匹配回复数。预览和导入按目标集和回复修订去重，参考答案由用户核准。
@@ -57,7 +63,10 @@ case:
   source:
     spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
     acceptance_criteria:
+    - AC-LINK-01
+    - AC-DETAIL-01
     - AC-011
+    - AC-SEARCH-01
     - AC-048
     - AC-019
     - AC-012
@@ -111,3 +120,6 @@ case:
   - {id: AC-040, description: 同一段筛选并区分独立执行。, steps: [6], expected_results: [4], forbidden_side_effects: [2]}
   - {id: AC-043, description: 预览可重复执行的问题及前文，保护原始记录。, steps: [6], expected_results: [4], forbidden_side_effects: [1, 2]}
   - {id: AC-048, description: 撤回产生一条新修订通知，过期反馈拒绝写入且不重复通知。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}
+  - {id: AC-SEARCH-01, description: 会话名称或 ID 搜索只返回授权匹配项，先过滤再分页。, steps: [7], expected_results: [2], forbidden_side_effects: [2]}
+  - {id: AC-DETAIL-01, description: 核对来源问题和单次执行指标。, steps: [6], expected_results: [4], forbidden_side_effects: [2]}
+  - {id: AC-LINK-01, description: 历史问答关联可预演和重复回填，查询仅访问数据库。, steps: [6], expected_results: [4], forbidden_side_effects: [1, 2]}

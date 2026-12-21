@@ -12,6 +12,7 @@ import type {
   ContentChunk,
   FacetPage,
   RecordsPage,
+  RoundInputPreview,
   RecordsRequest,
   SnapshotPage,
   TrajectoryFacet,
@@ -165,6 +166,16 @@ export const trajectoryService = {
         search,
         cursor,
         limit: 20,
+      }),
+      signal
+    ),
+  roundInputs: (row: TrajectoryRecord, ids: string[], signal?: AbortSignal) =>
+    read<{ items: RoundInputPreview[] }>(
+      queryUrl(API_ENDPOINTS.trajectory.conversation(row.conversation_id), {
+        tenant_id: row.tenant_id,
+        target_user_id: row.user_id,
+        include: "round_inputs",
+        trajectory_ids: ids,
       }),
       signal
     ),

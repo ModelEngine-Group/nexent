@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-RUN-RECEIPT-20261221
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-RUN-RECEIPT-20261221
+  title: 补齐只有 AgentOS 运行凭据的旧执行评价
+  description: 缺少用户消息 ID 时，核对已验证归档的根运行 ID 和保存回复时写入的运行回执。
+  observed_behavior: 旧轨迹保留真实运行 ID 却未记录来源消息，后台跳过整个会话，已保存的评价在列表和筛选中均缺失。
+  expected_behavior: 仅在归档和保存回执唯一对应同一授权回复时补齐关联，拒绝冲突、失效和跨会话证据。
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_boundary
+    description: 旧测试只验证清单里有用户消息 ID 的历史轨迹，未包含仅根节点保留 AgentOS 运行 ID 的归档。
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY, MGMT-AGENT-EVOLUTION]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-QUERY-D2-001]
+    modified: [AGENT-EVOLUTION-D2-002]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 验证根节点租户、所有者、会话、轨迹与运行 ID，缺失或冲突时跳过。
+    - 后台扫描与手动预演均能发现只保留运行编号的旧记录，不重复写入。
+    reason: 已有测试把缺失来源一律视为不可恢复，补充已验证运行回执、有歧义和清理并发。
+    test_selectors:
+    - test/backend/services/trajectory/test_legacy_feedback.py
+  notes: 复用 nexent-doc/docs/Developing/chat-local-file-trajectory/design.md 中的 TRJ-RULE-002/003，EV-R02。D2 使用隔离数据库和自有归档，验证回填和筛选。列表协议不变。

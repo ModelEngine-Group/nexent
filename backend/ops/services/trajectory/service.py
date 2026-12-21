@@ -17,7 +17,7 @@ from infrastructure.trace.trajectory_reader import (
     read_text,
     select_text,
 )
-from infrastructure.trace.trajectory_store import business_id
+from infrastructure.trace.trajectory_store import business_id, uuid_string
 
 from .access import authorize
 from .archive import Archive
@@ -383,6 +383,56 @@ class TrajectoryService:
         if not selected and ordered:
             raise QueryError("node_page_budget_exceeded", 503, retry_after=2)
         return selected, context, position
+
+    def round_inputs(self, actor, conversation_id, trajectory_ids, *, tenant_id=None, target_user_id=None):
+        """Resolve a single expanded page by immutable execution IDs, never by turn position."""
+        if not 1 <= len(trajectory_ids) <= 10:
+            raise QueryError("invalid_parameters")
+        requested = {uuid_string(tid) for tid in trajectory_ids}
+        row = self.resolve(actor, conversation_id, tenant_id, target_user_id)
+        meta = self.archive.manifest(row)
+        budget = self.budget()
+        sources, inputs, bindings = {}, {}, {}
+        for run in (meta or {}).get("runs", []):
+            tid = run["trajectory_id"]
+            if tid not in requested or self.archive.available(run) not in {"available", "partial"}:
+                continue
+            budget.check()
+            bindings[tid] = self.binding(actor, row, meta, run)
+            source = run.get("source_message_id")
+            if source is not None:
+                # A deleted or mismatched source must not fall back to archived text.
+                sources[tid] = business_id(str(source))
+                continue
+            try:
+                inputs[tid] = self._root_input(actor, row, tid, bindings[tid], budget)
+            except QueryError as error:
+                if error.code not in {"trajectory_corrupt", "content_expired", "trajectory_not_found"}:
+                    raise
+                bindings.pop(tid)
+        questions = self.catalog.question_previews(
+            conversation_id, row["user_id"], set(sources.values())
+        ) if sources else {}
+        current = self.archive.manifest(self.recheck(actor, row))
+        for tid, binding in bindings.items():
+            self.archive.run(current, tid, binding)
+        return {"items": [
+            {"trajectory_id": tid, "question_preview": questions.get(sources.get(tid)),
+             "input_preview": inputs.get(tid)}
+            for tid in bindings
+        ]}
+
+    def _root_input(self, actor, row, tid, binding, budget):
+        """Older archives may only carry the user input on the root agent span."""
+        with self.archive.opened(row, tid, budget, binding) as (fd, meta, run):
+            nodes, root, _ = self._load_opened(actor, row, fd, meta, run, budget)
+            node = next((item for item in nodes if item["id"] == root and item["kind"] == "agent"), None)
+            if node is None:
+                return None
+            with self.archive.body_directory(row, run) as directory:
+                return self._body(
+                    actor, row, meta, run, node, "input", node["_bodies"].get("input"), fd, budget, directory
+                )["text"]
 
     def conversation(
         self,

@@ -202,19 +202,42 @@ describe("reply filters", () => {
     fireEvent.change(field, { target: { value: text } });
     fireEvent.keyDown(field, { key: "Enter", keyCode: 13 });
   };
+  const openFilters = () =>
+    userEvent.click(
+      screen.getByRole("button", { name: "trajectory.moreFilters" })
+    );
   const clear = async (field: HTMLElement) => {
-    const control = field.closest(".ant-picker")!;
-    await userEvent.hover(control);
-    fireEvent.click(
-      within(control as HTMLElement).getByRole("button", { name: "清除" })
+    const label =
+      field === screen.getByLabelText(startLabel) ? startLabel : endLabel;
+    const chip = screen.getByText((text) => text.startsWith(label + ": "));
+    await userEvent.click(
+      chip.querySelector<HTMLElement>(".ant-tag-close-icon")!
     );
   };
   const latest = () => api.records.mock.lastCall?.[0];
+
+  it("applies a single reply date from the calendar confirmation button", async () => {
+    center();
+    await openFilters();
+    await userEvent.click(screen.getByLabelText(startLabel));
+    const date = document.querySelector<HTMLElement>(
+      ".ant-picker-cell-in-view[title]"
+    )!;
+    await userEvent.click(date.querySelector(".ant-picker-cell-inner")!);
+    await userEvent.click(screen.getByRole("button", { name: /确\s*定/ }));
+    await waitFor(() =>
+      expect(latest()?.reply_started_from).toBe(
+        new Date(date.title + "T00:00:00").toISOString()
+      )
+    );
+    expect(latest()?.reply_started_to).toBeUndefined();
+  });
 
   it.each(["from", "to"] as const)(
     "uses an independent %s bound and clears either without losing the other",
     async (side) => {
       const { container } = center();
+      await openFilters();
       const panel = within(
         container.querySelector<HTMLElement>(".trajectory-filters")!
       );
@@ -225,7 +248,7 @@ describe("reply filters", () => {
       }
       const start = panel.getByLabelText(startLabel);
       const end = panel.getByLabelText(endLabel);
-      expect(start.closest(".ant-picker")).not.toBe(end.closest(".ant-picker"));
+      expect(start.closest(".ant-picker")).toBe(end.closest(".ant-picker"));
       const first = side === "from" ? start : end;
       const second = side === "from" ? end : start;
       const firstKey =
@@ -266,6 +289,7 @@ describe("reply filters", () => {
 
   it("keeps the previous query when either same-day time crosses the other and allows equality", async () => {
     center();
+    await openFilters();
     const start = screen.getByLabelText(startLabel);
     const end = screen.getByLabelText(endLabel);
     const time = "2026-11-10 09:10:00";
@@ -283,10 +307,10 @@ describe("reply filters", () => {
     expect(
       await screen.findByText("evolution.invalidReplyRange")
     ).toBeVisible();
-    await enter(end, "2026-11-10 09:09:59");
+    await enter(screen.getByLabelText(endLabel), "2026-11-10 09:09:59");
     await waitFor(() => {
-      expect(start).toHaveValue(time);
-      expect(end).toHaveValue(time);
+      expect(screen.getByLabelText(startLabel)).toHaveValue(time);
+      expect(screen.getByLabelText(endLabel)).toHaveValue(time);
     });
     expect(api.records).toHaveBeenCalledTimes(sent);
   });

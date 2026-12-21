@@ -308,7 +308,7 @@ export async function installTrajectoryFixture(
       state.records.push(url);
       const facet = url.searchParams.get("facet");
       const facetSearch = url.searchParams.get("search");
-      const idQuery = url.searchParams.get("id_query");
+      const idQuery = url.searchParams.get("conversation_query") ?? url.searchParams.get("id_query");
       const delayed = state.delayedList;
       if (!facet && delayed && delayed.id === idQuery) await delayed.wait;
       const title = idQuery ? state.queriedTitles.get(idQuery) : undefined;

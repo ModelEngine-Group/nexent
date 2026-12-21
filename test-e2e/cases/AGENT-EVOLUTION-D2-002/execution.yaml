@@ -21,6 +21,7 @@ acceptance_bindings:
   - test_evolution_reply_retired_route
   AC-011:
   - test_evolution_reply_feedback
+  - test_evolution_reply_legacy_feedback
   AC-019:
   - test_evolution_reply_review_and_import
   AC-040:
@@ -28,3 +29,6 @@ acceptance_bindings:
   AC-043:
   - test_evolution_reply_segment_filters_and_task_preview
   AC-048: [test_evolution_reply_feedback]
+  AC-SEARCH-01: [test_evolution_reply_conversation_search]
+  AC-DETAIL-01: [test_evolution_reply_segment_filters_and_task_preview, test_evolution_reply_legacy_feedback]
+  AC-LINK-01: [test_evolution_reply_legacy_feedback]

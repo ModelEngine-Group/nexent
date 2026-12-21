@@ -902,7 +902,11 @@ describe("administrator page and cleanup confirmation", () => {
             revision
         );
         render(<ObservabilityCenter user={admin} />, { wrapper });
-        await screen.findByText("Conversation");
+        await screen.findByText(
+          "Conversation",
+          { selector: ".trajectory-record-agent > span" },
+          { timeout: 5000 }
+        );
         if (revision === 1)
           await waitFor(() => expect(api.conversation).toHaveBeenCalledOnce());
         else expect(api.conversation).not.toHaveBeenCalled();
@@ -958,7 +962,7 @@ describe("administrator page and cleanup confirmation", () => {
       page_size: 10,
     });
     await userEvent.type(
-      screen.getByRole("textbox", { name: "trajectory.idSearch" }),
+      screen.getByRole("combobox", { name: "trajectory.conversationSearch" }),
       "9223372036854775806"
     );
     expect(api.records).toHaveBeenCalledOnce();
@@ -966,8 +970,101 @@ describe("administrator page and cleanup confirmation", () => {
       screen.getByRole("button", { name: "trajectory.query" })
     );
     await waitFor(() => expect(api.records).toHaveBeenCalledTimes(2));
-    expect(api.records.mock.calls[1][0].id_query).toBe("9223372036854775806");
+    expect(api.records.mock.calls[1][0].conversation_query).toBe(
+      "9223372036854775806"
+    );
     expect(api.records.mock.calls[1][0]).not.toHaveProperty("query_id");
+  });
+  it("separates title matches from picking a single conversation and resets both via the active tag", async () => {
+    api.facets.mockResolvedValue({
+      items: [{ id: "42", name: "月报复核", tenant_id: "tenant" }],
+      next_cursor: null,
+    });
+    const { container } = render(<ObservabilityCenter user={admin} />, {
+      wrapper,
+    });
+    const search = screen.getByRole("combobox", {
+      name: "trajectory.conversationSearch",
+    });
+    const query = () => api.records.mock.calls.at(-1)?.[0];
+    await userEvent.type(search, "月报");
+    await screen.findByText("ID 42");
+    expect(api.records).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(query()?.conversation_query).toBe("月报"));
+    expect(query()?.conversation_id).toBeUndefined();
+    await userEvent.click(search);
+    await userEvent.click(await screen.findByText("ID 42"));
+    await waitFor(() => expect(query()?.conversation_id).toBe("42"));
+    expect(query()?.conversation_query).toBeUndefined();
+    expect(search).toHaveValue("月报复核");
+    await userEvent.click(
+      container.querySelector<HTMLElement>(
+        ".trajectory-active-filters .ant-tag-close-icon"
+      )!
+    );
+    await waitFor(() => expect(query()?.conversation_id).toBeUndefined());
+    expect(search).toHaveValue("");
+    expect(
+      screen.queryByRole("button", { name: "trajectory.clear" })
+    ).toBeNull();
+  });
+  it("keeps draft version, no feedback and no comment visible while collapsed without requerying", async () => {
+    const page = recordsPage();
+    page.agent_version_options = [0, 1];
+    api.records.mockResolvedValue(page);
+    const initial = window.location.href;
+    try {
+      window.history.replaceState({}, "", "?agent_id=7&agent_version_no=0");
+      const { container } = render(<ObservabilityCenter user={admin} />, {
+        wrapper,
+      });
+      const panel = within(
+        container.querySelector<HTMLElement>(".trajectory-filters")!
+      );
+      expect(panel.getAllByRole("combobox")).toHaveLength(3);
+      expect(panel.getByText("trajectory.draftVersion")).toBeVisible();
+      await userEvent.click(
+        panel.getByRole("button", { name: /trajectory.moreFilters/ })
+      );
+      for (const [label, option] of [
+        ["opinion", "noneFeedback"],
+        ["comment", "noComment"],
+      ]) {
+        fireEvent.mouseDown(
+          panel.getByRole("combobox", { name: "evolution." + label })
+        );
+        await userEvent.click(
+          await screen.findByText("evolution." + option, {
+            selector: ".ant-select-item-option-content",
+          })
+        );
+      }
+      await waitFor(() =>
+        expect(api.records.mock.calls.at(-1)?.[0]).toMatchObject({
+          opinion: "none",
+          has_comment: false,
+          agent_version_no: 0,
+        })
+      );
+      const sent = api.records.mock.calls.length;
+      await userEvent.click(
+        panel.getByRole("button", { name: /trajectory.lessFilters/ })
+      );
+      expect(panel.getAllByRole("combobox")).toHaveLength(3);
+      expect(
+        panel.getByRole("button", { name: /trajectory.moreFilters/ })
+      ).toHaveTextContent("3");
+      expect(
+        panel.getByText(/evolution.comment: evolution.noComment/)
+      ).toBeVisible();
+      expect(
+        panel.getByText(/evolution.opinion: evolution.noneFeedback/)
+      ).toBeVisible();
+      expect(api.records).toHaveBeenCalledTimes(sent);
+    } finally {
+      window.history.replaceState({}, "", initial);
+    }
   });
   it("clears lower selectors and pending keyword when a user changes", async () => {
     api.facets.mockImplementation(async (facet) => ({
@@ -982,7 +1079,7 @@ describe("administrator page and cleanup confirmation", () => {
     }));
     render(<ObservabilityCenter user={admin} />, { wrapper });
     await userEvent.type(
-      screen.getByRole("textbox", { name: "trajectory.idSearch" }),
+      screen.getByRole("combobox", { name: "trajectory.conversationSearch" }),
       "old draft"
     );
     fireEvent.mouseDown(
@@ -998,7 +1095,7 @@ describe("administrator page and cleanup confirmation", () => {
       )
     );
     expect(
-      screen.getByRole("textbox", { name: "trajectory.idSearch" })
+      screen.getByRole("combobox", { name: "trajectory.conversationSearch" })
     ).toHaveValue("");
     expect(api.records.mock.calls.at(-1)?.[0].conversation_id).toBeUndefined();
   });
