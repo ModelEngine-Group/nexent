@@ -39,3 +39,6 @@ export const ruleOperatorLabel = (operator: string, t: TFunction): string => {
   const key = RULE_OPERATOR_LABEL_KEYS[operator];
   return key ? t(key) : operator;
 };
+
+export const ruleFieldLabel = (field: string) =>
+  field.replace(/^metadata_json\./, "");

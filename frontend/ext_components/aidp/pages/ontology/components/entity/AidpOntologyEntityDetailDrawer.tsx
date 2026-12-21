@@ -71,7 +71,11 @@ const AidpOntologyEntityDetailDrawer: React.FC<
       onClose={onClose}
       destroyOnHidden
       mask={false}
-      title={entity ? entity.display_name || entity.api_name : ""}
+      title={
+        <AidpOverflowText>
+          {entity ? entity.display_name || entity.api_name : ""}
+        </AidpOverflowText>
+      }
       extra={
         entity ? (
           <div className={styles.headerActions}>

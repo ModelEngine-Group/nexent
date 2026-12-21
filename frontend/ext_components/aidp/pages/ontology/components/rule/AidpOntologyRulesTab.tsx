@@ -33,7 +33,10 @@ import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQue
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
-import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
+import {
+  ruleFieldLabel,
+  ruleOperatorLabel,
+} from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import AidpResizableTitle, {
   type AidpResizableTitleProps,
@@ -48,13 +51,13 @@ import type {
 import styles from "@/ext_components/aidp/shared/styles/AidpOntologyTable.module.css";
 import AidpOntologyRuleDrawer from "./AidpOntologyRuleDrawer";
 import AidpOntologyRuleDetailDrawer from "./AidpOntologyRuleDetailDrawer";
+import { RULE_LIMIT } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import ruleStyles from "./AidpOntologyRulesTab.module.css";
 
 interface AidpOntologyRulesTabProps {
   domainId: string;
+  onChanged: () => void;
 }
-
-const RULE_LIMIT = 100;
 
 const toPayload = (rule: AidpOntologyRule): AidpOntologyRulePayload => ({
   name: rule.name,
@@ -66,6 +69,7 @@ const toPayload = (rule: AidpOntologyRule): AidpOntologyRulePayload => ({
 
 const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
   domainId,
+  onChanged,
 }) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -130,8 +134,16 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       )
     : undefined;
 
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey });
+  const refresh = async () => {
+    onChanged();
+    // The rules endpoint returns the unfiltered list for this domain.
+    const countKey = [...scope.key, "ontology-rule-count", domainId];
+    const result = await query.refetch();
+    if (result.isSuccess && result.data.total_reliable) {
+      queryClient.setQueryData(countKey, { count: result.data.total_count });
+    } else {
+      await queryClient.invalidateQueries({ queryKey: countKey });
+    }
   };
 
   const openCreate = () => {
@@ -265,11 +277,12 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
           <div className={ruleStyles.conditionList}>
             {conditions.map((condition, index) => (
               <div key={`${condition.field}-${index}`}>
-                {condition.field}: {ruleOperatorLabel(condition.operator, t)}
+                {ruleFieldLabel(condition.field)}{" "}
+                {ruleOperatorLabel(condition.operator, t)}
                 {condition.value !== undefined &&
                 condition.value !== null &&
                 condition.value !== ""
-                  ? `: ${condition.value}`
+                  ? ` ${condition.value}`
                   : ""}
               </div>
             ))}

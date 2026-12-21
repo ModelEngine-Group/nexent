@@ -24,6 +24,7 @@ import type {
   AidpOntologyMetadataField,
 } from "@/ext_components/aidp/shared/types/ontology";
 import { validateFieldName } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
 import styles from "./AidpOntologyMetadataFields.module.css";
@@ -223,7 +224,9 @@ export const AidpMetadataDetailDrawer: React.FC<{
       onClose={onClose}
       destroyOnHidden
       title={
-        field?.field_name ?? t("aidpKnowledge.ontologyMetadataDetailTitle")
+        <AidpOverflowText>
+          {field?.field_name ?? t("aidpKnowledge.ontologyMetadataDetailTitle")}
+        </AidpOverflowText>
       }
       extra={
         field ? (

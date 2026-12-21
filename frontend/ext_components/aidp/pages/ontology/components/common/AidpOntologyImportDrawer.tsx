@@ -29,7 +29,7 @@ interface AidpOntologyImportDrawerProps {
   domainId: string;
   domainName: string;
   onClose: () => void;
-  onImported: () => void;
+  onImported: (taskId?: string | null) => void;
 }
 
 const INITIAL_ERRORS = 10;
@@ -149,7 +149,7 @@ const AidpOntologyImportDrawer: React.FC<AidpOntologyImportDrawerProps> = ({
           8
         );
         reset();
-        onImported();
+        onImported(response.task_id);
         onClose();
         return;
       }

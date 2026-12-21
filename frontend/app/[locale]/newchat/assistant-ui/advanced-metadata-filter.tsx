@@ -59,6 +59,9 @@ function inputMode(operator: AidpMetadataFilterOperator) {
   return "single";
 }
 
+const exceedsFilterLength = (text: string) =>
+  Array.from(text.trim()).length > 256;
+
 export function isValidFilterCondition(condition: AidpFilterCondition) {
   const { operator, value, field_type: type } = condition;
   if ("conditions" in condition || "condition_groups" in condition)
@@ -72,7 +75,7 @@ export function isValidFilterCondition(condition: AidpFilterCondition) {
       value.every((item) => item.trim().length > 0 && item.trim().length <= 256)
     );
   }
-  if (typeof value !== "string" || !value.trim() || value.trim().length > 256)
+  if (typeof value !== "string" || !value.trim() || exceedsFilterLength(value))
     return false;
   if (type === "number")
     return (
@@ -140,6 +143,7 @@ function FilterConditionRow({
   const fieldKey = (name: string, type?: string) =>
     JSON.stringify([name, type]);
   const valid = isValidFilterCondition(condition);
+  const tooLong = isText && exceedsFilterLength(singleValue);
   const issue =
     mode === "list"
       ? "filterListInvalid"
@@ -239,11 +243,12 @@ function FilterConditionRow({
         ) : !isFilename ? (
           <Input
             type={isText ? "text" : condition.field_type}
+            maxLength={isText ? undefined : 256}
             step={condition.field_type === "number" ? "any" : undefined}
             aria-label={condition.field_name}
             value={singleValue}
             disabled={disabled}
-            maxLength={256}
+            status={tooLong ? "error" : undefined}
             placeholder={t(
               condition.field_type === "number"
                 ? "chat.knowledgeScope.filterNumber"
@@ -258,7 +263,7 @@ function FilterConditionRow({
             value={singleValue}
             disabled={disabled}
             allowClear
-            maxLength={256}
+            status={tooLong ? "error" : undefined}
             placeholder={t("chat.knowledgeScope.filterFileNamePlaceholder")}
             onChange={(event) =>
               updateCondition({
@@ -268,13 +273,13 @@ function FilterConditionRow({
             }
             onPressEnter={(event) => {
               event.preventDefault();
-              runSearch();
+              if (!tooLong) runSearch();
             }}
             suffix={
               <Search
                 className="size-3.5 cursor-pointer text-muted-foreground"
                 aria-label={t("chat.knowledgeScope.filterSearchAction")}
-                onClick={runSearch}
+                onClick={tooLong ? undefined : runSearch}
               />
             }
           />
@@ -284,7 +289,9 @@ function FilterConditionRow({
             singleValue ||
             (Array.isArray(condition.value) && condition.value.length > 0)) && (
             <div role="alert" className="mt-1 text-xs text-red-600">
-              {t("chat.knowledgeScope." + issue)}
+              {tooLong
+                ? t("chat.knowledgeScope.filterTextTooLong")
+                : t("chat.knowledgeScope." + issue)}
             </div>
           )}
         {failed ? (

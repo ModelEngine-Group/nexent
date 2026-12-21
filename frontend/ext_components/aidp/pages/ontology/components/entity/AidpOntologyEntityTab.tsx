@@ -49,6 +49,7 @@ import entityStyles from "./AidpOntologyEntityTab.module.css";
 
 interface AidpOntologyEntityTabProps {
   domainId: string;
+  onChanged: () => void;
   /** Open the create drawer once when the list quick action navigates here. */
   autoOpenCreate?: boolean;
 }
@@ -58,6 +59,7 @@ const DEFAULT_PAGE_SIZE = 10;
 
 const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   domainId,
+  onChanged,
   autoOpenCreate = false,
 }) => {
   const { t } = useTranslation();
@@ -140,10 +142,11 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
     : undefined;
 
   const refresh = useCallback(() => {
+    onChanged();
     void queryClient.invalidateQueries({
       queryKey: [...scope.key, "ontology-entities", domainId],
     });
-  }, [domainId, queryClient, scope.key]);
+  }, [domainId, onChanged, queryClient, scope.key]);
 
   const refreshAfterDelete = (removed: number) => {
     if (page > 1 && !hasMore && removed === entities.length) {

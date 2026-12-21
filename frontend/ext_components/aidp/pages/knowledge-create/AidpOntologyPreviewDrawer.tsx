@@ -35,6 +35,7 @@ import type {
 } from "@/ext_components/aidp/shared/types/ontology";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import tableStyles from "@/ext_components/aidp/shared/styles/AidpOntologyTable.module.css";
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import styles from "./AidpOntologyPreviewDrawer.module.css";
 
 interface AidpOntologyPreviewDrawerProps {
@@ -58,7 +59,7 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
 }) => {
   const { t } = useTranslation();
   const scope = useAidpQueryScope();
-  const [view, setView] = useState<PreviewView>("metadata");
+  const [view, setView] = useState<PreviewView>("entities");
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
@@ -225,19 +226,6 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
             </div>
             <div className={styles.stats}>
               <div className={styles.statItem}>
-                <DatabaseOutlined className={styles.statIcon} />
-                <span className={styles.statText}>
-                  <span className={styles.statLabel}>
-                    {t("aidpKnowledge.ontologyDomainColumnMetadataCount")}
-                  </span>
-                  <span className={styles.statValue}>
-                    {metadataQuery.data?.total_count ??
-                      domain?.metadata_count ??
-                      "—"}
-                  </span>
-                </span>
-              </div>
-              <div className={styles.statItem}>
                 <TeamOutlined className={styles.statIcon} />
                 <span className={styles.statText}>
                   <span className={styles.statLabel}>
@@ -246,6 +234,19 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
                   <span className={styles.statValue}>
                     {entitiesQuery.data?.total_count ??
                       domain?.entity_count ??
+                      "—"}
+                  </span>
+                </span>
+              </div>
+              <div className={styles.statItem}>
+                <DatabaseOutlined className={styles.statIcon} />
+                <span className={styles.statText}>
+                  <span className={styles.statLabel}>
+                    {t("aidpKnowledge.ontologyDomainColumnMetadataCount")}
+                  </span>
+                  <span className={styles.statValue}>
+                    {metadataQuery.data?.total_count ??
+                      domain?.metadata_count ??
                       "—"}
                   </span>
                 </span>
@@ -268,7 +269,9 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
                     {t("aidpKnowledge.ontologyDomainColumnUpdateTime")}
                   </span>
                   <span className={styles.statValue}>
-                    {formatAidpDateTime(domain?.update_time)}
+                    <AidpOverflowText>
+                      {formatAidpDateTime(domain?.update_time)}
+                    </AidpOverflowText>
                   </span>
                 </span>
               </div>
@@ -283,12 +286,12 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
             }}
             options={[
               {
-                value: "metadata",
-                label: t("aidpKnowledge.ontologyTabMetadata"),
-              },
-              {
                 value: "entities",
                 label: t("aidpKnowledge.ontologyTabEntities"),
+              },
+              {
+                value: "metadata",
+                label: t("aidpKnowledge.ontologyTabMetadata"),
               },
               { value: "rules", label: t("aidpKnowledge.ontologyTabRules") },
             ]}

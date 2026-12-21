@@ -12,10 +12,9 @@
 .propertyHeader,
 .propertyRow {
   display: grid;
-  grid-template-columns: minmax(112px, 1fr) minmax(112px, 1fr) 105px minmax(
-      138px,
-      1.3fr
-    ) minmax(110px, 1fr) 32px;
+  grid-template-columns:
+    minmax(112px, 1fr) minmax(112px, 1fr) 105px minmax(138px, 1.3fr)
+    minmax(110px, 1fr) 32px;
   align-items: start;
   gap: 8px;
 }
@@ -100,4 +99,28 @@
   color: #8c8c8c;
   font-size: 12px;
   cursor: help;
+}
+
+.readonlyName:global(.ant-input-affix-wrapper) {
+  background: var(--ant-color-fill-quaternary, #f5f5f5);
+}
+
+.note {
+  position: relative;
+}
+
+.note textarea:global(.ant-input) {
+  resize: none;
+  padding-inline-end: 26px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note > button {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
 }

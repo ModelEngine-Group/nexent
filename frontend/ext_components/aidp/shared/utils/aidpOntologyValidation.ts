@@ -15,6 +15,7 @@ export const ENTITY_API_NAME_MAX_CHARS = 64;
 export const ENTITY_NAME_MAX_BYTES = 64;
 export const ENTITY_DESCRIPTION_MAX_CHARS = 512;
 export const ENTITY_DESCRIPTION_MAX_BYTES = 512;
+export const RULE_LIMIT = 100;
 export const RULE_NAME_MAX_BYTES = 128;
 export const RULE_DESCRIPTION_MAX_BYTES = 512;
 const NAME_FORBIDDEN_CHARS = "%*\\[{]}|'\"<>?";
@@ -167,3 +168,31 @@ export const validateFieldName = (
     return t("aidpKnowledge.validation.duplicateField");
   return null;
 };
+
+// Compare decimal values before and after JSON's number conversion. Ignore
+// insignificant zeros and notation differences (e.g. 1.20e2 and 120).
+function decimalParts(text: string) {
+  const [mantissa, exponent] = text
+    .toLowerCase()
+    .replace(/^[+-]/, "")
+    .split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return "0";
+  return (
+    digits.replace(/0+$/, "") +
+    "e" +
+    (digits.length - fraction.length + Number(exponent ?? 0))
+  );
+}
+
+export function numericInputError(value: string) {
+  const text = value.trim();
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text))
+    return "aidpKnowledge.validation.number";
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed)) return "aidpKnowledge.validation.numberRange";
+  if (decimalParts(text) !== decimalParts(String(parsed)))
+    return "aidpKnowledge.validation.numberPrecision";
+  return null;
+}

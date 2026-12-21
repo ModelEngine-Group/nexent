@@ -3,6 +3,15 @@
   padding: 18px 24px;
 }
 
+.drawer :global(.ant-drawer-header-title),
+.drawer :global(.ant-drawer-title) {
+  min-width: 0;
+}
+
+.drawer :global(.ant-drawer-extra) {
+  flex-shrink: 0;
+}
+
 .drawer :global(.ant-drawer-title) {
   color: #1f1f1f;
   font-size: 20px;

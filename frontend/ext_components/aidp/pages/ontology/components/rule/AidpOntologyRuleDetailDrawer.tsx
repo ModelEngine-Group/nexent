@@ -9,7 +9,11 @@ import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
 
 import type { AidpOntologyRule } from "@/ext_components/aidp/shared/types/ontology";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
-import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
+import {
+  ruleFieldLabel,
+  ruleOperatorLabel,
+} from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import styles from "./AidpOntologyRuleDetailDrawer.module.css";
 
@@ -40,7 +44,9 @@ const AidpOntologyRuleDetailDrawer: React.FC<
             key={`${condition.field}-${index}`}
             className={styles.conditionRow}
           >
-            <span className={styles.conditionField}>{condition.field}</span>
+            <span className={styles.conditionField}>
+              {ruleFieldLabel(condition.field)}
+            </span>
             <span>{ruleOperatorLabel(condition.operator, t)}</span>
             <span className={styles.conditionValue}>
               {condition.value === null ||
@@ -63,7 +69,11 @@ const AidpOntologyRuleDetailDrawer: React.FC<
       onClose={onClose}
       destroyOnHidden
       mask={false}
-      title={rule?.name ?? t("aidpKnowledge.ontologyRulesDetailTitle")}
+      title={
+        <AidpOverflowText>
+          {rule?.name ?? t("aidpKnowledge.ontologyRulesDetailTitle")}
+        </AidpOverflowText>
+      }
       extra={
         rule ? (
           <div className={styles.headerActions}>
@@ -144,7 +154,9 @@ const AidpOntologyRuleDetailDrawer: React.FC<
                   {
                     key: "field",
                     label: t("aidpKnowledge.ontologyRulesScaleMetadata"),
-                    children: action?.field || "—",
+                    children: action?.field
+                      ? ruleFieldLabel(action.field)
+                      : "—",
                   },
                   {
                     key: "scale",

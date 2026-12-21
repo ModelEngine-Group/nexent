@@ -52,7 +52,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
 }) => {
   const { t } = useTranslation();
   const scope = useAidpQueryScope();
-  const [view, setView] = useState<ReadonlyView>("metadata");
+  const [view, setView] = useState<ReadonlyView>("entities");
   const { searchInput, setSearchInput, search, page, setPage, resetSearch } =
     useAidpPagedSearch();
   const pageSize = 10;
@@ -332,12 +332,12 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         }}
         options={[
           {
-            value: "metadata",
-            label: t("aidpKnowledge.ontologyTabMetadata"),
-          },
-          {
             value: "entities",
             label: t("aidpKnowledge.ontologyTabEntities"),
+          },
+          {
+            value: "metadata",
+            label: t("aidpKnowledge.ontologyTabMetadata"),
           },
           { value: "rules", label: t("aidpKnowledge.ontologyTabRules") },
         ]}
