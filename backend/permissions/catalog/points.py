@@ -104,6 +104,8 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
            "Change tenant memory settings and edit existing tenant memories."),
     _point("mem.tenant", "delete", "从租户记忆中删除选定的记忆内容。",
            "Remove selected entries from the tenant’s memories."),
+    _point("mem.tenant", "full_scope", "全选该资源的全部权限（所有动作及全租户范围）。再次点击清空该资源全部权限。",
+           "Select every permission of this resource (all actions plus tenant-wide scope). Click again to clear them all."),
     # 评测
     _point("evaluation", "view", "查看评测任务的运行状态和评测结果。",
            "Check the status and results of evaluation tasks."),

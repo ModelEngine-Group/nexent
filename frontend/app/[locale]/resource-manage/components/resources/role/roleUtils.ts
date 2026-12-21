@@ -81,19 +81,22 @@ export function localizeError(message: string, t: RoleTranslate): string {
 export interface CatalogIndex {
   pointByCode: Map<string, PermissionPoint>;
   pageByResourceKey: Map<string, PermissionPage>;
+  pageByRoute: Map<string, PermissionPage>;
 }
 
 /** Lookup maps derived from the permission catalog. */
 export function buildCatalogIndex(catalog: PermissionPage[]): CatalogIndex {
   const pointByCode = new Map<string, PermissionPoint>();
   const pageByResourceKey = new Map<string, PermissionPage>();
-  catalog.forEach((pageDef) =>
+  const pageByRoute = new Map<string, PermissionPage>();
+  catalog.forEach((pageDef) => {
+    pageByRoute.set(pageDef.route, pageDef);
     pageDef.resources.forEach((resource) => {
       pageByResourceKey.set(resource.key, pageDef);
       resource.points.forEach((point) => pointByCode.set(point.code, point));
-    })
-  );
-  return { pointByCode, pageByResourceKey };
+    });
+  });
+  return { pointByCode, pageByResourceKey, pageByRoute };
 }
 
 /**
@@ -132,4 +135,69 @@ export function pageHasMenuPoint(
         !permission.endsWith(":use")
     )
   );
+}
+
+/**
+ * Resource keys a page tab governs, mirroring the live tab layout. Hiding the
+ * tab locks these resources on the left and clears their permissions. A tab
+ * with no catalog resources (roles, configuration) maps to an empty list.
+ */
+export function tabResourceKeys(pageKey: string, tabKey: string): string[] {
+  if (pageKey === "repository") {
+    if (tabKey === "review") {
+      return ["agent_market", "mcp_market", "skill_market"];
+    }
+    if (tabKey === "mcp" || tabKey === "skill") {
+      return [tabKey];
+    }
+    return [`${tabKey}_market`];
+  }
+  if (pageKey === "resource") {
+    const byTab: Record<string, string[]> = {
+      users: ["user"],
+      groups: ["group"],
+      models: ["model"],
+      knowledge: ["kb"],
+      agents: ["agent"],
+      memory: ["mem.tenant"],
+      mcp: ["mcp"],
+      skills: ["skill"],
+      tags: ["tag_library"],
+      invitations: ["tenant.invite"],
+      apiKeys: ["api_key"],
+    };
+    return byTab[tabKey] ?? [];
+  }
+  return [];
+}
+
+/** Tab id ("<page key>.<tab key>") that governs a resource, when any. */
+export function tabIdForResource(
+  pageKey: string,
+  resourceKey: string
+): string | null {
+  if (pageKey === "repository") {
+    if (resourceKey.endsWith("_market")) {
+      return `${pageKey}.${resourceKey.slice(0, -"_market".length)}`;
+    }
+    return `${pageKey}.${resourceKey}`;
+  }
+  if (pageKey === "resource") {
+    const byResource: Record<string, string> = {
+      user: "users",
+      group: "groups",
+      model: "models",
+      kb: "knowledge",
+      agent: "agents",
+      "mem.tenant": "memory",
+      mcp: "mcp",
+      skill: "skills",
+      tag_library: "tags",
+      "tenant.invite": "invitations",
+      api_key: "apiKeys",
+    };
+    const tab = byResource[resourceKey];
+    return tab ? `${pageKey}.${tab}` : null;
+  }
+  return null;
 }

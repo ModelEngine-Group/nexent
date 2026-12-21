@@ -27,7 +27,6 @@ import {
 } from "@/app/resource-manage/components/resources/role/roleConstants";
 import {
   missingDependencies,
-  restoreDraftTabs,
   setDraftPermissions,
   setDraftTabHidden,
   toggleDraftMenu,
@@ -171,6 +170,32 @@ const CATALOG: PermissionPage[] = [
   },
 ];
 
+const MARKET_CATALOG: PermissionPage[] = [
+  {
+    key: "agent",
+    name_zh: "智能体配置",
+    name_en: "Agent Settings",
+    route: "/agents",
+    fixed: false,
+    resources: [
+      resource("agent", "智能体", "Agents", [point("agent", "view")]),
+    ],
+  },
+  {
+    key: "repository",
+    name_zh: "资源仓库",
+    name_en: "Resource Repository",
+    route: "/resource-space",
+    fixed: false,
+    resources: [
+      resource("agent_market", "智能体", "Agents", [
+        point("agent_market", "view"),
+        point("agent_market", "create", ["agent_market:view", "agent:view"]),
+      ]),
+    ],
+  },
+];
+
 const ROLES: RoleSummary[] = [
   {
     role_id: "ADMIN",
@@ -195,10 +220,9 @@ const ROLES: RoleSummary[] = [
 const DETAILS: Record<string, RoleDetail> = {
   ADMIN: {
     ...ROLES[0],
-    permissions: [],
-    menus: [],
+    permissions: ["user:view", "user:create", "group:view"],
+    menus: ["/resource-manage", "/models"],
     hidden_tabs: [],
-    simplified: true,
   },
   R1001: {
     ...ROLES[1],
@@ -408,16 +432,154 @@ describe("role draft rules", () => {
 
   it("hides and restores single tabs independently of the menu", () => {
     let draft = createEmptyDraft();
-    draft = toggleDraftMenu(draft, "/resource-manage", true);
-    draft = setDraftTabHidden(draft, "resource.users", true);
-    draft = setDraftTabHidden(draft, "resource.groups", true);
+    draft = toggleDraftMenu(draft, "/resource-manage", true, index).draft;
+    draft = setDraftPermissions(draft, ["user:view", "group:view"], true, index)
+      .draft;
+    draft = setDraftTabHidden(draft, "resource.users", true, index).draft;
+    draft = setDraftTabHidden(draft, "resource.groups", true, index).draft;
     expect([...draft.hiddenTabs].sort()).toEqual([
       "resource.groups",
       "resource.users",
     ]);
-    draft = restoreDraftTabs(draft, ["resource.users"]);
+    // Hiding a tab clears the permissions of the resource it governs.
+    expect([...draft.permissions]).toEqual([]);
+    draft = setDraftTabHidden(draft, "resource.users", false, index).draft;
     expect([...draft.hiddenTabs]).toEqual(["resource.groups"]);
-    expect([...draft.menus]).toEqual(["/resource-manage"]);
+    // With every point cleared the page loses its menu; showing it again
+    // unlocks the group without bringing permissions back.
+    expect([...draft.menus]).toEqual([]);
+  });
+
+  it("hiding a menu clears its points, their dependents and its tabs", () => {
+    const withKb = setDraftPermissions(
+      createEmptyDraft(),
+      ["kb:create"],
+      true,
+      index
+    ).draft;
+    expect([...withKb.permissions].sort()).toEqual([
+      "kb:create",
+      "kb:view",
+      "model:use",
+    ]);
+    const withTab = setDraftTabHidden(withKb, "kb.datasets", true, index).draft;
+
+    const hidden = toggleDraftMenu(withTab, "/knowledges", false, index);
+    // model:use is a capability, not a navigation grant, so it survives.
+    expect([...hidden.draft.permissions]).toEqual(["model:use"]);
+    expect([...hidden.draft.menus]).toEqual([]);
+    expect([...hidden.draft.hiddenMenus]).toEqual(["/knowledges"]);
+    expect([...hidden.draft.hiddenTabs]).toEqual([]);
+    expect([...hidden.removed!].sort()).toEqual(["kb:create", "kb:view"]);
+  });
+
+  it("hiding the last tab of a resource clears and locks its points", () => {
+    const scoped = buildCatalogIndex(MARKET_CATALOG);
+    const granted = setDraftPermissions(
+      createEmptyDraft(),
+      ["agent_market:view"],
+      true,
+      scoped
+    ).draft;
+    const hidden = setDraftTabHidden(
+      granted,
+      "repository.agent",
+      true,
+      scoped
+    );
+    expect([...hidden.draft.permissions]).toEqual([]);
+    expect(hidden.removed).toEqual(["agent_market:view"]);
+    expect([...hidden.draft.hiddenTabs]).toEqual(["repository.agent"]);
+    // The locked resource refuses new points until a tab is shown again.
+    const refused = toggleDraftPermission(
+      hidden.draft,
+      "agent_market:view",
+      true,
+      scoped
+    );
+    expect(refused.draft).toBe(hidden.draft);
+    const restored = setDraftTabHidden(
+      hidden.draft,
+      "repository.agent",
+      false,
+      scoped
+    ).draft;
+    expect(
+      toggleDraftPermission(restored, "agent_market:view", true, scoped).draft
+        .permissions
+    ).toContain("agent_market:view");
+  });
+
+  it("reports only the points the draft really lost", () => {
+    // The knowledge page lists points the role never had.
+    const result = toggleDraftMenu(createEmptyDraft(), "/knowledges", false, index);
+    expect(result.removed).toEqual([]);
+  });
+
+  it("hides the memory menu like any other menu", () => {
+    const granted = setDraftPermissions(
+      createEmptyDraft(),
+      ["mem.tenant:view"],
+      true,
+      index
+    ).draft;
+    const result = toggleDraftMenu(granted, "/memory", false, index);
+    expect([...result.draft.hiddenMenus]).toEqual(["/memory"]);
+    expect([...result.draft.permissions]).toEqual([]);
+    expect(result.removed).toEqual(["mem.tenant:view"]);
+  });
+
+  it("refuses to check a point of a hidden menu", () => {
+    const hidden = toggleDraftMenu(
+      setDraftPermissions(createEmptyDraft(), ["user:view"], true, index).draft,
+      "/resource-manage",
+      false,
+      index
+    ).draft;
+    const result = toggleDraftPermission(hidden, "user:view", true, index);
+    expect(result.draft).toBe(hidden);
+    expect(result.added).toEqual([]);
+  });
+
+  it("refuses a point whose new prerequisite sits behind a hidden menu", () => {
+    const scoped = buildCatalogIndex(MARKET_CATALOG);
+    const hidden = toggleDraftMenu(
+      setDraftPermissions(
+        createEmptyDraft(),
+        ["agent:view"],
+        true,
+        scoped
+      ).draft,
+      "/agents",
+      false,
+      scoped
+    ).draft;
+    const result = toggleDraftPermission(
+      hidden,
+      "agent_market:create",
+      true,
+      scoped
+    );
+    // The whole change is refused, not half applied.
+    expect(result.draft).toBe(hidden);
+    expect(result.added).toEqual([]);
+    expect(result.blocked).toEqual(["agent:view"]);
+  });
+
+  it("showing a menu again unlocks the group without bringing points back", () => {
+    const hidden = toggleDraftMenu(
+      setDraftPermissions(createEmptyDraft(), ["user:view"], true, index).draft,
+      "/resource-manage",
+      false,
+      index
+    ).draft;
+    const shown = toggleDraftMenu(hidden, "/resource-manage", true, index).draft;
+    expect([...shown.hiddenMenus]).toEqual([]);
+    expect([...shown.menus]).toEqual(["/resource-manage"]);
+    expect([...shown.permissions]).toEqual([]);
+    expect(
+      toggleDraftPermission(shown, "user:view", true, index).draft.permissions
+    ).toContain("user:view");
   });
 });
 
@@ -432,6 +594,8 @@ function renderSelector(
       actions={ACTIONS}
       index={index}
       permissions={new Set(["user:view"])}
+      hiddenMenus={new Set()}
+      hiddenTabs={new Set()}
       editable
       activePageKey={null}
       onActivePageChange={noop}
@@ -481,13 +645,12 @@ describe("PermissionSelector", () => {
   });
 
   it("locks a required dependency while its dependent stays selected", async () => {
-    const { container } = renderSelector({
+    renderSelector({
       permissions: new Set(["user:create", "user:view"]),
     });
     const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
     expect(view).toBeChecked();
     expect(view).toBeDisabled();
-    expect(container.querySelector("span[class*='lockMark']")).not.toBeNull();
     fireEvent.mouseEnter(view);
     expect(
       await screen.findByText("tenantResources.roles.lockedDependency")
@@ -546,6 +709,53 @@ describe("PermissionSelector", () => {
     fireEvent.click(checkbox);
     expect(onToggle).not.toHaveBeenCalled();
   });
+
+  it("locks the whole group of a hidden menu", async () => {
+    const { container, onToggle, onBulk } = renderSelector({
+      permissions: new Set(["model:view"]),
+      hiddenMenus: new Set(["/resource-manage"]),
+    });
+    expect(screen.getByText("tenantResources.roles.menuHidden")).toBeVisible();
+    const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
+    expect(view).toBeDisabled();
+    fireEvent.click(view);
+    expect(onToggle).not.toHaveBeenCalled();
+    const selectAll = screen.getByRole("checkbox", {
+      name: "资源管理 · common.selectAll",
+    });
+    expect(selectAll).toBeDisabled();
+    fireEvent.click(selectAll);
+    expect(onBulk).not.toHaveBeenCalled();
+    expect(container.querySelector("[class*='pageCardLocked']")).not.toBeNull();
+    // Other pages stay editable.
+    expect(
+      screen.getByRole("checkbox", { name: "模型配置 · 查看" })
+    ).not.toBeDisabled();
+    fireEvent.mouseEnter(view);
+    expect(
+      await screen.findByText("tenantResources.roles.hiddenMenuLocked")
+    ).toHaveAttribute("role", "tooltip");
+  });
+
+  it("locks only the row whose tabs are all hidden", async () => {
+    const { onToggle } = renderSelector({
+      permissions: new Set(["user:view", "group:view"]),
+      hiddenTabs: new Set(["resource.users"]),
+    });
+    const locked = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
+    expect(locked).toBeDisabled();
+    fireEvent.click(locked);
+    expect(onToggle).not.toHaveBeenCalled();
+    expect(screen.getByText("tenantResources.roles.tabHidden")).toBeVisible();
+    // The other resource of the same page stays editable.
+    expect(
+      screen.getByRole("checkbox", { name: "用户组 · 查看" })
+    ).not.toBeDisabled();
+    fireEvent.mouseEnter(locked);
+    expect(
+      await screen.findByText("tenantResources.roles.hiddenTabLocked")
+    ).toHaveAttribute("role", "tooltip");
+  });
 });
 
 function PreviewHarness({ editable = true }: { editable?: boolean }) {
@@ -554,7 +764,7 @@ function PreviewHarness({ editable = true }: { editable?: boolean }) {
     permissions: new Set(["user:view"]),
     menus: new Set(["/resource-manage"]),
   }));
-  const { menus, hiddenMenus } = useMenuPreview(CATALOG, draft, null, {
+  const menus = useMenuPreview(CATALOG, draft, null, {
     enableAidpKnowledge: false,
     enableInvitation: true,
     isSpeedMode: false,
@@ -562,17 +772,13 @@ function PreviewHarness({ editable = true }: { editable?: boolean }) {
   return (
     <MenuPreview
       menus={menus}
-      hiddenMenus={hiddenMenus}
       editable={editable}
       activePageKey={null}
       onToggleMenu={(page, checked) =>
-        setDraft((current) => toggleDraftMenu(current, page.route, checked))
+        setDraft((current) => toggleDraftMenu(current, page.route, checked, index).draft)
       }
       onSetTabHidden={(id, hidden) =>
-        setDraft((current) => setDraftTabHidden(current, id, hidden))
-      }
-      onRestoreTabs={(ids) =>
-        setDraft((current) => restoreDraftTabs(current, ids))
+        setDraft((current) => setDraftTabHidden(current, id, hidden, index).draft)
       }
     />
   );
@@ -588,54 +794,61 @@ describe("MenuPreview", () => {
     expect(screen.getByText("记忆配置")).toBeVisible();
     expect(screen.getByText("tenantResources.tabs.users")).toBeVisible();
     expect(screen.queryByText("tenantResources.tabs.groups")).toBeNull();
-    expect(screen.queryByText("tenantResources.roles.hiddenMenus")).toBeNull();
+    // Menus without permissions are listed by default as awaiting grants.
+    expect(screen.getByText("模型配置")).toBeVisible();
+    expect(
+      screen.getAllByText("tenantResources.roles.menuPending").length
+    ).toBeGreaterThan(0);
   });
 
-  it("hides a single tab and restores it from the hidden zone", () => {
+  it("hides a single tab and shows it again with the same eye toggle", () => {
     render(<PreviewHarness />);
     fireEvent.click(
       screen.getByRole("button", {
         name: "tenantResources.roles.hideMenu 资源管理 / tenantResources.tabs.users",
       })
     );
-    // The tab leaves the visible list and moves into the restore zone.
-    expect(
-      screen.queryByRole("button", {
-        name: "tenantResources.roles.hideMenu 资源管理 / tenantResources.tabs.users",
-      })
-    ).toBeNull();
-    expect(screen.getByText("tenantResources.roles.hiddenMenus")).toBeVisible();
+    // The tab stays in place as a dim row; the same toggle now shows it.
+    expect(screen.getByText("tenantResources.tabs.users")).toBeVisible();
     fireEvent.click(
       screen.getByRole("button", {
-        name: "tenantResources.roles.restoreMenu 资源管理 / tenantResources.tabs.users",
+        name: "tenantResources.roles.showMenu 资源管理 / tenantResources.tabs.users",
       })
     );
-    expect(screen.getByText("tenantResources.tabs.users")).toBeVisible();
-    expect(screen.queryByText("tenantResources.roles.hiddenMenus")).toBeNull();
+    // Showing only unlocks: the cleared permission must be picked again, so
+    // the tab leaves the list until then.
+    expect(screen.queryByText("tenantResources.tabs.users")).toBeNull();
   });
 
-  it("hides a whole menu and restores it", () => {
+  it("hides a whole menu and shows it again with the same eye toggle", () => {
     render(<PreviewHarness />);
     fireEvent.click(
       screen.getByRole("button", {
         name: "tenantResources.roles.hideMenu 资源管理",
       })
     );
+    // The menu keeps one dim row with the hidden tag; its tabs collapse.
+    expect(screen.getByText("资源管理")).toBeVisible();
+    expect(screen.getByText("tenantResources.roles.menuHidden")).toBeVisible();
     expect(screen.queryByText("tenantResources.tabs.users")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", {
-        name: "tenantResources.roles.restoreMenu 资源管理",
+        name: "tenantResources.roles.showMenu 资源管理",
       })
     );
-    expect(screen.getByText("tenantResources.tabs.users")).toBeVisible();
+    // Showing the menu again unlocks it with nothing selected.
+    expect(screen.getByText("资源管理")).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.menuHidden")).toBeNull();
+    expect(screen.queryByText("tenantResources.tabs.users")).toBeNull();
+    expect(
+      screen.getAllByText("tenantResources.roles.menuPending").length
+    ).toBeGreaterThan(0);
   });
 
   it("offers no hide or restore control in read-only mode", () => {
     render(<PreviewHarness editable={false} />);
-    expect(
-      screen.getByText("tenantResources.roles.menuPreviewReadOnly")
-    ).toBeVisible();
     expect(screen.queryByRole("button", { name: /hideMenu/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /showMenu/ })).toBeNull();
   });
 });
 
@@ -823,7 +1036,12 @@ describe("RoleList", () => {
         name: "tenantResources.roles.hideMenu 资源管理 / tenantResources.tabs.users",
       })
     );
-    expect(screen.getByText("tenantResources.roles.hiddenMenus")).toBeVisible();
+    // The hidden tab stays in place as a dim row with a show toggle.
+    expect(
+      screen.getByRole("button", {
+        name: "tenantResources.roles.showMenu 资源管理 / tenantResources.tabs.users",
+      })
+    ).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "common.next" }));
     const candidateRow = (await screen.findByText("b@x.test")).closest("tr")!;
@@ -837,8 +1055,10 @@ describe("RoleList", () => {
         expect.objectContaining({
           tenant_id: "tenant-1",
           role_name: "运维审计",
-          permissions: expect.arrayContaining(["user:create", "user:view"]),
-          menus: expect.arrayContaining(["/resource-manage", "/memory"]),
+          // A new role starts empty; hiding the users tab cleared the user
+          // points that had been picked, leaving no grants.
+          permissions: [],
+          menus: expect.arrayContaining(["/memory"]),
           hidden_tabs: ["resource.users"],
           user_ids: ["u2"],
         })
@@ -915,13 +1135,12 @@ describe("RoleList", () => {
     expect(
       await screen.findByText("tenantResources.roles.viewTitle")
     ).toBeVisible();
-    expect(
-      screen.getByText("tenantResources.roles.simplifiedHint")
-    ).toBeVisible();
+    // Built-in roles share the edit layout: the matrix renders read-only
+    // with the effective grants, instead of a simplified hint.
+    const checkbox = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toBeDisabled();
     expect(screen.queryByRole("button", { name: "common.save" })).toBeNull();
-    expect(
-      screen.queryByRole("checkbox", { name: "用户管理 · 查看" })
-    ).toBeNull();
     // View shares the edit layout: the name field is present but disabled.
     expect(
       screen.getByLabelText(/tenantResources\.roles\.name/)

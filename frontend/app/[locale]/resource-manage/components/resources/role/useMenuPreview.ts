@@ -9,24 +9,34 @@ import { getManagementTabs, getRepositoryTabAccess } from "@/lib/resourceTabs";
 import type { PermissionPage, RoleDetail } from "@/services/roleService";
 
 import type { RoleDraft } from "./roleConstants";
-import { pageHasMenuPoint } from "./roleUtils";
+import {
+  buildCatalogIndex,
+  pageHasMenuPoint,
+  pointResource,
+  tabIdForResource,
+} from "./roleUtils";
 
 export interface PreviewTab {
   /** "<page key>.<tab key>", the id stored in hidden_tabs. */
   id: string;
   key: string;
   label: string;
+  hidden: boolean;
 }
 
 export interface PreviewMenu {
   page: PermissionPage;
   name: string;
-  /** Tabs the role can open and has not hidden; null for pages without tabs. */
-  visible: PreviewTab[] | null;
-  hidden: PreviewTab[];
-  enabled: boolean;
-  /** Every tab of an enabled menu is hidden. */
-  allHidden: boolean;
+  /** Tabs the role can open, hidden ones included; null for pages without tabs. */
+  tabs: PreviewTab[] | null;
+  /** The administrator hid the whole menu; its row stays as one dim line. */
+  menuHidden: boolean;
+  /**
+   * The preview lists every catalog menu by default. A menu the role has no
+   * permission for yet is shown as "awaiting authorization" instead of being
+   * absent: checking points on the left turns it visible.
+   */
+  pending: boolean;
 }
 
 /** Deployment flags that decide which tabs the resource pages offer. */
@@ -45,17 +55,27 @@ export function useMenuPreview(
   draft: RoleDraft,
   detail: RoleDetail | null,
   context: PreviewContext
-): { menus: PreviewMenu[]; hiddenMenus: PreviewMenu[] } {
+): PreviewMenu[] {
   const { t, i18n } = useTranslation();
   const isEnglish = i18n.language === "en";
   const { enableAidpKnowledge, enableInvitation, isSpeedMode } = context;
 
   return useMemo(() => {
-    const can = (code: string) => draft.permissions.has(code);
+    const index = buildCatalogIndex(catalog);
+    // A hidden tab cleared its resource's permissions, so the tab would drop
+    // out of a permission-only list and lose its restore entry. Compute the
+    // tab list with the hidden tabs' grants added back.
+    const canWithHidden = (code: string) => {
+      if (draft.permissions.has(code)) return true;
+      const pageDef = index.pageByResourceKey.get(pointResource(code));
+      if (!pageDef) return false;
+      const tabId = tabIdForResource(pageDef.key, pointResource(code));
+      return !!tabId && draft.hiddenTabs.has(tabId);
+    };
     const tabsOf = (page: PermissionPage): PreviewTab[] | null => {
       if (page.key === "resource") {
         // Preview the role in its own tenant, independently of the current editor.
-        return getManagementTabs(can, {
+        return getManagementTabs(canWithHidden, {
           enableAidpKnowledge,
           enableInvitation,
           isSpeedMode,
@@ -65,42 +85,43 @@ export function useMenuPreview(
           key,
           label: t(label),
           id: page.key + "." + key,
+          hidden: draft.hiddenTabs.has(page.key + "." + key),
         }));
       }
       if (page.key === "repository") {
-        return getRepositoryTabAccess(can).availableTabs.map((key) => ({
-          key,
-          label: t(`resourceCenter.tab.${key}`),
-          id: page.key + "." + key,
-        }));
+        return getRepositoryTabAccess(canWithHidden).availableTabs.map(
+          (key) => ({
+            key,
+            label: t(`resourceCenter.tab.${key}`),
+            id: page.key + "." + key,
+            hidden: draft.hiddenTabs.has(page.key + "." + key),
+          })
+        );
       }
       return null;
     };
 
-    const menus = catalog.map((page) => {
-      const tabs = tabsOf(page);
-      const visible = tabs?.filter(({ id }) => !draft.hiddenTabs.has(id));
-      const hidden = tabs?.filter(({ id }) => draft.hiddenTabs.has(id)) ?? [];
-      const enabled = page.fixed || draft.menus.has(page.route);
-      const allHidden = !!hidden.length && !visible?.length;
+    // Every menu keeps its row: hidden ones stay as a single dim line with a
+    // show toggle, so hiding and showing are one control in one place.
+    return catalog.map((page) => {
+      const menuHidden =
+        draft.hiddenMenus.has(page.route) ||
+        (!draft.menus.has(page.route) &&
+          pageHasMenuPoint(page, draft.permissions));
+      const pending = !menuHidden && !pageHasMenuPoint(page, draft.permissions);
       return {
         page,
         name: isEnglish ? page.name_en : page.name_zh,
-        visible: visible ?? null,
-        hidden,
-        enabled,
-        allHidden,
+        tabs: tabsOf(page),
+        menuHidden,
+        pending,
       };
     });
-
-    const hiddenMenus = menus.filter(({ page, enabled, hidden }) =>
-      enabled ? hidden.length > 0 : pageHasMenuPoint(page, draft.permissions)
-    );
-    return { menus, hiddenMenus };
   }, [
     catalog,
     draft.permissions,
     draft.menus,
+    draft.hiddenMenus,
     draft.hiddenTabs,
     detail,
     enableAidpKnowledge,

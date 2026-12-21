@@ -57,7 +57,6 @@ interface RoleDrawerProps {
   onBulkPermissions: (codes: string[], checked: boolean) => void;
   onToggleMenu: (page: PermissionPage, checked: boolean) => void;
   onSetTabHidden: (id: string, hidden: boolean) => void;
-  onRestoreTabs: (ids: string[]) => void;
   onSelectedUsersChange: (ids: string[]) => void;
   onCreateStepChange: (step: number) => void;
   onClose: () => void;
@@ -90,7 +89,6 @@ export default function RoleDrawer({
   onBulkPermissions,
   onToggleMenu,
   onSetTabHidden,
-  onRestoreTabs,
   onSelectedUsersChange,
   onCreateStepChange,
   onClose,
@@ -103,7 +101,6 @@ export default function RoleDrawer({
   const [activePageKey, setActivePageKey] = useState<string | null>(null);
 
   const detailView = mode === "view" || Boolean(detail?.is_builtin);
-  const simplified = detail?.simplified === true;
   const preview = useMenuPreview(catalog, draft, detail, previewContext);
   const bindingStep = mode === "create" && createStep === 1;
 
@@ -177,26 +174,22 @@ export default function RoleDrawer({
             </button>
           </div>
         ) : null}
-        {simplified ? (
-          <div className={styles.infoBox}>
-            {t("tenantResources.roles.simplifiedHint")}
-          </div>
-        ) : catalogFailed ? (
+        {catalogFailed ? (
           <RoleErrorState title={t("tenantResources.roles.loadFailed")} />
         ) : (
-          <>
-            <PermissionSelector
-              catalog={catalog}
-              actions={actions}
-              index={index}
-              permissions={draft.permissions}
-              editable={editable}
-              activePageKey={activePageKey}
-              onActivePageChange={setActivePageKey}
-              onToggle={onTogglePermission}
-              onBulk={onBulkPermissions}
-            />
-          </>
+          <PermissionSelector
+            catalog={catalog}
+            actions={actions}
+            index={index}
+            permissions={draft.permissions}
+            hiddenMenus={draft.hiddenMenus}
+            hiddenTabs={draft.hiddenTabs}
+            editable={editable}
+            activePageKey={activePageKey}
+            onActivePageChange={setActivePageKey}
+            onToggle={onTogglePermission}
+            onBulk={onBulkPermissions}
+          />
         )}
       </>
     );
@@ -317,15 +310,13 @@ export default function RoleDrawer({
       ) : (
         <div className={styles.editorBody}>
           <div className={styles.editorMain}>{renderEditor()}</div>
-          {!simplified && !detailLoading && !catalogFailed && (
+          {!detailLoading && !catalogFailed && (
             <MenuPreview
-              menus={preview.menus}
-              hiddenMenus={preview.hiddenMenus}
-              editable={editable}
+              menus={preview}
+                editable={editable}
               activePageKey={activePageKey}
               onToggleMenu={onToggleMenu}
               onSetTabHidden={onSetTabHidden}
-              onRestoreTabs={onRestoreTabs}
             />
           )}
         </div>

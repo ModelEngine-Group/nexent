@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   getRoleDetail,
+  type PermissionPage,
   type RoleDetail,
   type RoleSummary,
 } from "@/services/roleService";
@@ -21,7 +22,6 @@ import {
   type RoleDrawerMode,
 } from "./roleConstants";
 import {
-  restoreDraftTabs,
   setDraftPermissions,
   setDraftTabHidden,
   toggleDraftMenu,
@@ -34,6 +34,27 @@ import {
 } from "./roleUtils";
 
 const NO_MEMBERS: MemberQuery = { page: 1, pageSize: 10, groupIds: [] };
+
+/**
+ * Routes of the menus a saved custom role cannot open. A role stores its
+ * visible routes, so "holds points of a page it cannot reach" is the saved
+ * shape of a hidden menu; naming those routes lets the group be locked.
+ * Built-in roles are left out: they carry no stored routes because their
+ * menus come from the backend, so every page would look hidden.
+ */
+function hiddenRoutesOf(
+  menus: Set<string>,
+  permissions: Iterable<string>,
+  catalog: PermissionPage[]
+): Set<string> {
+  const held = new Set(permissions);
+  const hidden = new Set<string>();
+  catalog.forEach((pageDef) => {
+    if (pageDef.fixed || menus.has(pageDef.route)) return;
+    if (pageHasMenuPoint(pageDef, held)) hidden.add(pageDef.route);
+  });
+  return hidden;
+}
 
 export interface RoleEditor {
   drawerOpen: boolean;
@@ -67,7 +88,6 @@ export interface RoleEditor {
   bulkPermissions: (codes: string[], checked: boolean) => void;
   toggleMenu: (route: string, checked: boolean) => void;
   setTabHidden: (id: string, hidden: boolean) => void;
-  restoreTabs: (ids: string[]) => void;
   save: () => Promise<void>;
   removeRole: (role: RoleSummary) => void;
   openMembers: (role: RoleSummary) => void;
@@ -133,15 +153,22 @@ export function useRoleEditor(
     try {
       const data = await getRoleDetail(role.role_id, tenantId);
       setDetail(data);
+      const permissions = new Set(data.permissions);
       setDraft({
         name: data.is_builtin ? displayRoleName(data, t) : data.role_name,
         description: data.description || "",
         permissions:
           mode === "edit" && !data.is_builtin
-            ? withDependencies(data.permissions, index.pointByCode)
-            : new Set(data.permissions),
+            ? withDependencies(permissions, index.pointByCode)
+            : permissions,
         // Saved menus include the administrator's explicit visibility choices.
         menus: new Set(data.menus),
+        // An old role can still hold points of a menu it cannot open. Opening
+        // it must not drop them: the group is only locked, and showing the menu
+        // again unlocks it with the points intact.
+        hiddenMenus: data.is_builtin
+          ? new Set<string>()
+          : hiddenRoutesOf(new Set(data.menus), permissions, catalog),
         hiddenTabs: new Set(data.hidden_tabs),
       });
     } catch (error) {
@@ -171,6 +198,8 @@ export function useRoleEditor(
     setPicker(createUserPickerState());
     // A copy is a new role. Built-in status and members stay on the source.
     setDetail(null);
+    // A brand-new role starts with no grants; the preview on the right lists
+    // every menu awaiting authorization until points are picked on the left.
     const next = createEmptyDraft();
     if (copyFrom) {
       const baseName = copyFrom.is_builtin
@@ -218,11 +247,21 @@ export function useRoleEditor(
   const togglePermission = (code: string, checked: boolean) => {
     const result = toggleDraftPermission(draft, code, checked, index);
     setDraft(result.draft);
+    if (result.blocked?.length) {
+      message.warning(t("tenantResources.roles.hiddenDependency", {
+        dependencies: result.blocked.join("、"),
+      }));
+    }
   };
 
   const bulkPermissions = (codes: string[], checked: boolean) => {
     const result = setDraftPermissions(draft, codes, checked, index);
     setDraft(result.draft);
+    if (result.blocked?.length) {
+      message.warning(t("tenantResources.roles.hiddenDependency", {
+        dependencies: result.blocked.join("、"),
+      }));
+    }
   };
 
   const copyRole = async (role: RoleSummary) => {
@@ -281,11 +320,31 @@ export function useRoleEditor(
     closeDrawer,
     togglePermission,
     bulkPermissions,
-    toggleMenu: (route, checked) =>
-      setDraft((current) => toggleDraftMenu(current, route, checked)),
-    setTabHidden: (id, hidden) =>
-      setDraft((current) => setDraftTabHidden(current, id, hidden)),
-    restoreTabs: (ids) => setDraft((current) => restoreDraftTabs(current, ids)),
+    toggleMenu: (route, checked) => {
+      const result = toggleDraftMenu(draft, route, checked, index);
+      setDraft(result.draft);
+      // Points of other pages can go when the page they depend on is hidden.
+      if (result.removed?.length) {
+        message.warning(
+          t("tenantResources.roles.hiddenMenuCleared", {
+            count: result.removed.length,
+          })
+        );
+      }
+    },
+    setTabHidden: (id, hidden) => {
+      const result = setDraftTabHidden(draft, id, hidden, index);
+      setDraft(result.draft);
+      // Hiding the last tab of a resource clears its permissions, same as
+      // hiding the whole menu; tell the administrator what went with it.
+      if (result.removed?.length) {
+        message.warning(
+          t("tenantResources.roles.hiddenMenuCleared", {
+            count: result.removed.length,
+          })
+        );
+      }
+    },
     save: mutations.save,
     removeRole: mutations.removeRole,
     openMembers,

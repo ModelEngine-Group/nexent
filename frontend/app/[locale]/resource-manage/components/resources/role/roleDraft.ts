@@ -5,6 +5,8 @@ import {
   pageHasMenuPoint,
   pointAction,
   pointResource,
+  tabIdForResource,
+  tabResourceKeys,
   withDependencies,
   type CatalogIndex,
 } from "./roleUtils";
@@ -13,6 +15,44 @@ import {
 export interface RoleDraftResult {
   draft: RoleDraft;
   added: string[];
+  /**
+   * Prerequisites the change needed but could not grant because their menu is
+   * hidden. The change is refused as a whole when this is not empty.
+   */
+  blocked?: string[];
+  /** Selected points the change cleared, beyond the ones it was asked to. */
+  removed?: string[];
+}
+
+/** The page a point belongs to, when the catalog knows it. */
+function pageOf(code: string, index: CatalogIndex) {
+  return index.pageByResourceKey.get(pointResource(code));
+}
+
+/**
+ * A ":use" point is a capability, not a navigation grant: it lets the role
+ * pick the resource elsewhere and never opens the menu. Selecting it alone
+ * therefore does not open a menu, but hiding the menu still clears it along
+ * with the page's other points (dependents are cleared transitively).
+ */
+function isCapability(code: string): boolean {
+  return pointAction(code) === "use";
+}
+
+/**
+ * True when the point opens a menu the preview hid, or belongs to a resource
+ * whose tab on its page is hidden.
+ */
+function isHidden(
+  code: string,
+  draft: RoleDraft,
+  index: CatalogIndex
+): boolean {
+  const pageDef = pageOf(code, index);
+  if (!pageDef) return false;
+  if (draft.hiddenMenus.has(pageDef.route)) return true;
+  const tabId = tabIdForResource(pageDef.key, pointResource(code));
+  return !!tabId && draft.hiddenTabs.has(tabId);
 }
 
 /**
@@ -29,8 +69,8 @@ function openMenusFor(
 ): Set<string> {
   const next = new Set(menus);
   requested.forEach((item) => {
-    if (item.endsWith(":use")) return;
-    const pageDef = index.pageByResourceKey.get(pointResource(item));
+    if (isCapability(item)) return;
+    const pageDef = pageOf(item, index);
     if (pageDef && !pageDef.fixed) {
       next.add(pageDef.route);
     }
@@ -46,12 +86,51 @@ function pruneMenus(
 ): Set<string> {
   const next = new Set(menus);
   codes.forEach((code) => {
-    const pageDef = index.pageByResourceKey.get(pointResource(code));
+    const pageDef = pageOf(code, index);
     if (pageDef && !pageDef.fixed && !pageHasMenuPoint(pageDef, permissions)) {
       next.delete(pageDef.route);
     }
   });
   return next;
+}
+
+/** Prerequisites the selection newly needs that sit behind a hidden menu. */
+function blockedDependencies(
+  next: Set<string>,
+  before: Set<string>,
+  draft: RoleDraft,
+  index: CatalogIndex
+): string[] {
+  return [...next].filter(
+    (code) => !before.has(code) && isHidden(code, draft, index)
+  );
+}
+
+/**
+ * The listed points plus every selected point that needs one of them. A point
+ * whose prerequisite is gone cannot work, so it has to go too: the only place
+ * that offers the prerequisite is the page being hidden, and that page is
+ * about to be locked.
+ */
+function pointsAndDependents(
+  codes: string[],
+  permissions: Set<string>,
+  index: CatalogIndex
+): Set<string> {
+  const gone = new Set(codes);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    [...permissions].forEach((code) => {
+      if (gone.has(code)) return;
+      const requires = index.pointByCode.get(code)?.requires ?? [];
+      if (requires.some((dependency) => gone.has(dependency))) {
+        gone.add(code);
+        changed = true;
+      }
+    });
+  }
+  return gone;
 }
 
 /** Check or uncheck one permission point. */
@@ -61,6 +140,11 @@ export function toggleDraftPermission(
   checked: boolean,
   index: CatalogIndex
 ): RoleDraftResult {
+  // A hidden page keeps no permissions: its group is locked, so checking one
+  // of its points here would only get wiped by the next menu toggle.
+  if (isHidden(code, draft, index)) {
+    return { draft, added: [] };
+  }
   // 全部范围 is the resource's select-all: on selects every point of the
   // resource, off clears them.
   if (pointAction(code) === "full_scope") {
@@ -86,13 +170,19 @@ export function toggleDraftPermission(
     // Only the page of the unchecked point can lose its menu here; menus the
     // administrator enabled explicitly stay until that page is touched.
     const menus = new Set(draft.menus);
-    const pageDef = index.pageByResourceKey.get(pointResource(code));
+    const pageDef = pageOf(code, index);
     if (pageDef && !pageDef.fixed && !pageHasMenuPoint(pageDef, next)) {
       menus.delete(pageDef.route);
     }
     return { draft: { ...draft, permissions: next, menus }, added: [] };
   }
   const next = withDependencies([...before, code], index.pointByCode);
+  // A prerequisite behind a hidden menu cannot be granted, so the point that
+  // needs it cannot be granted either.
+  const blocked = blockedDependencies(next, before, draft, index);
+  if (blocked.length > 0) {
+    return { draft, added: [], blocked };
+  }
   const added = [...next].filter((item) => !before.has(item));
   return {
     draft: {
@@ -121,6 +211,10 @@ export function setDraftPermissions(
     return { draft: { ...draft, permissions: next, menus }, added: [] };
   }
   const next = withDependencies([...before, ...codes], index.pointByCode);
+  const blocked = blockedDependencies(next, before, draft, index);
+  if (blocked.length > 0) {
+    return { draft, added: [], blocked };
+  }
   const added = [...next].filter((item) => !before.has(item));
   return {
     draft: {
@@ -132,35 +226,94 @@ export function setDraftPermissions(
   };
 }
 
-/** Show or hide a whole menu in the preview without touching permissions. */
+/**
+ * Show or hide a whole menu. Hiding one clears every permission that opens
+ * the menu and locks the group, so a menu nobody can reach never keeps access.
+ * Showing it again only unlocks the group: the permissions stay cleared until
+ * they are picked again.
+ */
 export function toggleDraftMenu(
   draft: RoleDraft,
   route: string,
-  checked: boolean
-): RoleDraft {
+  checked: boolean,
+  index: CatalogIndex
+): RoleDraftResult {
+  const pageDef = index.pageByRoute.get(route);
+  if (!pageDef) return { draft, added: [] };
+
   const menus = new Set(draft.menus);
-  if (checked) menus.add(route);
-  else menus.delete(route);
-  return { ...draft, menus };
+  const hiddenMenus = new Set(draft.hiddenMenus);
+  if (checked) {
+    menus.add(route);
+    hiddenMenus.delete(route);
+    return { draft: { ...draft, menus, hiddenMenus }, added: [] };
+  }
+
+  menus.delete(route);
+  hiddenMenus.add(route);
+  const own = pageDef.resources
+    .flatMap((resource) => resource.points.map((point) => point.code));
+  const gone = pointsAndDependents(own, draft.permissions, index);
+  const permissions = new Set(
+    [...draft.permissions].filter((code) => !gone.has(code))
+  );
+  // A page that only kept its menu through a cleared point loses it too.
+  const pruned = pruneMenus(menus, permissions, [...gone], index);
+  // Tabs of a hidden menu cannot be reached, so forgetting them keeps
+  // "show again" one step instead of a tab-by-tab cleanup afterwards.
+  const hiddenTabs = new Set(
+    [...draft.hiddenTabs].filter((id) => !id.startsWith(`${pageDef.key}.`))
+  );
+  return {
+    draft: { ...draft, permissions, menus: pruned, hiddenMenus, hiddenTabs },
+    added: [],
+    // Report only what the draft really lost: a page can list points the role
+    // never had, and warning about those would be a lie.
+    removed: [...gone].filter((code) => draft.permissions.has(code)),
+  };
 }
 
-/** Hide or restore one tab ("<page key>.<tab key>") of a visible menu. */
+/**
+ * Hide or restore one tab ("<page key>.<tab key>") of a visible menu. Hiding
+ * the last tab that exposes a resource clears that resource's permissions and
+ * locks its row, the same rule as hiding a whole menu; restoring only unlocks.
+ */
 export function setDraftTabHidden(
   draft: RoleDraft,
   id: string,
-  hidden: boolean
-): RoleDraft {
+  hidden: boolean,
+  index: CatalogIndex
+): RoleDraftResult {
   const hiddenTabs = new Set(draft.hiddenTabs);
-  if (hidden) hiddenTabs.add(id);
-  else hiddenTabs.delete(id);
-  return { ...draft, hiddenTabs };
-}
-
-/** Restore every hidden tab of one menu. */
-export function restoreDraftTabs(draft: RoleDraft, ids: string[]): RoleDraft {
-  const hiddenTabs = new Set(draft.hiddenTabs);
-  ids.forEach((id) => hiddenTabs.delete(id));
-  return { ...draft, hiddenTabs };
+  if (!hidden) {
+    hiddenTabs.delete(id);
+    return { draft: { ...draft, hiddenTabs }, added: [] };
+  }
+  hiddenTabs.add(id);
+  const dot = id.indexOf(".");
+  const pageKey = id.slice(0, dot);
+  const tabKey = id.slice(dot + 1);
+  const pageDef = [...index.pageByRoute.values()].find(
+    (page) => page.key === pageKey
+  );
+  if (!pageDef) return { draft: { ...draft, hiddenTabs }, added: [] };
+  const affected = tabResourceKeys(pageKey, tabKey);
+  const own = pageDef.resources
+    .filter((resource) => affected.includes(resource.key))
+    .flatMap((resource) => resource.points.map((point) => point.code));
+  if (own.length === 0) {
+    return { draft: { ...draft, hiddenTabs }, added: [] };
+  }
+  const gone = pointsAndDependents(own, draft.permissions, index);
+  const permissions = new Set(
+    [...draft.permissions].filter((code) => !gone.has(code))
+  );
+  const pruned = pruneMenus(draft.menus, permissions, [...gone], index);
+  return {
+    draft: { ...draft, permissions, menus: pruned, hiddenTabs },
+    added: [],
+    removed: [...gone].filter((code) => draft.permissions.has(code)),
+  };
 }
 
 /**

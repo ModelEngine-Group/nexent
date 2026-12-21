@@ -542,3 +542,30 @@ def test_create_record_missing_authorization_raises(monkeypatch):
     )
     # Starlette maps uncaught server exceptions to a 500 response.
     assert response.status_code == 500
+
+
+@pytest.mark.parametrize(
+    "method,path,kwargs",
+    [
+        ("GET", "/memory/records", {}),
+        ("GET", "/memory/records/1", {}),
+        ("PATCH", "/memory/records/1", {"json": {"content": "x"}}),
+        ("DELETE", "/memory/records/1", {}),
+    ],
+)
+def test_record_endpoints_require_the_matching_permission(
+    client, monkeypatch, method, path, kwargs
+):
+    """Without the mem.tenant grant the manual record APIs refuse with 403."""
+    cli, services = client
+    from management.api.memory import memory_record as app_module
+
+    monkeypatch.setattr(app_module, "has_permission", lambda *a, **k: False)
+    response = cli.request(
+        method, path, headers={"Authorization": "Bearer test"}, **kwargs
+    )
+    assert response.status_code == 403
+    services["record"].list_memories.assert_not_called()
+    services["record"].get_memory_for_user.assert_not_called()
+    services["record"].update_memory.assert_not_called()
+    services["record"].soft_delete_memory.assert_not_called()

@@ -33,10 +33,25 @@ def _authorize_mutation(scope: Scope, user_id: str) -> None:
             )
 
 
+def _authorize_read(scope: Scope, user_id: str) -> None:
+    """Tenant long-term memory is tenant data: reading it needs the view grant.
+
+    The user scope stays personal and readable by its owner.
+    """
+    if scope == "tenant":
+        row = get_user_tenant_by_user_id(user_id) or {}
+        if not has_permission(roles_from_record(row), "mem.tenant:view"):
+            raise HTTPException(
+                HTTPStatus.FORBIDDEN,
+                "Tenant memory read requires the mem.tenant:view permission",
+            )
+
+
 @router.get("/{scope}")
 def get_active(scope: Scope, response: Response, authorization: Optional[str] = Header(None)):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     user_id, tenant_id = get_current_user_id(authorization)
+    _authorize_read(scope, user_id)
     value = get_memory_long_term_service().get_active(tenant_id, user_id, scope)
     return {"empty": value is None, "version": value}
 
@@ -50,6 +65,7 @@ def list_versions(
 ):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     user_id, tenant_id = get_current_user_id(authorization)
+    _authorize_read(scope, user_id)
     items = get_memory_long_term_service().list_versions(tenant_id, user_id, scope, limit)
     return {"items": items, "count": len(items)}
 
@@ -58,6 +74,7 @@ def list_versions(
 def get_version(scope: Scope, version_id: int, response: Response, authorization: Optional[str] = Header(None)):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     user_id, tenant_id = get_current_user_id(authorization)
+    _authorize_read(scope, user_id)
     value = get_memory_long_term_service().get_version(tenant_id, user_id, scope, version_id)
     if value is None:
         raise HTTPException(HTTPStatus.NOT_FOUND, "Version not found")

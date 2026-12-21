@@ -36,7 +36,7 @@ MENUS: tuple[PermissionMenu, ...] = (
     PermissionMenu(key="model", name_zh="模型配置", name_en="Model Settings", route="/models"),
     PermissionMenu(key="kb", name_zh="知识库配置", name_en="Knowledge Base", route="/knowledges"),
     PermissionMenu(key="agent", name_zh="智能体配置", name_en="Agent Settings", route="/agents"),
-    PermissionMenu(key="memory", name_zh="记忆配置", name_en="Memory", route="/memory", fixed=True),
+    PermissionMenu(key="memory", name_zh="记忆配置", name_en="Memory", route="/memory"),
     PermissionMenu(key="evaluation", name_zh="智能体评估", name_en="Evaluation", route="/evaluation"),
     PermissionMenu(key="repository", name_zh="资源仓库", name_en="Resource Repository", route="/resource-space"),
     PermissionMenu(key="resource", name_zh="资源管理", name_en="Resource Management", route="/resource-manage"),

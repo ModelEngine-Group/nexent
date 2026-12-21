@@ -131,9 +131,10 @@ export function MemoryManager() {
   const { message, modal } = App.useApp();
   const { token } = theme.useToken();
   const { t } = useTranslation("common");
-  const { can } = usePermission();
+  const { can, isReady } = usePermission();
   const canEditMemory = can("mem.tenant:edit");
   const canCreateMemory = can("mem.tenant:create");
+  const canViewMemory = can("mem.tenant:view");
   const [activeTab, setActiveTab] = useState<TabKey>("base");
   const [recordsByScope, setRecordsByScope] = useState(emptyRecordsByScope);
   const [config, setConfig] = useState<MemoryConfig>(defaultConfig);
@@ -164,6 +165,9 @@ export function MemoryManager() {
 
   const refreshRecords = useCallback(
     async (targetScope: MemoryScope) => {
+      // The record APIs require the view grant; without it show the no-access
+      // state instead of firing requests that would only return 403.
+      if (!isReady || !canViewMemory) return;
       setLoadingByScope((current) => ({ ...current, [targetScope]: true }));
       try {
         const nextRecords = await listMemoryRecords(targetScope);
@@ -184,10 +188,15 @@ export function MemoryManager() {
         }));
       }
     },
-    [message]
+    [message, isReady, canViewMemory]
   );
 
   useEffect(() => {
+    if (!isReady) return;
+    if (!canViewMemory) {
+      setConfigLoading(false);
+      return;
+    }
     let active = true;
     loadMemoryConfig()
       .then((nextConfig) => {
@@ -199,7 +208,7 @@ export function MemoryManager() {
     return () => {
       active = false;
     };
-  }, [message, t]);
+  }, [message, t, isReady, canViewMemory]);
 
   useEffect(() => {
     void refreshRecords("agent");
@@ -722,6 +731,14 @@ export function MemoryManager() {
       </div>
     );
   };
+
+  if (isReady && !canViewMemory) {
+    return (
+      <div className="memory-panel">
+        <Empty description={t("memory.manager.noAccess")} />
+      </div>
+    );
+  }
 
   return (
     <div

@@ -49,10 +49,10 @@ def test_catalog_defines_seven_actions_in_display_order():
     ]
 
 
-def test_catalog_has_fifteen_resources_and_67_unique_points():
+def test_catalog_has_fifteen_resources_and_68_unique_points():
     assert len(RESOURCE_TYPES) == 15
-    assert len(PERMISSION_POINTS) == 67
-    assert len(PERMISSION_POINT_CODES) == 67
+    assert len(PERMISSION_POINTS) == 68
+    assert len(PERMISSION_POINT_CODES) == 68
     assert all(point.code == f"{point.resource_key}:{point.action}" for point in PERMISSION_POINTS)
     assert is_valid_permission("kb:view")
     assert not is_valid_permission("kb:read")
@@ -83,7 +83,7 @@ def test_catalog_payload_groups_by_menu_and_keeps_order():
     assert [resource["key"] for resource in kb_page["resources"]] == ["kb"]
     assert kb_page["route"] == "/knowledges"
     memory_page = next(page for page in payload["pages"] if page["key"] == "memory")
-    assert memory_page["fixed"] is True
+    assert memory_page["fixed"] is False
     point = kb_page["resources"][0]["points"][0]
     assert set(point) == {"code", "name_zh", "name_en", "description_zh", "description_en", "requires"}
 

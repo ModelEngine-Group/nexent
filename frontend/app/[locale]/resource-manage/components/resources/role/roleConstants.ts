@@ -116,6 +116,13 @@ export interface RoleDraft {
   permissions: Set<string>;
   /** Routes of the catalog menus the role can see. */
   menus: Set<string>;
+  /**
+   * Routes the administrator hid in the preview. Hiding a menu clears the
+   * permissions of its page and locks the group, so a hidden menu never keeps
+   * permissions the role cannot reach. Only set within one editing session;
+   * the saved role stores the absence of the route and of the points.
+   */
+  hiddenMenus: Set<string>;
   /** Tab ids ("<page key>.<tab key>") hidden inside a visible menu. */
   hiddenTabs: Set<string>;
 }
@@ -126,6 +133,7 @@ export function createEmptyDraft(): RoleDraft {
     description: "",
     permissions: new Set(),
     menus: new Set(),
+    hiddenMenus: new Set(),
     hiddenTabs: new Set(),
   };
 }

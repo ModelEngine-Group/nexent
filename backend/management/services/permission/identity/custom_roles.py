@@ -23,9 +23,9 @@ from management.db.identity.custom_role import (
 from management.db.identity.membership import api_only_account, locked_members
 from management.db.identity.models import Role, RolePermission
 from management.db.identity.roles import write_roles
-from permissions.catalog import MENUS, is_valid_permission
+from permissions.catalog import MENUS, PERMISSION_POINT_CODES, is_valid_permission
 from permissions.catalog.tab_visibility import HIDDEN_TAB, HIDEABLE_TABS
-from permissions.rbac import refresh as refresh_permissions
+from permissions.rbac import permissions_for_roles, refresh as refresh_permissions
 from permissions.roles import is_su_or_asset_owner, is_super_admin, is_tenant_admin
 
 
@@ -34,8 +34,6 @@ logger = logging.getLogger(__name__)
 MAX_CUSTOM_ROLES_PER_TENANT = 50
 _FIXED_MENU_ROUTES = ("/workbench", "/newchat", "/agent-tasks")
 _ALLOWED_MENU_ROUTES = frozenset(menu.route for menu in MENUS) | frozenset(_FIXED_MENU_ROUTES)
-# Built-in roles whose detail hides menu and permission rows.
-SIMPLIFIED_BUILTIN_ROLES = ("ADMIN", "OPS")
 
 
 def _require_role_manager(actor_roles, tenant_id: str, actor_tenant_id: str) -> None:
@@ -96,10 +94,31 @@ def _save_permissions(session, role_id: str, tenant_id: str, permissions: List[s
 
 
 def _role_detail(role: Dict[str, Any]) -> Dict[str, Any]:
-    """Attach menu and permission rows; simplified built-in roles have neither."""
-    if role.get("is_builtin") and role.get("role_id") in SIMPLIFIED_BUILTIN_ROLES:
-        return {**role, "permissions": [], "menus": [], "simplified": True}
+    """Attach the effective permission and menu rows of a role.
+
+    Every role reads the same way in the editor. ADMIN and OPS keep system
+    functions beyond the catalog, so their detail reports the effective grant
+    a signed-in user actually holds (the whole catalog for ADMIN) plus the
+    catalog menus, instead of the raw rows with legacy or ops-only entries.
+    """
     rows = get_role_permission_rows(role["role_id"])
+    hidden_tabs = [
+        row["permission_subtype"] for row in rows
+        if row.get("permission_category") == "VISIBILITY" and row.get("permission_type") == HIDDEN_TAB
+    ]
+    if role.get("is_builtin") and role.get("role_id") in ("ADMIN", "OPS"):
+        granted = permissions_for_roles([role["role_id"]], role.get("tenant_id"))
+        permissions = sorted(code for code in granted if code in PERMISSION_POINT_CODES)
+        if role["role_id"] == "ADMIN":
+            menus = sorted(menu.route for menu in MENUS)
+        else:
+            menus = sorted({
+                row["permission_subtype"] for row in rows
+                if row.get("permission_category") == "VISIBILITY"
+                and row.get("permission_type") == "LEFT_NAV_MENU"
+                and row["permission_subtype"] in _ALLOWED_MENU_ROUTES
+            })
+        return {**role, "permissions": permissions, "menus": menus, "hidden_tabs": hidden_tabs}
     permissions = [
         f"{row['permission_type']}:{row['permission_subtype']}"
         for row in rows
@@ -110,11 +129,7 @@ def _role_detail(role: Dict[str, Any]) -> Dict[str, Any]:
         for row in rows
         if row.get("permission_category") == "VISIBILITY" and row.get("permission_type") == "LEFT_NAV_MENU"
     ]
-    hidden_tabs = [
-        row["permission_subtype"] for row in rows
-        if row.get("permission_category") == "VISIBILITY" and row.get("permission_type") == HIDDEN_TAB
-    ]
-    return {**role, "permissions": permissions, "menus": menus, "hidden_tabs": hidden_tabs, "simplified": False}
+    return {**role, "permissions": permissions, "menus": menus, "hidden_tabs": hidden_tabs}
 
 
 def _load_role(role_id: str, tenant_id: str) -> Dict[str, Any]:

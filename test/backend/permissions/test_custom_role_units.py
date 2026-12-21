@@ -69,21 +69,33 @@ def test_role_detail_returns_rows_for_ordinary_builtin(monkeypatch):
     detail = custom_roles._role_detail({"role_id": "DEV", "is_builtin": True})
     assert detail["permissions"] == ["kb:view"]
     assert detail["menus"] == ["/knowledges"]
-    assert detail["simplified"] is False
 
 
-@pytest.mark.parametrize("role_id", ["ADMIN", "OPS"])
-def test_role_detail_is_simplified_for_admin_and_ops(role_id, monkeypatch):
-    called = []
+@pytest.mark.parametrize(
+    "role_id,granted,expected_menus",
+    [
+        ("ADMIN", {"user:view", "ops.dashboard:read"}, [menu.route for menu in custom_roles.MENUS]),
+        ("OPS", {"user:view", "ops.dashboard:read"}, ["/resource-manage"]),
+    ],
+)
+def test_role_detail_reports_effective_grants_for_admin_and_ops(
+    role_id, granted, expected_menus, monkeypatch
+):
     monkeypatch.setattr(
         custom_roles,
         "get_role_permission_rows",
-        lambda role: called.append(role) or [],
+        lambda role: [
+            {"permission_category": "VISIBILITY", "permission_type": "LEFT_NAV_MENU", "permission_subtype": "/resource-manage"},
+            {"permission_category": "VISIBILITY", "permission_type": "LEFT_NAV_MENU", "permission_subtype": "ops-dashboard"},
+        ],
+    )
+    monkeypatch.setattr(
+        custom_roles, "permissions_for_roles", lambda roles, tenant: set(granted)
     )
     detail = custom_roles._role_detail({"role_id": role_id, "is_builtin": True})
-    assert detail["simplified"] is True
-    assert detail["permissions"] == [] and detail["menus"] == []
-    assert called == []
+    # Only catalog points surface; ops-only grants stay out of the matrix.
+    assert detail["permissions"] == ["user:view"]
+    assert detail["menus"] == sorted(expected_menus)
 
 
 def test_role_manager_rules():

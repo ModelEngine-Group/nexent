@@ -100,8 +100,7 @@
 .linkButton:focus-visible,
 .iconButton:focus-visible,
 .step:focus-visible,
-.helpButton:focus-visible,
-.restoreButton:focus-visible {
+.helpButton:focus-visible {
   outline: 2px solid var(--color-border-focus);
   outline-offset: 2px;
 }
@@ -308,16 +307,6 @@
   color: var(--color-icon-hover);
 }
 
-.infoBox {
-  padding: 16px 20px;
-  border: 1px solid var(--color-border-separator-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-1);
-  font-size: var(--font-body-2);
-  line-height: 1.6;
-  color: var(--color-text-secondary);
-}
-
 /* ---------- Permission selector ---------- */
 
 .selector {
@@ -339,6 +328,33 @@
 .pageCard:hover,
 .pageCardActive {
   border-color: var(--color-brand);
+}
+
+/* A menu the preview hid cannot be reached, so its group only reads. */
+.pageCardLocked,
+.pageCardLocked:hover {
+  border-color: var(--color-border-separator);
+}
+
+.pageCardLocked .pageTitle,
+.pageCardLocked .resourceName {
+  color: var(--color-text-secondary);
+}
+
+.pageCardLocked .matrix {
+  opacity: 0.55;
+}
+
+.hiddenTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  font-size: var(--font-body-1);
+  font-weight: 400;
+  color: var(--color-text-secondary);
 }
 
 .pageHeader {
@@ -402,12 +418,6 @@
   position: relative;
 }
 
-.pointCellContent {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .requiresMark {
   display: inline-flex;
   color: var(--color-icon-tertiary);
@@ -440,12 +450,6 @@
   color: var(--color-text-primary);
 }
 
-.previewHint {
-  margin-bottom: 12px;
-  font-size: var(--font-body-1);
-  color: var(--color-text-secondary);
-}
-
 .previewCard {
   padding: 8px 0;
   border: 1px solid var(--color-border-separator-subtle);
@@ -460,6 +464,26 @@
 
 .menuRowActive {
   background: var(--color-select);
+}
+
+/* A menu listed by default but not yet granted reads as a placeholder. */
+.menuRowPending .menuRowHead {
+  color: var(--color-text-secondary);
+}
+
+.pendingTag {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  font-size: var(--font-body-1);
+  color: var(--color-text-secondary);
+}
+
+/* A resource row whose tabs are all hidden only reads. */
+.rowLocked .resourceName,
+.rowLocked .pointCell {
+  opacity: 0.55;
 }
 
 .menuRowHead {
@@ -494,11 +518,6 @@
   color: var(--color-text-secondary);
 }
 
-.tabEmpty {
-  font-size: var(--font-body-2);
-  color: var(--color-text-placeholder);
-}
-
 .iconButton {
   display: inline-flex;
   flex-shrink: 0;
@@ -523,48 +542,19 @@
   color: var(--color-icon-active);
 }
 
-.hiddenZone {
-  margin-top: 8px;
-  padding: 12px 16px 4px;
-  border-top: 1px solid var(--color-border-separator-subtle);
+/* The eye of a hidden entry reads as "off" until it is clicked back on. */
+.iconButtonOff {
+  color: var(--color-text-placeholder);
 }
 
-.hiddenTitle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  font-size: var(--font-body-1);
-  color: var(--color-text-secondary);
+/* A hidden menu keeps its row as one dim line; the eye toggle brings it back. */
+.menuRowHidden .menuRowHead {
+  color: var(--color-text-placeholder);
 }
 
-.hiddenMenu {
-  margin-bottom: 8px;
-}
-
-/* Hidden entries step back softly: muted color, no strike-through. */
-.hiddenName {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--font-body-2);
-  color: var(--color-text-secondary);
-}
-
-.restoreButton {
-  flex-shrink: 0;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  font-size: var(--font-body-1);
-  color: var(--color-brand);
-  cursor: pointer;
-  transition: color 150ms ease;
-}
-
-.restoreButton:hover {
-  color: var(--color-brand-hover);
-  text-decoration: underline;
+/* A hidden tab stays in place, dimmed, with the same eye toggle. */
+.tabRowHidden {
+  color: var(--color-text-placeholder);
 }
 
 /* ---------- Members and user picker ---------- */
@@ -624,15 +614,7 @@
   .pageCard,
   .matrix td,
   .menuRow,
-  .iconButton,
-  .restoreButton {
+  .iconButton {
     transition: none;
   }
-}
-
-/* A locked dependency reads as secondary, not as an error. */
-.lockMark {
-  display: inline-flex;
-  align-items: center;
-  color: var(--color-icon-tertiary);
 }

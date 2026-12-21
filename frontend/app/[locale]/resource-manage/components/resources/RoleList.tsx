@@ -153,7 +153,6 @@ export default function RoleList({
           editor.toggleMenu(pageDef.route, checked)
         }
         onSetTabHidden={editor.setTabHidden}
-        onRestoreTabs={editor.restoreTabs}
         onSelectedUsersChange={editor.setSelectedUserIds}
         onCreateStepChange={editor.setCreateStep}
         onClose={editor.closeDrawer}

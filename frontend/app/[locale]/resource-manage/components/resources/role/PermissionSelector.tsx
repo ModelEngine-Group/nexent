@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 
 import { Checkbox, Tooltip } from "antd";
-import { Lock } from "lucide-react";
+import { EyeOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -13,7 +13,12 @@ import type {
 } from "@/services/roleService";
 
 import styles from "./role.module.css";
-import { pointAction, pointResource, type CatalogIndex } from "./roleUtils";
+import {
+  pointAction,
+  pointResource,
+  tabIdForResource,
+  type CatalogIndex,
+} from "./roleUtils";
 
 interface SelectorRow {
   key: string;
@@ -33,6 +38,10 @@ interface PermissionSelectorProps {
   actions: PermissionAction[];
   index: CatalogIndex;
   permissions: Set<string>;
+  /** Routes of the menus the preview hid; their groups cannot be edited. */
+  hiddenMenus: Set<string>;
+  /** Tab ids the preview hid; rows whose tabs are all hidden lock too. */
+  hiddenTabs: Set<string>;
   editable: boolean;
   activePageKey: string | null;
   onActivePageChange: (key: string | null) => void;
@@ -56,6 +65,8 @@ export default function PermissionSelector({
   actions,
   index,
   permissions,
+  hiddenMenus,
+  hiddenTabs,
   editable,
   activePageKey,
   onActivePageChange,
@@ -127,7 +138,9 @@ export default function PermissionSelector({
   const renderPoint = (
     row: SelectorRow,
     action: PermissionAction,
-    rowName: string
+    rowName: string,
+    locked: boolean,
+    rowLocked: boolean
   ) => {
     const point = index.pointByCode.get(`${row.resource.key}:${action.code}`);
     if (!point) return null;
@@ -136,42 +149,64 @@ export default function PermissionSelector({
     // A point required by another selected point is locked on: it cannot be
     // unchecked while its dependents stay selected.
     const lockedBy = lockedByMap.get(point.code) ?? [];
-    const locked = lockedBy.length > 0;
-    const tooltip = locked
-      ? t("tenantResources.roles.lockedDependency", {
-          dependents: lockedBy.map(pointLabel).join("、"),
-        })
-      : isEnglish
-        ? point.description_en
-        : point.description_zh;
+    const required = lockedBy.length > 0;
+    const disabledByHide = locked || rowLocked;
+    const tooltip = disabledByHide
+      ? t(
+          locked
+            ? "tenantResources.roles.hiddenMenuLocked"
+            : "tenantResources.roles.hiddenTabLocked"
+        )
+      : required
+        ? t("tenantResources.roles.lockedDependency", {
+            dependents: lockedBy.map(pointLabel).join("、"),
+          })
+        : isEnglish
+          ? point.description_en
+          : point.description_zh;
     return (
-      <span className={styles.pointCellContent}>
-        <Tooltip title={tooltip} styles={{ root: { pointerEvents: "none" } }}>
-          <Checkbox
-            aria-label={`${rowName} · ${label}`}
-            checked={checked || locked}
-            disabled={!editable || locked}
-            onChange={(event) => onToggle(point.code, event.target.checked)}
-          />
-        </Tooltip>
-        {locked ? (
-          <span className={styles.lockMark}>
-            <Lock size={11} aria-hidden="true" />
-          </span>
-        ) : null}
-      </span>
+      <Tooltip title={tooltip} styles={{ root: { pointerEvents: "none" } }}>
+        <Checkbox
+          aria-label={`${rowName} · ${label}`}
+          checked={checked || required}
+          disabled={!editable || disabledByHide || required}
+          onChange={(event) => onToggle(point.code, event.target.checked)}
+        />
+      </Tooltip>
     );
   };
 
   return (
     <div className={styles.selector}>
       {pages.map(({ page, name, rows, codes }) => {
-        const selected = selectedCount(codes, permissions);
         const active = activePageKey === page.key;
+        // A hidden menu gives no access to its page, so the group is shown
+        // for orientation but stays read-only until the menu is shown again.
+        const locked = hiddenMenus.has(page.route);
+        // A row locks when the tab that governs its resource is hidden.
+        const rowLockedMap = new Map<string, boolean>();
+        rows.forEach((row) => {
+          const tabId = tabIdForResource(page.key, row.resource.key);
+          rowLockedMap.set(row.key, !!tabId && hiddenTabs.has(tabId));
+        });
+        const lockedRows = rows.filter((row) => rowLockedMap.get(row.key));
+        const allRowsLocked =
+          lockedRows.length === rows.length && rows.length > 0;
+        const editableCodes = rows
+          .filter((row) => !rowLockedMap.get(row.key))
+          .flatMap((row) => row.resource.points.map((point) => point.code));
+        const selected = selectedCount(codes, permissions);
+        const headerChecked =
+          selected > 0 &&
+          selected === codes.length &&
+          !locked &&
+          !allRowsLocked;
         return (
           <section
             key={page.key}
-            className={`${styles.pageCard} ${active ? styles.pageCardActive : ""}`}
+            className={`${styles.pageCard} ${
+              active ? styles.pageCardActive : ""
+            } ${locked || allRowsLocked ? styles.pageCardLocked : ""}`}
             onMouseEnter={() => onActivePageChange(page.key)}
             onMouseLeave={() => onActivePageChange(null)}
           >
@@ -181,12 +216,20 @@ export default function PermissionSelector({
                 aria-checked={
                   selected > 0 && selected < codes.length ? "mixed" : undefined
                 }
-                checked={selected > 0 && selected === codes.length}
+                checked={headerChecked}
                 indeterminate={selected > 0 && selected < codes.length}
-                disabled={!editable}
-                onChange={(event) => onBulk(codes, event.target.checked)}
+                disabled={!editable || locked || allRowsLocked}
+                onChange={(event) =>
+                  onBulk(editableCodes, event.target.checked)
+                }
               />
               <span className={styles.pageTitle}>{name}</span>
+              {locked || allRowsLocked ? (
+                <span className={styles.hiddenTag}>
+                  <EyeOff size={12} aria-hidden="true" />
+                  {t("tenantResources.roles.menuHidden")}
+                </span>
+              ) : null}
               <span className={styles.pageCount}>
                 {selected} / {codes.length}
               </span>
@@ -205,16 +248,30 @@ export default function PermissionSelector({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
-                  <tr key={row.key}>
-                    <td className={styles.resourceName}>{row.name}</td>
-                    {actions.map((action) => (
-                      <td key={action.code} className={styles.pointCell}>
-                        {renderPoint(row, action, row.name)}
+                {rows.map((row) => {
+                  const rowLocked = !!rowLockedMap.get(row.key);
+                  return (
+                    <tr
+                      key={row.key}
+                      className={rowLocked ? styles.rowLocked : undefined}
+                    >
+                      <td className={styles.resourceName}>
+                        {row.name}
+                        {rowLocked && !locked ? (
+                          <span className={styles.hiddenTag}>
+                            <EyeOff size={11} aria-hidden="true" />
+                            {t("tenantResources.roles.tabHidden")}
+                          </span>
+                        ) : null}
                       </td>
-                    ))}
-                  </tr>
-                ))}
+                      {actions.map((action) => (
+                        <td key={action.code} className={styles.pointCell}>
+                          {renderPoint(row, action, row.name, locked, rowLocked)}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </section>

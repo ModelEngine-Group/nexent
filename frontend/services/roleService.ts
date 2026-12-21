@@ -16,7 +16,6 @@ export interface RoleDetail extends RoleSummary {
   permissions: string[];
   menus: string[];
   hidden_tabs?: string[];
-  simplified?: boolean;
 }
 
 export interface PermissionPoint {
