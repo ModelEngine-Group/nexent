@@ -1,7 +1,15 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useRef, useState, type ReactNode } from "react";
-import { Checkbox, Pagination, Switch, Tag, Tooltip } from "antd";
+import {
+  Checkbox,
+  Pagination,
+  Switch,
+  Table,
+  Tag,
+  Tooltip,
+  type TableColumnsType,
+} from "antd";
 import dayjs from "dayjs";
 import { useTranslation } from "react-i18next";
 import { useEvolutionText } from "@/hooks/evolution/useEvolution";
@@ -96,6 +104,217 @@ export function ConversationRounds({
       }
     });
   };
+  const pageRows = subset.map((item) => {
+    const { reply, segment } = item;
+    const replyKey = reply && sourceKey(reply.source);
+    const first = !!replyKey && !renderedReplies.has(replyKey);
+    if (replyKey) renderedReplies.add(replyKey);
+    const multi = (reply?.segments?.length ?? 0) > 1;
+    const name = segment
+      ? e(reply ? "singleExecution" : "independentExecution", {
+          number: segment.turn_no,
+        })
+      : e("wholeReply");
+    const question = reply?.question_preview || name;
+    return { ...item, first, multi, name, question };
+  });
+  type Row = (typeof pageRows)[number];
+  const columns: TableColumnsType<Row> = [
+    {
+      key: "selection",
+      width: 44,
+      className: "round-check",
+      title: (
+        <Tooltip title={e("checkRoundPage")}>
+          <span className="page-check">
+            <RoundCheckbox
+              {...selection}
+              rounds={subset}
+              label={e("checkRoundPage")}
+            >
+              <span className="mobile-label">{e("checkRoundPage")}</span>
+            </RoundCheckbox>
+          </span>
+        </Tooltip>
+      ),
+      render: (_, item) => (
+        <RoundCheckbox
+          {...selection}
+          rounds={[item]}
+          label={item.reply && !item.multi ? item.question : item.name}
+        />
+      ),
+    },
+    {
+      key: "turn",
+      title: e("roundColumn"),
+      className: "round-cell",
+      width: 92,
+      render: (_, { enabled, source, segment }) =>
+        segment ? (
+          <button
+            className="trajectory-link"
+            disabled={!enabled}
+            onClick={() => open(source)}
+          >
+            {t("trajectory.round", { number: segment.turn_no })}
+          </button>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      key: "question",
+      title: e("questionAnswer"),
+      className: "round-question",
+      render: (_, { reply, first, question, name, multi, source, enabled }) => {
+        const group =
+          multi && first ? rounds.filter((r) => r.reply === reply) : [];
+        return (
+          <div className="round-prompt">
+            <button
+              className="prompt-open"
+              aria-label={first ? question : name}
+              disabled={!reply && !enabled}
+              onClick={() => open(reply?.source ?? source)}
+            >
+              <span title={question}>{question}</span>
+              {reply && (
+                <small title={reply.answer_preview}>
+                  {reply.answer_preview}
+                </small>
+              )}
+            </button>
+            {multi && first && (
+              <RoundCheckbox
+                {...selection}
+                busy={selection.busy || group.some((r) => !r.enabled)}
+                label={question}
+                rounds={group}
+              >
+                {e("wholeReply")}
+              </RoundCheckbox>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: "agent",
+      title: e("agentVersion"),
+      className: "round-agent",
+      width: 125,
+      render: (_, { segment, reply }) => (
+        <div className="exec-agent">
+          <span>#{segment?.agent_id ?? reply?.root_agent_id ?? "?"}</span>
+          <AgentVersion
+            version={
+              segment ? segment.agent_version_no : reply?.agent_version_no
+            }
+          />
+        </div>
+      ),
+    },
+    {
+      key: "status",
+      title: e("replyStatus"),
+      className: "exec-result",
+      width: 120,
+      render: (_, { segment }) =>
+        segment ? (
+          <Tag>{t("trajectory.availability." + segment.status)}</Tag>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      key: "opinion",
+      title: e("opinion"),
+      onCell: () => ({ "data-label": e("opinion"), className: "round-rating" }),
+      width: 94,
+      render: (_, { reply }) => {
+        if (!reply) return "—";
+        const flag = reply.opinion_flag;
+        return (
+          <Tag
+            color={
+              flag === "Y" ? "success" : flag === "N" ? "error" : undefined
+            }
+          >
+            {e(flag || "noneFeedback")}
+          </Tag>
+        );
+      },
+    },
+    {
+      key: "comment",
+      title: e("comment"),
+      onCell: () => ({
+        "data-label": e("comment"),
+        className: "round-comment",
+      }),
+      width: "15%",
+      render: (_, { reply }) => {
+        const comment = reply?.comment_preview?.trim();
+        if (!comment) return reply?.has_comment ? e("hasComment") : "—";
+        return (
+          <Tooltip title={comment}>
+            <span className="comment-text">{comment}</span>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      key: "time",
+      title: e("executionTime"),
+      className: "round-time",
+      width: 178,
+      render: (_, { segment, reply }) => {
+        const date = segment?.started_at ?? reply?.started_at;
+        return (
+          <div className="exec-time">
+            <span>
+              {date ? dayjs(date).format("YYYY-MM-DD HH:mm:ss") : "—"}
+            </span>
+            {reply && (
+              <small>
+                #{reply.source.assistant_message_id} ·{" "}
+                {e("segment", { count: reply.execution_count })}
+              </small>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: "trajectory",
+      title: e("trajectoryId"),
+      className: "round-id",
+      width: standalone ? "24%" : "15%",
+      render: (_, { segment, enabled, source }) => {
+        const id = segment?.trajectory_id;
+        return id ? (
+          <Tooltip title={id}>
+            <button
+              className="exec-id"
+              aria-label={id}
+              disabled={!enabled}
+              onClick={() => open(source)}
+            >
+              <code>
+                <span className="id-compact">
+                  {id.length > 16 ? id.slice(0, 8) + "…" + id.slice(-6) : id}
+                </span>
+                <span className="id-full">{id}</span>
+              </code>
+            </button>
+          </Tooltip>
+        ) : (
+          "—"
+        );
+      },
+    },
+  ];
   return (
     <section
       ref={panel}
@@ -121,203 +340,51 @@ export function ConversationRounds({
             {e("onlyChosenRounds")}
           </label>
         </div>
-        <div className="batch-controls">
-          {paged && (
-            <RoundCheckbox
-              {...selection}
-              rounds={subset}
-              label={e("checkRoundPage")}
-            >
-              {e("checkRoundPage")}
-            </RoundCheckbox>
-          )}
-          <div className="rating-controls">
-            {paged && <small>{e("acrossPages")}</small>}
-            {(["Y", "N"] as const).map((flag) => {
-              const matching = visible.filter(
-                (item) => item.enabled && item.reply?.opinion_flag === flag
-              );
-              const name = e(flag === "Y" ? "allPositive" : "allNegative");
-              return (
-                <Tooltip key={flag} title={e("ratingScope")}>
-                  <span>
-                    <RoundCheckbox
-                      {...selection}
-                      label={name}
-                      rounds={matching}
-                    >
-                      {name} ({matching.length})
-                    </RoundCheckbox>
-                  </span>
-                </Tooltip>
-              );
-            })}
-          </div>
+        <div className="rating-controls">
+          {paged && <small>{e("acrossPages")}</small>}
+          {(["Y", "N"] as const).map((flag) => {
+            const matching = visible.filter(
+              (item) => item.enabled && item.reply?.opinion_flag === flag
+            );
+            const name = e(flag === "Y" ? "allPositive" : "allNegative");
+            return (
+              <Tooltip key={flag} title={e("ratingScope")}>
+                <span>
+                  <RoundCheckbox {...selection} label={name} rounds={matching}>
+                    {name} ({matching.length})
+                  </RoundCheckbox>
+                </span>
+              </Tooltip>
+            );
+          })}
         </div>
       </div>
-      <div className="exec-grid exec-title">
-        {[
-          "roundColumn",
-          "questionAnswer",
-          "agentVersion",
-          "replyStatus",
-          "feedbackComment",
-          "executionTime",
-          "trajectoryId",
-        ].map((key) => (
-          <span key={key}>{e(key)}</span>
-        ))}
-      </div>
-      {subset.map((item) => {
-        const { reply, segment, source, enabled } = item;
-        const checked = chosenRound(item, selection.selected);
-        const replyKey = reply && sourceKey(reply.source);
-        const first = !!replyKey && !renderedReplies.has(replyKey);
-        if (replyKey) renderedReplies.add(replyKey);
-        const multi = (reply?.segments?.length ?? 0) > 1;
-        const name = segment
-          ? e(reply ? "singleExecution" : "independentExecution", {
-              number: segment.turn_no,
-            })
-          : e("wholeReply");
-        const question = reply?.question_preview || name;
-        const date = segment?.started_at ?? reply?.started_at;
-        const id = segment?.trajectory_id;
-        const flag = reply?.opinion_flag;
-        const group =
-          multi && first ? rounds.filter((r) => r.reply === reply) : [];
-        return (
-          <div
-            key={sourceKey(source)}
-            className={
-              "exec-grid round-entry" +
+      <Table<Row>
+        className="execution-table"
+        size="middle"
+        tableLayout="fixed"
+        columns={columns}
+        rowKey={(item) => sourceKey(item.source)}
+        dataSource={pageRows}
+        pagination={false}
+        onRow={(item) => {
+          const checked = chosenRound(item, selection.selected);
+          const canCheck = item.enabled && !selection.busy;
+          return {
+            className:
+              "round-entry" +
               (checked ? " is-checked" : "") +
-              (enabled && !selection.busy ? " can-check" : "")
-            }
-            onClick={(ev) => {
+              (canCheck ? " can-check" : ""),
+            onClick: (event) => {
               if (
-                enabled &&
-                !selection.busy &&
-                !(ev.target as Element).closest("button,label,input")
+                canCheck &&
+                !(event.target as Element).closest("button,label,input")
               )
                 selection.toggle([item], !checked);
-            }}
-          >
-            <div className="round-cell">
-              <RoundCheckbox
-                {...selection}
-                rounds={[item]}
-                label={reply && !multi ? question : name}
-              />
-              <button
-                className="trajectory-link"
-                disabled={!enabled}
-                onClick={() => open(source)}
-              >
-                {segment
-                  ? t("trajectory.round", { number: segment.turn_no })
-                  : "—"}
-              </button>
-            </div>
-            <div className="round-prompt">
-              <button
-                className="prompt-open"
-                aria-label={first ? question : name}
-                disabled={!reply && !enabled}
-                onClick={() => open(reply?.source ?? source)}
-              >
-                <span title={question}>{question}</span>
-                {reply && (
-                  <small title={reply.answer_preview}>
-                    {reply.answer_preview}
-                  </small>
-                )}
-              </button>
-              {multi && first && (
-                <RoundCheckbox
-                  {...selection}
-                  busy={selection.busy || group.some((r) => !r.enabled)}
-                  label={question}
-                  rounds={group}
-                >
-                  {e("wholeReply")}
-                </RoundCheckbox>
-              )}
-            </div>
-            <div className="exec-agent">
-              <span>#{segment?.agent_id ?? reply?.root_agent_id ?? "?"}</span>
-              <AgentVersion
-                version={
-                  segment ? segment.agent_version_no : reply?.agent_version_no
-                }
-              />
-            </div>
-            <div className="exec-result">
-              {segment ? (
-                <Tag>{t("trajectory.availability." + segment.status)}</Tag>
-              ) : (
-                "—"
-              )}
-            </div>
-            <div className="round-feedback">
-              {reply ? (
-                <>
-                  <Tag
-                    color={
-                      flag === "Y"
-                        ? "success"
-                        : flag === "N"
-                          ? "error"
-                          : undefined
-                    }
-                  >
-                    {e(flag || "noneFeedback")}
-                  </Tag>
-                  {reply.comment_preview && (
-                    <Tooltip title={reply.comment_preview}>
-                      <small>{reply.comment_preview}</small>
-                    </Tooltip>
-                  )}
-                </>
-              ) : (
-                "—"
-              )}
-            </div>
-            <div className="exec-time">
-              <span>
-                {date ? dayjs(date).format("YYYY-MM-DD HH:mm:ss") : "—"}
-              </span>
-              {reply && (
-                <small>
-                  #{reply.source.assistant_message_id} ·{" "}
-                  {e("segment", { count: reply.execution_count })}
-                </small>
-              )}
-            </div>
-            {id ? (
-              <Tooltip title={id}>
-                <button
-                  className="exec-id"
-                  aria-label={id}
-                  disabled={!enabled}
-                  onClick={() => open(source)}
-                >
-                  <code>
-                    <span className="id-compact">
-                      {id.length > 16
-                        ? id.slice(0, 8) + "…" + id.slice(-6)
-                        : id}
-                    </span>
-                    <span className="id-full">{id}</span>
-                  </code>
-                </button>
-              </Tooltip>
-            ) : (
-              <span className="exec-id">—</span>
-            )}
-          </div>
-        );
-      })}
+            },
+          };
+        }}
+      />
       {paged && (
         <nav className="round-pages" aria-label={e("roundPages")}>
           <span aria-live="polite">
@@ -331,7 +398,7 @@ export function ConversationRounds({
             size="small"
             current={current}
             pageSize={ROUND_PAGE_SIZE}
-            total={rounds.length}
+            total={visible.length}
             showSizeChanger={false}
             showLessItems
             showQuickJumper

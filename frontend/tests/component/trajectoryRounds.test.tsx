@@ -138,6 +138,65 @@ function Fixture({ size = 12, initial = 1, busy = false, open = vi.fn() }) {
   );
 }
 const box = (name: string) => screen.getByRole("checkbox", { name });
+it("keeps select-page in the first header on short conversations and toggles available turns only", () => {
+  render(<Fixture size={3} />);
+  const headers = screen.getAllByRole("columnheader");
+  const selectPage = within(headers[0]).getByRole("checkbox", {
+    name: "checkRoundPage",
+  });
+  expect(headers.slice(1).map((node) => node.textContent)).toEqual([
+    "roundColumn",
+    "questionAnswer",
+    "agentVersion",
+    "replyStatus",
+    "opinion",
+    "comment",
+    "executionTime",
+    "trajectoryId",
+  ]);
+  expect(screen.queryByRole("navigation")).toBeNull();
+  fireEvent.click(box("independentExecution 2"));
+  expect(selectPage).toHaveProperty("indeterminate", true);
+  fireEvent.click(selectPage);
+  expect(selectPage).toBeChecked();
+  expect(box("Question 1")).toBeChecked();
+  expect(box("independentExecution 3")).toBeChecked();
+  fireEvent.click(selectPage);
+  expect(box("Question 1")).not.toBeChecked();
+  expect(box("independentExecution 2")).not.toBeChecked();
+  expect(box("independentExecution 3")).not.toBeChecked();
+});
+it("renders comments independently of ratings and does not invent feedback for standalone runs", () => {
+  const list = conversationRounds({
+    ...base,
+    matched_replies: [
+      {
+        ...reply(1, [segment(1)], null),
+        has_comment: true,
+        comment_preview: "Check dates",
+      },
+      reply(2, [segment(2)], "N"),
+    ],
+    independent_executions: [segment(3)],
+  });
+  const { container } = render(
+    <ConversationRounds
+      rounds={list}
+      page={1}
+      changePage={vi.fn()}
+      open={vi.fn()}
+      selected={new Set()}
+      busy={false}
+      toggle={vi.fn()}
+    />
+  );
+  const cells = (name: string) =>
+    Array.from(container.querySelectorAll(".round-entry ." + name)).map(
+      (cell) => cell.textContent
+    );
+  expect(cells("round-rating")).toEqual(["noneFeedback", "N", "—"]);
+  expect(cells("round-comment")).toEqual(["Check dates", "—", "—"]);
+});
 it("paginates only long conversations and clamps the page after a shorter refresh", () => {
   const view = render(<Fixture size={10} initial={3} />);
   expect(screen.queryByRole("navigation")).toBeNull();
@@ -145,9 +204,9 @@ it("paginates only long conversations and clamps the page after a shorter refres
   view.rerender(<Fixture size={11} initial={3} />);
   expect(view.container.querySelectorAll(".round-entry")).toHaveLength(1);
   expect(box("singleExecution 11")).toBeEnabled();
-  expect(screen.getByRole("navigation").previousElementSibling).toHaveClass(
-    "round-entry"
-  );
+  expect(
+    screen.getByRole("navigation").previousElementSibling
+  ).toContainElement(screen.getByRole("table"));
 });
 it("selects ratings across pages, keeps unrelated selections and opens each detail without selecting it", async () => {
   const open = vi.fn();
@@ -213,6 +272,7 @@ it("disables unavailable and pending selections and keeps feedback unavailable f
       toggle={vi.fn()}
     />
   );
+  expect(box("checkRoundPage")).toBeDisabled();
   expect(box("allPositive")).toBeDisabled();
   expect(box("allNegative")).toBeDisabled();
   expect(

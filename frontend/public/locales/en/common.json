@@ -5713,7 +5713,6 @@
   "evolution.roundColumn": "Round",
   "evolution.questionAnswer": "Question / Reply",
   "evolution.agentVersion": "Agent / Version",
-  "evolution.feedbackComment": "Rating / Comment",
   "evolution.executionTime": "Execution time",
   "evolution.trajectoryId": "Trajectory ID",
   "evolution.wholeReply": "Full reply",

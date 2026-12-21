@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-ROUND-HEADER-20261221
+  requirement_id: CHAT-TRAJECTORY-ROUND-HEADER-20261221
+  change_type: requirement
+  title: 统一执行记录表头和当页全选
+  description: 执行记录表格最左侧常驻当页全选，拆分评价和评论并保留多页选择。
+  feature_contract_changed: true
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-EVOLUTION-D4-001]
+    modified: [CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 原断言只检查多页勾选，不检查表头位置、单页可用性和评价评论分列。
+    behaviors:
+    - 首列全选仅操作当前页可用项，支持半选和单页取消，保留跨页选择。
+    - 评价与评论单独展示，空数据不推断评价。
+    test_selectors:
+    - frontend/tests/component/trajectoryRounds.test.tsx
+  notes: 沿用可观测性域的隔离浏览器与受控路由，回收独立上下文，不写入业务数据。

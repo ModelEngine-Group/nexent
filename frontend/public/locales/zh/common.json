@@ -5641,7 +5641,6 @@
   "evolution.roundColumn": "轮次",
   "evolution.questionAnswer": "问题 / 回复",
   "evolution.agentVersion": "智能体 / 版本",
-  "evolution.feedbackComment": "评价 / 评论",
   "evolution.executionTime": "执行时间",
   "evolution.trajectoryId": "轨迹 ID",
   "evolution.wholeReply": "整条问答",

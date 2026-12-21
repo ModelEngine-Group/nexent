@@ -38,7 +38,8 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
       answer_preview: ["本月销售额为 328 万元，环比增长 8.6%。", "华东和华南已按期到账。", "两笔尾款尚未到账。", "华东区完成率为 106%。", "整体毛利率提升 0.6 个百分点。", "已按直营、经销和线上渠道分类。", "本月新增客户 21 家。", "杭州增幅为 7.2%。", "已整理销售、回款和风险三项内容。", "差异来自两笔跨月回款。", "月报已整理完成。"][index],
       execution_count: segments.length,
       opinion_flag: turn === 1 || turn === 12 ? "Y" : turn === 10 ? "N" : null,
-      comment_preview: turn === 10 ? "请核对明细" : null,
+      has_comment: turn === 1 || turn === 10,
+      comment_preview: turn === 1 ? "数据清晰" : turn === 10 ? "请核对明细" : null,
       agent_version_no: 7, root_agent_id: "42", started_at: segments[0].started_at,
       segments,
     };
@@ -314,7 +315,26 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     const group = page.locator(".trajectory-rounds:visible");
     const inner = group.locator(".round-pages");
     await expect(group.locator(".round-entry")).toHaveCount(10);
-    expect(await inner.evaluate((el) => el.previousElementSibling?.classList.contains("round-entry"))).toBe(true);
+    expect(await inner.evaluate((el) => el.previousElementSibling?.classList.contains("execution-table"))).toBe(true);
+    const headings=group.getByRole("columnheader");
+    const thisPage=checkbox("勾选本页");
+    await expect(headings.first().getByRole("checkbox")).toHaveAccessibleName("勾选本页");
+    await expect(group.getByRole("columnheader",{name:"评价",exact:true})).toBeVisible();
+    await expect(group.getByRole("columnheader",{name:"评论",exact:true})).toBeVisible();
+    const headerStyle=(el:Element)=>{
+      const css=getComputedStyle(el);
+      return [css.backgroundColor,css.fontSize,css.fontWeight,css.color,el.getBoundingClientRect().height];
+    };
+    const mainHeader=page.getByRole("columnheader",{name:"智能体 / 会话",exact:true});
+    expect(await headings.nth(1).evaluate(headerStyle)).toEqual(await mainHeader.evaluate(headerStyle));
+    const tenth=group.locator(".round-entry").nth(9);
+    await expect(tenth.locator(".round-rating")).toContainText("踩");
+    await expect(tenth.locator(".round-comment")).toContainText("请核对明细");
+    await thisPage.check();
+    await expect(checkbox("第 10 次执行")).toBeChecked();
+    await expect(checkbox("全选踩")).toHaveJSProperty("indeterminate",true);
+    await thisPage.uncheck();
+    await expect(checkbox("第 10 次执行")).not.toBeChecked();
     const before = filters.length;
     await checkbox("全选赞").check();
     await checkbox("全选踩").check();
@@ -325,6 +345,8 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     const onlySelected = group.getByRole("switch",{name:"仅看已选"});
     await onlySelected.click();
     await expect(group.locator(".round-entry")).toHaveCount(4);
+    await expect(thisPage).toBeVisible();
+    await expect(thisPage).toBeChecked();
     await expect(inner).toHaveCount(0);
     await onlySelected.click();
     await expect(inner).toBeVisible();
@@ -359,6 +381,11 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await expect(button("匹配 1 条")).toBeVisible();
     expect(filters.at(-1)?.searchParams.get("reply_status")).toBe("error");
     await button("匹配 1 条").click();
+    await expect(thisPage).toBeVisible();
+    await thisPage.check();
+    await expect(checkbox("核对原问题")).toBeChecked();
+    await thisPage.uncheck();
+    await expect(checkbox("核对原问题")).not.toBeChecked();
     await checkbox("核对原问题").check();
     await page.locator(".ant-pagination-item-2").click();
     await button("展开记录").click();
