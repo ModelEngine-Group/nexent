@@ -30,6 +30,7 @@ def draft_storage(monkeypatch):
     monkeypatch.setattr(drafts, "get_db_session", lambda: nullcontext(object()))
     monkeypatch.setattr(drafts.jobs, "try_scope_lock", lambda *_: nullcontext(True))
     monkeypatch.setattr(drafts.jobs, "bounded_lock_wait", lambda *_: nullcontext())
+    monkeypatch.setattr(drafts.jobs, "lock_running_draft", lambda _: True)
     monkeypatch.setattr(drafts.jobs, "save_draft_batch", lambda _, s, i, content, ids: batches.update({
         (s, i): {"position": i, "content": content, "evidence_ids": ids},
     }))
@@ -57,7 +58,7 @@ def draft_storage(monkeypatch):
 
     units = [DreamingMemoryUnit(unit_id=str(key), content=value, evidence_ids=[str(key)])
              for key, value in sources.items()]
-    state = drafts.plan(base, [([unit], 30) for unit in units], {
+    state = drafts.plan(base, [[unit] for unit in units], {
         "long_term_max_chars": 1000, "summarization_max_attempts": 1,
         "long_term_length_tolerance_percent": 0,
     }, datetime(2026, 12, 21))

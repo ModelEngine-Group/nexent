@@ -25,7 +25,7 @@ def plan(parent, batches, config, through):
         "config": config,
         "batches": [
             [[int(unit.evidence_ids[0]), evidence_fingerprint(unit.content)] for unit in batch]
-            for batch, _ in batches
+            for batch in batches
         ],
         "stage": 0,
         "position": 0,
@@ -156,6 +156,9 @@ def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize,
                 bound_ambient_session(session),
                 jobs.bounded_lock_wait(session, deadline),
             ):
+                # History deletion locks/removes the audit before updating versions.
+                if not jobs.lock_running_draft(run_id):
+                    raise DraftInvalidated("Dreaming history was cleared before publication")
                 included = set(evidence_ids)
                 _checked_sources(
                     tenant_id, user_id, scoped_agent,

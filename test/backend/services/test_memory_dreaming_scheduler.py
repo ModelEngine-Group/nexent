@@ -82,8 +82,11 @@ async def test_lease_store_claim_due_returns_job(monkeypatch, inline_to_thread):
     )
 
     store = DreamingLeaseStore()
+    recover = MagicMock()
+    monkeypatch.setattr("management.services.memory.dreaming.scheduler.memory_dreaming_db.recover_stale", recover)
     jobs = await store.claim_due("worker-1", 1, 120.0)
 
+    recover.assert_called_once_with()
     assert len(jobs) == 1
     assert jobs[0].job_id == 42
     assert jobs[0].payload == row
@@ -104,6 +107,7 @@ async def test_lease_store_claim_due_returns_empty(monkeypatch, inline_to_thread
     )
 
     store = DreamingLeaseStore()
+    monkeypatch.setattr("management.services.memory.dreaming.scheduler.memory_dreaming_db.recover_stale", lambda: 0)
     jobs = await store.claim_due("worker-1", 1, 120.0)
 
     assert jobs == []
@@ -180,7 +184,6 @@ async def test_execute_dreaming_success(monkeypatch, inline_to_thread):
         agent_id="a",
         run_id=42,
         trigger_source="scheduler",
-        scheduled=True,
     )
 
 

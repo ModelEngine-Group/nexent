@@ -26,9 +26,10 @@ from management.db.memory import dreaming as audit_db
 from management.db.memory import long_term as version_db
 from management.db.models import (
     AgentInfo, ConversationRecord, MemoryDreamingAudit, MemoryDreamingDecision,
-    MemoryLongTermVersion, MemoryRecord, MemoryRetrievalHit, MemoryUserConfig,
+    MemoryDreamingSchedule, MemoryLongTermVersion, MemoryRecord, MemoryRetrievalHit, MemoryUserConfig,
 )
 from management.services.memory.dreaming import service as dreaming
+from management.services.memory.dreaming.scheduler import DreamingLeaseStore
 from management.services.memory.long_term import LongTermMemoryConflict, LongTermMemoryService
 from nexent.memory.dreaming import DreamingSummarizationOutput
 from nexent.memory.models import MemoryLayer, MemorySearchRequest, MemorySearchResult
@@ -50,7 +51,7 @@ def storage(monkeypatch):
             connection.execute(CreateSchema(schema))
             for model in (
                 AgentInfo, ConversationRecord, MemoryRecord, MemoryRetrievalHit, MemoryUserConfig,
-                MemoryDreamingAudit, MemoryDreamingDecision, MemoryLongTermVersion,
+                MemoryDreamingAudit, MemoryDreamingDecision, MemoryDreamingSchedule, MemoryLongTermVersion,
             ):
                 model.__table__.create(connection)
             migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_005_memory_drafts.sql"
@@ -64,18 +65,41 @@ def storage(monkeypatch):
             assert connection.scalar(text("SELECT to_regnamespace(:schema)"), {"schema": schema}) is None
 
 
-@pytest.mark.case_id("MEM-DREAMING-D3-001")
-@pytest.mark.stage("D3")
-def test_dreaming_carries_unprocessed_evidence(storage, monkeypatch):
+def _tick(runner, run_id):
+    job = audit_db.claim_queued("worker", 120)
+    assert job is not None and job["run_id"] == run_id
+    try:
+        return runner.run(
+            tenant_id=job["tenant_id"], user_id=job["user_id"], agent_id=job["agent_id"],
+            run_id=run_id, min_score=0, min_recall_count=0, min_unique_queries=0,
+        )
+    finally:
+        assert audit_db.release_lease(run_id, "worker")
+
+
+def _summarize(request):
+    blocks = [request.prior_markdown or "## Preferences"]
+    blocks.extend(
+        unit.content.removeprefix("## Preferences").strip() for unit in request.units if unit.is_new
+    )
+    return DreamingSummarizationOutput(markdown="\n\n".join(blocks))
+
+
+@pytest.fixture
+def enabled_dreaming(monkeypatch):
     monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: True)
     monkeypatch.setattr(dreaming, "source_agent_allows_memory", lambda *_: True)
     monkeypatch.setattr(dreaming, "get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
+
+
+@pytest.mark.case_id("MEM-DREAMING-D3-001")
+@pytest.mark.stage("D3")
+def test_dreaming_carries_unprocessed_evidence(storage, monkeypatch, enabled_dreaming):
     monkeypatch.setattr(dreaming, "DREAMING_BATCH_EVIDENCE_TOKENS", 45)
-    monkeypatch.setattr(dreaming, "DREAMING_RUN_EVIDENCE_TOKENS", 45)
     now = datetime(2026, 12, 17, 10)
     monkeypatch.setattr(dreaming, "_utcnow", lambda: now)
     actual_cutoff = audit_db.read_evidence_cutoff
-    monkeypatch.setattr(audit_db, "read_evidence_cutoff", lambda *_: now)
+    monkeypatch.setattr(audit_db, "read_evidence_cutoff", lambda *_, **__: now)
     tenant, user, agent = "tenant", "owner", "7"
 
     def seed(created, content="I prefer working near a window.", owner=user):
@@ -89,26 +113,23 @@ def test_dreaming_carries_unprocessed_evidence(storage, monkeypatch):
             session.flush()
             return row.memory_id
 
-    def summarize(request):
-        prior = request.prior_markdown or "## Workspace preferences"
-        bullets = "\n".join(f"- {unit.content}" for unit in request.units if unit.is_new)
-        return DreamingSummarizationOutput(markdown=f"{prior}\n\n{bullets}")
+    runner = dreaming.MemoryDreamingService(summarizer=_summarize)
 
     def run():
-        return service.run(
-            tenant_id=tenant, user_id=user, agent_id=agent,
-            min_score=0, min_recall_count=0, min_unique_queries=0,
-        )
+        run_id = audit_db.create_audit(tenant, user, agent, status="queued")
+        for _ in range(50):
+            result = _tick(runner, run_id)
+            if result["status"] == "completed":
+                return result
+        pytest.fail("Dreaming did not complete its queued batches")
 
-    recent = {seed(now - timedelta(days=1)) for _ in range(14)}
+    recent = {seed(now - timedelta(days=1), f"I prefer workspace option {i}.") for i in range(14)}
     old = seed(now - timedelta(days=8))
     recalled = seed(now - timedelta(days=20))
-    service = dreaming.MemoryDreamingService(record_service=object(), summarizer=summarize)
     first = run()
-    stored = {int(value) for value in first["version"]["evidence_ids"]}
-    assert len(stored) == 1 and stored <= recent
+    assert set(map(int, first["version"]["evidence_ids"])) == recent
     first_boundary = now
-    assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (first_boundary, recent - stored)
+    assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (first_boundary, set())
 
     now += timedelta(days=1)
     with monkeypatch.context() as failing:
@@ -117,7 +138,7 @@ def test_dreaming_carries_unprocessed_evidence(storage, monkeypatch):
         failing.setattr(dreaming.memory_retrieval_hit_db, "aggregate_dreaming_stats", unavailable)
         with pytest.raises(dreaming.DreamingRunError):
             run()
-    assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (first_boundary, recent - stored)
+    assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (first_boundary, set())
 
     fresh = seed(first_boundary)
     with storage.begin() as session:
@@ -126,44 +147,12 @@ def test_dreaming_carries_unprocessed_evidence(storage, monkeypatch):
             occurred_at=first_boundary, create_time=first_boundary, query_hash="new", retrieval_score=1.0,
         ))
     monkeypatch.setattr(dreaming, "DREAMING_BATCH_EVIDENCE_TOKENS", 250)
-    monkeypatch.setattr(dreaming, "DREAMING_RUN_EVIDENCE_TOKENS", 1000)
     final = run()
     accepted = {int(value) for value in final["version"]["evidence_ids"]}
-    assert final["promoted_count"] == len(recent) - 1 + 2
     assert accepted == recent | {fresh, recalled}
     assert old not in accepted
-    assert final["version"]["generation_audit"]["attempts"] > 1
     assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (now, set())
     _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, actual_cutoff)
-
-    legacy_owner = "legacy-owner"
-    legacy_content = "用户喜欢记录每周散步路线。" * 450
-    legacy_id = seed(now - timedelta(seconds=2), legacy_content, owner=legacy_owner)
-
-    def summarize_legacy(request):
-        if any(unit.content == legacy_content for unit in request.units):
-            raise TimeoutError("Controlled legacy summarization timeout")
-        return summarize(request)
-
-    service = dreaming.MemoryDreamingService(record_service=object(), summarizer=summarize_legacy)
-
-    def run_legacy():
-        return service.run(
-            tenant_id=tenant, user_id=legacy_owner, agent_id=agent,
-            min_score=0, min_recall_count=0, min_unique_queries=0, batch_limit=1,
-        )
-
-    now += timedelta(seconds=1)
-    deferred = run_legacy()
-    assert deferred["reason"] == "processing_deferred"
-    assert audit_db.read_evidence_checkpoint(tenant, legacy_owner, agent) == (now, {legacy_id})
-    normal = seed(now, "The user prefers afternoon walks.", owner=legacy_owner)
-    now += timedelta(seconds=1)
-    promoted = run_legacy()
-    assert promoted["version"]["evidence_ids"] == [str(normal)]
-    assert audit_db.read_evidence_checkpoint(tenant, legacy_owner, agent) == (now, {legacy_id})
-    with storage() as session:
-        assert session.get(MemoryRecord, legacy_id).content == legacy_content
 
 
 def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
@@ -240,11 +229,8 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
 
 @pytest.mark.case_id("MEM-DREAMING-D3-001")
 @pytest.mark.stage("D3")
-def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch):
+def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch, enabled_dreaming):
     tenant, user, agent = "tenant", "owner", "7"
-    monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: True)
-    monkeypatch.setattr(dreaming, "source_agent_allows_memory", lambda *_: True)
-    monkeypatch.setattr(dreaming, "get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
     monkeypatch.setattr(dreaming, "DREAMING_BATCH_EVIDENCE_TOKENS", 40)
 
     def seed(content):
@@ -261,36 +247,21 @@ def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch):
     def summarize(request):
         if any(unit.content == legacy for unit in request.units):
             raise TimeoutError("Controlled timeout")
-        return DreamingSummarizationOutput(markdown="\n\n".join(
-            [request.prior_markdown or "## Preferences", *(
-                unit.content.removeprefix("## Preferences").strip() for unit in request.units if unit.is_new
-            )],
-        ))
+        return _summarize(request)
 
-    runner = dreaming.MemoryDreamingService(record_service=object(), summarizer=summarize)
+    runner = dreaming.MemoryDreamingService(summarizer=summarize)
     manual = LongTermMemoryService()
     parent = manual.create_manual(tenant, user, "user", "## Preferences\n\nReads in the evening.", None)
     manual_draft = manual.save_draft(tenant, user, "user", "## Preferences\n\nReads outdoors.", None, parent["version_id"])
     run_id = audit_db.create_audit(tenant, user, agent, status="queued")
     other_id = audit_db.create_audit(tenant, "other", agent, status="queued")
 
-    def tick(expected_id):
-        job = audit_db.claim_queued("worker", 120)
-        assert job and job["run_id"] == expected_id
-        try:
-            return runner.run(
-                tenant_id=tenant, user_id=job["user_id"], agent_id=agent, run_id=expected_id, scheduled=True,
-                min_score=0, min_recall_count=0, min_unique_queries=0,
-            )
-        finally:
-            assert audit_db.release_lease(expected_id, "worker")
-
     with storage.begin() as writer:
         audit_db.lock_memory_timeline(writer, tenant, user, shared=True)
         started = monotonic()
-        assert tick(run_id)["reason"] == "timeline_busy"
+        assert _tick(runner, run_id)["reason"] == "timeline_busy"
         assert monotonic() - started < 1
-        assert tick(other_id)["status"] == "completed"
+        assert _tick(runner, other_id)["status"] == "completed"
     assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (None, set())
 
     def make_due():
@@ -299,16 +270,24 @@ def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch):
                             {"run_id": run_id})
 
     make_due()
-    assert tick(run_id)["status"] == "queued"  # Persist the map plan.
-    assert tick(run_id)["status"] == "queued"  # Persist the first batch.
-    assert audit_db.get_draft(run_id)["position"] == 1
+    assert _tick(runner, run_id)["status"] == "queued"  # Persist the map plan.
+    assert _tick(runner, run_id)["status"] == "queued"  # Persist the first batch.
+    assert audit_db.read_run_state(run_id)[1]["position"] == 1
     assert audit_db.claim_queued("lost-worker", 120)["run_id"] == run_id
-    assert audit_db.recover_stale(include_unexpired=True) == 1
+    assert audit_db.release_lease(run_id, "lost-worker")
+    recovered = DreamingLeaseStore._materialize_and_claim("replacement-worker", 1, 120)
+    assert recovered["run_id"] == run_id
+    assert audit_db.read_run_state(run_id)[1]["position"] == 1
+    with storage.begin() as session:
+        session.execute(text(
+            "UPDATE nexent.memory_dreaming_audit_t SET lock_until = now() - interval '1 second' WHERE run_id = :id"
+        ), {"id": run_id})
+    assert audit_db.recover_stale() == 1
     for _ in range(12):
         assert version_db.get_active(tenant, "user", user)["version_id"] == parent["version_id"]
         assert audit_db.read_evidence_checkpoint(tenant, user, agent) == (None, set())
         make_due()
-        result = tick(run_id)
+        result = _tick(runner, run_id)
         if result["status"] == "completed":
             break
     assert result["status"] == "completed"
@@ -316,13 +295,43 @@ def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch):
     assert len(version_db.list_versions(tenant, "user", user)) == 2
     cutoff, deferred = audit_db.read_evidence_checkpoint(tenant, user, agent)
     assert cutoff is not None and deferred == {legacy_id}
-    assert audit_db.get_draft(run_id) is None
+    assert audit_db.read_run_state(run_id) == ("completed", None)
     assert manual.get_draft(tenant, user, "user") == manual_draft
     assert manual.get_draft(tenant, "other", "user") is None
     with pytest.raises(LongTermMemoryConflict):
         manual.save_draft(tenant, user, "user", "stale edit", None, parent["version_id"])
     with pytest.raises(LongTermMemoryConflict):
         manual.publish_draft(tenant, user, "user", manual_draft["revision"], parent["version_id"])
-    published = manual.publish_draft(tenant, user, "user", manual_draft["revision"], result["version"]["version_id"])
+    audit_db.delete_user_dreaming_history(tenant, user)
+    published = manual.publish_draft(tenant, user, "user", manual_draft["revision"], parent["version_id"])
+    assert published["version_no"] > result["version"]["version_no"]
     assert published["content"] == manual_draft["content"]
     assert manual.get_draft(tenant, user, "user") is None
+    with storage() as session:
+        assert session.get(MemoryRecord, legacy_id).content == legacy
+
+
+@pytest.mark.case_id("MEM-DREAMING-D3-001")
+@pytest.mark.stage("D3")
+def test_deleted_dreaming_run_cannot_publish(storage, enabled_dreaming):
+    tenant, user, agent = "tenant", "owner", "7"
+    parent = LongTermMemoryService().create_manual(tenant, user, "user", "## Preferences\n\nReads outdoors.", None)
+    memory_db.insert_memory_record({
+        "tenant_id": tenant, "user_id": user, "agent_id": agent, "layer": "agent",
+        "memory_type": "short_term", "content": "Prefers afternoon walks.", "idempotency_key": uuid4().hex,
+    })
+    run_id = audit_db.create_audit(tenant, user, agent, status="queued")
+
+    def summarize(request):
+        if request.prior_markdown:
+            audit_db.delete_user_dreaming_history(tenant, user)
+        return _summarize(request)
+
+    runner = dreaming.MemoryDreamingService(summarizer=summarize)
+    assert _tick(runner, run_id)["status"] == "queued"
+    assert _tick(runner, run_id)["status"] == "queued"
+    assert audit_db.claim_queued("worker", 120)["run_id"] == run_id
+    result = runner.run(tenant_id=tenant, user_id=user, agent_id=agent, run_id=run_id)
+    assert result["reason"] == "draft_invalidated"
+    assert audit_db.list_audits(tenant, user) == []
+    assert [row["version_id"] for row in version_db.list_versions(tenant, "user", user)] == [parent["version_id"]]

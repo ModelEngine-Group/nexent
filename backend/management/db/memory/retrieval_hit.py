@@ -190,8 +190,11 @@ def aggregate_dreaming_stats(
     *,
     since: datetime,
     through: datetime | None = None,
+    memory_ids: list[int] | None = None,
 ) -> List[Dict[str, Any]]:
     """Return complete Light/Deep evidence for one isolation scope."""
+    if memory_ids == []:
+        return []
     hit = MemoryRetrievalHit
     with get_db_session() as session:
         query = session.query(
@@ -216,6 +219,12 @@ def aggregate_dreaming_stats(
             query = query.filter(hit.occurred_at < through, func.coalesce(hit.create_time, hit.occurred_at) < through)
         if agent_id is not None:
             query = query.filter(hit.agent_id == agent_id)
+        if memory_ids is not None:
+            from sqlalchemy import any_, bindparam
+            from sqlalchemy.dialects.postgresql import ARRAY
+
+            eligible = bindparam("eligible_ids", memory_ids, type_=ARRAY(Integer))
+            query = query.filter(hit.memory_id == any_(eligible))
         rows = query.group_by(hit.memory_id).all()
 
     return [

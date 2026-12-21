@@ -477,27 +477,3 @@ def test_ac007_upsert_preserves_omitted_tolerance_and_honors_zero_and_reset(monk
             {"long_term_length_tolerance_percent": expected} if expected is not None else None
         )
     assert config.updated_by == "admin"
-
-
-@pytest.mark.parametrize("already_queued", [False, True])
-def test_finishing_a_batch_records_checkpoint_and_enqueues_at_most_one_successor(monkeypatch, already_queued):
-    session = _mock_session(monkeypatch)
-    current = MemoryDreamingAudit(tenant_id="t", user_id="u", agent_id="a", trigger_source="schedule", status="running")
-    session.query.return_value.filter.return_value.first.side_effect = [
-        current, (43,) if already_queued else None,
-    ]
-    boundary = datetime(2026, 12, 18, 8)
-
-    assert memory_dreaming_db.finish_audit(
-        42, status="completed", evidence_through=boundary, enqueue_continuation=True,
-    )
-
-    assert current.evidence_through == boundary
-    assert current.status == "completed"
-    if already_queued:
-        session.add.assert_not_called()
-    else:
-        successor, = session.add.call_args.args
-        assert (successor.tenant_id, successor.user_id, successor.agent_id) == ("t", "u", "a")
-        assert (successor.trigger_source, successor.status) == ("schedule", "queued")
-    session.flush.assert_called_once()

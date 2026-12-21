@@ -117,11 +117,11 @@ def create_and_activate(
             MemoryLongTermVersion.tenant_id == tenant_id,
             MemoryLongTermVersion.scope == scope,
             MemoryLongTermVersion.subject_id == subject_id,
-            MemoryLongTermVersion.delete_flag == "N",
         )
         current = (
             session.query(MemoryLongTermVersion)
-            .filter(*scope_filter, MemoryLongTermVersion.is_active.is_(True))
+            .filter(*scope_filter, MemoryLongTermVersion.delete_flag == "N",
+                    MemoryLongTermVersion.is_active.is_(True))
             .with_for_update()
             .first()
         )
@@ -136,6 +136,7 @@ def create_and_activate(
             )
             if existing:
                 return _serialize(existing)
+        # Deleted versions still occupy their version numbers in the unique index.
         version_no = (
             int(
                 session.query(func.coalesce(func.max(MemoryLongTermVersion.version_no), 0))

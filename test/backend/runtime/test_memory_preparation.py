@@ -133,18 +133,8 @@ async def test_pg_failure_is_unavailable_instead_of_an_empty_scope(mocker):
 
 
 @pytest.mark.asyncio
-async def test_empty_scope_exports_correlated_presearch_without_query_text(mocker):
-    from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-
+async def test_empty_scope_exports_correlated_presearch_without_query_text(mocker, memory_trace):
     mocker.patch("infrastructure.memory.telemetry.environment.MONITORING_TRACE_CONTENT_MODE", "metrics")
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    mocker.patch("infrastructure.memory.telemetry.get_monitoring_manager", return_value=SimpleNamespace(
-        is_enabled=True, tracer=provider.get_tracer("memory-test"),
-    ))
 
     async def optional(name, fn, *args, deadline):
         if name == "prompt-memory-settings":
@@ -157,39 +147,20 @@ async def test_empty_scope_exports_correlated_presearch_without_query_text(mocke
         ACTOR, 7, 1, 42, "private test prompt", deadline=10, run_id="example-run",
     )
 
-    spans = {span.name: span for span in exporter.get_finished_spans()}
+    spans = memory_trace()
     assert spans["memory.presearch"].attributes["nexent.agent_run_id"] == "example-run"
     assert spans["memory.presearch.local"].attributes["memory.outcome"] == "no_active_records"
     assert spans["memory.presearch.postgresql_eligible"].attributes["memory.count"] == 0
     assert spans["memory.presearch.local"].parent == spans["memory.presearch"].context
     assert all("private test prompt" not in str(span.attributes) for span in spans.values())
     store.assert_not_called()
-    provider.shutdown()
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("capture_local", [False, True])
-async def test_eligible_trace_reuses_business_ids_even_with_local_capture(mocker, capture_local):
-    import json
-
-    from nexent.monitor.monitoring import get_monitoring_manager
-    from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    manager = get_monitoring_manager()
-    mocker.patch("infrastructure.memory.telemetry.get_monitoring_manager", return_value=SimpleNamespace(
-        is_enabled=True, tracer=provider.get_tracer("memory-test"),
-        build_openinference_attributes=manager.build_openinference_attributes,
+async def test_eligible_trace_reuses_business_ids_even_with_local_capture(mocker, memory_trace, capture_local):
+    mocker.patch("nexent.monitor.phase_capture._manager", return_value=SimpleNamespace(
+        is_enabled=True, _config=SimpleNamespace(capture_local_traces=capture_local),
     ))
-    mocker.patch("infrastructure.memory.telemetry.environment.MONITORING_TRACE_CONTENT_MODE", "summary")
-    local_manager = SimpleNamespace(
-        is_enabled=True, tracer=provider.get_tracer("local-test"),
-        _config=SimpleNamespace(capture_local_traces=capture_local),
-    )
-    mocker.patch("nexent.monitor.phase_capture._manager", return_value=local_manager)
     reads = []
 
     async def optional(name, fn, *args, deadline):
@@ -202,15 +173,15 @@ async def test_eligible_trace_reuses_business_ids_even_with_local_capture(mocker
     request = MemorySearchRequest(query="prompt", tenant_id="tenant", user_id="actor", agent_id="7")
     assert await preparation._vector_search(request, ACTOR, 10) is None
 
-    span = next(s for s in exporter.get_finished_spans() if s.name.endswith("postgresql_eligible"))
+    spans = memory_trace()
+    span = spans["memory.presearch.postgresql_eligible"]
     assert json.loads(span.attributes["input.value"])["status"] == "active"
     output = json.loads(span.attributes["output.value"])
     assert output["eligible_count"] == 2
     assert output["eligible_sample"] == [{"id": 1}, {"id": 2}]
     assert reads == ["prompt-memory-eligible-ids", "prompt-memory-embedding-binding"]
-    assert all(not finished.name.endswith("eligible_preview") for finished in exporter.get_finished_spans())
+    assert not any(name.endswith("eligible_preview") for name in spans)
     assert span.attributes["output.mime_type"] == "application/json"
-    provider.shutdown()
 
 
 @pytest.mark.asyncio

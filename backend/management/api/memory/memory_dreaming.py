@@ -29,7 +29,6 @@ from management.services.automation.scheduler import (
 )
 from management.services.memory.access import dreaming_allowed
 from management.services.memory.dreaming.service import (
-    DreamingConflictError,
     DreamingRunError,
     get_memory_dreaming_service,
 )

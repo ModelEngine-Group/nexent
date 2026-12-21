@@ -116,7 +116,6 @@ export function LongTermMemoryPanel({ scope }: { scope: LongTermScope }) {
   }, [dirty]);
 
   const choose = async (id: number) => {
-    if (dirty && !window.confirm(t("memory.longTerm.discardDraft"))) return;
     const value = await fetchLongTermVersion(scope, id);
     setSelected(value);
     setEditing(false);

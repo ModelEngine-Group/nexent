@@ -321,14 +321,18 @@ def requeue(run_id: int, *, retry_reason: str | None = None, retries: int = 6) -
                 available_at = now() + CASE WHEN :reason IS NULL THEN interval '0'
                     ELSE power(2, least(retry_count, 5)) * interval '1 second' END,
                 reason = :reason
-            WHERE run_id = :run_id
+            WHERE run_id = :run_id AND delete_flag = 'N'
+              AND (status = 'running' OR (status = 'failed' AND :reason IS NULL))
             RETURNING status
-        """), {"run_id": run_id, "reason": retry_reason, "retries": retries}).scalar_one()
+        """), {"run_id": run_id, "reason": retry_reason, "retries": retries}).scalar_one_or_none() or "skipped"
 
 
-def get_draft(run_id: int) -> dict | None:
+def read_run_state(run_id: int) -> tuple[str, dict | None] | None:
     with get_db_session() as session:
-        return session.query(MemoryDreamingAudit.draft).filter_by(run_id=run_id).scalar()
+        row = session.query(MemoryDreamingAudit.status, MemoryDreamingAudit.draft).filter_by(
+            run_id=run_id, delete_flag="N",
+        ).first()
+        return (row.status, row.draft) if row else None
 
 
 def has_other_draft(tenant_id: str, user_id: str, agent_id: str, run_id: int) -> bool:
@@ -339,6 +343,15 @@ def has_other_draft(tenant_id: str, user_id: str, agent_id: str, run_id: int) ->
             MemoryDreamingAudit.delete_flag == "N", MemoryDreamingAudit.draft.isnot(None),
             MemoryDreamingAudit.status.in_(("queued", "running")),
         ).first() is not None
+
+
+def lock_running_draft(run_id: int) -> bool:
+    """Lock the draft's audit row in the caller's publication transaction."""
+    with get_db_session() as session:
+        return session.query(MemoryDreamingAudit.run_id).filter(
+            MemoryDreamingAudit.run_id == run_id, MemoryDreamingAudit.status == "running",
+            MemoryDreamingAudit.delete_flag == "N", MemoryDreamingAudit.draft.isnot(None),
+        ).with_for_update().first() is not None
 
 
 def read_draft_batches(run_id: int, stage: int, position: int, limit: int) -> list[dict]:
@@ -445,19 +458,6 @@ def update_audit(run_id: int, values: Dict[str, Any]) -> bool:
         for key, value in values.items():
             if key in allowed:
                 setattr(row, key, value)
-        if values.get("enqueue_continuation"):
-            queued = session.query(MemoryDreamingAudit.run_id).filter(
-                MemoryDreamingAudit.tenant_id == row.tenant_id,
-                MemoryDreamingAudit.user_id == row.user_id,
-                MemoryDreamingAudit.agent_id == row.agent_id,
-                MemoryDreamingAudit.status == "queued",
-                MemoryDreamingAudit.delete_flag == "N",
-            ).first()
-            if queued is None:
-                session.add(MemoryDreamingAudit(
-                    tenant_id=row.tenant_id, user_id=row.user_id, agent_id=row.agent_id,
-                    trigger_source=row.trigger_source, status="queued",
-                ))
         session.flush()
         return True
 
@@ -668,26 +668,26 @@ def release_lease(run_id: int, owner_id: str) -> bool:
 
 
 def recover_stale(include_unexpired: bool = False) -> int:
-    """Reap runs whose lease expired without completion.
-
-    Marks them as failed and clears lock fields so they can be retried.
-    ``include_unexpired`` is used by the single-replica startup path, where all
-    RUNNING rows necessarily belong to the previous process.
-    """
-    lease_filter = "" if include_unexpired else "AND lock_until < now()"
+    """Resume durable drafts and fail interrupted runs that have no draft."""
+    lease_filter = "" if include_unexpired else "AND (lock_until IS NULL OR lock_until < now())"
     sql = text(
         """
-        UPDATE nexent.memory_dreaming_audit_t
+        WITH stale AS (
+            SELECT run_id FROM nexent.memory_dreaming_audit_t
+            WHERE status = 'running' AND delete_flag = 'N'
+              {lease_filter}
+            FOR UPDATE SKIP LOCKED
+        )
+        UPDATE nexent.memory_dreaming_audit_t AS audit
         SET status = CASE WHEN draft IS NULL THEN 'failed' ELSE 'queued' END,
             available_at = now(),
-            error = CASE WHEN draft IS NULL THEN 'Worker lost — reaped by startup recovery' END,
+            error = CASE WHEN draft IS NULL THEN 'Worker lost before saving a draft' END,
             lock_owner = NULL,
             lock_until = NULL,
             finished_at = CASE WHEN draft IS NULL THEN now() END,
             update_time = now()
-        WHERE status = 'running'
-          {lease_filter}
-          AND delete_flag = 'N'
+        FROM stale
+        WHERE audit.run_id = stale.run_id
     """.format(lease_filter=lease_filter)
     )
     with get_db_session() as session:

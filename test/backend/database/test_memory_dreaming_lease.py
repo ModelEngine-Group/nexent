@@ -137,12 +137,17 @@ def test_timeline_lock_respects_remaining_budget(monkeypatch):
 
 def test_draft_queue_progress_uses_same_job(monkeypatch):
     session = _mock_session(monkeypatch)
-    session.execute.return_value.scalar_one.return_value = "queued"
+    session.execute.return_value.scalar_one_or_none.return_value = "queued"
     assert memory_dreaming_db.requeue(8, retry_reason="timeline_busy", retries=3) == "queued"
     assert session.execute.call_args.args[1] == {"run_id": 8, "reason": "timeline_busy", "retries": 3}
     query = session.query.return_value
-    query.filter_by.return_value.scalar.return_value = {"position": 1}
-    assert memory_dreaming_db.get_draft(8) == {"position": 1}
+    query.filter_by.return_value.first.return_value = MagicMock(status="running", draft={"position": 1})
+    assert memory_dreaming_db.read_run_state(8) == ("running", {"position": 1})
+    locked = query.filter.return_value.with_for_update.return_value
+    locked.first.return_value = (8,)
+    assert memory_dreaming_db.lock_running_draft(8)
+    locked.first.return_value = None
+    assert not memory_dreaming_db.lock_running_draft(8)
     query.filter.return_value.first.return_value = (9,)
     assert memory_dreaming_db.has_other_draft("t", "u", "a", 8)
     session.execute.return_value.mappings.return_value = [{"content": "summary", "evidence_ids": [10]}]
