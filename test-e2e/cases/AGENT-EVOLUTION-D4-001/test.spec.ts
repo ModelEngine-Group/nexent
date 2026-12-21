@@ -1140,8 +1140,12 @@ sys.stdout.buffer.write(output.getvalue())`,
         await page.getByRole("link", { name: "月报优先诊断" }).click();
         await expect(page.getByText(/错误地合并了多币种金额/)).toBeVisible();
         await expect(page.getByText(/先核对币种|修改已授权对象|应用到哪里/)).toHaveCount(0);
-        await expect(page.getByRole("link",{name:"去对话"})).toHaveAttribute("href", /newchat\?agent_id=12$/);
         const change = page.getByRole("button", {name:/工具说明.*查询流水/});
+        const chat = page.getByRole("link", { name: "去对话" });
+        await expect(chat).toHaveAttribute("href", /newchat\?agent_id=12$/);
+        await expect(chat).toBeVisible();
+        await expect(chat).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(page.getByRole("group", { name: "验证结果", exact: true })).not.toHaveCSS("padding-left", "0px");
         await expect(page.getByText("当前线上版本", { exact: true })).toBeVisible();
         await expect(page.getByText(/离线演进 ·/)).toHaveCount(0);
         await expect(change).toHaveAttribute("aria-expanded","true");

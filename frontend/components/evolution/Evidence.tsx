@@ -349,7 +349,7 @@ export function Verification({
       gap={10}
       role="group"
       aria-label={e(label)}
-      className="rounded-lg border border-[var(--color-border)] p-3"
+      className="rounded-lg border border-[var(--color-border)] !p-3"
     >
       <Flex justify="space-between" align="center" wrap gap={8}>
         <Space wrap>

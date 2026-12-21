@@ -328,7 +328,7 @@ function TaskDetail({
               <Link
                 href={chat}
                 title={workbench ? e("openWorkbench") : e("chatLive")}
-                className="inline-flex h-9 items-center gap-2 rounded-base bg-[var(--color-brand)] px-4 font-medium !text-white hover:bg-[var(--color-brand-hover)]"
+                className="inline-flex h-9 items-center gap-2 rounded-base !bg-[var(--color-brand)] px-4 font-medium !text-white hover:opacity-90"
               >
                 <MessageSquare size={17} />
                 {e("goChat")}
