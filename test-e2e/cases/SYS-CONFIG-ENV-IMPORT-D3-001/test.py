@@ -39,6 +39,20 @@ ENV_EXAMPLE = REPO_ROOT / "deploy/env/.env.example"
 BATCH_TWO_MIGRATION = MIGRATIONS_DIR / "v2.9.2_003_system_configuration_hot_batch2.sql"
 BATCH_TWO_MIGRATION_ID = BATCH_TWO_MIGRATION.name
 V2_9_0_LAST_MIGRATION = "v2.9.0_merged_migrations.sql"
+V2_9_0_MIGRATION_NAMES = (
+    "v1_merged_migrations.sql",
+    "v2.0_merged_migrations.sql",
+    "v2.1_merged_migrations.sql",
+    "v2.2_merged_migrations.sql",
+    "v2.3_merged_migrations.sql",
+    "v2.4_merged_migrations.sql",
+    "v2.5.0_merged_migrations.sql",
+    "v2.6.0_merged_migrations.sql",
+    "v2.7.0_merged_migrations.sql",
+    "v2.8.0_merged_migrations.sql",
+    "v2.9.0_019_automation_confirmation_receipt.sql",
+    "v2.9.0_merged_migrations.sql",
+)
 V2_9_0_POST_RELEASE_MIGRATIONS = (
     "v2.9.0_020_retire_obsolete_skill_listings.sql",
 )
@@ -687,15 +701,11 @@ def _write_v2_9_0_sql_tree(tmp_path):
     migrations_dir = baseline_sql / "migrations"
     migrations_dir.mkdir(parents=True)
     shutil.copy2(INIT_SQL, baseline_sql / "init.sql")
-    copied = []
-    for path in _sorted_migration_files():
-        if path.name in V2_9_0_POST_RELEASE_MIGRATIONS:
-            continue
-        shutil.copy2(path, migrations_dir / path.name)
-        copied.append(path.name)
-        if path.name == V2_9_0_LAST_MIGRATION:
-            break
-    assert V2_9_0_LAST_MIGRATION in copied
+    available = {path.name: path for path in _sorted_migration_files()}
+    missing = [name for name in V2_9_0_MIGRATION_NAMES if name not in available]
+    assert not missing, f"exact v2.9.0 baseline migrations missing: {missing}"
+    for name in V2_9_0_MIGRATION_NAMES:
+        shutil.copy2(available[name], migrations_dir / name)
     tools_dir = baseline_sql / "tools" / "supabase_to_postgres"
     tools_dir.mkdir(parents=True)
     shutil.copy2(
@@ -790,6 +800,81 @@ def _docker_compose(project, *arguments, timeout=240):
         timeout=timeout,
         env=environment,
     )
+
+
+def _cleanup_isolated_docker_project(project, baseline_container):
+    cleanup_errors = []
+
+    def record_failure(label, result):
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip()
+            cleanup_errors.append(
+                f"{label}: {detail or f'exit {result.returncode}'}"
+            )
+
+    try:
+        removed_baseline = _docker_run(
+            ["rm", "-f", baseline_container], timeout=60
+        )
+        if (
+            removed_baseline.returncode != 0
+            and "No such container" not in removed_baseline.stderr
+        ):
+            record_failure("remove baseline container", removed_baseline)
+    except (OSError, subprocess.SubprocessError) as error:
+        cleanup_errors.append(f"remove baseline container: {error}")
+
+    try:
+        downed = _docker_compose(
+            project, "down", "--volumes", "--remove-orphans", timeout=180
+        )
+        record_failure("compose down", downed)
+    except (OSError, subprocess.SubprocessError) as error:
+        cleanup_errors.append(f"compose down: {error}")
+
+    root_dir = project["project_root"].parent / "docker-root"
+    if root_dir.exists():
+        for attempt in range(2):
+            try:
+                removed_contents = _docker_run(
+                    [
+                        "run",
+                        "--rm",
+                        "--entrypoint",
+                        "sh",
+                        "-v",
+                        f"{root_dir}:/cleanup",
+                        DOCKER_POSTGRES_IMAGE,
+                        "-c",
+                        "rm -rf /cleanup/* /cleanup/.[!.]* /cleanup/..?*",
+                    ],
+                    timeout=120,
+                )
+                record_failure(
+                    "remove temporary directory contents", removed_contents
+                )
+                if removed_contents.returncode != 0:
+                    break
+            except (OSError, subprocess.SubprocessError) as error:
+                cleanup_errors.append(
+                    f"remove temporary directory contents: {error}"
+                )
+                break
+            if not any(root_dir.iterdir()):
+                break
+            if attempt == 0:
+                time.sleep(1)
+        remaining = (
+            sorted(path.name for path in root_dir.iterdir())
+            if root_dir.exists()
+            else []
+        )
+        if remaining:
+            cleanup_errors.append(
+                f"temporary directory contents remain: {remaining}"
+            )
+
+    return cleanup_errors
 
 
 def _run_real_docker_publication(project):
@@ -1886,12 +1971,35 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
             "[sql-migrations] skip v2.9.2_003_system_configuration_hot_batch2.sql"
             in second_output
         )
+        migration_names = sorted(
+            path.name
+            for path in (
+                project["project_root"] / "deploy" / "sql" / "migrations"
+            ).glob("*.sql")
+        )
+        missing_skips = [
+            name
+            for name in migration_names
+            if f"[sql-migrations] skip {name}" not in second_output
+        ]
+        assert not missing_skips, (
+            "second publication did not skip every migration: "
+            f"{missing_skips}"
+        )
+        reapplied = re.findall(
+            r"\[sql-migrations\] (?:apply|reapply) (?!__init\.sql)(\S+)",
+            second_output,
+        )
+        assert not reapplied, f"second publication executed migrations: {reapplied}"
         assert _docker_configuration_rows(postgres_id) == rows_before_second
     finally:
-        _docker_compose(
-            project, "down", "--volumes", "--remove-orphans", timeout=180
+        cleanup_errors = _cleanup_isolated_docker_project(
+            project, baseline_container
         )
-        _docker_run(["rm", "-f", baseline_container], timeout=60)
+        if cleanup_errors and sys.exc_info()[0] is None:
+            raise AssertionError(
+                "Docker cleanup failed: " + "; ".join(cleanup_errors)
+            )
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")

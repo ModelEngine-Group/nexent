@@ -54,5 +54,5 @@ change:
     publish_shared_workbench path inside an isolated Docker Compose project with
     the built management image and a real PostgreSQL container, proving the
     v2.9.0 upgrade, page precedence, MMR convergence, fractional parallel
-    timeout handling and second-publication idempotency. D2, D3, D4 and
-    SYS-CONFIG-ENV-IMPORT-D3-001 passed locally.
+    timeout handling, all-migration skip on the second publication and complete
+    container/network/directory cleanup.

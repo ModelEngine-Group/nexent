@@ -44,6 +44,34 @@ def test_environment_constant_accepts_fractional_parallel_timeout():
     assert float(result.stdout.strip()) == 0.25
 
 
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf"])
+def test_environment_constant_rejects_non_finite_parallel_timeout(raw):
+    environment = {
+        **os.environ,
+        "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": raw,
+        "PYTHONPATH": str(REPO_ROOT / "backend"),
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from contracts.constants.environment import "
+                "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS"
+            ),
+        ],
+        cwd=REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode != 0
+    assert "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS must be a positive number" in (
+        result.stderr
+    )
+
+
 @pytest.mark.parametrize("value", [120, 120.0, 0.25])
 def test_parallel_timeout_preserves_valid_number_through_json(value):
     binding = ParallelExecutorBinding(default_timeout_seconds=value)
