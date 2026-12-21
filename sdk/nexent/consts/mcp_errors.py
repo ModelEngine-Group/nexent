@@ -65,10 +65,17 @@ class MCPToolResultError(Exception):
     Also wraps internal JSON-RPC errors at an actual tool-call boundary.
     Tool adapters render an error result as plain content, so the failure is
     carried out-of-band from the protocol result into the monitoring fact
-    without changing what the Agent receives.
+    without changing what the Agent receives. ``tool`` and ``server`` carry
+    sanitized attribution only; the raw protocol payload stays on ``__cause__``
+    and never reaches user-facing messages.
     """
 
     _nexent_mcp_result_error = True
+
+    def __init__(self, *, tool: str | None = None, server: str | None = None):
+        self.tool = tool
+        self.server = server
+        super().__init__(" ".join(part for part in (tool, server) if part))
 
 
 def _iter_exception_chain(error: BaseException) -> Iterator[BaseException]:
@@ -153,6 +160,10 @@ def _classify_leaf_exception(leaf: BaseException) -> str | None:
     message = str(leaf).lower()
     if getattr(leaf, "_nexent_mcp_result_error", False):
         return "tool_error"
+    if isinstance(leaf, MCPToolNotFoundError):
+        # The lazy-call guard already knows the tool and server; classify it
+        # so the friendly message names them instead of falling back.
+        return "tool_not_found"
     if (
         getattr(leaf, "_nexent_mcp_timeout", False)
         or getattr(leaf, "_nexent_mcp_connection_timeout", False)
@@ -229,9 +240,10 @@ def classify_mcp_failure(error: BaseException) -> tuple[str | None, BaseExceptio
 
     Walks the whole exception tree (taskgroup members, ``__cause__`` and
     ``__context__``) and returns ``(category, representative_leaf)`` where
-    category is one of connection_refused / dns_failure / auth_failed /
-    bad_url / transport_mismatch / connection_dropped / tls_error /
-    not_mcp_endpoint / protocol_error / timeout. When no category matches but
+    category is one of tool_error / tool_not_found / connection_refused /
+    dns_failure / auth_failed / bad_url / transport_mismatch /
+    connection_dropped / tls_error / not_mcp_endpoint / protocol_error /
+    timeout. When no category matches but
     a real (non-cancellation) leaf exists, returns ``(None, leaf)`` so callers
     can still surface the underlying cause; ``(None, None)`` means no usable
     leaf was found, e.g. a taskgroup that only carries a cancellation.
@@ -261,18 +273,38 @@ def find_mcp_server_url(error: BaseException) -> str | None:
     return None
 
 
-def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
-    """One-line ``Type: message`` description used when no category matches."""
-    message = " ".join(str(leaf).split())
+def _clip_detail(text: object, limit: int = 200) -> str:
+    """Collapse to one line and cap the length for user-facing detail fragments."""
+    message = " ".join(str(text).split())
     if len(message) > limit:
         message = message[: limit - 3] + "..."
-    return f"{type(leaf).__name__}: {message}"
+    return message
+
+
+def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
+    """One-line ``Type: message`` description used when no category matches."""
+    return f"{type(leaf).__name__}: {_clip_detail(leaf, limit)}"
 
 
 _MCP_FAILURE_MESSAGES: dict[str, dict[str, str]] = {
     "tool_error": {
         "zh": "MCP 工具执行失败，请检查该工具的服务日志。",
         "en": "MCP tool execution failed. Check its service logs.",
+    },
+    "tool_not_found": {
+        "zh": "未找到配置的 MCP 工具，请刷新工具列表。",
+        "en": "Configured MCP tool not found. Refresh the tool list.",
+    },
+    # Detail codes reported by resource diagnostics for MCP-sourced failures
+    # (unclassified execution and schema validation); historical worker reads
+    # resolve them through this table instead of an "unknown failure" leaf.
+    "execution_error": {
+        "zh": "MCP 工具执行失败，请检查该工具的服务日志。",
+        "en": "MCP tool execution failed. Check its service logs.",
+    },
+    "invalid_arguments": {
+        "zh": "MCP 工具调用参数不符合工具定义。",
+        "en": "MCP tool arguments do not match the tool schema.",
     },
     "connection_dropped": {
         "zh": "MCP 服务连接中断。请检查服务运行状态与网络稳定性后重试。",
@@ -311,8 +343,23 @@ def _server_detail(zh: bool, server: str | None) -> str:
     return f"（{server}）" if zh else f" ({server})"
 
 
+def _leaf_attribution(leaf: BaseException | None, zh: bool) -> str:
+    """Sanitized ``tool, server`` attribution carried by typed MCP errors.
+
+    Reads only the dedicated attribution fields on ``MCPToolResultError`` and
+    ``MCPToolNotFoundError``; the exception message (which may wrap a raw
+    protocol payload) is never used.
+    """
+    if not isinstance(leaf, (MCPToolResultError, MCPToolNotFoundError)):
+        return ""
+    parts = [part for part in (leaf.tool, leaf.server) if part]
+    if not parts:
+        return ""
+    return _clip_detail("，".join(parts) if zh else ", ".join(parts))
+
+
 def mcp_failure_message(
-    category: str,
+    category: str | None,
     lang: str = "en",
     *,
     server: str | None = None,
@@ -320,10 +367,29 @@ def mcp_failure_message(
 ) -> str:
     """Return the localized friendly message for a classified MCP failure.
 
-    ``server`` is an optional attributed server URL; ``leaf`` feeds the
-    unclassified fallback so the user still sees the real cause.
+    ``category`` is the classifier result, or None for an unclassified failure;
+    both then fall back to the sanitized leaf description. ``server`` is an
+    optional attributed server URL. ``leaf`` feeds the unclassified fallback
+    and the ``tool_error``/``tool_not_found`` attribution so the user still
+    sees who failed; attribution is sanitized and never reads the protocol
+    payload.
     """
     zh = lang == "zh"
+    if category in ("tool_error", "tool_not_found"):
+        context = _leaf_attribution(leaf, zh) or (_clip_detail(server) if server else "")
+        if context:
+            if category == "tool_error":
+                return (
+                    f"MCP 工具执行失败（{context}），请检查该工具的服务日志。"
+                    if zh
+                    else f"MCP tool execution failed ({context}). Check its service logs."
+                )
+            return (
+                f"未找到配置的 MCP 工具（{context}），请刷新工具列表。"
+                if zh
+                else f"Configured MCP tool not found ({context}). Refresh the tool list."
+            )
+        # Without attribution the plain copies come from the message table.
     if category == "connection_refused":
         if zh:
             detail = f"{server} 连接被拒绝" if server else "连接被拒绝"

@@ -217,6 +217,23 @@ def test_failure_origin_is_known_boundary_not_exception_guess(lang, source, pref
     assert not any(secret in error.safe_message for secret in ("private-token", "api_key", "secret", "https://"))
 
 
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_mcp_unclassified_failure_exposes_sanitized_leaf(lang):
+    # Unclassified MCP failures keep the entry-boundary semantics: the clipped
+    # leaf description reaches the user instead of a generic tool-error copy.
+    diagnostic = failure_error(
+        RuntimeError("unclassified native failure"),
+        request_id="run", lang=lang, source="mcp", name="lookup",
+    )
+    assert diagnostic.category == "mcp_execution_error"
+    assert diagnostic.retryable is False
+    assert "unclassified native failure" in diagnostic.safe_message
+    if lang == "zh":
+        assert "请联系管理员并提供报错时间点" in diagnostic.safe_message
+    else:
+        assert "contact the administrator" in diagnostic.safe_message
+
+
 def test_resource_exception_is_specific_but_does_not_poison_recovery(adapter):
     with pytest.raises(ValueError):
         with adapter._observe_tool("local", {"secret": "hidden"}):

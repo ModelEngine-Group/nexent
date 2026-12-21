@@ -15,6 +15,8 @@ from mcp.types import ErrorData
 from nexent.consts.mcp_errors import (
     MCPConnectionFailure,
     MCPConnectionTimeoutError,
+    MCPToolNotFoundError,
+    MCPToolResultError,
     MCPToolTimeoutError,
     _mcp_sdk_error_type,
     classify_mcp_failure,
@@ -66,6 +68,8 @@ LEAF_CASES = [
     (json.JSONDecodeError("Expecting value", "<html>", 0), "not_mcp_endpoint"),
     (McpError(ErrorData(code=-32601, message="protocol error", data=None)), "protocol_error"),
     (McpError(ErrorData(code=-32603, message="server internal error", data=None)), "protocol_error"),
+    (MCPToolResultError(tool="chart", server="http://fixture/mcp"), "tool_error"),
+    (MCPToolNotFoundError(tool="chart", server="http://fixture/mcp"), "tool_not_found"),
     (MCPToolTimeoutError("MCP tool request timed out after 10 seconds"), "timeout"),
     (RuntimeError("Timed out while waiting for response to CallToolRequest"), "timeout"),
 ]
@@ -129,6 +133,10 @@ def test_describe_exception_leaf_truncates_long_messages():
 @pytest.mark.parametrize(
     "category",
     [
+        "tool_error",
+        "tool_not_found",
+        "invalid_arguments",
+        "execution_error",
         "auth_failed",
         "bad_url",
         "transport_mismatch",
@@ -145,6 +153,59 @@ def test_message_table_covers_both_languages(category):
 
     assert zh and en
     assert zh != en
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+@pytest.mark.parametrize("category", ["tool_error", "tool_not_found"])
+def test_tool_failure_messages_add_sanitized_attribution(lang, category):
+    leaf = MCPToolResultError(tool="chart", server="http://fixture/mcp") if category == "tool_error" \
+        else MCPToolNotFoundError(tool="chart", server="http://fixture/mcp")
+    leaf.__cause__ = McpError(ErrorData(code=-32603, message="Cannot read secret-private texture", data=None))
+
+    message = mcp_failure_message(category, lang, leaf=leaf)
+
+    assert "chart" in message and "http://fixture/mcp" in message
+    assert "secret-private" not in message
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_tool_error_message_falls_back_to_server_attribution(lang):
+    message = mcp_failure_message("tool_error", lang, server="http://fixture/mcp", leaf=RuntimeError("boom"))
+
+    assert "http://fixture/mcp" in message
+    # The unattributed leaf is a protocol carrier, not a usable attribution.
+    assert "RuntimeError" not in message
+
+
+def test_tool_error_message_without_attribution_keeps_plain_copy():
+    zh = mcp_failure_message("tool_error", "zh", leaf=RuntimeError("boom"))
+    en = mcp_failure_message("tool_error", "en")
+
+    assert zh == "MCP 工具执行失败，请检查该工具的服务日志。"
+    assert en == "MCP tool execution failed. Check its service logs."
+
+
+def test_tool_result_error_carries_only_sanitized_attribution():
+    attributed = MCPToolResultError(tool="chart", server="http://fixture/mcp")
+    empty = MCPToolResultError()
+
+    assert (attributed.tool, attributed.server) == ("chart", "http://fixture/mcp")
+    assert str(attributed) == "chart http://fixture/mcp"
+    assert (empty.tool, empty.server) == (None, None)
+    assert str(empty) == ""
+    # The constructor never sees the protocol payload; it travels on __cause__.
+    assert "secret" not in str(MCPToolResultError(tool="chart", server=None))
+
+
+def test_worker_detail_categories_render_fixed_copies():
+    # Historical worker reads strip the "mcp_" prefix from ModelError categories
+    # such as mcp_execution_error / mcp_invalid_arguments; both must resolve to
+    # a fixed bilingual copy instead of the "unknown failure" leaf fallback.
+    for category in ("execution_error", "invalid_arguments"):
+        zh = mcp_failure_message(category, "zh")
+        en = mcp_failure_message(category, "en")
+        assert "unknown failure" not in zh and "unknown failure" not in en
+        assert zh and en and zh != en
 
 
 def test_connection_refused_message_includes_server():

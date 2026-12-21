@@ -183,13 +183,14 @@ async def test_successful_disconnect_closes_stack_and_clears_all_transport_refer
 @pytest.mark.parametrize("lang,expected", [("zh", "执行失败"), ("en", "execution failed")])
 def test_mcp_server_internal_error_is_execution_failure_without_payload_leak(lang, expected):
     inner = McpError(ErrorData(code=-32603, message="Cannot read secret-private texture", data=None))
-    tool_error = MCPToolResultError()
+    tool_error = MCPToolResultError(tool="chart", server="http://fixture/mcp")
     tool_error.__cause__ = inner
     outer = RuntimeError("native wrapper")
     outer.__cause__ = tool_error
     result = failure_error(outer, request_id="run", lang=lang, source="mcp", name="chart")
     assert result.category == "mcp_tool_error"
     assert expected in result.safe_message
+    assert "http://fixture/mcp" in result.safe_message
     assert "secret-private" not in result.safe_message
     assert not result.retryable
 
@@ -214,6 +215,10 @@ async def test_internal_error_is_marked_only_after_dispatch(monkeypatch, code, c
     assert classify_mcp_failure(failure.value)[0] == category
     assert classify_mcp_failure(original)[0] == "protocol_error"
     if code == -32603:
+        # The boundary carries sanitized tool/server attribution; the raw
+        # protocol payload stays on __cause__, out of user-facing messages.
+        assert (failure.value.tool, failure.value.server) == ("remote", "http://fixture/mcp")
         assert failure.value.__cause__ is original
+        assert "private server response" not in str(failure.value)
     else:
         assert failure.value is original
