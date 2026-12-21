@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -80,6 +81,20 @@ TEST_KEYS = ("FUTURE_BATCH_KEY",)
 TEST_TRIGGERS = ("env_import_reject", "env_import_stall")
 SEED_TIME = "2026-01-01 00:00:00"
 MIGRATION_TABLE_SHAPE = None
+DOCKER_MANAGEMENT_IMAGE = os.environ.get(
+    "NEXENT_E2E_MANAGEMENT_IMAGE", "nexent/nexent-management:latest"
+)
+DOCKER_POSTGRES_IMAGE = os.environ.get(
+    "NEXENT_E2E_POSTGRES_IMAGE", "postgres:15-alpine"
+)
+DOCKER_POSTGRES_PASSWORD = "nexent-e2e-postgres"
+DOCKER_PAGE_KEY = "MAX_CONVERSATION_TURNS"
+DOCKER_PAGE_VALUE = 321
+DOCKER_PAGE_ENV_VALUE = "456"
+DOCKER_FRACTIONAL_PARALLEL_TIMEOUT = "121.5"
+DOCKER_MMR_CANDIDATE = "40"
+DOCKER_MMR_FINAL = "50"
+DOCKER_MMR_CONVERGED = 40
 
 
 @pytest.fixture(scope="module")
@@ -521,6 +536,292 @@ def _docker_publish_function():
     )
     assert match, "publish_shared_workbench not found in deploy/docker/deploy.sh"
     return match.group()
+
+
+def _docker_run(arguments, *, timeout=240, env=None):
+    return subprocess.run(
+        ["docker", *arguments],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+    )
+
+
+def _require_docker_publication_prerequisites():
+    reason = None
+    try:
+        if shutil.which("docker") is None:
+            reason = "real Docker publication requires the docker CLI"
+        elif _docker_run(["info"], timeout=30).returncode != 0:
+            reason = "real Docker publication requires a running Docker daemon"
+        elif _docker_run(["compose", "version"], timeout=30).returncode != 0:
+            reason = "real Docker publication requires Docker Compose v2"
+        else:
+            missing = [
+                image
+                for image in (DOCKER_MANAGEMENT_IMAGE, DOCKER_POSTGRES_IMAGE)
+                if _docker_run(["image", "inspect", image], timeout=30).returncode
+                != 0
+            ]
+            if missing:
+                reason = (
+                    "real Docker publication requires local images: "
+                    + ", ".join(missing)
+                )
+    except (OSError, subprocess.SubprocessError) as error:
+        reason = f"real Docker publication is unavailable: {error}"
+    if reason is None:
+        return
+    if os.environ.get("NEXENT_E2E_REQUIRE_DOCKER") == "1":
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
+def _isolate_compose_text(text, network_name):
+    text = re.sub(r"(?m)^\s*container_name:.*\n", "", text)
+    text = re.sub(r"(?m)^(\s+)ports:\n(?:\1\s+-\s+.*\n)+", "", text)
+    return text.replace("name: nexent_network", f"name: {network_name}")
+
+
+def _prepare_isolated_docker_project(tmp_path, project_name, managed_environment):
+    network_name = f"{project_name}_network"
+    project_root = tmp_path / "docker-project"
+    compose_dir = project_root / "deploy" / "docker" / "compose"
+    compose_dir.mkdir(parents=True)
+    shutil.copytree(
+        REPO_ROOT / "deploy/docker/compose", compose_dir, dirs_exist_ok=True
+    )
+    shutil.copytree(REPO_ROOT / "deploy/sql", project_root / "deploy" / "sql")
+    env_dir = project_root / "deploy" / "env"
+    env_dir.mkdir(parents=True)
+    shutil.copy2(ENV_EXAMPLE, env_dir / ".env.example")
+    shutil.copy2(
+        REPO_ROOT / "deploy/env/monitoring.env.example",
+        env_dir / "monitoring.env",
+    )
+    for compose_file in compose_dir.glob("*.yml"):
+        compose_file.write_text(
+            _isolate_compose_text(
+                compose_file.read_text(encoding="utf-8"), network_name
+            ),
+            encoding="utf-8",
+        )
+    root_dir = tmp_path / "docker-root"
+    user_dir = tmp_path / "docker-user"
+    for relative in (
+        "elasticsearch",
+        "postgresql",
+        "minio/data",
+        "redis",
+        "memory-provider-plugins",
+        "agent-workspace",
+        "project-config",
+        "logs",
+        "trajectory",
+        "nginx/ssl",
+        "nginx/routes.d",
+        "openssh-server/ssh-keys",
+    ):
+        (root_dir / relative).mkdir(parents=True, exist_ok=True)
+    shutil.copytree(
+        REPO_ROOT / "deploy/docker/assets/official-skills-zip",
+        user_dir / "official-skills-zip",
+        dirs_exist_ok=True,
+    )
+    official_agents = REPO_ROOT / "deploy/official-agents"
+    if official_agents.is_dir():
+        shutil.copytree(
+            official_agents, user_dir / "official-agents", dirs_exist_ok=True
+        )
+    deployment_environment = {
+        "ROOT_DIR": str(root_dir),
+        "NEXENT_USER_DIR": str(user_dir),
+        "DEPLOYMENT_VERSION": "full",
+        "NEXENT_MANAGEMENT_IMAGE": DOCKER_MANAGEMENT_IMAGE,
+        "POSTGRESQL_IMAGE": DOCKER_POSTGRES_IMAGE,
+        "ELASTICSEARCH_IMAGE": "docker.elastic.co/elasticsearch/elasticsearch:8.17.4",
+        "MINIO_IMAGE": "minio/minio:RELEASE.2024-12-18T13-15-44Z",
+        "REDIS_IMAGE": "redis:alpine",
+        "OPENSSH_SERVER_IMAGE": "nexent/nexent-ubuntu-terminal:latest",
+        "NEXENT_RUNTIME_IMAGE": "nexent/nexent-runtime:latest",
+        "NEXENT_GATEWAY_IMAGE": "nexent/nexent-gateway:latest",
+        "NEXENT_WEB_IMAGE": "nexent/nexent-web:latest",
+        "NEXENT_DATA_PROCESS_IMAGE": "nexent/nexent-data-process:latest",
+        "NEXENT_POSTGRES_PASSWORD": DOCKER_POSTGRES_PASSWORD,
+        "POSTGRES_HOST": "nexent-postgresql",
+        "POSTGRES_PORT": "5432",
+        "POSTGRES_USER": "root",
+        "POSTGRES_DB": "nexent",
+        "JWT_SECRET": "nexent-e2e-jwt-secret-0123456789abcdef0123456789abcdef",
+        "MINIO_ACCESS_KEY": "nexent-e2e",
+        "MINIO_SECRET_KEY": "nexent-e2e-secret",
+        "MINIO_ROOT_USER": "nexent-e2e",
+        "MINIO_ROOT_PASSWORD": "nexent-e2e-secret",
+        "NEXENT_SQL_FILES_CHECKSUM": "",
+        "NEXENT_WEB_TLS_CERT_SHA256": "",
+        "NEXT_PUBLIC_SHARE_BASE_URL": "",
+        "SHARE_BASE_URL": "",
+        "SSH_PASSWORD": "nexent-e2e",
+        "SSH_USERNAME": "linuxserver.io",
+        "TERMINAL_MOUNT_DIR": str(root_dir / "agent-workspace"),
+    }
+    deployment_environment.update(managed_environment)
+    env_lines = [ENV_EXAMPLE.read_text(encoding="utf-8").rstrip("\n"), ""]
+    for key, value in sorted(deployment_environment.items()):
+        env_lines.append(f"{key}={shlex.quote(str(value))}")
+    env_file = env_dir / ".env"
+    env_file.write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+    return {
+        "project_name": project_name,
+        "network_name": network_name,
+        "project_root": project_root,
+        "compose_dir": compose_dir,
+        "compose_file": compose_dir / "docker-compose.yml",
+        "env_file": env_file,
+    }
+
+
+def _write_v2_9_0_sql_tree(tmp_path):
+    baseline_sql = tmp_path / "v2.9.0-sql"
+    migrations_dir = baseline_sql / "migrations"
+    migrations_dir.mkdir(parents=True)
+    shutil.copy2(INIT_SQL, baseline_sql / "init.sql")
+    copied = []
+    for path in _sorted_migration_files():
+        if path.name in V2_9_0_POST_RELEASE_MIGRATIONS:
+            continue
+        shutil.copy2(path, migrations_dir / path.name)
+        copied.append(path.name)
+        if path.name == V2_9_0_LAST_MIGRATION:
+            break
+    assert V2_9_0_LAST_MIGRATION in copied
+    tools_dir = baseline_sql / "tools" / "supabase_to_postgres"
+    tools_dir.mkdir(parents=True)
+    shutil.copy2(
+        SQL_ROOT / "tools/supabase_to_postgres/preserve_legacy_emails.sql",
+        tools_dir / "preserve_legacy_emails.sql",
+    )
+    return baseline_sql
+
+
+def _docker_exec_psql(container_id, query, *, timeout=60):
+    result = _docker_run(
+        [
+            "exec",
+            container_id,
+            "psql",
+            "-U",
+            "root",
+            "-d",
+            "nexent",
+            "-X",
+            "-qAt",
+            "-F",
+            "\t",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            query,
+        ],
+        timeout=timeout,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def _docker_configuration_rows(container_id):
+    output = _docker_exec_psql(
+        container_id,
+        "SELECT configuration_key, configuration_value::text, updated_by, "
+        "(update_time > create_time)::text, update_time::text "
+        "FROM nexent.sys_configuration_t "
+        "WHERE delete_flag = 'N' ORDER BY configuration_key",
+    )
+    rows = {}
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        key, raw_value, updated_by, newer, update_time = line.split("\t", 4)
+        rows[key] = (json.loads(raw_value), updated_by, newer == "true", update_time)
+    return rows
+
+
+def _docker_migration_executed_at(container_id, migration_id):
+    escaped = migration_id.replace("'", "''")
+    output = _docker_exec_psql(
+        container_id,
+        "SELECT executed_at::text FROM nexent.schema_migrations "
+        f"WHERE migration_id = '{escaped}'",
+    ).strip()
+    return output or None
+
+
+def _docker_active_keys(container_id):
+    output = _docker_exec_psql(
+        container_id,
+        "SELECT configuration_key FROM nexent.sys_configuration_t "
+        "WHERE delete_flag = 'N' ORDER BY configuration_key",
+    )
+    keys = [line for line in output.splitlines() if line.strip()]
+    assert len(keys) == len(set(keys)), f"duplicate active keys: {keys}"
+    return set(keys)
+
+
+def _docker_compose(project, *arguments, timeout=240):
+    environment = dict(os.environ)
+    assignments = re.findall(
+        r"(?m)^([A-Za-z_][A-Za-z0-9_]*)=",
+        project["env_file"].read_text(encoding="utf-8"),
+    )
+    for key in assignments:
+        environment.pop(key, None)
+    return _docker_run(
+        [
+            "compose",
+            "--env-file",
+            str(project["env_file"]),
+            "-p",
+            project["project_name"],
+            "-f",
+            str(project["compose_file"]),
+            *arguments,
+        ],
+        timeout=timeout,
+        env=environment,
+    )
+
+
+def _run_real_docker_publication(project):
+    source = _docker_publish_function().replace(
+        "-p nexent", f"-p {project['project_name']}"
+    )
+    publish_script = project["project_root"].parent / "publish_shared_workbench.sh"
+    publish_script.write_text(source, encoding="utf-8")
+    unset_keys = " ".join(MANAGED_KEYS)
+    script = f"""
+set -euo pipefail
+source "{COMMON_SH}"
+source "{publish_script}"
+unset {unset_keys}
+deployment_source_root_env "{project['project_root']}" "{project['project_root']}/docker"
+ROOT_ENV_FILE="$DEPLOYMENT_ROOT_ENV"
+COMPOSE_DIR="{project['compose_dir']}"
+COMPOSE_FILE_SUFFIX=".yml"
+DEPLOYMENT_SELECTED_DOCKER_SERVICES="nexent-config nexent-runtime"
+docker_compose_command="docker compose"
+publish_shared_workbench
+"""
+    environment = dict(os.environ)
+    environment.pop("NEXENT_DEPLOY_LOG_FILE", None)
+    environment.pop("NEXENT_DEPLOY_PROMPT_FD", None)
+    return subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env=environment,
+    )
 
 
 def _command_environment(application_name="nexent-env-import-e2e"):
@@ -1386,6 +1687,211 @@ publish_shared_workbench
     assert "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS=6" in merged_env
     assignments = set(re.findall(r"(?m)^([A-Z0-9_]+)=", ENV_EXAMPLE.read_text(encoding="utf-8")))
     assert set(MANAGED_KEYS).isdisjoint(assignments)
+
+
+@pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
+@pytest.mark.stage("D3")
+def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
+    tmp_path,
+):
+    """Upgrade v2.9.0 through the real image, Compose file and deploy function."""
+    _require_docker_publication_prerequisites()
+    managed_environment = {
+        key: _distinct_environment_value(key) for key in MANAGED_KEYS
+    }
+    managed_environment.update(
+        {
+            "MAX_GROUP_MEMBERS": "2000",
+            "MCP_REQUEST_TIMEOUT_SECONDS": "25",
+            "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS": "90",
+            "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": (
+                DOCKER_FRACTIONAL_PARALLEL_TIMEOUT
+            ),
+            DOCKER_PAGE_KEY: DOCKER_PAGE_ENV_VALUE,
+            "MMR_CANDIDATE_TOP_K": DOCKER_MMR_CANDIDATE,
+            "MMR_FINAL_TOP_K": DOCKER_MMR_FINAL,
+        }
+    )
+    project_name = f"nexent-e2e-{uuid.uuid4().hex[:10]}"
+    project = _prepare_isolated_docker_project(
+        tmp_path, project_name, managed_environment
+    )
+    baseline_container = f"{project_name}-baseline-migrations"
+    try:
+        config = _docker_compose(project, "config", "--quiet", timeout=60)
+        assert config.returncode == 0, config.stdout + config.stderr
+        started = _docker_compose(
+            project, "up", "-d", "nexent-postgresql", timeout=180
+        )
+        assert started.returncode == 0, started.stdout + started.stderr
+        postgres_id = (
+            _docker_compose(project, "ps", "-q", "nexent-postgresql", timeout=60)
+            .stdout.strip()
+            .splitlines()[-1]
+        )
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            ready = _docker_run(
+                ["exec", postgres_id, "pg_isready", "-U", "root", "-d", "nexent"],
+                timeout=10,
+            )
+            if ready.returncode == 0:
+                break
+            time.sleep(1)
+        else:
+            raise AssertionError("real Docker PostgreSQL did not become ready")
+
+        baseline_sql = _write_v2_9_0_sql_tree(tmp_path)
+        baseline = _docker_run(
+            [
+                "run",
+                "--rm",
+                "--name",
+                baseline_container,
+                "--network",
+                project["network_name"],
+                "--entrypoint",
+                "/opt/nexent/scripts/run-sql-migrations.sh",
+                "-v",
+                f"{baseline_sql}:/opt/nexent/sql:ro",
+                "-e",
+                "POSTGRES_HOST=nexent-postgresql",
+                "-e",
+                "POSTGRES_PORT=5432",
+                "-e",
+                "POSTGRES_USER=root",
+                "-e",
+                "POSTGRES_DB=nexent",
+                "-e",
+                f"NEXENT_POSTGRES_PASSWORD={DOCKER_POSTGRES_PASSWORD}",
+                "-e",
+                "NEXENT_APP_VERSION=v2.9.0",
+                "-e",
+                "NEXENT_SQL_STARTUP_MODE=migrate",
+                DOCKER_MANAGEMENT_IMAGE,
+                "--migrate",
+            ],
+            timeout=240,
+        )
+        assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+        baseline_keys = _docker_active_keys(postgres_id)
+        assert baseline_keys == set(V2_9_0_ACTIVE_KEYS)
+        assert "MAX_GROUP_MEMBERS" not in baseline_keys
+
+        page_saved = _docker_exec_psql(
+            postgres_id,
+            "UPDATE nexent.sys_configuration_t "
+            f"SET configuration_value = '{DOCKER_PAGE_VALUE}'::jsonb, "
+            "updated_by = 'operator', "
+            "update_time = create_time + interval '1 second' "
+            f"WHERE configuration_key = '{DOCKER_PAGE_KEY}' "
+            "AND delete_flag = 'N' RETURNING 1",
+        )
+        assert page_saved.strip() == "1"
+        baseline_rows = _docker_configuration_rows(postgres_id)
+        assert baseline_rows[DOCKER_PAGE_KEY][0] == DOCKER_PAGE_VALUE
+        assert baseline_rows[DOCKER_PAGE_KEY][1] == "operator"
+        v2_9_0_executed_at = _docker_migration_executed_at(
+            postgres_id, V2_9_0_LAST_MIGRATION
+        )
+        assert v2_9_0_executed_at is not None
+
+        first = _run_real_docker_publication(project)
+        first_output = first.stdout + first.stderr
+        assert first.returncode == 0, first_output
+        assert (
+            "Imported 41 system configuration values before the SQL seed"
+            in first_output
+        )
+        assert (
+            "Adjusted conflicting environment values for MMR_FINAL_TOP_K"
+            in first_output
+        )
+        assert (
+            "[sql-migrations] apply v2.9.0_020_retire_obsolete_skill_listings.sql"
+            in first_output
+        )
+        assert "[sql-migrations] reapply v2.9.0_merged_migrations.sql" in first_output
+        assert (
+            "[sql-migrations] apply v2.9.2_003_system_configuration_hot_batch2.sql"
+            in first_output
+        )
+        assert '"workbench_main"' in first_output
+
+        rows = _docker_configuration_rows(postgres_id)
+        assert set(rows) == set(MANAGED_KEYS)
+        for key in MANAGED_KEYS:
+            if key == DOCKER_PAGE_KEY:
+                assert rows[key][0] == DOCKER_PAGE_VALUE
+                assert rows[key][1] == "operator"
+                continue
+            if key == "MMR_FINAL_TOP_K":
+                expected = DOCKER_MMR_CONVERGED
+            else:
+                expected = _parsed_environment_value(
+                    key, managed_environment[key]
+                )
+            assert rows[key][0] == expected, (key, rows[key], expected)
+            assert rows[key][1] == "system", (key, rows[key])
+            assert rows[key][2] is True, (key, rows[key])
+        assert rows["MMR_CANDIDATE_TOP_K"][0] == int(DOCKER_MMR_CANDIDATE)
+        assert rows["MMR_FINAL_TOP_K"][0] <= rows["MMR_CANDIDATE_TOP_K"][0]
+        assert rows["MCP_REQUEST_TIMEOUT_SECONDS"][0] == 25.0
+        assert rows["RUNTIME_MCP_TOOL_TIMEOUT_SECONDS"][0] == 90.0
+        assert rows["RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS"][0] == float(
+            DOCKER_FRACTIONAL_PARALLEL_TIMEOUT
+        )
+
+        assert (
+            _docker_migration_executed_at(
+                postgres_id, "v2.9.0_020_retire_obsolete_skill_listings.sql"
+            )
+            is not None
+        )
+        replayed_at = _docker_migration_executed_at(
+            postgres_id, V2_9_0_LAST_MIGRATION
+        )
+        assert replayed_at is not None
+        assert replayed_at > v2_9_0_executed_at
+        assert (
+            _docker_migration_executed_at(postgres_id, BATCH_TWO_MIGRATION_ID)
+            is not None
+        )
+
+        merged_env = project["env_file"].read_text(encoding="utf-8")
+        for key, raw_value in managed_environment.items():
+            assert f"{key}={raw_value}" in merged_env
+        assignments = set(
+            re.findall(
+                r"(?m)^([A-Z0-9_]+)=",
+                ENV_EXAMPLE.read_text(encoding="utf-8"),
+            )
+        )
+        assert set(MANAGED_KEYS).isdisjoint(assignments)
+
+        rows_before_second = _docker_configuration_rows(postgres_id)
+        second = _run_real_docker_publication(project)
+        second_output = second.stdout + second.stderr
+        assert second.returncode == 0, second_output
+        assert (
+            "System configuration environment import finished; 0 values written"
+            in second_output
+        )
+        assert (
+            "[sql-migrations] skip v2.9.0_020_retire_obsolete_skill_listings.sql"
+            in second_output
+        )
+        assert "[sql-migrations] skip v2.9.0_merged_migrations.sql" in second_output
+        assert (
+            "[sql-migrations] skip v2.9.2_003_system_configuration_hot_batch2.sql"
+            in second_output
+        )
+        assert _docker_configuration_rows(postgres_id) == rows_before_second
+    finally:
+        _docker_compose(
+            project, "down", "--volumes", "--remove-orphans", timeout=180
+        )
+        _docker_run(["rm", "-f", baseline_container], timeout=60)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")

@@ -24,6 +24,7 @@ acceptance_bindings:
   AC-16: [test_old_env_values_survive_deployment_merge_and_import]
   AC-17: [test_conflicting_mmr_environment_values_are_imported_as_a_valid_pair, test_page_saved_mmr_final_wins_over_conflicting_environment_candidate, test_page_saved_mmr_candidate_wins_over_conflicting_environment_final]
   AC-18: [test_real_docker_deploy_publication_imports_before_migrations]
+  AC-19: [test_real_docker_compose_upgrade_imports_env_and_publishes_workbench]
 preparation:
   families: []
   anchors: false
@@ -59,4 +60,17 @@ notes: >-
   without waiting minutes, while the remaining command cases invoke the real
   module entry point. Launcher call order and failure tolerance across every
   startup mode stay covered by test/backend/deploy/test_ops_monitoring_bootstrap.py.
+  AC-19 runs when a Docker daemon, Compose v2, nexent/nexent-management:latest
+  (override with NEXENT_E2E_MANAGEMENT_IMAGE) and postgres:15-alpine (override
+  with NEXENT_E2E_POSTGRES_IMAGE) are available; otherwise it skips unless
+  NEXENT_E2E_REQUIRE_DOCKER=1 is set. It copies the real Compose files into an
+  isolated project, strips fixed container names and published ports, uses a
+  unique project and network, starts a real PostgreSQL container, applies the
+  exact v2.9.0 baseline through the built management image, saves one page
+  value, writes user values for every managed key including a fractional
+  RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS and conflicting MMR values, then
+  runs the real deploy.sh publish_shared_workbench twice against the real
+  containers. It asserts all 42 stored keys, page precedence, MMR convergence,
+  migration ledger replay, Workbench publication and second-run idempotency,
+  and removes its own project containers, network and volumes.
   No shared assets are retained.
