@@ -9,7 +9,7 @@ from tools.nl2agent.binding_facts import verified_binding_facts
 from tools.nl2agent.catalog import build_creator_catalog, recommendation_catalogs
 from tools.nl2agent.installable_catalog import project_installable_catalog
 from permission.authorization.tool_access import ToolDenylist
-from management.services.agent import nl2agent
+from management.services.agent.nl2agent import drafts as nl2agent
 from permission.resources import denylist as resource_denylist
 from management.services.skill import service as skill_service
 from management.services.tool import configuration

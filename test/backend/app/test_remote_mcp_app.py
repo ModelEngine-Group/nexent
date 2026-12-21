@@ -323,6 +323,7 @@ class TestAddFromConfig:
         assert '"status": "error"' in resp.text
         assert '"code": "120104"' in resp.text
         assert '"limit": 1000' in resp.text
+        assert "maximum 1000" not in resp.text
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.upload_and_start_mcp_image')
@@ -382,6 +383,11 @@ class TestAddFromConfig:
         assert '"detail": "The uploaded archive is not approved"' in streaming_response.text
         assert json_response.status_code == HTTPStatus.BAD_REQUEST
         assert json_response.json()["detail"] == "The uploaded archive is not approved"
+
+        mock_upload.side_effect = McpValidationError("internal deployment details")
+        response = client.post("/mcp/upload-image/stream", **upload_args)
+        assert "internal deployment details" not in response.text
+        assert "Invalid MCP image or configuration" in response.text
 
 
 # ============================================================================

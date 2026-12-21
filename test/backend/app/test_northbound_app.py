@@ -18,7 +18,7 @@ from io import BytesIO
 with pytest.MonkeyPatch.context() as import_mocks:
     import_mocks.setitem(sys.modules, "management.services.agent.configuration", MagicMock())
     from management.api.northbound.routes import router
-    from management.services.permission.api_keys import api_key_actor
+    from management.services.permission.api_keys import ApiKeyChange, api_key_actor
 from contracts.errors.exceptions import (
     AppException,
     ConversationNotFoundError,
@@ -246,7 +246,7 @@ def test_refresh_api_key_endpoint_is_exposed_by_northbound_router():
     }
     with patch('management.api.northbound.routes._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
             patch('management.services.permission.api_keys.get_user_role_by_tenant', return_value="SU"), \
-            patch('management.api.northbound.routes.refresh_user_api_key', return_value=refreshed):
+            patch('management.api.northbound.routes.refresh_user_api_key', return_value=ApiKeyChange(**refreshed)):
         mock_ctx.return_value = ctx
 
         response = client.post(
@@ -279,7 +279,7 @@ def test_revoke_api_key_endpoint_forwards_email_target():
     ctx = MagicMock(user_id="admin-1", tenant_id="tenant-1", request_id="req-123")
     with patch("management.api.northbound.routes._get_northbound_context", new_callable=AsyncMock) as mock_ctx, \
             patch("management.services.permission.api_keys.get_user_role_by_tenant", return_value="ADMIN"), \
-            patch("management.api.northbound.routes.revoke_user_api_keys", return_value={"revoked_count": 1}) as mock_revoke:
+            patch("management.api.northbound.routes.revoke_user_api_keys", return_value=ApiKeyChange("api-user-1", "api.user@example.com", 1, None)) as mock_revoke:
         mock_ctx.return_value = ctx
         response = client.delete(
             "/nb/v1/api-keys?email=api.user@example.com",

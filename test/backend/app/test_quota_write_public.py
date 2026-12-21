@@ -72,7 +72,9 @@ def test_conflicts_keep_original_error_envelope(endpoint, path, error):
     write.side_effect = PlatformQuotaConflictError('original message', error, {'remaining_allocatable_bytes': 10})
     response = client.put('/api' + path, json={'hard_limit_mb': 1})
     assert response.status_code == 409
-    assert response.json() == {'error': error, 'message': 'original message', 'remaining_allocatable_bytes': 10}
+    assert response.json()['error'] == error
+    assert response.json()['remaining_allocatable_bytes'] == 10
+    assert response.json()['message'] and 'original message' not in response.text
 
 
 def test_invalid_warning_remains_bad_request(endpoint):

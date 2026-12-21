@@ -39,7 +39,7 @@ from nexent.storage.errors import (
 from nexent.storage.models import OperationContext
 
 from infrastructure.storage.knowledge.cleanse import knowledge_resource_ports
-from management.services.knowledge_base.ingestion_metrics import (
+from management.utils.ingestion_metrics import (
     set_span_attributes,
     trace_knowledge_operation,
 )

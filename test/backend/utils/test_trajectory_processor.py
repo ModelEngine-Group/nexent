@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import time
 from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
@@ -177,7 +178,8 @@ def test_server_message_identity_reaches_root_and_manifest(capture):
 
 def test_local_span_duration_is_monotonic_and_does_not_change_remote_span(capture, monkeypatch):
     clock = SimpleNamespace(value=10.0)
-    monkeypatch.setattr("nexent.monitor.trajectory.processor.time.perf_counter", lambda: clock.value)
+    monkeypatch.setattr("nexent.monitor.trajectory.processor.time",
+                        SimpleNamespace(perf_counter=lambda: clock.value, monotonic=time.monotonic))
     remote = InMemorySpanExporter()
     capture.provider.add_span_processor(MonitoringSpanProcessor(SimpleSpanProcessor(remote)))
     with capture.tracer.start_as_current_span("agent.run"):
@@ -196,7 +198,8 @@ def test_local_span_duration_is_monotonic_and_does_not_change_remote_span(captur
 @pytest.mark.parametrize("elapsed", [-1.0, float("nan"), float("inf")])
 def test_invalid_local_clock_keeps_completed_business_and_unknown_duration(capture, monkeypatch, elapsed):
     clock = SimpleNamespace(value=10.0)
-    monkeypatch.setattr("nexent.monitor.trajectory.processor.time.perf_counter", lambda: clock.value)
+    monkeypatch.setattr("nexent.monitor.trajectory.processor.time",
+                        SimpleNamespace(perf_counter=lambda: clock.value, monotonic=time.monotonic))
     with capture.tracer.start_as_current_span("agent.run"):
         clock.value += elapsed
     assert capture.processor.force_flush(2000)
@@ -209,7 +212,8 @@ def test_invalid_local_clock_keeps_completed_business_and_unknown_duration(captu
 @pytest.mark.parametrize("duration", [0, 7])
 def test_sdk_reported_duration_takes_priority_over_local_observer(capture, monkeypatch, duration):
     clock = SimpleNamespace(value=10.0)
-    monkeypatch.setattr("nexent.monitor.trajectory.processor.time.perf_counter", lambda: clock.value)
+    monkeypatch.setattr("nexent.monitor.trajectory.processor.time",
+                        SimpleNamespace(perf_counter=lambda: clock.value, monotonic=time.monotonic))
     with capture.tracer.start_as_current_span("agent.run", attributes={"nexent.duration_ms": duration}):
         clock.value = 11.0
     assert capture.processor.force_flush(2000)
@@ -220,7 +224,8 @@ def test_sdk_reported_duration_takes_priority_over_local_observer(capture, monke
 @pytest.mark.parametrize("prefix", ["", "nexent.local."])
 def test_sdk_unavailable_duration_prevents_local_fallback(capture, monkeypatch, prefix):
     clock = SimpleNamespace(value=10.0)
-    monkeypatch.setattr("nexent.monitor.trajectory.processor.time.perf_counter", lambda: clock.value)
+    monkeypatch.setattr("nexent.monitor.trajectory.processor.time",
+                        SimpleNamespace(perf_counter=lambda: clock.value, monotonic=time.monotonic))
     with capture.tracer.start_as_current_span(
         "agent.run", attributes={f"{prefix}nexent.availability.duration_ms": "not_captured"},
     ):

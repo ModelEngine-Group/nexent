@@ -14,8 +14,7 @@ from unittest.mock import MagicMock, patch
 # Mock database modules before importing the service
 import sys
 _agent_db_mock = MagicMock()
-sys.modules['management.db.agent.repository'] = _agent_db_mock
-sys.modules['management.db.agent.repository'] = _agent_db_mock
+sys.modules['infrastructure.rdb.agent_snapshot_records'] = _agent_db_mock
 
 
 class TestResolveBaseUrl:
@@ -615,10 +614,10 @@ class TestGetAgentCardEdgeCases:
         with patch("management.services.a2a.service.a2a_agent_db") as mock_db:
             mock_db.get_server_agent_by_endpoint.return_value = mock_server_agent
 
-            # Mock the management.db.agent.repository module that is imported inside get_agent_card
+            # Mock the infrastructure.rdb.agent_snapshot_records module that is imported inside get_agent_card
             mock_agent_db_module = MagicMock()
             mock_agent_db_module.search_agent_info_by_agent_id.return_value = mock_agent_info
-            with patch.dict("sys.modules", {"management.db.agent.repository": mock_agent_db_module}):
+            with patch.dict("sys.modules", {"infrastructure.rdb.agent_snapshot_records": mock_agent_db_module}):
                 with patch("management.services.a2a.service.CONFIGURED_NORTHBOUND_EXTERNAL_URL", "https://api.example.com"):
                     result = service.get_agent_card("test-endpoint")
 

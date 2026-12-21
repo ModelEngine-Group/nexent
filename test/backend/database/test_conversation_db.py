@@ -133,6 +133,7 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
 # Stub db_models with attributes referenced by the module
 db_models_mod = types.ModuleType("management.db.models")
+db_models_mod.conversation_history_turn_key = MagicMock()
 
 
 class ConversationRecord:

@@ -133,7 +133,7 @@ async def test_email_recommendation_evidence_survives_reauthorization():
         "resource_revisions": {item["candidate_ref"]: resource_revision(item) for item in authorized},
     }
     scope = Mock(tenant_id=tenant)
-    sources = ResourceSources(AsyncMock(return_value=raw), AsyncMock(return_value=[]), AsyncMock(), AsyncMock())
+    sources = ResourceSources(AsyncMock(), AsyncMock(return_value=raw), AsyncMock(return_value=[]), AsyncMock(), AsyncMock())
     state = {"requirements": {"r1": row}, "batch": {"id": "batch1", "requirements": ["r1"]}}
     result = await _authorized_batch_result(scope, state, sources=sources)
     assert len(result["requirements"][0]["installed_candidates"]) == 2

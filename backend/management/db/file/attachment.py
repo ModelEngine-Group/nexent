@@ -16,7 +16,7 @@ from infrastructure.object_storage.client import minio_client
 from infrastructure.object_storage.read_access import (
     normalize_object_location,
 )
-from management.services.knowledge_base.ingestion_metrics import (
+from management.utils.ingestion_metrics import (
     set_span_attributes,
     trace_knowledge_operation,
 )

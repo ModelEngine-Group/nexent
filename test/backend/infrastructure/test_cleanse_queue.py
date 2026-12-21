@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from nexent.storage.errors import OutcomeUnknown
 
-from infrastructure.storage.knowledge import cleanse as composition
+from management.services.file.cleanse import queue as composition
 from test.backend.services.test_cleanse_jobs import context
 
 
@@ -14,8 +14,8 @@ from test.backend.services.test_cleanse_jobs import context
 def test_queue_factory_owns_tenant_queue_and_kv(mocker, failure):
     mocker.patch.object(
         composition,
-        "queue_environment",
-        return_value=SimpleNamespace(
+        "environment",
+        SimpleNamespace(
             REDIS_URL="redis://localhost:6379/0",
             REDIS_BACKEND_URL="redis://localhost:6379/1",
         ),

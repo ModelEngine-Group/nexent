@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from agentos.errors import ConversationRunError
 from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
@@ -235,7 +236,7 @@ async def test_confirmation_failure_stops_owned_run_before_releasing_admission(f
         operations.append("stop")
 
     client.stop_run = AsyncMock(side_effect=stop)
-    with pytest.raises(HTTPException) as conflict:
+    with pytest.raises(ConversationRunError) as conflict:
         await prepared_turn.start_turn(PAYLOAD, AgentRequest.model_validate(PAYLOAD.request), *OWNER, client)
 
     assert conflict.value.status_code == 409

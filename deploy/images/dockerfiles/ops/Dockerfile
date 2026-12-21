@@ -34,6 +34,8 @@ COPY deploy/sql/tools/ops/backfill_trajectory_summaries.py /opt/deploy/sql/tools
 COPY backend/permission /opt/backend/permission
 COPY web/server/monitoring/producer.py /opt/web/server/monitoring/
 COPY backend/tools/__init__.py /opt/backend/tools/
+COPY backend/tools/nl2agent/__init__.py /opt/backend/tools/nl2agent/
+COPY backend/tools/skill/__init__.py /opt/backend/tools/skill/
 COPY backend/tools/snapshot/monitoring.py /opt/backend/tools/snapshot/
 COPY infrastructure/system_configuration /opt/infrastructure/system_configuration
 COPY backend/__init__.py /opt/backend/

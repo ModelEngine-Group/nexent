@@ -96,7 +96,7 @@ class ExceptionHandlerMiddleware(BaseHTTPMiddleware):
                     status_code=413,
                     content={
                         "error": "TenantStorageFull",
-                        "message": str(exc),
+                        "message": "Tenant storage quota exceeded",
                         "usage_bytes": exc.usage_bytes,
                         "hard_limit_bytes": exc.hard_limit_bytes,
                         "exceeded_by_bytes": exc.exceeded_by_bytes,

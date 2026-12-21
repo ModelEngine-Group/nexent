@@ -16,7 +16,7 @@ def test_protocol_has_no_host_or_storage_dependency():
 
     assert client.AgentOSClient and server.AgentOSMiddleware and identity.ServicePrincipal
     assert set(protocol.OPERATIONS_BY_PATH).isdisjoint(protocol.MANAGEMENT_OPERATION_PATHS)
-    allowed = sys.stdlib_module_names | {"pydantic", "fastapi", "starlette", "httpx", "jwt", "agentos"}
+    allowed = sys.stdlib_module_names | {"pydantic", "fastapi", "starlette", "httpx", "jwt", "cryptography", "agentos"}
     for path in PACKAGE.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):

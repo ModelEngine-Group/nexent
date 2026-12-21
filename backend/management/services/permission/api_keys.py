@@ -4,6 +4,7 @@
 
 from management.db.identity.user_tenant import get_user_role_by_tenant
 import uuid
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from contracts.errors.exceptions import (
@@ -125,6 +126,31 @@ def create_api_users_batch(
     return created
 
 
+@dataclass(frozen=True)
+class ApiKeyChange:
+    """Keep the issued credential out of diagnostics and audit metadata."""
+
+    user_id: str
+    email: Optional[str]
+    revoked_count: int
+    api_key: Optional[str] = field(repr=False)
+
+    def audit_details(self) -> Dict[str, Any]:
+        return {
+            "target_user_id": self.user_id,
+            "target_email": self.email,
+            "revoked_count": self.revoked_count,
+        }
+
+    def response_data(self) -> Dict[str, Any]:
+        return {
+            "user_id": self.user_id,
+            "email": self.email,
+            "api_key": self.api_key,
+            "revoked_count": self.revoked_count,
+        }
+
+
 def refresh_user_api_key(
     *,
     actor_user_id: str,
@@ -132,7 +158,7 @@ def refresh_user_api_key(
     actor_role: str | tuple[str, ...],
     user_id: Optional[str] = None,
     email: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> ApiKeyChange:
     """Revoke all target keys and return one newly-created key."""
     _require_tenant_admin(actor_tenant_id, actor_role)
     target = _resolve_target(actor_tenant_id, user_id, email)
@@ -148,12 +174,12 @@ def refresh_user_api_key(
             db_session=session,
         )
 
-    return {
-        "user_id": target["user_id"],
-        "email": target.get("user_email"),
-        "api_key": token["access_key"],
-        "revoked_count": revoked_count,
-    }
+    return ApiKeyChange(
+        user_id=target["user_id"],
+        email=target.get("user_email"),
+        revoked_count=revoked_count,
+        api_key=token["access_key"],
+    )
 
 
 def revoke_user_api_keys(
@@ -163,19 +189,19 @@ def revoke_user_api_keys(
     actor_role: str | tuple[str, ...],
     user_id: Optional[str] = None,
     email: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> ApiKeyChange:
     """Soft-delete every active API key for a tenant user."""
     _require_tenant_admin(actor_tenant_id, actor_role)
     target = _resolve_target(actor_tenant_id, user_id, email)
     revoked_count = soft_delete_tokens_by_user(target["user_id"], actor_user_id)
     if revoked_count == 0:
         raise NotFoundException("The target user has no active API key")
-    return {
-        "user_id": target["user_id"],
-        "email": target.get("user_email"),
-        "api_key": None,
-        "revoked_count": revoked_count,
-    }
+    return ApiKeyChange(
+        user_id=target["user_id"],
+        email=target.get("user_email"),
+        revoked_count=revoked_count,
+        api_key=None,
+    )
 
 
 def list_tenant_api_keys(

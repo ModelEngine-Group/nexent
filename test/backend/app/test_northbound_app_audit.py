@@ -19,6 +19,7 @@ with pytest.MonkeyPatch.context() as import_mocks:
     from management.api.northbound.routes import router
 
 from management.services.northbound.service import NorthboundContext
+from management.services.permission.api_keys import ApiKeyChange
 
 app = FastAPI()
 app.include_router(router)
@@ -82,12 +83,12 @@ def test_api_users_batch_create_records_audit_entry(caplog, mocker):
 def test_northbound_api_key_refresh_records_audit_entry(caplog, mocker):
     """Refreshing a key through the northbound API records the caller, never the new key."""
     _stub_northbound_caller(mocker)
-    mocker.patch("management.api.northbound.routes.refresh_user_api_key", return_value={
-        "user_id": "user-1",
-        "email": "api.user@example.com",
-        "api_key": "nexent-secret-key",
-        "revoked_count": 1,
-    })
+    mocker.patch("management.api.northbound.routes.refresh_user_api_key", return_value=ApiKeyChange(
+        user_id="user-1",
+        email="api.user@example.com",
+        api_key="nexent-secret-key",
+        revoked_count=1,
+    ))
 
     with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
         response = client.post(
@@ -109,12 +110,12 @@ def test_northbound_api_key_refresh_records_audit_entry(caplog, mocker):
 def test_northbound_api_key_revoke_records_audit_entry(caplog, mocker):
     """Revoking keys through the northbound API records the caller and the revoked count."""
     _stub_northbound_caller(mocker)
-    mocker.patch("management.api.northbound.routes.revoke_user_api_keys", return_value={
-        "user_id": "user-1",
-        "email": None,
-        "api_key": None,
-        "revoked_count": 2,
-    })
+    mocker.patch("management.api.northbound.routes.revoke_user_api_keys", return_value=ApiKeyChange(
+        user_id="user-1",
+        email=None,
+        api_key=None,
+        revoked_count=2,
+    ))
 
     with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
         response = client.delete(

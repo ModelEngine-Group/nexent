@@ -29,7 +29,6 @@ MIGRATED_MODULES = {
     'file/processing/parser.py',
     'file/processing/process.py',
     'file/processing/root_process.py',
-    'knowledge_base/ingestion_metrics.py',
     'model/provider_url.py',
     'agent/nl2agent/configuration.py',
     'agent/nl2agent/knowledge_recommendations.py',

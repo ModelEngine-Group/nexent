@@ -4326,11 +4326,7 @@ class TestAdditionalAgentInfoCoverage:
     def test_inject_plan_tools_adds_tools_once(self):
         tools = []
         mock_tool_config.reset_mock()
-        first_tool = MagicMock()
-        first_tool.name = "create_plan"
-        second_tool = MagicMock()
-        second_tool.name = "update_plan_step"
-        mock_tool_config.side_effect = [first_tool, second_tool]
+        mock_tool_config.side_effect = lambda **values: types.SimpleNamespace(**{"usage": None, "origin_name": None, **values})
 
         try:
             with patch("nexent.core.agents.orchestration.builtin_tools.ToolConfig", mock_tool_config):

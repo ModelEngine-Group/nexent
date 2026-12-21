@@ -1817,41 +1817,23 @@ class TestSkillServiceGetSkillContent:
         assert result == ""
 
 
+@pytest.fixture
+def save_skill_binding(monkeypatch):
+    binding = MagicMock()
+    module = types.ModuleType("management.services.skill.shared_tool")
+    module.save_skill_binding = binding
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return binding
+
+
 class TestSkillServiceSkillInstances:
     """Test SkillService skill instance methods."""
 
-    def test_create_or_update_skill_instance_success(self):
-        """Test creating/updating skill instance."""
-        from management.db.skill import repository as skill_db_module
-        original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
-
-        mock_result = {
-            "skill_instance_id": 1,
-            "skill_id": 1,
-            "agent_id": 1,
-            "enabled": True
-        }
-
-        # Only test if the function exists in the real module
-        if original_func is not None:
-            setattr(skill_db_module, 'create_or_update_skill_by_skill_info', lambda *args, **kwargs: mock_result)
-            try:
-                service = SkillService()
-                service._overlay_params_from_local_config_yaml = lambda x: x
-
-                skill_info = {"skill_id": 1, "agent_id": 1, "enabled": True}
-                result = service.create_or_update_skill_instance(
-                    skill_info=skill_info,
-                    tenant_id="tenant1",
-                    user_id="user1"
-                )
-
-                assert result["skill_instance_id"] == 1
-            finally:
-                setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
-        else:
-            # Skip if real module not available
-            pytest.skip("management.db.skill.repository module not fully available")
+    def test_create_or_update_skill_instance_success(self, save_skill_binding):
+        skill_info = {"skill_id": 1, "agent_id": 1, "enabled": True}
+        result = SkillService().create_or_update_skill_instance(skill_info, "tenant1", "user1")
+        save_skill_binding.assert_called_once_with(skill_info, "tenant1", "user1", version_no=0)
+        assert result is save_skill_binding.return_value
 
     def test_list_skill_instances_returns_list(self):
         """Test listing skill instances returns list."""
@@ -3384,26 +3366,10 @@ class TestGetSkillScripts:
 class TestSkillInstanceMethods:
     """Test skill instance methods."""
 
-    def test_create_or_update_skill_instance_returns_dict(self):
-        from management.db.skill import repository as skill_db_module
-        original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
-
-        if original_func is not None:
-            setattr(skill_db_module, 'create_or_update_skill_by_skill_info', lambda *args, **kwargs: {
-                "skill_instance_id": 1, "skill_id": 1, "agent_id": 1, "enabled": True
-            })
-            try:
-                service = SkillService()
-                result = service.create_or_update_skill_instance(
-                    skill_info={"skill_id": 1, "enabled": True},
-                    tenant_id="tenant1",
-                    user_id="user1"
-                )
-                assert "skill_instance_id" in result
-            finally:
-                setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
-        else:
-            pytest.skip("management.db.skill.repository module not fully available")
+    def test_create_or_update_skill_instance_returns_dict(self, save_skill_binding):
+        save_skill_binding.return_value = {"skill_instance_id": 1}
+        result = SkillService().create_or_update_skill_instance({"skill_id": 1}, "tenant1", "user1")
+        assert result == {"skill_instance_id": 1}
 
     def test_list_skill_instances_returns_empty(self):
         from management.db.skill import repository as skill_db_module

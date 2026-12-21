@@ -17,11 +17,16 @@ import logging
 import os
 import re
 import threading
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlsplit, urlunsplit
 
-from contracts.constants.environment import MODEL_CATALOG_JSON_PATH, MODELS_DEV_CATALOG_JSON_PATH
 from contracts.model.requests import ModelCatalogProfile, ModelCatalogProviderInfo
+
+_CONFIG_DIRECTORY = Path(__file__).resolve().parents[2] / 'management' / 'services' / 'model' / 'configs'
+MODEL_CATALOG_JSON_PATH = os.getenv('MODEL_CATALOG_JSON_PATH', str(_CONFIG_DIRECTORY / 'model_catalog.json'))
+# models.dev capability catalog downloaded during the backend image build.
+MODELS_DEV_CATALOG_JSON_PATH = os.getenv('MODELS_DEV_CATALOG_JSON_PATH', str(_CONFIG_DIRECTORY / 'models_dev_catalog.json'))
 
 
 logger = logging.getLogger("model_catalog")

@@ -4,7 +4,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 from starlette.responses import StreamingResponse
 
 from agentos.protocol import CompatibilityConversationRun
@@ -86,7 +86,7 @@ async def test_unsupported_saved_source_is_not_reopened_as_legacy(boundary):
 async def test_saved_source_rejection_cannot_claim_or_prepare(boundary, failure, status):
     source, claim, prepare, client = boundary
     source.side_effect = failure
-    with pytest.raises(HTTPException) as response:
+    with pytest.raises(ConversationRunError) as response:
         await runtime_client.forward_conversation_run(command(), "actor", "tenant")
     assert response.value.status_code == status
     assert response.value.detail["code"].startswith("AGENTOS_RUN_")
@@ -99,7 +99,7 @@ async def test_saved_source_rejection_cannot_claim_or_prepare(boundary, failure,
 @pytest.mark.parametrize("conversation_id,is_debug", [(None, False), (0, False), (42, True)])
 async def test_invalid_saved_source_mode_never_reads_claims_or_prepares(boundary, conversation_id, is_debug):
     source, claim, prepare, client = boundary
-    with pytest.raises(HTTPException) as response:
+    with pytest.raises(ConversationRunError) as response:
         await runtime_client.forward_conversation_run(
             command(conversation_id=conversation_id, is_debug=is_debug), "actor", "tenant",
         )

@@ -67,9 +67,14 @@ personal_quota_router = APIRouter(prefix="/capacity/personal")
 
 def _platform_quota_conflict_response(exc: PlatformQuotaConflictError) -> JSONResponse:
     """Serialize allocation conflicts consistently for quota clients."""
+    messages = {
+        "TenantQuotaBelowUsage": "Tenant hard quota cannot be lower than current usage",
+        "PlatformCapacityExceeded": "Tenant hard quota exceeds remaining platform capacity",
+        "PlatformCapacityBelowAllocation": "Platform capacity cannot be lower than existing tenant allocations",
+    }
     return JSONResponse(
         status_code=HTTPStatus.CONFLICT,
-        content={"error": exc.error, "message": str(exc), **exc.details},
+        content={**exc.details, "error": exc.error, "message": messages.get(exc.error, "Quota allocation conflict")},
     )
 
 

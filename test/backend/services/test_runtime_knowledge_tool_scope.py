@@ -19,8 +19,8 @@ def test_top_k_retains_existing_normalization(raw, expected):
     (None, ["kb-a"], ["kb-a"], [], []),
     ([], ["kb-a"], ["kb-a"], [], []),
     (["A"], ["kb-a"], ["kb-a"], [], []),
-    (["B"], ["kb-a"], ["kb-a"], ["kb-b"], []),
-    (["missing"], ["kb-a"], ["kb-a"], [], ["missing"]),
+    (["B"], ["kb-a"], [], ["kb-b"], []),
+    (["missing"], ["kb-a"], [], [], ["missing"]),
     (["A", "B"], ["kb-a"], ["kb-a"], ["kb-b"], []),
     (None, [], [], [], []),
 ])
@@ -60,6 +60,11 @@ def test_contract_metadata_is_detached_and_matches_runtime_tool():
     assert second.params[0]["default"] == 3
     assert first.class_name == KnowledgeBaseSearchTool.__name__
     assert json.loads(first.inputs) == KnowledgeBaseSearchTool.inputs
+    inputs = KnowledgeBaseSearchTool.inputs
+    assert inputs.keys() == {"query", "index_names"}
+    assert inputs["query"]["type"] == "string"
+    assert inputs["index_names"]["type"] == "array"
+    assert inputs["index_names"]["nullable"] is True
     assert first.description == KnowledgeBaseSearchTool.description and not first.is_user_selectable
 
 

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import pytest
+from agentos.errors import ConversationRunError
 from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
@@ -498,7 +499,7 @@ async def test_disabled_workbench_is_rejected_before_runtime_dispatch(mocker, re
         resume=resume,
     )
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await runtime_client.forward_conversation_run(payload, "actor", "tenant")
 
     assert error.value.status_code == 404
@@ -514,7 +515,7 @@ async def test_invalid_cursorless_resume_is_rejected_before_runtime(mocker, conv
         request={"query": "", "conversation_id": conversation_id, "is_debug": is_debug}, resume=True,
     )
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await runtime_client.forward_conversation_run(payload, "actor", "tenant")
 
     assert (error.value.status_code, error.value.detail) == (422, {"code": "AGENTOS_INVALID_RESUME_REQUEST"})

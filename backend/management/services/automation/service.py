@@ -570,7 +570,7 @@ class AgentAutomationFacade:
         return agent_automation_db.list_runs(task_id, tenant_id, user_id)
 
     def get_run_result(self, run_id: int, tenant_id: str, user_id: str) -> dict[str, Any] | None:
-        run = agent_automation_db.get_run(run_id, tenant_id, user_id)
+        run = automation_execution.get_run(run_id, tenant_id, user_id)
         if not run:
             raise AutomationNotFoundError("Automation run not found.")
         task = self._get_owned_task(run["task_id"], tenant_id, user_id)

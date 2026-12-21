@@ -430,7 +430,7 @@ utils_module.__path__ = [
 sys.modules["utils"] = utils_module
 sys.modules["permission.authentication.session"] = MagicMock()
 sys.modules["utils.thread_utils"] = MagicMock()
-sys.modules["management.services.knowledge_base.ingestion_metrics"] = MagicMock()
+sys.modules["management.utils.ingestion_metrics"] = MagicMock()
 
 
 # Mock str_utils with actual convert_list_to_string implementation

@@ -62,6 +62,14 @@ def probe(monkeypatch, outlet_database):
     loader = Mock(return_value=(profile, "controlled-key", {}))
     monkeypatch.setattr(service, "_load_validation_outlet", loader)
 
+    from runtime.model.profile_probe import probe_model_profile
+
+    async def runtime_probe(profile, key, *, http_headers, user_id, tenant_id):
+        assert (user_id, tenant_id) == ("probe-owner", "tenant")
+        return await probe_model_profile(profile, key, http_headers=http_headers)
+
+    monkeypatch.setattr("management.services.model.probe.probe_model_profile", runtime_probe)
+
     async def run(_name, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 

@@ -333,7 +333,7 @@ async def add_container_mcp_service_stream_endpoint(
             error_event = {
                 "status": "error",
                 "code": ErrorCode.TENANT_RESOURCE_EXCEEDED.value,
-                "message": str(exc),
+                "message": "MCP service limit reached",
                 "details": getattr(exc, "details", None),
             }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
@@ -958,7 +958,10 @@ if ENABLE_UPLOAD_IMAGE:
                 yield f"data: {json.dumps({'status': 'success', 'data': result}, ensure_ascii=False)}\n\n"
             except (MCPNameIllegal, McpValidationError) as exc:
                 logger.warning(f"MCP image upload validation failed: {exc}")
-                yield f"data: {json.dumps({'status': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
+                detail = "Invalid MCP service name" if isinstance(exc, MCPNameIllegal) else "Invalid MCP image or configuration"
+                if isinstance(exc, McpValidationError) and str(exc).startswith("The uploaded archive is not approved"):
+                    detail = "The uploaded archive is not approved"
+                yield f"data: {json.dumps({'status': 'error', 'detail': detail}, ensure_ascii=False)}\n\n"
             except Exception:
                 # Keep internal exception details out of the externally visible SSE
                 # payload; the server log retains the traceback for diagnostics.

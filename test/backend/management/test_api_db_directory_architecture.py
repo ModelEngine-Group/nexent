@@ -36,6 +36,8 @@ def test_business_api_modules_are_importable_packages(service):
         classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
         if path == BACKEND / "runtime/api/exception_handler.py":
             assert classes == {"ExceptionHandlerMiddleware"}
+        elif path == BACKEND / "management/api/system/agentos_request.py":
+            assert classes == {"ConversationIngressRoute"}
         elif path == BACKEND / "management/api/file/http.py":
             assert classes == {"ObjectStreamingResponse"}
         else:

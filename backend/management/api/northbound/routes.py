@@ -149,20 +149,6 @@ def _raise_api_key_http_exception(exc: Exception) -> None:
     raise exc
 
 
-def _audit_safe_target(result: Dict[str, Any], request_id: str) -> Dict[str, Any]:
-    """Pick non-secret target fields for the audit trail.
-
-    The service results carry the freshly created plaintext API key; only the
-    whitelisted identifiers below are handed to the audit entry.
-    """
-    return {
-        "target_user_id": (result or {}).get("user_id"),
-        "target_email": (result or {}).get("email"),
-        "revoked_count": (result or {}).get("revoked_count"),
-        "request_id": request_id,
-    }
-
-
 def _audit_safe_batch(
     payload: ApiUserBatchCreateRequest,
     created: List[Dict[str, Any]],
@@ -234,11 +220,11 @@ async def refresh_api_key_endpoint(payload: ApiKeyTargetRequest, request: Reques
             request=request,
             user_id=ctx.user_id,
             tenant_id=ctx.tenant_id,
-            details=_audit_safe_target(data, ctx.request_id),
+            details={**data.audit_details(), "request_id": ctx.request_id},
         )
         return JSONResponse(
             status_code=HTTPStatus.OK,
-            content={"message": "success", "requestId": ctx.request_id, "data": data},
+            content={"message": "success", "requestId": ctx.request_id, "data": data.response_data()},
         )
     except Exception as exc:
         _raise_api_key_http_exception(exc)
@@ -263,11 +249,11 @@ async def revoke_api_key_endpoint(
             request=request,
             user_id=ctx.user_id,
             tenant_id=ctx.tenant_id,
-            details=_audit_safe_target(data, ctx.request_id),
+            details={**data.audit_details(), "request_id": ctx.request_id},
         )
         return JSONResponse(
             status_code=HTTPStatus.OK,
-            content={"message": "success", "requestId": ctx.request_id, "data": data},
+            content={"message": "success", "requestId": ctx.request_id, "data": data.response_data()},
         )
     except Exception as exc:
         _raise_api_key_http_exception(exc)

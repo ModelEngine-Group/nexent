@@ -395,11 +395,10 @@ def test_management_image_packages_mcp_sources_without_runtime():
         assert path in management
     for path in ("backend/http/mcp_service.py", "backend/mcp"):
         assert path not in runtime
-    assert "COPY backend/tool_collection/mcp /opt/backend/tool_collection/mcp" not in runtime
-    assert "COPY backend/tool_collection/mcp/plan_tools.py /opt/backend/tool_collection/mcp/" in runtime
-    assert "COPY backend/tool_collection/mcp/plan_policy.py /opt/backend/tool_collection/mcp/" in runtime
-    assert "backend/tool_collection/mcp/local_mcp_service.py" not in runtime
-    assert "backend/tool_collection/mcp/plan_mcp_service.py" not in runtime
+    assert "COPY backend/tools/mcp /opt/backend/tools/mcp" not in runtime
+    assert "COPY backend/tools/mcp/nl2agent/plan_tools.py backend/tools/mcp/nl2agent/plan_policy.py /opt/backend/tools/mcp/nl2agent/" in runtime
+    assert "backend/tools/mcp/local.py" not in runtime
+    assert "backend/tools/mcp/nl2agent/plan_mcp_service.py" not in runtime
 
 
 def test_downstream_images_copy_one_shared_gateway_identity_package():

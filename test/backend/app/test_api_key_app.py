@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from management.services.permission.api_keys import ApiKeyChange
 from management.api.identity.api_key import router
 from contracts.errors.exceptions import ForbiddenError, NotFoundException, UnauthorizedError, ValidationError
 
@@ -44,7 +45,7 @@ class TestApiKeyEndpoints:
     @patch("management.api.identity.api_key.get_current_user_context")
     def test_refresh_api_key_uses_email_target(self, mock_context, mock_refresh):
         mock_context.return_value = ("admin-1", "tenant-1", "ADMIN")
-        mock_refresh.return_value = {"api_key": "nexent-new-key"}
+        mock_refresh.return_value = ApiKeyChange("user-1", "api.user@example.com", 1, "nexent-new-key")
 
         response = client.post(
             "/api-keys/refresh",
@@ -66,7 +67,7 @@ class TestApiKeyEndpoints:
     @patch("management.api.identity.api_key.get_current_user_context")
     def test_revoke_api_key_uses_user_id_target(self, mock_context, mock_revoke):
         mock_context.return_value = ("admin-1", "tenant-1", "ADMIN")
-        mock_revoke.return_value = {"revoked_count": 2}
+        mock_revoke.return_value = ApiKeyChange("user-1", None, 2, None)
 
         response = client.delete(
             "/api-keys?user_id=user-1",
@@ -74,7 +75,9 @@ class TestApiKeyEndpoints:
         )
 
         assert response.status_code == HTTPStatus.OK
-        assert response.json()["data"] == {"revoked_count": 2}
+        assert response.json()["data"] == {
+            "user_id": "user-1", "email": None, "api_key": None, "revoked_count": 2,
+        }
         mock_revoke.assert_called_once_with(
             actor_user_id="admin-1",
             actor_tenant_id="tenant-1",

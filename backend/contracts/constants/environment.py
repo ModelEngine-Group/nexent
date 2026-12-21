@@ -11,7 +11,6 @@ from ..system.configuration import _build_otlp_headers, _require_choice, _requir
 # developer .env file. This is required for tmux/K8s-local verification and
 # avoids silently replacing operator-provided service addresses.
 _ENVIRONMENT_LOADED = load_dotenv(override=False)
-_CONFIG_DIRECTORY = Path(__file__).resolve().parents[2] / 'management' / 'services' / 'model' / 'configs'
 
 # One deployment owns the execution Core; persisted Agent fields are legacy metadata.
 NEXENT_AGENT_CORE = parse_agent_core(os.getenv('NEXENT_AGENT_CORE', 'smolagents'))
@@ -514,12 +513,6 @@ NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS = os.getenv('NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS',
 LLM_INCLUDE_LOGPROBS = os.getenv('LLM_INCLUDE_LOGPROBS', 'false').lower() == 'true'
 # When True, adds logprobs=true to every chat.completions.create request body,
 # enabling the provider to return log probability information in the response.
-
-# Model Catalog - 预置模型目录配置文件路径
-MODEL_CATALOG_JSON_PATH = os.getenv('MODEL_CATALOG_JSON_PATH', str(_CONFIG_DIRECTORY / 'model_catalog.json'))
-# Nexent 预置模型目录 (JSON) 文件路径。可通过环境变量覆盖。
-MODELS_DEV_CATALOG_JSON_PATH = os.getenv('MODELS_DEV_CATALOG_JSON_PATH', str(_CONFIG_DIRECTORY / 'models_dev_catalog.json'))
-# models.dev capability catalog downloaded during the backend image build.
 
 # External Memory Provider Configuration
 MEMORY_PROVIDER_PLUGINS_DIR = os.getenv('MEMORY_PROVIDER_PLUGINS_DIR', '')

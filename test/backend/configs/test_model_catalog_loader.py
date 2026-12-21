@@ -29,7 +29,7 @@ class TestModelCatalogLoaderSmoke:
     """Minimal smoke-level tests that don't require a full venv sync."""
 
     def test_json_file_exists_and_is_readable(self):
-        from contracts.constants.environment import MODEL_CATALOG_JSON_PATH
+        from contracts.model.catalog import MODEL_CATALOG_JSON_PATH
 
         path = Path(MODEL_CATALOG_JSON_PATH)
         assert path.exists(), (

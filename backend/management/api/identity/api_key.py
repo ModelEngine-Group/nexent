@@ -5,7 +5,7 @@ from contracts.errors.exceptions import ForbiddenError, NotFoundException, Unaut
 from contracts.access.identity import ApiKeyTargetRequest
 import logging
 from http import HTTPStatus
-from typing import Any, Dict, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -32,19 +32,6 @@ def _map_error(exc: Exception) -> None:
     if isinstance(exc, (ValidationError, ValueError)):
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     raise exc
-
-
-def _audit_safe_target(result: Dict[str, Any]) -> Dict[str, Any]:
-    """Pick non-secret target fields for the audit trail.
-
-    The service results carry the freshly created plaintext API key; only the
-    whitelisted identifiers below are handed to the audit entry.
-    """
-    return {
-        "target_user_id": (result or {}).get("user_id"),
-        "target_email": (result or {}).get("email"),
-        "revoked_count": (result or {}).get("revoked_count"),
-    }
 
 
 @router.get("")
@@ -91,9 +78,9 @@ async def refresh_api_key_endpoint(
             request=http_request,
             user_id=actor_user_id,
             tenant_id=tenant_id,
-            details=_audit_safe_target(result),
+            details=result.audit_details(),
         )
-        return JSONResponse(status_code=HTTPStatus.OK, content={"message": "success", "data": result})
+        return JSONResponse(status_code=HTTPStatus.OK, content={"message": "success", "data": result.response_data()})
     except Exception as exc:
         logger.warning("Failed to refresh API key: %s", exc)
         _map_error(exc)
@@ -121,9 +108,9 @@ async def revoke_api_key_endpoint(
             request=http_request,
             user_id=actor_user_id,
             tenant_id=tenant_id,
-            details=_audit_safe_target(result),
+            details=result.audit_details(),
         )
-        return JSONResponse(status_code=HTTPStatus.OK, content={"message": "success", "data": result})
+        return JSONResponse(status_code=HTTPStatus.OK, content={"message": "success", "data": result.response_data()})
     except Exception as exc:
         logger.warning("Failed to revoke API key: %s", exc)
         _map_error(exc)

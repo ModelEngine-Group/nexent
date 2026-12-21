@@ -5,7 +5,7 @@ from infrastructure.rdb import agent_snapshot_records
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 
 from contracts.agent.requests import AgentRequest
 from contracts.errors.exceptions import RunModelControlsError
@@ -37,7 +37,7 @@ async def test_model_preflight_rejection_precedes_conversation_writes(mocker, fl
     mocker.patch.object(run_controls, "validate_agent_model_selection", side_effect=lambda *args: check("selection", *args))
     mocker.patch.object(run_controls, "preflight_agent_turn_controls", side_effect=lambda *args: check("controls", *args))
 
-    with pytest.raises(HTTPException) as raised:
+    with pytest.raises(ConversationRunError) as raised:
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, client)
 
     assert raised.value.status_code == 422

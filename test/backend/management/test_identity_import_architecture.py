@@ -11,7 +11,8 @@ BACKEND = Path(__file__).resolve().parents[3] / "backend"
 
 @pytest.mark.parametrize("name", ["account", "membership", "roles", "user_tenant"])
 def test_identity_persistence_has_only_module_level_lower_layer_imports(name):
-    tree = ast.parse((BACKEND / "management/db/identity" / f"{name}.py").read_text(encoding="utf-8"))
+    directory = BACKEND.parent / "infrastructure/rdb" if name == "membership" else BACKEND / "management/db/identity"
+    tree = ast.parse((directory / f"{name}.py").read_text(encoding="utf-8"))
     top_level_imports = {id(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))}
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):

@@ -9,7 +9,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from management.services.knowledge_base import ingestion_metrics as knowledge
+from management.utils import ingestion_metrics as knowledge
 from nexent.monitor.span_processor import MonitoringSpanProcessor
 
 

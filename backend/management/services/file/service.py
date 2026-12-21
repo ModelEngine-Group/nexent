@@ -48,7 +48,7 @@ from nexent.storage.errors import OutcomeUnknown, ScopeDenied, StorageError
 from nexent.storage.models import OperationContext
 
 from infrastructure.object_storage.attachment_inventory import attachment_inventory_port
-from management.services.knowledge_base.ingestion_metrics import trace_knowledge_operation
+from management.utils.ingestion_metrics import trace_knowledge_operation
 
 # Create upload directory
 upload_dir = Path(UPLOAD_FOLDER)
