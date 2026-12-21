@@ -51,6 +51,28 @@ def _request(method, path, user=OPS_USER, **kwargs):
         return client.request(method, path, **kwargs)
 
 
+def test_allowlist_read_authorizes_before_lookup_and_sanitizes_failures(mocker):
+    endpoint = "/system_configurations/sandbox_network_allowlist"
+    user = CurrentUser("admin", "tenant", "SU", roles=("SU",))
+    allowed = mocker.patch("permissions.operations.has_permission", return_value=False)
+    read = mocker.patch("ops.api.system_configurations.read_sandbox_allowlist", return_value={
+        "desired_version": 4, "applied_version": None, "status": "pending", "rules": [],
+    })
+    assert _request("GET", endpoint, user).status_code == 403
+    read.assert_not_called()
+    allowed.return_value = True
+    assert _request("GET", endpoint, OPS_USER).status_code == 403
+    read.assert_not_called()
+    response = _request("GET", endpoint, user)
+    assert response.status_code == 200 and response.json() == read.return_value
+    read.assert_called_once_with()
+    read.side_effect = RuntimeError("private-backend-detail")
+    response = _request("GET", endpoint, user)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "ALLOWLIST_UNAVAILABLE"
+    assert "private-backend-detail" not in response.text
+
+
 @pytest.mark.parametrize("conflict", [True, False])
 def test_allowlist_save_does_not_expose_exception_text(mocker, conflict):
     from ops.services.system_configuration import SandboxAllowlistConflict

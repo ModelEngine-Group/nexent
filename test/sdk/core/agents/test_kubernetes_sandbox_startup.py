@@ -6,15 +6,17 @@ from unittest.mock import Mock
 
 import pytest
 
-from nexent.core.agents.sandbox_contracts import SandboxGenerationChangedError, SandboxOwner, SystemSandboxProfile
+from nexent.core.agents.sandbox_contracts import (
+    SandboxBackendUnavailableError, SandboxGenerationChangedError, SandboxOwner, SystemSandboxProfile,
+)
 from nexent.core.agents.sandbox_kubernetes import KubernetesSandboxBackend
 
 
 @pytest.fixture
-def startup(mocker):
+def startup(mocker, request):
     api = Mock()
     owner = SandboxOwner('release', 'namespace', 'runtime-a', 'runtime-uid', '10.0.0.1', 'epoch-a')
-    profile = SystemSandboxProfile('sandbox:image', 'claim')
+    profile = SystemSandboxProfile('sandbox:image', 'claim', restricted_network=getattr(request, 'param', False))
     backend = KubernetesSandboxBackend(lambda: nullcontext(api), workspace_subpath='workdir/owners/runtime-uid')
     pod, service = backend.manifests(owner, profile)
     pod['metadata'] = deepcopy(pod['metadata'])
@@ -36,6 +38,46 @@ def startup(mocker):
     tls.http.get.return_value.status_code = 200
     tls.http.get.return_value.json.return_value = []
     return backend, owner, profile, api, runtime, pod, process, tls
+
+
+@pytest.mark.parametrize('startup', [True], indirect=True)
+def test_restricted_gateway_verifies_current_pod_ip_and_detaches_on_close(startup, mocker):
+    backend, owner, profile, api, _, pod, _, tls = startup
+    pod['status']['podIP'] = '10.0.0.2'
+    proxy = mocker.Mock()
+    backend.get_network_proxy = lambda: proxy
+    connection = backend.ensure_system(owner, profile)
+    env = {v['name']: v['value'] for v in pod['spec']['containers'][0]['env']}
+    assert env['HTTPS_PROXY'] == 'http://10.0.0.1:19091'
+    assert proxy.attach.call_args.args == ('sandbox-uid', '10.0.0.2', owner.pod_ip)
+    verify = proxy.attach.call_args.kwargs['verify']
+    verify()
+    pod['status']['podIP'] = '10.0.0.3'
+    with pytest.raises(SandboxGenerationChangedError, match='source address changed'):
+        verify()
+    api.read_namespaced_service.return_value = api.create_namespaced_service.return_value
+    proxy.attach.return_value.side_effect = SandboxBackendUnavailableError('detach failed')
+    with pytest.raises(SandboxBackendUnavailableError, match='detach failed'):
+        backend.close_owner(owner, profile)
+    proxy.attach.return_value.assert_called_once_with()
+    tls.close.assert_called_once()
+    api.delete_namespaced_pod.assert_called_once()
+    api.delete_namespaced_service.assert_called_once()
+
+
+@pytest.mark.parametrize('startup', [True], indirect=True)
+def test_restricted_startup_fails_closed_before_or_during_binding(startup, mocker):
+    backend, owner, profile, api, _, _, _, tls = startup
+    with pytest.raises(SandboxBackendUnavailableError, match='proxy is unavailable'):
+        backend.ensure_system(owner, profile)
+    api.create_namespaced_pod.assert_not_called()
+    proxy = mocker.Mock()
+    proxy.attach.side_effect = ValueError('missing pod IP')
+    backend.get_network_proxy = lambda: proxy
+    with pytest.raises(SandboxBackendUnavailableError, match='source is invalid'):
+        backend.ensure_system(owner, profile)
+    tls.close.assert_called_once()
+    assert not backend._connections
 
 
 def test_startup_pins_trusted_certificate_and_reuses_owner_without_new_resources(startup):
