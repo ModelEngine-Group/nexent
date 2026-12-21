@@ -273,6 +273,20 @@ def test_sanitize_display_keeps_identity_and_clips_length():
     assert len(description.split(": ", 1)[1]) == 300
 
 
+@pytest.mark.parametrize("scheme", ["HTTPS", "HtTpS", "https"])
+def test_url_sanitization_matches_any_scheme_casing(scheme):
+    # URL schemes are case-insensitive; the display sanitizer must match
+    # every casing or an uppercase URL slips through with its query intact
+    # (review on #4677, reproduced with HTTPS://...?sample=demo).
+    server = f"{scheme}://svc-internal:5011/mcp?sample=demo"
+    leaf = MCPToolNotFoundError(tool="chart", server=server)
+
+    message = mcp_failure_message("tool_not_found", "zh", leaf=leaf)
+
+    assert "svc-internal:5011/mcp" in message
+    assert "sample=demo" not in message and "?" not in message.split("（", 1)[1]
+
+
 def test_connection_refused_message_includes_server():
     zh = mcp_failure_message("connection_refused", "zh", server="http://a:5011/mcp")
     en = mcp_failure_message("connection_refused", "en", server="http://a:5011/mcp")

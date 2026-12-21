@@ -286,8 +286,9 @@ def _clip_detail(text: object, limit: int = 200) -> str:
 
 
 # Display text may embed connection URLs carrying credentials; strip the
-# userinfo, query and fragment from every URL token before rendering.
-_URL_TOKEN = re.compile(r"(?:https?|wss?)://[^\s,，。；;！？)）\"'<>]+")
+# userinfo, query and fragment from every URL token before rendering. URL
+# schemes are case-insensitive (RFC 3986), so match any letter casing.
+_URL_TOKEN = re.compile(r"(?:https?|wss?)://[^\s,，。；;！？)）\"'<>]+", re.IGNORECASE)
 
 
 def _sanitize_url(url: str) -> str:
