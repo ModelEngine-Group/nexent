@@ -32,6 +32,7 @@ change:
     reason: UT isolates capability selection and error boundaries; existing D3 assertions prove actual provider requests plus normal chat, tool, skill, child and creator outcomes. No new D1 is needed.
     test_selectors:
     - test/sdk/core/agents/test_jiuwen_native_files.py
+    - test/sdk/core/agents/test_jiuwen_context_terminal_guard.py
     - test/sdk/core/agents/test_jiuwen_adapter_preflight.py
     - test/sdk/core/agents/test_jiuwen_model_service.py
     - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
@@ -41,3 +42,6 @@ change:
     Reuses nexent-doc/docs/Developing/runtime-agent-core-factory/changes/runtime-core-prompt-portability/design.md.
     Existing D3 assets own their isolated provider, storage and runtime lifecycles. The change preserves
     their preparation declarations and business-rule obligations; no shared preparation families are added.
+    The UT follow-up covers both isolated executor workspace branches, duplicate and distinct duties,
+    empty Skill sections, hidden Skill tools, and artifact responses without chat-specific rules.
+    The existing D3 contracts remain sufficient for runtime integration; these additional isolated variants need no new formal Cases.

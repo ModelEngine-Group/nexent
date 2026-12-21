@@ -33,6 +33,24 @@ async def test_healthy_model_preparation_preserves_messages_and_calls_cm_once(ad
 
 
 @pytest.mark.asyncio
+async def test_artifact_preparation_does_not_inject_chat_response_rules():
+    adapter = JiuwenAdapter(SimpleNamespace(
+        observer=SimpleNamespace(boundary_reached=False, lang="en"),
+        agent_config=SimpleNamespace(name="artifact_guard", response_mode="artifact"),
+        parallel_child_mode=None,
+    ))
+    adapter.context_bridge = SimpleNamespace(
+        prepare_messages=AsyncMock(side_effect=lambda messages, tools: messages)
+    )
+    source = [{"role": "user", "content": "Create the requested artifact"},
+              {"role": "tool", "tool_call_id": "search",
+               "content": '{"reference_mark": "[[a1]]", "url": "s3://bucket/document"}'}]
+
+    assert await adapter._prepare_model_messages(source, []) is source
+    adapter.context_bridge.prepare_messages.assert_awaited_once_with(source, [])
+
+
+@pytest.mark.asyncio
 async def test_recorded_mcp_failure_blocks_cm_and_preserves_the_original_error(adapter):
     error = MCPToolTimeoutError("controlled timeout")
     adapter.mcp = SimpleNamespace(terminal_error=error)

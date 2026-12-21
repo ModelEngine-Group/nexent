@@ -17,7 +17,7 @@ from nexent.core.agents.cores.jiuwen.protocol import (
     EXECUTION_TOOL,
     NATIVE_EXECUTION_TOOL,
 )
-from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.utils.observer import MessageObserver
 from test_jiuwen_model_service import saved_profile as _saved_profile
@@ -107,6 +107,39 @@ def test_skill_rail_uses_registered_tool_names(language, tmp_path):
     assert "read_guide" in prompt and "run_skill_script" in prompt
     assert "skill_tool" not in prompt and "read_skill_config" not in prompt
     assert prompt.count("Create documents") == 1
+    assert rail._build_skills_section([]) is None
+
+
+@pytest.mark.parametrize("duty", ["Follow the document workflow", "## Duty\nFollow the document workflow",
+                                  "Keep the original document intact"])
+def test_context_preserves_business_duty_without_repeating_instructions(duty):
+    instruction = "Follow the document workflow"
+    info = AgentRunInfo(query="Create a document", observer=MessageObserver(lang="en"), stop_event=Event(),
+                        tenant_id="tenant", model_config_list=[], agent_config=AgentConfig(
+                            name="files", description="Fixture", model_name="model", tools=[],
+                            instructions=instruction, context_items=[ContextItemInput(
+                                id="system:duty", type=ContextItemType.SYSTEM, content={"text": duty})]))
+
+    prompt = JiuwenAdapter(info)._compile_context()
+
+    assert duty in prompt
+    assert prompt.count(instruction) == 1
+    assert info.agent_config.instructions == instruction
+    assert info.agent_config.context_items[0].content == {"text": duty}
+
+
+@pytest.mark.parametrize("level", [SandboxLevel.DOCKER, SandboxLevel.KUBERNETES])
+@pytest.mark.parametrize("has_workspace", [True, False], ids=["workspace", "no-workspace"])
+def test_isolated_executor_guidance_depends_on_run_workspace(level, has_workspace, tmp_path):
+    from nexent.core.agents.cores.jiuwen.prompt import executor_guidance
+    from nexent.core.prompts import load_prompt
+
+    workspace = str(tmp_path / "run") if has_workspace else None
+    prompt = executor_guidance("en", SandboxConfig(level=level, scope=SandboxScope.SYSTEM), workspace=workspace)
+
+    expected = load_prompt("en", "agent/execution_environment")["sandbox_workspace_guidance"]
+    assert prompt == (expected if has_workspace else "")
+    assert "Python Code Execution Boundary" not in prompt
 
 
 def test_ordinary_prompt_selects_actual_executor_and_visible_tool_policies(saved_profile):
@@ -169,3 +202,25 @@ def test_native_skill_rail_requires_explicit_snapshot_for_every_skill_tool(class
             preload.assert_called_once_with("nexent.skills")
     if not authorized:
         preload.assert_not_called()
+
+
+def test_hidden_skill_tools_do_not_extend_prompt_authorization(tmp_path):
+    adapter = JiuwenAdapter(SimpleNamespace(agent_config=SimpleNamespace(name="files", response_mode="chat")))
+    visible_root, hidden_root = tmp_path / "visible", tmp_path / "hidden"
+    visible_root.mkdir()
+    hidden_root.mkdir()
+    adapter.tool_configs = [
+        ToolConfig(name="read_guide", class_name="ReadSkillMdTool", source="builtin", params={
+            "local_skills_dir": str(visible_root), "authorized_skill_names": ["docx"]}),
+        ToolConfig(name="hidden_script", class_name="RunSkillScriptTool", source="builtin", params={
+            "local_skills_dir": str(hidden_root), "authorized_skill_names": ["private"]}),
+    ]
+    adapter.visible_tool_names = {"read_guide"}
+
+    (rail,) = adapter._skill_rails()
+
+    assert rail._roots == (visible_root.resolve(),)
+    assert rail._names == frozenset({"docx"})
+    assert rail._skill_tools == {"skill_read": "read_guide"}
+    adapter.visible_tool_names.clear()
+    assert adapter._skill_rails() == []
