@@ -116,7 +116,9 @@ Config, Runtime, and MCP share the `nexent-ssh-keys` PVC at `/opt/ssh-keys`, mou
 
 Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/healthz` on port 3000 using its configured protocol. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
 
-Config and Data Process remain single-replica workloads. Runtime defaults to one replica and uses `Recreate`.
+Config and Data Process remain single-replica workloads. The application chart defaults to three Runtime replicas and uses `Recreate`. Each Runtime container requests 500m CPU and 256Mi memory, with limits of 2 CPUs and 2Gi memory.
+
+After startup, Runtime uses TCP port 5014 for both liveness and readiness so slow HTTP responses under load do not trigger restarts or remove Pods from service. A stalled event loop can still accept TCP connections, so monitor HTTP health and request latency separately.
 
 Set `nexent-web.replicaCount` to run multiple Web Pods with the same image and configuration (default `1`). Web uses `Recreate` for Pod template updates. Schedule downtime until the new Pods are ready. During a protocol or image change, the Service serves one protocol and one version of the bundled assets at a time. Each Pod rotates its own files under `web/<Pod UID>/` on the logs PVC. Cross-node replicas require a filesystem that supports concurrent writes from those nodes. See the [Kubernetes log paths](../../../../doc/docs/en/quick-start/kubernetes-installation.md#view-logs).
 
@@ -299,6 +301,13 @@ If infrastructure readiness or Elasticsearch initialization fails, the infrastru
 
 ### Independent Helm commands
 
+The deployment script migrates an existing Elasticsearch Deployment from `RollingUpdate` to `Recreate` before upgrading the infrastructure release. If you run Helm directly, apply this one-time patch to the existing release's Elasticsearch Deployment before its first upgrade to this chart. Use the namespace of that release.
+
+```bash
+kubectl -n nexent patch deployment nexent-elasticsearch --type=merge --field-manager=helm \
+  -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+```
+
 The deployment script is the recommended entrypoint because it generates credentials and enforces dependency ordering. For operators that manage values externally, the two releases can be upgraded independently:
 
 ```bash
@@ -418,8 +427,11 @@ the observability center. For direct Helm deployments, use
 
 To export new traces to a third-party provider, include the `monitoring`
 component and select a provider in the deployment script. Local capture keeps its
-own setting. With both enabled, Runtime records full traces locally and applies
-the existing remote sampling and content settings to the third-party export.
+own setting. By default, Runtime applies the remote sampling and content settings
+to the third-party export. To send new Agent trajectories with the same spans
+and redacted bodies as the local archive, set `OTEL_EXPORT_TRAJECTORY_CONTENT=true`
+in `deploy/env/monitoring.env` or use `--set global.monitoring.exportTrajectoryContent=true`
+with Helm. This requires both local capture and remote trace export.
 Omit the `monitoring` component to turn off remote export.
 
 If a saved deployment profile used the former `local_file` option, the script

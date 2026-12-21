@@ -295,6 +295,7 @@ class ImageRecord(TypedDict):
 
 class ConversationHistory(TypedDict):
     conversation_id: int
+    first_turn_pending: NotRequired[bool]
     conversation_title: str
     agent_id: Optional[int]
     target: Optional[Dict[str, Any]]

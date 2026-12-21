@@ -11,12 +11,13 @@ _DSML_HEADER = r"<\s*(/?)\s*[|｜]{1,2}dsml[|｜]{1,2}"
 _DSML_MARKUP = re.compile(_DSML_HEADER, re.IGNORECASE)
 _DSML_TAG = re.compile(_DSML_HEADER + r"\s*([a-z_]+)\b[^>]*>", re.IGNORECASE)
 _DSML_PREFIXES = ("|dsml|", "||dsml||")
+_JSON_TOOL_MARKUP = re.compile(r"<\s*tool_call\s*>\s*\{", re.IGNORECASE)
 _FINAL = re.compile(r"<final_answer\s*>(.*?)</final_answer\s*>", re.IGNORECASE | re.DOTALL)
 
 
 def contains_provider_tool_markup(text):
-    """Recognize DeepSeek DSML serialized into the model's visible text."""
-    return bool(_DSML_MARKUP.search(text))
+    """Recognize provider control syntax serialized into visible model text."""
+    return bool(_DSML_MARKUP.search(text) or _JSON_TOOL_MARKUP.search(text))
 
 
 def _starts_dsml_tag(text):

@@ -60,7 +60,10 @@ def test_python_ability_is_bound_without_allocating_and_leases_one_executor_at_u
     assert json.loads(run_code("answer = 42"))["output"] == "isolated"
     assert json.loads(run_code("answer"))["output"] == "isolated"
     build.assert_called_once()
-    assert execute_code.call_args_list == [mocker.call(executor, "answer = 42"), mocker.call(executor, "answer")]
+    assert execute_code.call_args_list == [
+        mocker.call(executor, "answer = 42", trace_execution=True),
+        mocker.call(executor, "answer", trace_execution=True),
+    ]
 
 
 @pytest.mark.asyncio

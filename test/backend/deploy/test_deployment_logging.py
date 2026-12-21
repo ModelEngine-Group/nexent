@@ -298,6 +298,7 @@ require_direct_upgrade_target() { return 0; }
 require_previous_deployment_jobs_stopped() { return 0; }
 require_runtime_deploy_lock() { return 0; }
 wait_for_nexent_ready() { return 0; }
+kubectl() { [[ "$1 $2 $3" == "get deployment nexent-elasticsearch" ]]; }
 helm() {
   if [ "$1" = template ]; then
     printf 'Rendered manifest with %s\n' "$SSH_PASSWORD"

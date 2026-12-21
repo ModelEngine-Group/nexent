@@ -216,13 +216,14 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
 @pytest.fixture
 def journal(mocker):
     async def control_io(_task, function, *args, **kwargs):
+        assert _task in {"agentos-run-ownership", "agentos-read-execution", "agentos-active-execution"}
         return function(*args, **kwargs)
 
     mocker.patch.object(resume, "_control_io", side_effect=control_io)
     mocker.patch.object(resume, "conversation_belongs_to", return_value=True)
     mocker.patch.object(resume, "read_execution", return_value=None)
     mocker.patch.object(resume, "runtime_state_service", MagicMock(enabled=True))
-    return mocker.patch.object(resume, "RunJournal", autospec=True).return_value
+    return mocker.patch.object(resume, "AsyncRunJournal", autospec=True).return_value
 
 
 @pytest.mark.parametrize("error,status,code", [
@@ -469,7 +470,7 @@ async def test_run_state_returns_status_and_exact_cursor(journal, request_stop, 
     assert (result.run_id, result.status, result.latest_event_id, result.cancellation_requested) == (
         RUN_ID, status, cursor, requested,
     )
-    resume.RunJournal.assert_called_once_with("tenant", "actor", 42, RUN_ID)
+    resume.AsyncRunJournal.assert_called_once_with("tenant", "actor", 42, RUN_ID)
     journal.run_state.assert_called_once_with(request_stop=request_stop)
 
 

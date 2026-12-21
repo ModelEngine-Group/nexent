@@ -13,7 +13,7 @@ import KnowledgeSelectorDrawer from "@/components/tool-config/KnowledgeSelectorD
 import {
   getToolTypeForSkill,
   skillRequiresKbSelection as checkSkillRequiresKb,
-  getKbParamNameForSkill,
+  ToolKbType,
 } from "@/components/tool-config";
 import { useIdataSpaces, useKnowledgeBasesForToolConfig } from "@/hooks/useKnowledgeBaseSelector";
 import {
@@ -23,6 +23,10 @@ import {
   ParamSwitch,
 } from "@/components/resource-picker/ParamDialog";
 import log from "@/lib/logger";
+import {
+  knowledgeScopeParam,
+  KNOWLEDGE_SCOPE_FIELDS,
+} from "@/lib/managedKnowledgeTools";
 import {
   isZhLocale,
   getKbDisplayName,
@@ -40,6 +44,13 @@ export interface SkillConfigModalProps {
   zIndex?: number;
   maskClosable?: boolean;
 }
+
+const officialSearchSkills = new Set([
+  "search-knowledge-base",
+  "search-datamate",
+  "search-dify",
+  "search-idata",
+]);
 
 function extractDefaultValue(value: any, type: string): any {
   if (value !== undefined && value !== null) return value;
@@ -74,14 +85,22 @@ export default function SkillConfigModal({
   const { t } = useTranslation("common");
   const isZh = isZhLocale();
 
-  // Check if this skill requires knowledge base selection (has index_names or dataset_ids param)
+  // Recognize historical knowledge parameters until the official pack is refreshed.
   const skillRequiresKbSelection = useMemo(() => {
     return checkSkillRequiresKb(initialParams || []);
   }, [initialParams]);
 
   const toolName = skill?.tool_name ?? initialParams?.[0]?.bindingToolName;
-  const skillToolType = getToolTypeForSkill(skill?.name || "", toolName);
-  const kbParamName = getKbParamNameForSkill(skill?.name || "", toolName);
+  const skillToolType = useMemo<ToolKbType>(() => {
+    return getToolTypeForSkill(skill?.name.replace(/_\d+$/, "") || "", toolName);
+  }, [skill?.name, toolName]);
+
+  const scopeParam = knowledgeScopeParam(initialParams || []);
+  const canonicalScope = officialSearchSkills.has(
+    skill.name.replace(/_\d+$/, "")
+  );
+  const kbParamName =
+    canonicalScope && scopeParam ? "index_names" : scopeParam?.name;
 
   // Compute the set of param indices that should be visible, based on depends_on.
   // A param is hidden when its dependency's current value is falsy.
@@ -179,14 +198,32 @@ export default function SkillConfigModal({
         ? skill.config_values
         : {};
 
-    const merged: SkillParam[] = schema.map((param) => {
-      if (savedConfigValues[param.name] !== undefined) {
-        return { ...param, value: savedConfigValues[param.name] };
+    const merged: SkillParam[] = schema.flatMap((param) => {
+      if (canonicalScope && KNOWLEDGE_SCOPE_FIELDS.has(param.name)) {
+        if (param !== scopeParam) return [];
+        const savedScope =
+          savedConfigValues.index_names ??
+          savedConfigValues[param.name] ??
+          savedConfigValues.dataset_ids ??
+          savedConfigValues.kds_list;
+        return [
+          {
+            ...param,
+            name: "index_names",
+            type: "array",
+            value: parseKbIds(savedScope ?? param.value),
+          },
+        ];
       }
-      return {
+      return [{
         ...param,
-        value: skill.config_source === "tool" ? param.value : extractDefaultValue(param.value, param.type),
-      };
+        value:
+          savedConfigValues[param.name] !== undefined
+            ? savedConfigValues[param.name]
+            : skill.config_source === "tool"
+              ? param.value
+              : extractDefaultValue(param.value, param.type),
+      }];
     });
 
     setCurrentParams(merged);
@@ -208,6 +245,8 @@ export default function SkillConfigModal({
     skill.config_source,
     skillRequiresKbSelection,
     kbParamName,
+    scopeParam,
+    canonicalScope,
   ]);
 
   const updateParamValue = useCallback((index: number, value: unknown) => {

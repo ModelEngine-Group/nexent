@@ -26,7 +26,7 @@ from management.api.skill import skill as skill_api
 from management.api.tool import tool_config
 from management.services.agent import nl2agent
 from management.services.configuration import resource_denylist
-from management.services.skill import service as skills
+from management.services.skill import service as skills, shared_tool
 from management.services.tool import configuration as tools, discovery as tool_discovery
 from model_controls.database import database_fixture
 from model_controls.runtime import serve_fixture
@@ -200,6 +200,7 @@ async def run_manual_resource_case(kind, monkeypatch):
         try:
             with database_fixture(monkeypatch, SimpleNamespace(url="http://fixture.invalid"), base_engine=engine) as db:
                 monkeypatch.setattr(resource_denylist.configuration_database, "session", db["sessions"])
+                monkeypatch.setattr(shared_tool, "get_db_session", db["sessions"])
                 scope = ResourceScope(db["tenant"], db["owner"], db["agent_id"], "1", "manual-resource-fixture")
                 for router in (skill_api, tool_config):
                     monkeypatch.setattr(router, "get_current_user_id", lambda *_: (scope.user_id, scope.tenant_id))

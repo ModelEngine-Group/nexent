@@ -53,3 +53,5 @@ dual_core_cases:
   JIUWEN-DELEGATION-D4-001: both
   JIUWEN-RELEASE-D3-001: roundtrip
   JIUWEN-REAL-UI-D4-001: roundtrip
+  AGT-025: both
+  PW-CHAT-03: both

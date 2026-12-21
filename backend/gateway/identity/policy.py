@@ -3,6 +3,20 @@
 
 import re
 
+PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED"
+_PASSWORD_CHANGE_ALLOWED = {
+    ("POST", "/user/signin"),
+    ("POST", "/user/refresh_token"),
+    ("POST", "/user/logout"),
+    ("GET", "/user/current_user_info"),
+    ("GET", "/user/current_user_id"),
+    ("PUT", "/user/password"),
+}
+
+
+def allows_pending_password_change(method: str, path: str) -> bool:
+    return (method, canonical_path(path)) in _PASSWORD_CHANGE_ALLOWED
+
 _BRANDING_READS = frozenset("/web_branding/assets/" + name for name in (
     "modelengine-logo.png", "modelengine-logo2.png", "browser-tab-logo.png", "browser-tab-logo.jpg",
     "home-logo.png", "home-logo.jpg", "locales/zh/custom.json", "locales/en/custom.json",

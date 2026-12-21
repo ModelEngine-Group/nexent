@@ -36,7 +36,9 @@ from contracts.errors.exceptions import (
 )
 from contracts.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import db_client, get_db_session
-from infrastructure.rdb.conversation_admission_state import resolve_conversation_retry_user as _resolve_conversation_retry_user
+from infrastructure.rdb.conversation_admission_state import (
+    first_turn_pending, require_configuration_ready, resolve_conversation_retry_user as _resolve_conversation_retry_user,
+)
 from infrastructure.rdb.conversation_history import read_historical_context_in_session
 from infrastructure.rdb.conversation_memory_completion import get_units_by_message as get_units_by_message
 from infrastructure.rdb.conversation_record import conversation_history_turn_key
@@ -954,6 +956,7 @@ def resolve_conversation_runtime_metadata(
 
         current_version = int(record.runtime_metadata_version or 0)
         if update_requested:
+            require_configuration_ready(session, conversation_id)
             if expected_version is not None and expected_version != current_version:
                 raise RuntimeMetadataVersionConflict(current_version)
             record.runtime_metadata = deepcopy(strip_reserved_runtime_metadata_fields(request_metadata))
@@ -991,6 +994,7 @@ def replace_conversation_workbench_config(
         if record is None:
             raise ConversationNotFoundError("Conversation not found")
 
+        require_configuration_ready(session, conversation_id)
         current_version = int(record.workbench_config_version or 0)
         if expected_version != current_version:
             raise WorkbenchConfigVersionConflict(
@@ -1051,6 +1055,7 @@ def replace_conversation_workbench_and_metadata(
         if record is None:
             raise ConversationNotFoundError("Conversation not found")
 
+        require_configuration_ready(session, conversation_id)
         current_config_version = int(record.workbench_config_version or 0)
         current_metadata_version = int(record.runtime_metadata_version or 0)
         if expected_config_version != current_config_version:
@@ -1392,6 +1397,14 @@ def update_conversation_knowledge_scope(
 ) -> bool:
     """Replace the desired knowledge scope for a user-owned conversation."""
     with get_db_session() as session:
+        owned = (
+            ConversationRecord.conversation_id == int(conversation_id),
+            ConversationRecord.created_by == user_id,
+            ConversationRecord.delete_flag == "N",
+        )
+        if session.scalar(select(ConversationRecord.conversation_id).where(*owned).with_for_update()) is None:
+            return False
+        require_configuration_ready(session, conversation_id)
         update_data = add_update_tracking(
             {
                 "knowledge_scope": knowledge_scope,
@@ -1399,15 +1412,7 @@ def update_conversation_knowledge_scope(
             },
             user_id,
         )
-        stmt = (
-            update(ConversationRecord)
-            .where(
-                ConversationRecord.conversation_id == int(conversation_id),
-                ConversationRecord.created_by == user_id,
-                ConversationRecord.delete_flag == "N",
-            )
-            .values(update_data)
-        )
+        stmt = update(ConversationRecord).where(*owned).values(update_data)
         result = session.execute(stmt)
         return result.rowcount > 0
 
@@ -1576,13 +1581,13 @@ def delete_conversations_batch(
 
 
 
-def soft_delete_all_conversations_by_user(user_id: str) -> int:
+def soft_delete_all_conversations_by_user(user_id: str, *, db_session=None) -> int:
     """
     Soft-delete all conversations and related records created by a user.
 
     Returns the number of conversations marked as deleted.
     """
-    with get_db_session() as session:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         update_data = {"delete_flag": "Y", "update_time": func.current_timestamp()}
 
         # 1) Find all conversation ids created by the user
@@ -1703,6 +1708,7 @@ def get_conversation_history(
         # First check if conversation exists
         check_stmt = select(
             ConversationRecord.conversation_id,
+            first_turn_pending(conversation_id).label("first_turn_pending"),
             ConversationRecord.conversation_title,
             ConversationRecord.agent_id,
             executor_system_key().label("agent_system_key"),
@@ -1893,6 +1899,8 @@ def get_conversation_history(
             "search_records": [as_dict(record) for record in search_records],
             "image_records": [as_dict(record) for record in image_records],
         }
+        if conversation.get("first_turn_pending"):
+            history["first_turn_pending"] = True
         if conversation.get('workbench_config') is None:
             history['last_activity_time'] = int(
                 conversation.get('last_activity_time') or conversation['create_time']

@@ -22,6 +22,19 @@ from management.services.tool.catalog import get_local_tools_description_zh
 logger = logging.getLogger(__name__)
 
 
+def _normalize_instance_knowledge_params(session, values):
+    params = values.get("params") or {}
+    if "index_names" not in params:
+        return
+    definition = session.get(ToolInfo, values["tool_id"])
+    if definition is None or definition.source != "local":
+        return
+    from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
+
+    canonical = knowledge_tool_name(definition.name, definition.class_name)
+    values["params"] = storage_knowledge_params(canonical, params)
+
+
 def create_tool(tool_info, version_no: int = 0):
     """
     Create ToolInstance in the database.
@@ -39,6 +52,7 @@ def create_tool(tool_info, version_no: int = 0):
 
     with get_db_session() as session:
         # Create a new ToolInstance
+        _normalize_instance_knowledge_params(session, tool_info_dict)
         new_tool_instance = ToolInstance(**filter_property(tool_info_dict, ToolInstance))
         session.add(new_tool_instance)
 
@@ -78,6 +92,7 @@ def create_or_update_tool_by_tool_info(
         tool_info_dict["params"] = {k: v for k, v in tool_info_dict["params"].items() if v is not None}
 
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        _normalize_instance_knowledge_params(session, tool_info_dict)
         # Query if there is an existing ToolInstance
         # Note: Do not filter by user_id to avoid creating duplicate instances
         # for the same agent_id and tool_id when different users save
@@ -183,6 +198,22 @@ def query_tools_by_ids(tool_id_list: List[int]):
             session.query(ToolInfo)
             .filter(ToolInfo.tool_id.in_(tool_id_list))
             .filter(ToolInfo.delete_flag != "Y")
+            .all()
+        )
+        return [as_dict(tool) for tool in tools]
+
+
+def query_tools_by_source_and_usage(tenant_id: str, source: str, usage: str):
+    """Query active tenant tools of a given source and usage (MCP service name)."""
+    with get_db_session() as session:
+        tools = (
+            session.query(ToolInfo)
+            .filter(
+                ToolInfo.delete_flag != "Y",
+                ToolInfo.author == tenant_id,
+                ToolInfo.source == source,
+                ToolInfo.usage == usage,
+            )
             .all()
         )
         return [as_dict(tool) for tool in tools]

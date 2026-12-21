@@ -138,6 +138,7 @@ config:
     dashboardAllowedRoles: "SU,SPEED"
     telemetrySampleRate: "1.0"
     traceContentMode: "full"
+    exportTrajectoryContent: false
     traceMaxChars: "4000"
     traceMaxItems: "20"
   oauth:

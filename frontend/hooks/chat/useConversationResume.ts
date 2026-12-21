@@ -2,6 +2,8 @@
 
 "use client";
 
+import { getRuntimePlanStore } from "@/lib/planStore";
+import { isPlanningEnabled } from "@/lib/planning";
 import { useEffect, useRef, type RefObject } from "react";
 import type { AssistantRuntime, ChatModelRunResult } from "@assistant-ui/react";
 import type { ConversationDetailReader } from "@/types/conversation";
@@ -113,10 +115,13 @@ export function useConversationResume({
             : undefined;
         const needsHistory =
           admittedDraft &&
-          !runtime.thread.getState().messages.some(
-            (message) => message.id === String(admittedDraft.userId)
-          );
-        const hasStream = conversation.streaming_message?.status === "streaming";
+          !runtime.thread
+            .getState()
+            .messages.some(
+              (message) => message.id === String(admittedDraft.userId)
+            );
+        const hasStream =
+          conversation.streaming_message?.status === "streaming";
         if (
           (!hasStream && !needsHistory) ||
           resumedConversationIdsRef.current!.has(numericConversationId)
@@ -249,7 +254,14 @@ export function useConversationResume({
                   };
                 }
               },
-              enablePlan: chatMode === "planning",
+              planStore: getRuntimePlanStore(
+                runtime,
+                runtime.threads.getState().mainThreadId
+              ),
+              enablePlan: isPlanningEnabled(
+                chatMode === "planning",
+                conversation.workbench_config ? "workbench" : undefined
+              ),
               resume: true,
               resumeMessageId: conversation.streaming_message.message_id,
             },
@@ -273,7 +285,8 @@ export function useConversationResume({
                 },
               });
               const results:
-                AsyncIterable<ChatModelRunResult> | ChatModelRunResult[] =
+                | AsyncIterable<ChatModelRunResult>
+                | ChatModelRunResult[] =
                 Symbol.asyncIterator in resumedRun
                   ? resumedRun
                   : [await resumedRun];

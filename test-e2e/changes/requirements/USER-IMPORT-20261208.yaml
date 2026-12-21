@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: USER-IMPORT-20261208
+  requirement_id: USER-IMPORT-20261208
+  change_type: requirement
+  title: Excel user import
+  description: Tenant-scoped Excel import with a temporary built-in role and existing group-name mapping.
+  affected_features:
+    existing: [AUTH-USER-ADMIN]
+    added: [USER-IMPORT]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [USER-IMPORT-D2-002, USER-IMPORT-D2-010, USER-IMPORT-D3-004]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Workbook header, formula, row limit and spreadsheet generation boundaries.
+    - Template column guidance and sample-row separation, including round-trip import of the filled template.
+    - Temporary role and group parsing, and ownership and expiry of in-memory results.
+    reason: Isolated validation and file-safety checks complement the HTTP and Gateway cases.
+    test_selectors:
+    - test/backend/services/test_user_import.py
+  notes: External custom-role and group-tree APIs are outside this temporary version. Existing flat group names must resolve uniquely within the selected tenant. The browser journey uses manual acceptance per the handoff.

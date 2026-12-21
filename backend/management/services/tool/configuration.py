@@ -16,6 +16,9 @@ from contracts.errors.messages import ErrorMessage
 from contracts.errors.exceptions import AgentDraftEditError, MCPConnectionError, NotFoundException, ResourceBindingError, ToolExecutionException, ValidationError
 from contracts.tool import ToolInfo, ToolInstanceInfoRequest, ToolSourceEnum, ToolValidateRequest
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
+from infrastructure.knowledge_tool_parameters import (
+    knowledge_tool_name, project_knowledge_params, project_knowledge_tool, storage_knowledge_params,
+)
 from infrastructure.local_tool_catalog import project_catalog_tool
 from infrastructure.shared_tool_configuration import (
     _apply_param_constraints as _apply_param_constraints,
@@ -29,6 +32,7 @@ from management.db.tool.outer_api import query_openapi_services_by_tenant, upser
 from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_records_by_tenant, get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import check_tool_list_initialized, create_or_update_tool_by_tool_info, query_all_tools, query_tool_instances_by_id, query_tools_by_ids, query_tools_by_labels, search_last_tool_instance_by_tool_id, update_tool_table_from_scan_tool_list
 from management.db.identity.user_tenant import get_user_email_map
+from management.services.tool.display_text import attach_display_text, attach_editable_flags, capture_protocol_titles
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from backend.http.client import create_httpx_client
@@ -104,9 +108,19 @@ def _validate_tool_param_ranges(tool_id: int, params: Dict[str, Any]):
         )
 
 
+def _storage_tool_params(tool, params):
+    if tool.get("source") not in (None, "local"):
+        return params
+    try:
+        return storage_knowledge_params(knowledge_tool_name(tool["name"], tool.get("class_name")), params)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
 def prepare_tool_params(tool, params):
     """Prepare submitted tool parameters once before persistence."""
-    if tool["name"] in AIDP_SEARCH_TOOL_NAMES:
+    params = _storage_tool_params(tool, params)
+    if knowledge_tool_name(tool["name"], tool.get("class_name")) in AIDP_SEARCH_TOOL_NAMES:
         try:
             return {**params, **prepare_config(params, {})}
         except ValueError as exc:
@@ -155,6 +169,7 @@ def update_tool_info_impl(
     ):
         raise ResourceBindingError("resource_not_visible")
 
+    tool_info.params = _storage_tool_params(tool, tool_info.params)
     if tool.get("source") == "local":
         from management.services.skill.shared_tool import save_scoped_tool
 
@@ -162,7 +177,7 @@ def update_tool_info_impl(
         if shared is not None:
             return shared
 
-    if _is_aidp_search_tool(tool_info.tool_id, tool.get("name")):
+    if _is_aidp_search_tool(tool_info.tool_id, knowledge_tool_name(tool["name"], tool.get("class_name"))):
         existing = query_tool_instances_by_id(
             tool_info.agent_id,
             tool_info.tool_id,
@@ -314,15 +329,17 @@ async def update_tool_list(tenant_id: str, user_id: str):
         tool_list=local_tools + mcp_tools + langchain_tools,
         enabled_mcp_names=enabled_mcp_names,
     )
+    capture_protocol_titles(mcp_tools, tenant_id, user_id)
 
 
-async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
+async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, user_id: Optional[str] = None, *, canonical_schema: bool = False):
     """
     List all tools for a given tenant, optionally filtered by labels (OR match).
 
     Args:
         tenant_id: Tenant ID
         labels: Optional labels to filter tools by (OR match)
+        user_id: Optional user ID used to compute per-tool display text editability
     """
     if labels:
         tools_info = query_tools_by_labels(tenant_id, labels)
@@ -352,6 +369,7 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
             continue
 
         tool = project_catalog_tool(tool, local_tool_descriptions)
+        tool = project_knowledge_tool(tool, canonical=canonical_schema)
 
         formatted_tool = {
             "tool_id": tool.get("tool_id"),
@@ -380,12 +398,15 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
         formatted_tools.append(formatted_tool)
     from management.services.permission.identity.display import enrich_cas_usernames
 
-    return enrich_cas_usernames(
+    formatted_tools = enrich_cas_usernames(
         formatted_tools, {"updated_by_cas_username": "updated_by"}
     )
+    attach_display_text(formatted_tools)
+    attach_editable_flags(formatted_tools, tenant_id, user_id)
+    return formatted_tools
 
 
-def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str):
+def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str, *, canonical_schema: bool = False):
     """
     Load the last tool configuration for a given tool ID
     """
@@ -396,7 +417,13 @@ def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str):
 
     params = tool_instance.get("params", {})
     projected = project_tool_config(tool_id, tenant_id, params)
-    return projected[0] if projected is not None else params
+    if projected is not None:
+        params = projected[0]
+    if canonical_schema:
+        tool = _get_tool_record(tool_id) or {}
+        if tool.get("source") == "local":
+            return project_knowledge_params(knowledge_tool_name(tool.get("name"), tool.get("class_name")), params)
+    return params
 
 
 from management.services.mcp.openapi import (

@@ -56,4 +56,5 @@ def resolve_gateway_identity(query: dict) -> dict:
         raise IdentityError("No active membership")
     return {"user_id": user_id, "tenant_id": tenant_id, "role": role, "roles": list(roles), "token_id": token_id,
             "kind": kind, "language": query.get("language", "zh"), "email": account.get("email", ""),
+            **({"must_change_password": True} if account.get("must_change_password") else {}),
             "session_id": query.get("session_id") if kind == "session" else None}

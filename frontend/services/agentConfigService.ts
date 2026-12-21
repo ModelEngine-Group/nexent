@@ -9,6 +9,7 @@ import {
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { normalizeAidpCapParams } from "@/lib/aidpRetrievalConfig";
+import { canonicalKnowledgeToolParams } from "@/lib/managedKnowledgeTools";
 import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
 import { convertParamType } from "@/lib/utils";
 import log from "@/lib/logger";
@@ -20,6 +21,8 @@ import type {
   CollaboratorCandidate,
   PublishedAgent,
   Skill,
+  ToolDisplayTextPack,
+  ToolDisplayTextUpdateRequest,
 } from "@/types/agentConfig";
 import yaml from "js-yaml";
 import type { SkillFileNode } from "@/types/skill";
@@ -132,9 +135,12 @@ export const extractParameterNames = (
  */
 export const fetchTools = async () => {
   try {
-    const response = await fetch(API_ENDPOINTS.tool.list, {
-      headers: getAuthHeaders(),
-    });
+    const response = await fetch(
+      `${API_ENDPOINTS.tool.list}?schema_version=2`,
+      {
+        headers: getAuthHeaders(),
+      }
+    );
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
     }
@@ -155,6 +161,9 @@ export const fetchTools = async () => {
       create_time: tool.create_time,
       usage: tool.usage, // New: handle usage field
       category: tool.category,
+      protocol_title: tool.protocol_title,
+      display_text: tool.display_text,
+      display_text_editable: tool.display_text_editable === true,
       labels: Array.isArray(tool.labels)
         ? tool.labels
         : typeof tool.labels === "string"
@@ -171,24 +180,27 @@ export const fetchTools = async () => {
       updated_by_name: tool.updated_by_name || "",
       updated_by_cas_username: tool.updated_by_cas_username,
       inputs: tool.inputs,
-      initParams: tool.params.map((param: any) => {
-        return {
-          name: param.name,
-          type: convertParamType(param.type),
-          required: !param.optional,
-          value: param.default,
-          description: param.description,
-          description_zh: param.description_zh,
-          // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
-          // config modal can validate non-required numeric params.
-          constraints:
-            param.constraints &&
-            typeof param.constraints === "object" &&
-            Object.keys(param.constraints).length > 0
-              ? param.constraints
-              : undefined,
-        };
-      }),
+      initParams: canonicalKnowledgeToolParams(
+        tool.params.map((param: any) => {
+          return {
+            name: param.name,
+            type: convertParamType(param.type),
+            required: !param.optional,
+            value: param.default,
+            description: param.description,
+            description_zh: param.description_zh,
+            // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
+            // config modal can validate non-required numeric params.
+            constraints:
+              param.constraints &&
+              typeof param.constraints === "object" &&
+              Object.keys(param.constraints).length > 0
+                ? param.constraints
+                : undefined,
+          };
+        }),
+        tool.source === "local" ? tool.origin_name || tool.name : undefined
+      ),
     }));
 
     return {
@@ -511,7 +523,8 @@ export async function fetchAgentDiscoveryPage(
     page_size: String(pageSize),
   });
   if (search?.trim()) params.set("search", search.trim());
-  for (const agentId of agentIds ?? []) params.append("agent_id", String(agentId));
+  for (const agentId of agentIds ?? [])
+    params.append("agent_id", String(agentId));
   const response = await fetchWithErrorHandling(
     `${API_ENDPOINTS.agent.publishedDiscovery}?${params}`,
     { headers: getAuthHeaders(), signal }
@@ -529,11 +542,17 @@ export async function fetchPublishedAgentForChat(
   signal?: AbortSignal
 ): Promise<Agent | null> {
   try {
-    const response = await fetchWithErrorHandling(API_ENDPOINTS.agent.publishedDetail(agentId), {
-      headers: getAuthHeaders(),
-      signal,
-    });
-    const { group_ids, ...agent }: Omit<PublishedAgent, "group_ids"> & {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.agent.publishedDetail(agentId),
+      {
+        headers: getAuthHeaders(),
+        signal,
+      }
+    );
+    const {
+      group_ids,
+      ...agent
+    }: Omit<PublishedAgent, "group_ids"> & {
       group_ids?: number[];
     } = await response.json();
     return {
@@ -622,6 +641,71 @@ export const updateToolConfig = async (
 };
 
 /**
+ * Edit one locale of an MCP tool's display text. Returns the updated pack.
+ */
+export const updateToolDisplayText = async (
+  payload: ToolDisplayTextUpdateRequest
+): Promise<{
+  success: boolean;
+  data: ToolDisplayTextPack | null;
+  message: string;
+  error?: ApiError;
+}> => {
+  try {
+    const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.displayText, {
+      method: "PUT",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      let reason = `Request failed: ${response.status}`;
+      try {
+        const errorBody = await response.json();
+        reason =
+          errorBody?.message ||
+          errorBody?.detail?.message ||
+          errorBody?.detail ||
+          reason;
+      } catch {
+        // Keep the HTTP status fallback when the response is not JSON.
+      }
+      throw new Error(String(reason));
+    }
+    const data = await response.json();
+    return { success: true, data: data.display_text ?? null, message: "" };
+  } catch (error) {
+    log.error("Failed to update tool display text:", error);
+    const apiError = toApiError(
+      error,
+      "Failed to update tool display text, please try again later"
+    );
+    return { success: false, data: null, message: apiError.message, error: apiError };
+  }
+};
+
+/**
+ * Fetch display text packs for system-managed tools (excluded from /tool/list).
+ * Returns a map keyed by tool name; callers cache it alongside the tool list.
+ */
+export const fetchManagedDisplayText = async (): Promise<
+  Record<string, ToolDisplayTextPack>
+> => {
+  try {
+    const response = await fetch(API_ENDPOINTS.tool.managedDisplayText, {
+      headers: getAuthHeaders(),
+    });
+    if (!response.ok) {
+      throw new Error(`Request failed: ${response.status}`);
+    }
+    const data = await response.json();
+    return (data.display_text ?? {}) as Record<string, ToolDisplayTextPack>;
+  } catch (error) {
+    log.error("Error fetching managed display text:", error);
+    return {};
+  }
+};
+
+/**
  * search tool config
  * @param toolId tool id
  * @param agentId agent id
@@ -629,14 +713,17 @@ export const updateToolConfig = async (
  */
 export const searchToolConfig = async (toolId: number, agentId: number) => {
   try {
-    const response = await fetch(API_ENDPOINTS.tool.search, {
-      method: "POST",
-      headers: getAuthHeaders(),
-      body: JSON.stringify({
-        tool_id: toolId,
-        agent_id: agentId,
-      }),
-    });
+    const response = await fetch(
+      `${API_ENDPOINTS.tool.search}?schema_version=2`,
+      {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          tool_id: toolId,
+          agent_id: agentId,
+        }),
+      }
+    );
 
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
@@ -670,10 +757,13 @@ export const searchToolConfig = async (toolId: number, agentId: number) => {
  */
 export const loadLastToolConfig = async (toolId: number) => {
   try {
-    const response = await fetch(API_ENDPOINTS.tool.loadConfig(toolId), {
-      method: "GET",
-      headers: getAuthHeaders(),
-    });
+    const response = await fetch(
+      `${API_ENDPOINTS.tool.loadConfig(toolId)}?schema_version=2`,
+      {
+        method: "GET",
+        headers: getAuthHeaders(),
+      }
+    );
 
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
@@ -1188,9 +1278,9 @@ export const searchAgentInfo = async (
 
     if (!response.ok) {
       // Keep the HTTP status so callers can distinguish a deleted Agent (404).
-      const error = new Error(
-        `Request failed: ${response.status}`
-      ) as Error & { status?: number };
+      const error = new Error(`Request failed: ${response.status}`) as Error & {
+        status?: number;
+      };
       error.status = response.status;
       throw error;
     }
@@ -1256,6 +1346,9 @@ export const searchAgentInfo = async (
               is_available: tool.is_available,
               usage: tool.usage,
               category: tool.category,
+              protocol_title: tool.protocol_title,
+              display_text: tool.display_text,
+              display_text_editable: tool.display_text_editable === true,
               unavailable_reasons: Array.isArray(tool.unavailable_reasons)
                 ? tool.unavailable_reasons
                 : [],
@@ -1278,23 +1371,28 @@ export const searchAgentInfo = async (
                     })()
                   : [],
               initParams: Array.isArray(params)
-                ? params.map((param: any) => ({
-                    name: param.name,
-                    type: convertParamType(param.type),
-                    required: !param.optional && !tool.configured_fields?.includes(param.name),
-                    configured: tool.configured_fields?.includes(param.name),
-                    value: param.default,
-                    description: param.description,
-                    description_zh: param.description_zh,
-                    // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
-                    // config modal can validate non-required numeric params.
-                    constraints:
-                      param.constraints &&
-                      typeof param.constraints === "object" &&
-                      Object.keys(param.constraints).length > 0
-                        ? param.constraints
-                        : undefined,
-                  }))
+                ? canonicalKnowledgeToolParams(
+                    params.map((param: any) => ({
+                      name: param.name,
+                      type: convertParamType(param.type),
+                      required: !param.optional && !tool.configured_fields?.includes(param.name),
+                      configured: tool.configured_fields?.includes(param.name),
+                      value: param.default,
+                      description: param.description,
+                      description_zh: param.description_zh,
+                      // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
+                      // config modal can validate non-required numeric params.
+                      constraints:
+                        param.constraints &&
+                        typeof param.constraints === "object" &&
+                        Object.keys(param.constraints).length > 0
+                          ? param.constraints
+                          : undefined,
+                    })),
+                    tool.source === "local"
+                      ? tool.origin_name || tool.name
+                      : undefined
+                  )
                 : [],
             };
           })

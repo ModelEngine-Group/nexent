@@ -148,6 +148,13 @@ def aidp_tool(aidp_module, mock_observer):
     return tool
 
 
+def test_forward_rejects_more_than_ten_indices_before_retrieval(aidp_tool):
+    with pytest.raises(ValueError, match="index_names supports up to 10"):
+        aidp_tool.forward("question", index_names=[f"kb-{number}" for number in range(11)])
+
+    aidp_tool._mock_http_client.post.assert_not_called()
+
+
 def _build_aidp_response(records=None):
     if records is None:
         records = [
@@ -565,7 +572,7 @@ class TestAidpSearchToolWhitelist:
         assert 'not configured or unavailable: ["missing-kb"]' in result["notice"]
 
     def test_forward_all_kds_filtered_returns_observation(self, aidp_tool):
-        """An all-invalid request behaves like an omitted scope."""
+        """An all-invalid explicit request stops before provider I/O."""
         aidp_tool.set_allowed_kds(["kb1"])
         mock_response = MagicMock()
         mock_response.raise_for_status.return_value = None
@@ -578,10 +585,8 @@ class TestAidpSearchToolWhitelist:
 
         assert result["results"] == []
         assert 'not configured or unavailable: ["kb-bad1", "kb-bad2"]' in result["notice"]
-        assert 'broadened to all available configured knowledge bases ["kb1"]' in result["notice"]
-        assert "Do not retry the filtered knowledge bases" in result["notice"]
-        sent_payload = aidp_tool._mock_http_client.post.call_args.kwargs["json"]
-        assert sent_payload["kds_list"] == ["kb1"]
+        assert "search was not executed" in result["notice"]
+        aidp_tool._mock_http_client.post.assert_not_called()
 
     def test_forward_no_whitelist_passes_all_kds(self, aidp_tool):
         """When set_allowed_kds was never called, all configured KBs pass."""

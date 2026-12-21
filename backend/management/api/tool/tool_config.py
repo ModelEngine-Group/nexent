@@ -25,6 +25,13 @@ from management.services.tool.configuration import (
     delete_openapi_service,
     _refresh_openapi_services_in_mcp,
 )
+from contracts.tool import ToolDisplayTextUpdateRequest
+from contracts.errors.exceptions import ForbiddenError
+from management.services.tool.display_text import (
+    UNSET,
+    get_managed_display_text,
+    update_display_text,
+)
 from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError
 from management.db.identity.user_tenant import get_user_email_map
 from management.services.monitor.audit import record_security_event
@@ -39,14 +46,16 @@ logger = logging.getLogger("tool_config_app")
 async def list_tools_api(
     authorization: Optional[str] = Header(None),
     labels: Optional[str] = Query(None, description="Comma-separated label strings to filter tools (OR match)"),
+    schema_version: Optional[int] = Query(None),
 ):
     """
     List all system tools from PG dataset, optionally filtered by labels.
     """
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         label_list = [lbl.strip() for lbl in labels.split(",") if lbl.strip()] if labels else None
-        return await list_all_tools(tenant_id=tenant_id, labels=label_list)
+        options = {"canonical_schema": True} if schema_version == 2 else {}
+        return await list_all_tools(tenant_id=tenant_id, labels=label_list, user_id=user_id, **options)
     except TokenExpiredError as e:
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
@@ -76,7 +85,11 @@ async def knowledge_options(request: KnowledgeOptionsRequest, authorization: Opt
 
 
 @router.post("/search")
-async def search_tool_info_api(request: ToolInstanceSearchRequest, authorization: Optional[str] = Header(None)):
+async def search_tool_info_api(
+    request: ToolInstanceSearchRequest,
+    authorization: Optional[str] = Header(None),
+    schema_version: Optional[int] = Query(None),
+):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
         return await run_blocking(
@@ -88,6 +101,7 @@ async def search_tool_info_api(request: ToolInstanceSearchRequest, authorization
             user_id,
             lane="control-io",
             owner="management.api.tool.tool_config",
+            **({"canonical_schema": True} if schema_version == 2 else {}),
         )
     except (HTTPException, AppException):
         raise
@@ -173,10 +187,13 @@ async def scan_and_update_tool(authorization: Optional[str] = Header(None)):
 
 
 @router.get("/load_config/{tool_id}")
-async def load_last_tool_config(tool_id: int, authorization: Optional[str] = Header(None)):
+async def load_last_tool_config(
+    tool_id: int, authorization: Optional[str] = Header(None), schema_version: Optional[int] = Query(None),
+):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        tool_params = load_last_tool_config_impl(tool_id, tenant_id, user_id)
+        options = {"canonical_schema": True} if schema_version == 2 else {}
+        tool_params = load_last_tool_config_impl(tool_id, tenant_id, user_id, **options)
         return JSONResponse(status_code=HTTPStatus.OK, content={"message": tool_params, "status": "success"})
     except ValueError:
         logger.error(f"Tool configuration not found for tool ID: {tool_id}")
@@ -390,4 +407,59 @@ async def update_tool_labels_api(
         logger.exception(f"Failed to update tool labels: {e}")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Failed to update tool labels: {str(e)}"
+        )
+
+
+@router.get("/managed_display_text")
+async def get_managed_display_text_api(authorization: Optional[str] = Header(None)):
+    """Return display text packs for system-managed tools (excluded from /tool/list)."""
+    try:
+        get_current_user_id(authorization)
+        return JSONResponse(
+            status_code=HTTPStatus.OK,
+            content={"display_text": get_managed_display_text(), "status": "success"},
+        )
+    except TokenExpiredError as e:
+        logger.warning("Session expired")
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except Exception as e:
+        logger.exception(f"Failed to load managed display text: {e}")
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to load managed display text"
+        )
+
+
+@router.put("/display_text")
+async def update_tool_display_text_api(
+    request: ToolDisplayTextUpdateRequest, authorization: Optional[str] = Header(None)
+):
+    """Edit an MCP tool's display text in one locale (stored as manual source)."""
+    try:
+        user_id, tenant_id = get_current_user_id(authorization)
+        submitted = request.model_fields_set
+        pack = update_display_text(
+            tool_id=request.tool_id,
+            locale=request.locale,
+            display_name=request.display_name if "display_name" in submitted else UNSET,
+            display_description=request.display_description if "display_description" in submitted else UNSET,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        return JSONResponse(
+            status_code=HTTPStatus.OK,
+            content={"display_text": pack, "status": "success"},
+        )
+    except HTTPException:
+        raise
+    except TokenExpiredError as e:
+        logger.warning("Session expired")
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except NotFoundException as e:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
+    except ForbiddenError as e:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e))
+    except Exception as e:
+        logger.exception(f"Failed to update tool display text: {e}")
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to update tool display text"
         )

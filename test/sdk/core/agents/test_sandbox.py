@@ -78,77 +78,6 @@ def mock_container_tls_transport(monkeypatch, request):
     monkeypatch.setattr(sandbox_module, 'load_container_tls', transport)
 
 
-def test_docker_bridge_gateway_returns_concrete_ipv4_address():
-    network = MagicMock(
-        attrs={
-            "IPAM": {
-                "Config": [
-                    {},
-                    {"Gateway": "not-an-ip"},
-                    {"Gateway": "fd00::1"},
-                    {"Gateway": "172.17.0.1"},
-                ]
-            }
-        }
-    )
-    client = SimpleNamespace(networks=SimpleNamespace(get=MagicMock(return_value=network)))
-
-    assert sandbox_module._docker_bridge_gateway(client) == "172.17.0.1"
-    client.networks.get.assert_called_once_with("bridge")
-    network.reload.assert_called_once_with()
-
-
-def test_docker_bridge_gateway_rejects_missing_ipv4_address():
-    network = MagicMock(attrs={"IPAM": {"Config": [{"Gateway": "fd00::1"}]}})
-    client = SimpleNamespace(networks=SimpleNamespace(get=MagicMock(return_value=network)))
-
-    with pytest.raises(RuntimeError, match="does not expose an IPv4 gateway"):
-        sandbox_module._docker_bridge_gateway(client)
-
-
-@pytest.mark.parametrize("server_version", ["18.09.9", "19.03.15", "20.10.9-ce"])
-def test_legacy_docker_disables_seccomp_for_clone3_compatibility(server_version):
-    client = SimpleNamespace(version=lambda: {"Version": server_version})
-    run_kwargs = {}
-
-    sandbox_module._apply_legacy_docker_seccomp_compatibility(
-        client,
-        run_kwargs,
-        MagicMock(),
-    )
-
-    assert run_kwargs["security_opt"] == ["seccomp=unconfined"]
-
-
-@pytest.mark.parametrize("server_version", ["20.10.10", "20.10.24", "23.0.0", "29.1.0"])
-def test_modern_docker_preserves_default_seccomp_profile(server_version):
-    client = SimpleNamespace(version=lambda: {"Version": server_version})
-    run_kwargs = {}
-
-    sandbox_module._apply_legacy_docker_seccomp_compatibility(
-        client,
-        run_kwargs,
-        MagicMock(),
-    )
-
-    assert "security_opt" not in run_kwargs
-
-
-def test_unknown_docker_version_preserves_default_seccomp_profile():
-    client = SimpleNamespace(version=lambda: {"Version": "vendor-build"})
-    run_kwargs = {}
-    logger = MagicMock()
-
-    sandbox_module._apply_legacy_docker_seccomp_compatibility(
-        client,
-        run_kwargs,
-        logger,
-    )
-
-    assert "security_opt" not in run_kwargs
-    logger.warning.assert_called_once()
-
-
 def test_seed_pnpm_offline_store_creates_read_only_workspace_store():
     container = MagicMock()
     container.exec_run.side_effect = [
@@ -205,7 +134,9 @@ def test_seed_pnpm_offline_store_reports_preparation_failure():
 
 
 def test_docker_bridge_gateway_returns_concrete_ipv4_address():
-    network = MagicMock(attrs={"IPAM": {"Config": [{"Gateway": "fd00::1"}, {"Gateway": "172.17.0.1"}]}})
+    network = MagicMock(
+        attrs={"IPAM": {"Config": [{}, {"Gateway": "not-an-ip"}, {"Gateway": "fd00::1"}, {"Gateway": "172.17.0.1"}]}},
+    )
     client = SimpleNamespace(networks=SimpleNamespace(get=MagicMock(return_value=network)))
 
     assert sandbox_module._docker_bridge_gateway(client) == "172.17.0.1"
@@ -1631,8 +1562,8 @@ class TestPoolManagerLogic:
     def _build_pool(self):
         return SandboxPoolManager.get_instance()
 
-    def test_acquire_session_creates_fresh_each_time_no_pooling(self):
-        """For SESSION scope, no executor is ever returned to the pool."""
+    def test_acquire_session_creates_fresh_each_time_no_pooling(self, monkeypatch):
+        """For SESSION scope, each Docker executor is released without pooling."""
         pm = self._build_pool()
         logger = sandbox_module.logging.getLogger("test_sandbox")
         cfg = SandboxConfig(
@@ -1640,9 +1571,19 @@ class TestPoolManagerLogic:
             scope=SandboxScope.SESSION,
             docker_image="img:latest",
         )
-        ex1 = pm.acquire(cfg, logger)
-        pm.release(ex1, logger)
-        assert pm._pools == {}  # never pooled
+        first = SimpleNamespace(cleanup=MagicMock())
+        second = SimpleNamespace(cleanup=MagicMock())
+        build_executor = MagicMock(side_effect=[first, second])
+        monkeypatch.setattr(pm, "_build_executor", build_executor)
+
+        for expected in (first, second):
+            executor = pm.acquire(cfg, logger)
+            assert executor is expected
+            pm.release(executor, logger)
+            expected.cleanup.assert_called_once()
+            assert pm._pools == {}
+
+        assert build_executor.call_count == 2
 
     def test_system_owner_does_not_install_host_tool_bridge(self, monkeypatch):
         pm = self._build_pool()
