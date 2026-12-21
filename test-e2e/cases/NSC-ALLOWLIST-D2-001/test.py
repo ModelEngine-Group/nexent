@@ -33,6 +33,8 @@ def test_sandbox_allowlist_http_contract():
     ):
         app.dependency_overrides[authenticate] = lambda: user
         assert client.get(PATH).status_code == 403
+        assert client.get(PATH, params={"page": 2, "page_size": 10}).status_code == 403
+        assert client.put(PATH, json={"expected_version": 0, "action": "clear"}).status_code == 403
         assert client.put(PATH, json=request).status_code == 403
         read.assert_not_called()
         save.assert_not_called()
@@ -56,7 +58,19 @@ def test_sandbox_allowlist_http_contract():
 
         assert client.put(PATH, json={**request, "rules": [rule, rule]}).status_code == 422
         assert save.call_count == 1
+        read.return_value = {**pending, "page": 2, "page_size": 10, "total": 11, "rules": [rule]}
+        assert client.get(PATH, params={"page": 2, "page_size": 10}).json() == read.return_value
+        read.assert_called_with(page=2, page_size=10)
+        assert client.get(PATH, params={"page_size": 101}).status_code == 422
+        assert read.call_count == 2
+        change = {"expected_version": 1, "action": "update", "index": 10, "rule": rule}
+        save.return_value = {**pending, "total": 11, "desired_version": 2}
+        assert client.put(PATH, json=change).json() == save.return_value
+        operation = save.call_args.args[0]
+        assert (operation.action, operation.index, operation.rule.address) == ("update", 10, "api.example.org")
+        assert save.call_args.kwargs["actor"] == "sandbox-su"
         save.side_effect = SandboxAllowlistConflict("internal-conflict-marker")
+        assert client.put(PATH, json=change).status_code == 409
         conflict = client.put(PATH, json=request)
         assert conflict.status_code == 409
         assert conflict.json()["detail"]["code"] == "ALLOWLIST_VERSION_CONFLICT"

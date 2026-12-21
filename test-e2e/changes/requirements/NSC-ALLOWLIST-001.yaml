@@ -17,12 +17,13 @@ change:
     retired: []
   traditional_ut:
     decision: add
-    test_selectors: [test/backend/ops/test_sandbox_network_allowlist.py, frontend/tests/component/systemConfiguration.test.tsx]
+    test_selectors: [test/backend/ops/test_sandbox_network_allowlist.py, test/backend/ops/test_system_configurations.py, frontend/tests/component/systemConfiguration.test.tsx, frontend/tests/component/sandboxAllowlistService.test.tsx]
     behaviors:
       - Canonicalize exact address and port pairs and reject duplicates and prohibited targets.
       - Serialize the edit and compare the expected version before persistence.
       - Report publication failure without claiming the policy has been applied.
       - Revalidate prefilled addresses on type changes and support port stepping without clamping invalid typed drafts.
-      - Preserve drafts and count only rules confirmed for the current list.
+      - Fetch only the requested page on demand and preserve drafts on errors or a conflicting version.
+      - Apply row mutations against the full locked policy and preserve untouched pages and legacy requests.
     reason: Unit tests cover rule and version branches while D2 proves the independent HTTP authorization and error contract.
-  notes: Sandbox owns the allowlist. D2 substitutes persistence at the Ops router. D4 uses browser-local API fixtures and a fresh context. The general parameter journey does not check allowlist editing, field geometry or effective counts. Live Runtime enforcement belongs to D5.
+  notes: Sandbox owns the allowlist. D2 substitutes persistence at the Ops router. D4 uses browser-local API fixtures and a fresh context. The general parameter journey does not check paging, row validation or policy status. Live Runtime enforcement belongs to D5.

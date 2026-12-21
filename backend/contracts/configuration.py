@@ -64,6 +64,24 @@ class SandboxAllowlist(BaseModel):
         return self
 
 
+class SandboxAllowlistChange(BaseModel):
+    """A single operation on the ordered policy identified by expected_version."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_version: int = Field(ge=0)
+    action: Literal["add", "update", "delete", "clear"]
+    index: int | None = Field(default=None, ge=0, lt=1000)
+    rule: SandboxAllowlistRule | None = None
+
+    @model_validator(mode="after")
+    def check_operation(self):
+        if (self.index is not None) != (self.action in ("update", "delete")):
+            raise ValueError("Only update and delete require a zero-based rule index")
+        if (self.rule is not None) != (self.action in ("add", "update")):
+            raise ValueError("Only add and update require a rule")
+        return self
+
+
 class SandboxAllowlistUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     expected_version: int = Field(ge=0)

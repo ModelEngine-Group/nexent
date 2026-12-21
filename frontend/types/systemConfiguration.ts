@@ -43,11 +43,24 @@ export interface SandboxNetworkRule {
   remark?: string | null;
 }
 
-export interface SandboxNetworkAllowlist {
-  rules: SandboxNetworkRule[];
+export interface SandboxNetworkStatus {
+  total: number;
   network_mode: "disabled" | "restricted" | "enabled";
   desired_version: number;
   applied_version: number | null;
   status: "inactive" | "pending" | "applied" | "failed";
   notification?: "published" | "degraded";
 }
+
+export interface SandboxNetworkAllowlist extends SandboxNetworkStatus {
+  rules: SandboxNetworkRule[];
+  page: number;
+  page_size: number;
+}
+
+export type SandboxNetworkChange = { expected_version: number } & (
+  | { action: "add"; rule: SandboxNetworkRule }
+  | { action: "update"; index: number; rule: SandboxNetworkRule }
+  | { action: "delete"; index: number }
+  | { action: "clear" }
+);

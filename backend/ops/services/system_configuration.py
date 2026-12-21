@@ -5,7 +5,7 @@ import json
 import logging
 
 import redis
-from contracts.configuration import SandboxAllowlist, SandboxAllowlistUpdate
+from contracts.configuration import SandboxAllowlist, SandboxAllowlistChange, SandboxAllowlistUpdate
 from contracts.constants.environment import NEXENT_SANDBOX_NETWORK_MODE, REDIS_URL
 from infrastructure.system_configuration.catalog import (
     DEFAULT_CATALOG,
@@ -30,9 +30,13 @@ class SandboxAllowlistConflict(ValueError):
     """The desired policy changed while this administrator edited it."""
 
 
-def _allowlist_status(value: SandboxAllowlist, *, applied: int | None = None) -> dict:
+class SandboxAllowlistInvalid(ValueError):
+    """The requested operation violates a constraint on the current list."""
+
+
+def _allowlist_status(value: SandboxAllowlist, *, applied: int | None = None, compact: bool = False) -> dict:
     return {
-        "rules": [rule.model_dump() for rule in value.rules],
+        **({"total": len(value.rules)} if compact else {"rules": [rule.model_dump() for rule in value.rules]}),
         "network_mode": NEXENT_SANDBOX_NETWORK_MODE,
         "desired_version": value.version,
         "applied_version": applied,
@@ -45,25 +49,55 @@ def _read_allowlist_row(row) -> SandboxAllowlist:
     return SandboxAllowlist.model_validate(row.configuration_value) if row is not None else SandboxAllowlist()
 
 
-def read_sandbox_allowlist() -> dict:
+def read_sandbox_allowlist(*, page: int | None = None, page_size: int = 10) -> dict:
     with configuration_database.session() as session:
-        desired = repository.load_sandbox_allowlist(session)
+        metadata = {}
+        if page is None:
+            desired = repository.load_sandbox_allowlist(session)
+        else:
+            desired, total = repository.load_sandbox_allowlist_page(session, page, page_size)
+            metadata = {"page": page, "page_size": page_size, "total": total}
         applied = effective_proxy_policy(session, desired.version) if NEXENT_SANDBOX_NETWORK_MODE == "restricted" else None
-        return _allowlist_status(desired, applied=applied)
+        return {**_allowlist_status(desired, applied=applied), **metadata}
 
 
-def save_sandbox_allowlist(payload: SandboxAllowlistUpdate, *, actor: str) -> dict:
+def _apply_change(current: SandboxAllowlist, change: SandboxAllowlistChange):
+    rules = current.rules.copy()
+    if change.action == "clear":
+        return []
+    if change.index is not None and change.index >= len(rules):
+        raise SandboxAllowlistInvalid("ALLOWLIST_INVALID_INDEX")
+    rule = change.rule
+    if rule is not None and any(
+        i != change.index and (other.address, other.port) == (rule.address, rule.port)
+        for i, other in enumerate(rules)
+    ):
+        raise SandboxAllowlistInvalid("ALLOWLIST_DUPLICATE")
+    if change.action == "add":
+        if len(rules) >= 1000:
+            raise SandboxAllowlistInvalid("ALLOWLIST_LIMIT")
+        rules.append(rule)
+    elif change.action == "delete":
+        rules.pop(change.index)
+    else:
+        rules[change.index] = rule
+    return rules
+
+
+def save_sandbox_allowlist(payload: SandboxAllowlistUpdate | SandboxAllowlistChange, *, actor: str) -> dict:
     with configuration_database.session() as session:
         repository.lock_configuration(session)
         row = repository.sandbox_allowlist_row(session)
         current = _read_allowlist_row(row)
         if payload.expected_version != current.version:
             raise SandboxAllowlistConflict("The sandbox allowlist changed. Reload before saving.")
-        if payload.rules == current.rules:
-            return _allowlist_status(current)
-        desired = SandboxAllowlist(version=current.version + 1, rules=payload.rules)
+        compact = isinstance(payload, SandboxAllowlistChange)
+        rules = _apply_change(current, payload) if compact else payload.rules
+        if rules == current.rules:
+            return _allowlist_status(current, compact=compact)
+        desired = SandboxAllowlist(version=current.version + 1, rules=rules)
         repository.write_sandbox_allowlist(session, row, desired.model_dump(), actor)
-    response = _allowlist_status(desired)
+    response = _allowlist_status(desired, compact=compact)
     try:
         publish_configuration_change([SANDBOX_NETWORK_ALLOWLIST_KEY])
         response["notification"] = "published"

@@ -6,11 +6,12 @@ from http import HTTPStatus
 from typing import Annotated
 
 from contracts.configuration import (
+    SandboxAllowlistChange,
     SandboxAllowlistUpdate,
     SystemConfigurationChangesRequest,
     SystemConfigurationRecommendationRequest,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from contracts.resource_denylist import GlobalDenylistUpdate
 from management.services.configuration.resource_denylist import DenylistConflict, read_denylist, update_denylist
@@ -25,6 +26,7 @@ from ops.services.authorization import (
 )
 from ops.services.system_configuration import (
     SandboxAllowlistConflict,
+    SandboxAllowlistInvalid,
     list_system_configurations,
     read_sandbox_allowlist,
     run_system_configuration_io,
@@ -101,10 +103,16 @@ async def get_configurations(
 
 
 @router.get("/sandbox_network_allowlist")
-async def get_sandbox_allowlist(request: Request, user: Annotated[CurrentUser, Depends(authenticate)]):
+async def get_sandbox_allowlist(
+    request: Request, user: Annotated[CurrentUser, Depends(authenticate)],
+    page: Annotated[int | None, Query(ge=1, le=1000)] = None,
+    page_size: Annotated[int | None, Query(ge=1, le=100)] = None,
+):
     authorize_operations(user)
+    # Unpaged callers retain the original full-policy response.
+    paging = {} if page is None and page_size is None else {"page": page or 1, "page_size": page_size or 10}
     try:
-        return await run_system_configuration_io(request.app.state.thread_manager, read_sandbox_allowlist)
+        return await run_system_configuration_io(request.app.state.thread_manager, read_sandbox_allowlist, **paging)
     except Exception:  # noqa: BLE001 - return a safe dependency error
         logger.error("Sandbox allowlist query failed")
         return _error(HTTPStatus.SERVICE_UNAVAILABLE, "ALLOWLIST_UNAVAILABLE", "Sandbox allowlist is unavailable")
@@ -112,13 +120,16 @@ async def get_sandbox_allowlist(request: Request, user: Annotated[CurrentUser, D
 
 @router.put("/sandbox_network_allowlist")
 async def put_sandbox_allowlist(
-    payload: SandboxAllowlistUpdate, request: Request, user: Annotated[CurrentUser, Depends(authenticate)],
+    payload: SandboxAllowlistUpdate | SandboxAllowlistChange,
+    request: Request, user: Annotated[CurrentUser, Depends(authenticate)],
 ):
     actor = authorize_configuration_write(user)
     try:
         return await run_system_configuration_io(
             request.app.state.thread_manager, save_sandbox_allowlist, payload, actor=actor,
         )
+    except SandboxAllowlistInvalid as error:
+        return _error(HTTPStatus.UNPROCESSABLE_ENTITY, str(error), "Invalid sandbox allowlist change")
     except SandboxAllowlistConflict:
         return _error(HTTPStatus.CONFLICT, "ALLOWLIST_VERSION_CONFLICT",
                       "The sandbox allowlist changed. Reload before saving.")

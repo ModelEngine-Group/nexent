@@ -8,6 +8,13 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
     { type: "domain", address: "api.example.com", port: 443 },
     { type: "ip", address: "10.20.30.40", port: 8080 },
   ];
+  for (let n = 3; n <= 11; n++)
+    rules.push({
+      type: "domain",
+      address: "node" + n + ".example.com",
+      port: 443,
+    });
+  const reads: string[] = [];
   const writes: unknown[] = [];
   const otherWrites: string[] = [];
   let applied = true;
@@ -56,11 +63,24 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
       if (request.method() === "PUT") {
         writes.push(request.postDataJSON());
         applied = false;
+        rules.splice(request.postDataJSON().index, 1);
       }
       const version = writes.length + 3;
+      const params = new URL(request.url()).searchParams;
+      const page = Number(params.get("page"));
+      const pageSize = Number(params.get("page_size"));
+      const read = request.method() === "GET";
+      if (read) reads.push(params.toString());
       return route.fulfill({
         json: {
-          rules: writes.length ? rules.slice(1) : rules,
+          total: rules.length,
+          ...(read
+            ? {
+                page,
+                page_size: pageSize,
+                rules: rules.slice((page - 1) * pageSize, page * pageSize),
+              }
+            : {}),
           network_mode: "restricted",
           status: applied ? "applied" : "pending",
           desired_version: version,
@@ -92,24 +112,21 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
   const steps = contract.expectedIds("steps");
   const assertions = contract.expectedIds("assertions");
   const filter = page.getByRole("switch", { name: "仅看未保存的修改" });
-  const configure = page.getByRole("button", { name: /^配\s*置$/ });
-  const modal = page.getByRole("dialog", { name: "沙箱可访问地址" });
-  const address = modal.getByRole("textbox", { name: "地址", exact: true });
-  const ports = modal.getByRole("spinbutton", { name: "端口" });
-  const port = ports.first();
-  const selectType = async (row: number, label: "IP" | "域名") => {
-    await modal.locator(".ant-select").nth(row).click();
+  const configure = page.getByRole("button", { name: /^设\s*置$/ });
+  const modal = page.getByRole("dialog", { name: "沙箱网络地址白名单" });
+  const editor = modal.getByRole("textbox", { name: "地址", exact: true });
+  const port = modal.getByRole("spinbutton", { name: "端口" });
+  const edit = modal.getByRole("button", { name: "编辑", exact: true });
+  const cancel = modal.getByRole("button", { name: "取消", exact: true });
+  const confirm = page.locator(".ant-popconfirm:visible");
+  const selectType = async (label: "IP" | "域名") => {
+    await modal.locator(".ant-table .ant-select").click();
     await page
       .locator(".ant-select-dropdown:visible .ant-select-item-option-content")
       .filter({ hasText: label === "IP" ? /^IP$/ : /^域名$/ })
       .click();
     await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
   };
-  const save = modal.getByRole("button", { name: "保存白名单" });
-  const remove = modal.getByRole("button", { name: /删\s*除/ }).first();
-  const confirm = page.locator(".ant-popconfirm:visible");
-  const summary = page.getByTestId("config-content");
-
   await contract.precondition(
     contract.expectedIds("preconditions")[0],
     async () => {
@@ -123,33 +140,36 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
     await expect(filter).toBeChecked();
     await page.getByText("沙箱管理", { exact: true }).click();
     await expect(filter).toHaveCount(0);
-    await expect(summary).toContainText("共 2 条网络设置，已生效 2 条");
-    await expect(summary).not.toContainText(/已保存版本|已生效版本/);
-    // A Runtime can lose its receipt without an administrator saving a new revision.
-    applied = false;
-    await expect(summary).toContainText("共 2 条网络设置，已生效 0 条");
-    await expect(summary).toContainText("待生效");
-    applied = true;
-    await expect(summary).toContainText("共 2 条网络设置，已生效 2 条");
+    await expect(configure).toBeVisible();
+    expect(reads).toEqual([]);
     await configure.click();
     await expect(modal).toContainText("名单为空时，沙箱无法联网。");
-    await expect(modal.getByRole("button", { name: "新增地址" })).toBeVisible();
+    await expect(modal.getByText("添加地址")).toBeVisible();
+    await expect(edit).toHaveCount(10);
+    expect(reads).toEqual(["page=1&page_size=10"]);
+    await expect(editor).toHaveCount(0);
+    await expect(modal.getByText("node11.example.com")).toHaveCount(0);
+    await modal.locator(".ant-pagination-item-2").click();
+    await expect(modal.getByText("node11.example.com")).toBeVisible();
+    expect(reads).toContain("page=2&page_size=10");
+    await modal.locator(".ant-pagination-item-1").click();
+    await expect(edit).toHaveCount(10);
+    applied = false;
+    await expect(modal.getByText("待生效")).toBeVisible();
+    applied = true;
+    await expect(modal.getByText("待生效")).toHaveCount(0);
   });
   await contract.step(steps[1], async () => {
-    await selectType(0, "IP");
-    await expect(modal.getByText("请输入正确的IP地址")).toBeVisible();
-    await expect(address.first()).toHaveValue("api.example.com");
-    await selectType(1, "域名");
-    await expect(modal.getByText("请输入正确的域名地址")).toBeVisible();
-    await expect(address.nth(1)).toHaveValue("10.20.30.40");
-    await selectType(0, "域名");
-    await expect(modal.getByText("请输入正确的IP地址")).toHaveCount(0);
-    await expect(modal.getByText("请输入正确的域名地址")).toBeVisible();
-    await selectType(1, "IP");
-    await expect(modal.getByText("请输入正确的域名地址")).toHaveCount(0);
-
-    const up = modal.getByRole("button", { name: "Increase Value" }).first();
-    const down = modal.getByRole("button", { name: "Decrease Value" }).first();
+    await edit.first().click();
+    await expect(editor).toHaveCount(1);
+    await expect(edit.first()).toBeDisabled();
+    await selectType("IP");
+    await expect(modal.getByText("请输入正确的IP！")).toBeVisible();
+    await expect(editor).toHaveValue("api.example.com");
+    await selectType("域名");
+    await expect(modal.getByText("请输入正确的IP！")).toHaveCount(0);
+    const up = modal.getByRole("button", { name: "Increase Value" });
+    const down = modal.getByRole("button", { name: "Decrease Value" });
     await up.click();
     await expect(port).toHaveValue("444");
     await down.click();
@@ -158,61 +178,62 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
     await expect(down).toBeDisabled();
     await port.fill("65535");
     await expect(up).toBeDisabled();
-    await expect(ports.nth(1)).toHaveValue("8080");
-
-    // Wait for the modal opening animation to settle before measuring the row.
-    await port.click();
-    const top = await port.evaluate((node) => node.getBoundingClientRect().top);
-    await address.first().fill("invalid");
-    await address.nth(1).fill("10.20.30.400");
-    await expect(modal.getByText("请输入正确的域名地址")).toBeVisible();
-    await expect(modal.getByText("请输入正确的IP地址")).toBeVisible();
+    await expect(modal.getByText("8080")).toBeVisible();
+    const top = await port.evaluate((el) => el.getBoundingClientRect().top);
+    await editor.fill("invalid");
     await port.fill("");
-    await save.click();
-    await expect(modal.getByText("请输入正确的端口号")).toBeVisible();
-    await expect(modal).not.toContainText(/integer|\d,port/);
+    await modal.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(modal.getByText("请输入正确的域名！")).toBeVisible();
+    await expect(modal.getByText("请输入正确的端口！")).toBeVisible();
+    await expect(port).toHaveValue("");
     await expect
-      .poll(() => port.evaluate((node) => node.getBoundingClientRect().top))
+      .poll(() => port.evaluate((el) => el.getBoundingClientRect().top))
       .toBe(top);
-    await address.first().fill("30.40.50.60");
-    await selectType(0, "IP");
-    await expect(modal.getByText("请输入正确的域名地址")).toHaveCount(0);
-    await expect(modal.getByText("请输入正确的IP地址")).toHaveCount(1);
+    await cancel.click();
+    await edit.nth(1).click();
+    await selectType("域名");
+    await expect(modal.getByText("请输入正确的域名！")).toBeVisible();
+    await selectType("IP");
+    await expect(modal.getByText("请输入正确的域名！")).toHaveCount(0);
+    await editor.fill("10.20.30.400");
+    await expect(modal.getByText("请输入正确的IP！")).toBeVisible();
     expect(writes).toHaveLength(0);
   });
   await contract.step(steps[2], async () => {
-    await modal.getByRole("button", { name: /取\s*消/ }).click();
-    await configure.click();
-    await expect(address.first()).toHaveValue("api.example.com");
+    await cancel.click();
+    await expect(modal.getByText("10.20.30.40")).toBeVisible();
     await modal.getByText("清空名单").click();
-    await expect(confirm).toContainText(
-      "确定清空所有网络设置吗？删除后无法恢复。",
-    );
-    await confirm.getByRole("button", { name: "清空名单" }).click();
-    await expect(address).toHaveCount(0);
-    await modal.getByRole("button", { name: /取\s*消/ }).click();
-    await configure.click();
-    await expect(address).toHaveCount(2);
-    expect(writes).toHaveLength(0);
+    await expect(confirm).toContainText("清空后");
+    await confirm.getByText(/^取\s*消$/).click();
+    await expect(confirm).toHaveCount(0);
+    const remove = modal
+      .getByRole("button", { name: "删除", exact: true })
+      .first();
+    const gap =
+      (await remove.boundingBox())!.x -
+      (await edit.first().boundingBox())!.x -
+      (await edit.first().boundingBox())!.width;
+    expect(gap).toBeGreaterThanOrEqual(20);
     await remove.click();
-    await expect(confirm).toContainText(
-      "确定删除这条网络设置吗？删除后无法恢复。",
-    );
-    await confirm.getByRole("button", { name: /删\s*除/ }).click();
-    await save.click();
-    await expect(summary).toContainText("共 1 条网络设置，已生效 0 条");
-    await expect(summary).toContainText("待生效");
+    await expect(confirm).toContainText("api.example.com");
+    expect(writes).toHaveLength(0);
+    await confirm.getByText(/^删\s*除$/).click();
+    await expect(modal.getByText("待生效")).toBeVisible();
+    await expect(modal.getByText("api.example.com")).toHaveCount(0);
+    await expect(modal.getByText("node11.example.com")).toBeVisible();
     applied = true;
-    await page.getByRole("button", { name: /刷新/ }).click();
   });
   await contract.assertion(assertions[0], async () => {
-    await expect(configure).toBeEnabled();
     await expect(filter).toHaveCount(0);
     expect(otherWrites).toHaveLength(0);
   });
   await contract.assertion(assertions[1], async () => {
-    expect(writes).toEqual([{ expected_version: 3, rules: [rules[1]] }]);
-    await expect(summary).toContainText("共 1 条网络设置，已生效 1 条");
-    await expect(summary).not.toContainText(/已保存版本|已生效版本|待生效/);
+    expect(writes).toEqual([
+      { expected_version: 3, action: "delete", index: 0 },
+    ]);
+    await expect(modal.getByText("待生效")).toHaveCount(0);
+    await expect(modal).not.toContainText(/已保存版本|已生效版本/);
+    await modal.getByText(/^关\s*闭$/).click();
+    await expect(configure).toBeEnabled();
   });
 });

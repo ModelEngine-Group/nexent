@@ -344,3 +344,28 @@ def test_authorizer_requires_explicit_route_permission(mocker):
     with pytest.raises(HTTPException):
         authorize_operations(user)
     scope.assert_called_once_with(user, None, "ops.configuration:read")
+
+
+def test_paged_allowlist_contract_and_invalid_operations(mocker):
+    path = "/system_configurations/sandbox_network_allowlist"
+    user = CurrentUser("admin", "tenant", "SU", roles=("SU",))
+    mocker.patch("permissions.operations.has_permission", return_value=True)
+    read = mocker.patch("ops.api.system_configurations.read_sandbox_allowlist", return_value={"total": 8, "rules": []})
+    assert _request("GET", path + "?page=2&page_size=10", user).status_code == 200
+    read.assert_called_once_with(page=2, page_size=10)
+    for query in ("page=0", "page_size=0", "page_size=101", "page=-1"):
+        assert _request("GET", path + "?" + query, user).status_code == 422
+    save = mocker.patch("ops.api.system_configurations.save_sandbox_allowlist", return_value={"total": 7})
+    rule = {"type": "domain", "address": "host.example.com", "port": 443}
+    for bad in ({"action": "add"}, {"action": "delete", "index": -1}, {"action": "delete"},
+                {"action": "clear", "rule": rule}, {"action": "update", "rule": rule},
+                {"action": "add", "index": 1, "rule": rule}, {"action": "clear", "rules": []}):
+        assert _request("PUT", path, user, json={"expected_version": 7, **bad}).status_code == 422
+    save.assert_not_called()
+    payload = {"expected_version": 7, "action": "delete", "index": 5}
+    assert _request("PUT", path, user, json=payload).json() == {"total": 7}
+    assert save.call_args.args[0].index == 5
+    from ops.services.system_configuration import SandboxAllowlistInvalid
+    save.side_effect = SandboxAllowlistInvalid("ALLOWLIST_DUPLICATE")
+    error = _request("PUT", path, user, json=payload)
+    assert error.status_code == 422 and error.json()["detail"]["code"] == "ALLOWLIST_DUPLICATE"

@@ -15,7 +15,8 @@ from infrastructure.system_configuration.models import (
     SANDBOX_NETWORK_ALLOWLIST_KEY,
     SystemConfiguration,
 )
-from sqlalchemy import func, select, text, update
+from sqlalchemy import cast, func, select, text, update
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.orm import Session
 
 CONFIGURATION_LOCK_NAME = "nexent_system_configuration"
@@ -88,6 +89,26 @@ class SystemConfigurationRepository:
             SystemConfiguration.configuration_key == SANDBOX_NETWORK_ALLOWLIST_KEY,
             SystemConfiguration.delete_flag == "N",
         )).one_or_none()
+
+    @staticmethod
+    def load_sandbox_allowlist_page(session: Session, page: int, page_size: int) -> tuple[SandboxAllowlist, int]:
+        """Project one ordered slice, revision and count from the same PostgreSQL snapshot."""
+        value = SystemConfiguration.configuration_value
+        rules = value["rules"]
+        start = (page - 1) * page_size
+        path = cast(f"$[{start} to {start + page_size - 1}]", JSONPATH)
+        result = session.execute(select(
+            value["version"].as_integer(),
+            func.jsonb_array_length(rules),
+            func.jsonb_path_query_array(rules, path),
+        ).where(
+            SystemConfiguration.configuration_key == SANDBOX_NETWORK_ALLOWLIST_KEY,
+            SystemConfiguration.delete_flag == "N",
+        )).one_or_none()
+        if result is None:
+            return SandboxAllowlist(), 0
+        version, total, selected = result
+        return SandboxAllowlist(version=version, rules=selected), total
 
     def load_sandbox_allowlist(self, session: Session, *, read_only: bool = False) -> SandboxAllowlist:
         if read_only:

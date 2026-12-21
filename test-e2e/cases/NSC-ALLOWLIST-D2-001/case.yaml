@@ -17,8 +17,8 @@ case:
     network_modes: [restricted]
   steps:
     - order: 1
-      action: Read and write with a non-administrator and with the authorized administrator.
-      expected: Non-administrator access is rejected without configuration I/O. The administrator can read and save.
+      action: Read pages and submit row operations and legacy replacements with a non-administrator and with the authorized administrator.
+      expected: Non-administrator access is rejected without configuration I/O. Authorized requests forward the requested page, index and version. Invalid page bounds fail validation.
     - order: 2
       action: Submit a canonicalizable rule, a duplicate and an obsolete expected version.
       expected: A valid rule is saved with the updated desired version. Duplicate input is rejected and obsolete version returns conflict.
