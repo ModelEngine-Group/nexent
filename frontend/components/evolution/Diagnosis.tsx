@@ -147,7 +147,7 @@ function Source({
         ))}
       </Flex>
       {item.findings.length > 0 && (
-        <details className="mt-2">
+        <details id={"diagnosis-record-" + index} className="mt-2">
           <summary className="cursor-pointer text-[var(--color-brand)]">
             {label("original")}
           </summary>
@@ -239,7 +239,7 @@ function summary(issue: DiagnosisFinding, item: Item, zh: boolean) {
     item.question &&
     /[一-龥]/.test(item.question)
   )
-    return readable(item.question).slice(0, 44);
+    return readable(item.question);
   return original;
 }
 
@@ -267,9 +267,10 @@ export function DiagnosisResults({
   const chosen = all.filter((g) => g.ids.some((id) => selected.includes(id)));
   const target = chosen[0]?.target;
   const records = new Set(chosen.flatMap((g) => g.items));
-  const selectedTitles = chosen.map((g) =>
-    summary(g.issue, g.items[0], zh).slice(0, 50)
-  );
+  const selectedTitles = chosen.map((g) => summary(g.issue, g.items[0], zh));
+  const firstClause = selectedTitles[0]?.split(/[，。；,;\n]/, 1)[0] || "";
+  const shortTitle =
+    firstClause.length > 32 ? firstClause.slice(0, 31) + "…" : firstClause;
   const editable = all.filter((g) => !g.issue.blocked && access.center);
   const targets = [...new Set(editable.map((g) => g.target))];
   function selectAll(key: string) {
@@ -277,6 +278,25 @@ export function DiagnosisResults({
     onSelect(ids.every((id) => selected.includes(id)) ? [] : ids);
   }
   const data = report.items;
+  function sourceButton(item: Item, title?: string) {
+    const id = "diagnosis-record-" + data.indexOf(item);
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-controls={id}
+        className="cursor-pointer text-start text-[var(--color-brand)] hover:underline"
+        onClick={() => {
+          const record = document.getElementById(id) as HTMLDetailsElement;
+          record.open = true;
+          record.querySelector("summary")?.focus({ preventScroll: true });
+          record.scrollIntoView({ block: "nearest" });
+        }}
+      >
+        {title}
+      </button>
+    );
+  }
   const affected = data.filter((item) => item.findings.length).length;
   const withoutFindings = data.filter(
     (item) => item.status === "no_findings"
@@ -431,12 +451,7 @@ export function DiagnosisResults({
                     (item, index) =>
                       (item.answer || item.reference) && (
                         <div key={sourceName(item.source)}>
-                          <a
-                            className="text-[var(--color-brand)]"
-                            href={"#diagnosis-record-" + data.indexOf(item)}
-                          >
-                            {issueTargets[index]}
-                          </a>
+                          {sourceButton(item, issueTargets[index])}
                           {" · "}
                           {item.answer && (
                             <span>
@@ -476,16 +491,9 @@ export function DiagnosisResults({
                 )}
                 <Flex wrap gap={6}>
                   {issueTargets.map((title, j) =>
-                    items.length > 1 &&
-                    (items[j].answer || items[j].reference) ? null : (
-                      <a
-                        className="text-[var(--color-brand)]"
-                        key={j}
-                        href={"#diagnosis-record-" + data.indexOf(items[j])}
-                      >
-                        {title}
-                      </a>
-                    )
+                    items.length > 1 && (items[j].answer || items[j].reference)
+                      ? null
+                      : sourceButton(items[j], title)
                   )}
                 </Flex>
                 <details>
@@ -542,7 +550,7 @@ export function DiagnosisResults({
           {label("sources")} ({data.length})
         </strong>
         {data.map((item, i) => (
-          <div id={"diagnosis-record-" + i} key={sourceName(item.source)}>
+          <div key={sourceName(item.source)}>
             <Source
               item={item}
               index={i}
@@ -584,7 +592,7 @@ export function DiagnosisResults({
                   report,
                   selected,
                   t("diagnosis.optimize", {
-                    title: selectedTitles[0]?.slice(0, 32),
+                    title: shortTitle,
                   }),
                   state.objective
                 ),

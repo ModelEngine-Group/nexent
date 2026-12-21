@@ -210,6 +210,9 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByText(local, {exact:false})).toBeVisible();
     await expect(page.getByText("实际结果").first()).toBeVisible();
     await page.getByRole("checkbox",{name:"门槛错误"}).check();
+    await page.getByRole("button",{name:/第2题 · 评测题 2/}).click();
+    await expect(page.getByText("输入 · 第2题")).toBeVisible();
+    await expect(page.getByRole("checkbox",{name:"门槛错误"})).toBeChecked();
     await page.getByRole("checkbox",{name:"基数错误"}).check();
     await expect(page.getByText("已选问题 2")).toBeVisible();
     await page.getByRole("button",{name:"发起离线演进"}).click();

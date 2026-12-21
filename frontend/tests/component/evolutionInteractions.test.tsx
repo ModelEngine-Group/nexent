@@ -1857,6 +1857,17 @@ it("opens recent history, keeps page and scroll, groups duplicate problems and s
   fireEvent.click(screen.getByLabelText("boxes"));
   expect(screen.getByLabelText("size")).toBeDisabled();
   expect(screen.getByText("diagnosis.affected 2")).toBeVisible();
+  for (const index of [2, 4]) {
+    const source = button("diagnosis.cases " + index);
+    const record = document.getElementById(
+      source.getAttribute("aria-controls")!
+    )!;
+    expect(record).not.toHaveAttribute("open");
+    fireEvent.click(source);
+    expect(record).toHaveAttribute("open");
+    expect(record.querySelector("summary")).toHaveFocus();
+    expect(screen.getByLabelText("boxes")).toBeChecked();
+  }
   expect(screen.getByText("traceStart").closest("button")).toBeEnabled();
   fireEvent.click(screen.getByText("clear"));
   expect(screen.getByLabelText("size")).toBeEnabled();
