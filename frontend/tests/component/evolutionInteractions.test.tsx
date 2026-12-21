@@ -12,7 +12,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { vi, expect, it, beforeEach } from "vitest";
-import { Diagnosis } from "@/components/evolution/Diagnosis";
+import { Diagnosis, DiagnosisResults } from "@/components/evolution/Diagnosis";
 import { selectedSeed, readable } from "@/lib/diagnosis";
 import { formRequest } from "@/lib/evolution";
 import { DiagnosisProvider, useDiagnosis } from "@/hooks/evolution/diagnosis";
@@ -1874,6 +1874,43 @@ it("keeps diagnosis filters active while collapsed and resets the search and fil
       {}
     )
   );
+});
+
+it("shows one latest task per problem and keeps earlier tasks accessible without repeating links", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const report = {
+    ...savedReport().report,
+    tasks: {
+      "0": [{ task_id: 10, status: "FAILED" }],
+      "1": [
+        { task_id: 12, status: "PUBLISHED", published_version: 2 },
+        { task_id: 10, status: "FAILED" },
+      ],
+      "3": [{ task_id: 11, status: "RUNNING" }],
+    },
+  };
+  mount(
+    <DiagnosisProvider scope="owner">
+      <DiagnosisResults
+        report={report}
+        selected={[]}
+        onSelect={vi.fn()}
+        onLocate={vi.fn()}
+        onLaunch={vi.fn()}
+      />
+    </DiagnosisProvider>
+  );
+  expect(screen.queryByText("diagnosis.details")).toBeNull();
+  expect(screen.queryByText("diagnosis.explain")).toBeNull();
+  expect(screen.getAllByText(/diagnosis.viewTask/)).toHaveLength(2);
+  expect(
+    screen.getByText(/diagnosis.task.PUBLISHED v2/).closest("a")
+  ).toHaveAttribute("href", "/evolution/12");
+  expect(screen.queryByText(/diagnosis.task.FAILED/)).toBeNull();
+  fireEvent.click(screen.getByLabelText("diagnosis.earlierTasks"));
+  expect(
+    (await screen.findByText(/diagnosis.task.FAILED/)).closest("a")
+  ).toHaveAttribute("href", "/evolution/10");
 });
 
 it("opens recent history, keeps page and scroll, groups duplicate problems and separates versions", async () => {

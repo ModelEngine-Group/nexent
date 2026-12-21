@@ -34,7 +34,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
       agents:["Audit0"], method:"jiuwen_rsi",counts:{cases:2},groups:[],
       evaluation:{agent_id:42,agent_version_no:7,status:"COMPLETED",agent_evaluation_id:10,
         evaluation_set_id:8,evaluator_config:{evaluator_ids:[4,5]}},
-      tasks:{"1.1":[{task_id:46,status:"VALIDATED"}]},
+      tasks:{"1.1":[{task_id:46,status:"VALIDATED"},{task_id:45,status:"NO_IMPROVEMENT"},{task_id:44,status:"FAILED"}]},
       items:cases.map((source,i)=>({source, evaluation_set_case_id:101+i, status:"findings",missing:[],segments:[],
         question:"第"+(i+1)+"题",answer:"10",reference:"0",
         findings:[{...issue,id:(i+1)+".1",phenomenon:["门槛错误","基数错误"][i],cause:"member_harness",
@@ -197,9 +197,11 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByText("服务超时")).toHaveCount(0);
     await page.getByRole("button",{name:/查看报告/}).click();
     await expect(page.getByText("服务超时").first()).toBeVisible();
-    await expect(page.getByText(/总耗时.*500/).first()).not.toBeVisible();
-    await page.getByText("技术详情").first().click();
-    await expect(page.getByText(/总耗时.*500/).first()).toBeVisible();
+    await page.getByText("查看原始记录与依据").first().click();
+    await expect(page.getByRole("button", { name: /查看依据.*查询/ }).first()).toBeVisible();
+    await expect(page.getByText("技术详情")).toHaveCount(0);
+    await expect(page.getByText("更多分析与验证建议")).toHaveCount(0);
+    await expect(page.getByText(/总耗时.*500/)).toHaveCount(0);
   });
   await contract.step(contract.expectedIds("steps")[2],async()=>{
     const advanced = page.getByRole("button", { name: /高级筛选/ });
@@ -215,6 +217,13 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await page.getByPlaceholder("搜索原始问题、标题或原因").fill("免邮");
     await page.getByRole("button",{name:/免邮门槛/}).click();
     await expect(page.getByRole("link",{name:/验证通过/})).toHaveAttribute("href",/evolution\/46$/);
+    await expect(page.getByRole("link", { name: /查看任务/ })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: /未改善|演进失败/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "历史任务" }).click();
+    await expect(page.getByRole("link", { name: /未改善/ })).toHaveAttribute("href", /evolution\/45$/);
+    await expect(page.getByRole("link", { name: /演进失败/ })).toHaveAttribute("href", /evolution\/44$/);
+    await page.getByText("实际结果").first().click();
+    await expect(page.getByRole("link", { name: /未改善|演进失败/ })).toHaveCount(0);
     await expect(page.getByText("member_harness")).toHaveCount(0);
     const local = await page.evaluate(() => new Date("2026-12-18T02:54:33Z").toLocaleString());
     await expect(page.getByText(local, {exact:false})).toBeVisible();

@@ -2,6 +2,7 @@
 
 import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import { ChevronDown } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Alert,
@@ -180,53 +181,55 @@ function Source({
           )}
         </details>
       )}
-      <details className="mt-2">
-        <summary className="cursor-pointer text-[var(--color-text-secondary)]">
-          {label("details")}
-        </summary>
-        <div>{sourceName(item.source)}</div>
-        {item.process && (
-          <Flex vertical gap={4}>
-            <Typography.Text copyable>
-              {item.process.execution_id}
-            </Typography.Text>
-            {item.process.steps.map((step) => (
-              <Space key={step.order}>
-                <span>
-                  {step.order}. {step.name}
-                </span>
-                {step.success === false && (
-                  <Tag color="error">{label("failed")}</Tag>
-                )}
-                {step.parameters_changed && (
-                  <Tag>{label("parametersChanged")}</Tag>
-                )}
-                {step.result_changed && <Tag>{label("resultChanged")}</Tag>}
-              </Space>
-            ))}
-          </Flex>
-        )}
-        {item.segments?.map((s) => (
-          <div key={s.trajectory_id}>
-            #{s.agent_id ?? "?"} · v{s.agent_version_no ?? "?"} ·{" "}
-            {s.trajectory_id} ·{" "}
-            {label(s.complete ? "complete" : "incomplete_capture")}
-          </div>
-        ))}
-        {item.statistics && (
-          <Flex className="mt-2" wrap gap="small">
-            {Object.entries(item.statistics).map(([k, v]) => (
-              <Tag key={k}>
-                {label(k)} {v ?? "?"}
-              </Tag>
-            ))}
-            <Tag>
-              {label("investigationCalls")} {item.model_calls}
-            </Tag>
-          </Flex>
-        )}
-      </details>
     </div>
+  );
+}
+
+function TaskLinks({
+  tasks,
+}: {
+  tasks: NonNullable<DiagnosisReport["tasks"]>[string];
+}) {
+  const t = useEvolutionText();
+  const [latest, ...earlier] = tasks;
+  function status(task: typeof latest) {
+    return (
+      t("diagnosis.task." + task.status) +
+      (task.published_version ? " v" + task.published_version : "")
+    );
+  }
+  return (
+    <Flex align="center" gap={2}>
+      <Link
+        className="text-[var(--color-brand)]"
+        href={"/evolution/" + latest.task_id}
+      >
+        {status(latest)} · {t("diagnosis.viewTask")}
+      </Link>
+      {earlier.length > 0 && (
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            items: earlier.map((task) => ({
+              key: task.task_id,
+              label: (
+                <Link href={"/evolution/" + task.task_id}>
+                  #{task.task_id} · {status(task)}
+                </Link>
+              ),
+            })),
+          }}
+        >
+          <Button
+            type="text"
+            size="small"
+            aria-label={t("diagnosis.earlierTasks")}
+            title={t("diagnosis.earlierTasks")}
+            icon={<ChevronDown size={14} />}
+          />
+        </Dropdown>
+      )}
+    </Flex>
   );
 }
 
@@ -362,9 +365,6 @@ export function DiagnosisResults({
           const name =
             items[0].agent_name ||
             (report.agents?.length === 1 ? report.agents[0] : "");
-          const group = report.groups.find((group) =>
-            group.finding_ids.includes(issue.id)
-          );
           return (
             <Card
               key={issue.id}
@@ -395,20 +395,9 @@ export function DiagnosisResults({
                   ) : !tasks.length ? (
                     <Tag>{label("pending")}</Tag>
                   ) : null}
-                  {access.center &&
-                    tasks.map((task) => (
-                      <Link
-                        className="text-[var(--color-brand)]"
-                        key={task.task_id}
-                        href={"/evolution/" + task.task_id}
-                      >
-                        {label("task." + task.status)}
-                        {task.published_version
-                          ? " v" + task.published_version
-                          : ""}{" "}
-                        · {label("viewTask")}
-                      </Link>
-                    ))}
+                  {access.center && tasks.length > 0 && (
+                    <TaskLinks tasks={tasks} />
+                  )}
                 </Flex>
                 <Flex gap="small" wrap align="center">
                   <Typography.Text type="secondary">
@@ -479,11 +468,6 @@ export function DiagnosisResults({
                     <strong>{label("suggestion")}</strong>　{readable(proposal)}
                   </div>
                 )}
-                {translated && (
-                  <Typography.Text type="secondary">
-                    {label("originalLanguage")}
-                  </Typography.Text>
-                )}
                 {issue.blocked === "manual" && (
                   <Typography.Text type="secondary">
                     {label("manualReason")}
@@ -496,52 +480,6 @@ export function DiagnosisResults({
                       : sourceButton(items[j], title)
                   )}
                 </Flex>
-                <details>
-                  <summary className="cursor-pointer text-[var(--color-text-secondary)]">
-                    {label("explain")}
-                  </summary>
-                  {translated && <p>{readable(issue.phenomenon)}</p>}
-                  {translated && issue.suggestion && (
-                    <p>
-                      {label("suggestion")} · {readable(issue.suggestion)}
-                    </p>
-                  )}
-                  {(
-                    ["impact", "alternative", "owner", "verification"] as const
-                  ).map(
-                    (k) =>
-                      issue[k] &&
-                      (k !== "verification" ||
-                        translated ||
-                        !report.evaluation) && (
-                        <p key={k}>
-                          {label(k)} · {readable(issue[k])}
-                        </p>
-                      )
-                  )}
-                  {issue.missing.length > 0 && (
-                    <p>
-                      {label("missing")} ·{" "}
-                      {issue.missing
-                        .map((m) =>
-                          [
-                            "effective_configuration",
-                            "execution_steps",
-                          ].includes(m)
-                            ? label(m)
-                            : readable(m)
-                        )
-                        .join(" · ")}
-                    </p>
-                  )}
-                  {group && (
-                    <div>
-                      {label("affected")} {group.affected} · {label("failed")}{" "}
-                      {group.failed ?? 0} · {label("insufficient_evidence")}{" "}
-                      {group.insufficient_evidence ?? 0}
-                    </div>
-                  )}
-                </details>
               </Flex>
             </Card>
           );

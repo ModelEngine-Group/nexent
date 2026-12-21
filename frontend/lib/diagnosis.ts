@@ -75,6 +75,8 @@ export function problems(report: DiagnosisReport) {
       groups.set(key, group);
     }
   }
+  for (const group of groups.values())
+    group.tasks.sort((a, b) => b.task_id - a.task_id);
   return [...groups.values()];
 }
 
