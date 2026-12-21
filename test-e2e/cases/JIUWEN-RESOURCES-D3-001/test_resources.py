@@ -59,6 +59,10 @@ def test_resource_protocol_roundtrip(monkeypatch, tmp_path, protocol, scenario):
     assert state["model_calls"] == (2 if scenario == "parallel" else
                                     6 if scenario == "docker" and protocol == "native" else 5)
     assert state["saw_skill"]
+    system = "\n".join(str(message["content"]) for message in state["requests"][0]["messages"]
+                       if message["role"] == "system")
+    assert "`skill_tool`" not in system and "read_skill_md" in system and "run_skill_script" in system
+    assert system.count("Fixture skill guide") == 1
     assert all(bool(body.get("tools")) == (protocol == "native") for body in state["requests"])
     body = json.dumps(state["requests"])
     assert "SECRET_SKILL" not in body and "fixture-only" not in body

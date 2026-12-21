@@ -93,12 +93,14 @@ def test_creator_configs_follow_global_policy_and_target_prompt_contract(monkeyp
         native = adapter._compile_context()
         assert adapter._nl2agent_native
         assert all(marker not in native for marker in ("<code>", "<final_answer>", "print(", "nexent_execute_python"))
+        assert "upload_to_s3" not in native and "reference_mark" not in native
         assert '"fields": {"name": "research_assistant"}' in native
         assert '"required": true' in native
         adapter.text_protocol = True
         text = adapter._compile_context()
         assert not adapter._nl2agent_native
         assert "<code>" in text and "print(saved)" in text and "<final_answer>" not in text
+        assert "upload_to_s3" not in text and "reference_mark" not in text
     else:
         text = nl2agent_protocol(config.context_items, language, "smolagents").content["text"]
         assert "<code>" in text and "print(saved)" in text and "<final_answer>" in text

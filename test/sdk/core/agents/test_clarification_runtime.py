@@ -97,6 +97,22 @@ def test_clarification_ends_run_without_executor_verifier_or_next_model_call(bui
     assert agent.memory.steps[-1].is_final_answer
 
 
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("structured", [False, True])
+def test_explicit_delegation_accepts_root_clarification_before_dispatch(build_agent, strict, structured):
+    output = json.dumps({"code": CODE}) if structured else f"<code>{CODE}</code>"
+    agent, model, observer = build_agent([output], enable_protocol_repair_retry=strict)
+    agent._use_structured_outputs_internally = structured
+    agent._delegation_collaborators = [SimpleNamespace(name="delegate", display_name="Worker", invocation_name=None)]
+    agent.python_executor = MagicMock(wraps=agent.python_executor)
+
+    assert str(agent.run("Call the subagent delegate to analyze sales", max_steps=1)) == "1. Which region?"
+    assert agent._delegation.pending and not agent._delegation.dispatched
+    assert len(model.calls) == 1
+    agent.python_executor.assert_not_called()
+    assert len([event for event in events(observer) if event["type"] == "human_interaction"]) == 1
+
+
 @pytest.mark.parametrize("output", [
     f"<code>record(); {CODE}</code>",
     f"<code>x = {CODE}; print(other)</code>",

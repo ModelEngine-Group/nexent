@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 from pathlib import Path
 
 import yaml
@@ -5,10 +7,10 @@ from jinja2 import Environment
 
 PROMPT_DIR = Path(__file__).parents[3] / "sdk" / "nexent" / "core" / "prompts"
 PROMPT_FILES = [
-    PROMPT_DIR / "zh/meta/generate_prompt.yaml",
-    PROMPT_DIR / "en/meta/generate_prompt.yaml",
-    PROMPT_DIR / "zh/meta/optimize_prompt.yaml",
-    PROMPT_DIR / "en/meta/optimize_prompt.yaml",
+    PROMPT_DIR / "zh/meta/nl2agent.yaml",
+    PROMPT_DIR / "en/meta/nl2agent.yaml",
+    PROMPT_DIR / "zh/agent/knowledge_scope.yaml",
+    PROMPT_DIR / "en/agent/knowledge_scope.yaml",
 ]
 
 
@@ -40,8 +42,10 @@ def test_knowledge_prompt_templates_do_not_embed_resource_ranges():
         assert "aidp_kb_names" not in source
         assert "index_names=" not in source
         assert "kds_list=" not in source
-        assert "has_local_knowledge_tool" in source
-        assert "has_aidp_knowledge_tool" in source
+    en_policy = yaml.safe_load((PROMPT_DIR / "en/agent/knowledge_scope.yaml").read_text(encoding="utf-8"))["policy"]
+    zh_policy = yaml.safe_load((PROMPT_DIR / "zh/agent/knowledge_scope.yaml").read_text(encoding="utf-8"))["policy"]
+    assert "platform-resolved conversation scope" in en_policy
+    assert "当前会话范围和权限校验结果" in zh_policy
 
 
 def test_builtin_prompt_templates_do_not_guide_observation_markers():

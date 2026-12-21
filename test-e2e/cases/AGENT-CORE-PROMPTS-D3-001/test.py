@@ -146,6 +146,9 @@ def test_published_revision_runs_on_both_cores_without_writes(monkeypatch, publi
         else:
             assert system.count(jiuwen[mode]) == 1
             assert jiuwen["parallel"] not in system
+            assert shared["available_resources_header"] not in system
+            assert "upload_to_s3" not in system and "reference_mark" not in system
+            assert "<final_answer>" not in system
         if mode == "native":
             assert {tool["function"]["name"] for tool in body["tools"]} >= {"add"}
             assert "<code>...</code>" not in system

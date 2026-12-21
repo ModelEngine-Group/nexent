@@ -76,7 +76,7 @@ def test_native_executor_is_model_visible_but_text_internal_entry_is_never_adver
 
 @pytest.mark.parametrize("authorized_skill", [False, True])
 @pytest.mark.parametrize("language", ["en", "zh"])
-def test_native_guidance_uses_authorized_skill_api_not_guessed_s3_paths(mocker, authorized_skill, language):
+def test_native_guidance_defers_skill_instructions_to_the_authorized_rail(mocker, authorized_skill, language):
     items = [ContextItemInput(id="skill:docx", type=ContextItemType.SKILL,
                               content={"name": "docx", "description": "Create documents"})] if authorized_skill else []
     mocker.patch("nexent.core.agents.orchestration.execution._get_authorized_context_items", return_value=items)
@@ -86,14 +86,55 @@ def test_native_guidance_uses_authorized_skill_api_not_guessed_s3_paths(mocker, 
                            observer=SimpleNamespace(lang=language))
     adapter = JiuwenAdapter(info)
     prompt = adapter._compile_context()
+    assert "final_answer" not in prompt.lower()
     assert "nexent_execute_python" in prompt
-    if authorized_skill:
-        assert "read_skill_md" in prompt and "run_skill_script" in prompt
-        assert "never invent skill names, script paths or S3 paths" in prompt
-        assert "never for skills" in prompt
-    else:
-        assert "read_skill_md" not in prompt and "run_skill_script" not in prompt
-        assert "For a new file request no download is needed" in prompt
+    assert "read_skill_md" not in prompt and "run_skill_script" not in prompt
+    assert "upload_to_s3" not in prompt and "reference_mark" not in prompt
+    assert "`json`" in prompt or "Python" in prompt
+
+
+@pytest.mark.parametrize("language", ["en", "cn"])
+def test_skill_rail_uses_registered_tool_names(language, tmp_path):
+    from openjiuwen.core.single_agent.skills.skill_manager import Skill
+    from nexent.core.agents.cores.jiuwen.skills import NexentSkillRail
+
+    rail = NexentSkillRail([str(tmp_path)], ["docx"], skill_tools={
+        "skill_read": "read_guide", "skill_script": "run_skill_script",
+    })
+    rail.system_prompt_builder = SimpleNamespace(language=language)
+    section = rail._build_skills_section([Skill(name="docx", description="Create documents", directory=tmp_path)])
+    prompt = section.content[language]
+    assert "read_guide" in prompt and "run_skill_script" in prompt
+    assert "skill_tool" not in prompt and "read_skill_config" not in prompt
+    assert prompt.count("Create documents") == 1
+
+
+def test_ordinary_prompt_selects_actual_executor_and_visible_tool_policies(saved_profile):
+    from smolagents.local_python_executor import BASE_BUILTIN_MODULES
+
+    info = AgentRunInfo(query="Find a document", observer=MessageObserver(lang="en"), stop_event=Event(),
+        tenant_id="tenant", agent_config=AgentConfig(name="fixture", description="Description", model_name="model", tools=[]),
+        model_config_list=[ModelConfig(cite_name="model", model_name=saved_profile.identity.request_model_id,
+            url=saved_profile.connection.base_url, resolved_profile=saved_profile)],
+        sandbox_config=SandboxConfig(level=SandboxLevel.LOCAL,
+                                     extra_kwargs={"additional_authorized_imports": ["audit_fixture"]}))
+    adapter = JiuwenAdapter(info)
+    adapter.validate()
+    prompt = adapter._compile_context()
+    expected = ", ".join(f"`{name}`" for name in sorted(set(BASE_BUILTIN_MODULES) | {"audit_fixture"}))
+    assert expected in prompt
+    assert "## Available Resources" not in prompt and "reference_mark" not in prompt
+    assert "upload_to_s3" not in prompt and "download_from_s3" not in prompt
+    assert "parallel_executor" not in prompt
+
+    adapter.tool_configs = [ToolConfig(name="upload", class_name="UploadToS3Tool", source="builtin"),
+                            ToolConfig(name="download", class_name="DownloadFromS3Tool", source="builtin"),
+                            ToolConfig(name="knowledge", class_name="KnowledgeBaseSearchTool", source="local")]
+    adapter.visible_tool_names = {"upload", "download", "knowledge"}
+    prompt = adapter._compile_context()
+    assert "with upload" in prompt and "reference_mark" in prompt and "s3://" in prompt
+    assert "Use download only" in prompt
+    assert expected in prompt
 
 
 @pytest.mark.parametrize("reserved", [EXECUTION_TOOL, NATIVE_EXECUTION_TOOL])
@@ -115,7 +156,8 @@ def test_native_skill_rail_requires_explicit_snapshot_for_every_skill_tool(class
     params = {"local_skills_dir": str(tmp_path)}
     if authorized is not None:
         params["authorized_skill_names"] = authorized
-    adapter.tool_configs = [SimpleNamespace(class_name=class_name, params=params)]
+    adapter.tool_configs = [SimpleNamespace(class_name=class_name, name=class_name, params=params)]
+    adapter.visible_tool_names = {class_name}
     if authorized is None:
         with pytest.raises(UnsupportedAgentCoreConfig, match="explicit authorized"):
             adapter._skill_rails()

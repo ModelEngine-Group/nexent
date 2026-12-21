@@ -1333,7 +1333,8 @@ Additional Args:
                 if not isinstance(code, str):
                     raise ValueError("Structured code must be a string")
                 if not code.lstrip().lower().startswith(("<code>", "```<run>")):
-                    code = extract_code_from_text(code, self.code_block_tags) or code
+                    if all(self.code_block_tags):
+                        code = extract_code_from_text(code, self.code_block_tags) or code
                     code = f"<code>{code}</code>"
                 output = code
             action = classify_model_output(output, protocol="code_action", finish_reason=finish_reason)
@@ -1341,6 +1342,11 @@ Additional Args:
             raise DelegationError("DELEGATION_REQUIRED") from error
         if not isinstance(action, ExecutableAction) or action.final_answer is not None:
             raise DelegationError("DELEGATION_REQUIRED")
+        clarification_name = getattr(self, "clarification_tool_name", None)
+        if (clarification_name and clarification_name in action.code
+                and extract_clarification_form(action.code, clarification_name) is not None):
+            # A validated root clarification is terminal and leaves delegation pending.
+            return action, False
         parent_preparation = policy.validate_code(_remove_parallel_executor_import(action.code))
         return action, parent_preparation
 

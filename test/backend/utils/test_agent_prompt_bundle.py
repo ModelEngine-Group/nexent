@@ -100,8 +100,7 @@ def test_ut_be_cftp_002_production_prompts_use_only_the_final_tag_contract():
     prompt_paths = [
         *template_dir.glob("*/cores/smolagents/chat.yaml"),
         *template_dir.glob("*/cores/smolagents/nl2agent.yaml"),
-        *template_dir.glob("*/meta/nl2skill_*.yaml"),
-        *template_dir.glob("*/meta/generate_prompt.yaml"),
+        *template_dir.glob("*/cores/shared/artifact.yaml"),
     ]
 
     assert prompt_paths
@@ -116,10 +115,11 @@ def test_ut_be_cftp_002_production_prompts_use_only_the_final_tag_contract():
         smolagents = load_prompt(language, "cores/smolagents/nl2agent")
         jiuwen = load_prompt(language, "cores/jiuwen/nl2agent")
         shared = load_prompt(language, "cores/shared/nl2agent")
+        naming = load_prompt(language, "meta/name_regeneration")
         assert "<final_answer>" in smolagents["smolagents_final"]
         assert "<code>" in shared["text_examples"]
         assert all("<code>" not in content for content in jiuwen.values())
-        for content in (business, *jiuwen.values(), *shared.values()):
+        for content in (business, *jiuwen.values(), *shared.values(), *naming.values()):
             assert "<final_answer>" not in content
 
 

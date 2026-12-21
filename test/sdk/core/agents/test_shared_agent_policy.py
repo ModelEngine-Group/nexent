@@ -153,6 +153,20 @@ def test_smolagents_complete_response_gate_precedes_final_and_side_effect_branch
     assert agent._delegation.pending
 
 
+@pytest.mark.parametrize("response", [
+    '<code>ask_user(questions=[{"id":"topic","type":"text","title":"Topic?"}])\nwriter(task="Create")</code>',
+    '<code>ask_user(questions=[{"id":"topic","type":"text","title":"Topic?"}])</code><final_answer>Done</final_answer>',
+])
+def test_smolagents_clarification_cannot_bypass_delegation_with_other_actions(response):
+    from nexent.core.agents.cores.smolagents.output_protocol import ModelOutputProtocolError
+
+    agent = smolagent()
+    agent.clarification_tool_name = "ask_user"
+    with pytest.raises((DelegationError, ModelOutputProtocolError)):
+        agent._validate_delegation_output(response, finish_reason="stop")
+    assert agent._delegation.pending
+
+
 @pytest.mark.parametrize("structured", [False, True])
 def test_smolagents_proposal_is_not_dispatch_and_success_unlocks_followup(structured):
     agent = smolagent()
@@ -249,7 +263,9 @@ def test_shared_policy_has_no_core_imports_or_execution_tags():
 def test_both_roles_share_response_style_without_copying_execution_protocol(language):
     from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 
-    style = load_prompt(language, "agent/response_style")["policy"]
+    from nexent.core.agents.prompt.policies import response_style_guidance
+
+    style = response_style_guidance(language)
     assert "reference_mark" in style and "s3://" in style
     assert "<final_answer>" not in style and "<code>" not in style
     for role in ["manager", "managed"]:

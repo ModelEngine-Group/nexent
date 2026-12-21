@@ -57,6 +57,23 @@ def test_only_root_clarifies_after_child_returns_missing_information(monkeypatch
     assert sum(event["type"] == "subagent_start" for event in output) == 1
     assert sum(event["type"] == "subagent_end" for event in output) == 1
 
+
+@pytest.mark.parametrize("parent,protocol", [("smolagents", "native"), ("jiuwen", "native"), ("jiuwen", "text")])
+def test_root_clarifies_before_explicit_delegation(monkeypatch, parent, protocol):
+    info, state, output, cores = asyncio.run(run_collaboration(
+        monkeypatch, parent, "jiuwen", protocol, "JSONRPC", fault="pre_delegation_clarification"))
+    assert info.attempt_outcome == "completed", output[-2:]
+    assert ("parent", parent) in cores and not any(name == "delegate" for name, _ in cores)
+    assert len(state["parent"]) == 1 and not state["child"]
+    assert not state["effects"] and not state["parent_effects"]
+    forms = [event for event in output if event["type"] == "human_interaction"]
+    assert len(forms) == 1 and not forms[0].get("invocation_id")
+    form = forms[0]["content"]
+    form = json.loads(form) if isinstance(form, str) else form
+    assert form["questions"][0]["id"] == "birth"
+    assert not any(event["type"] in {"error", "subagent_start", "subagent_end"} for event in output)
+
+
 @pytest.mark.parametrize("parent,child,protocol,remote_protocol", [
     ("jiuwen", "jiuwen", "native", "JSONRPC"),
     ("jiuwen", "jiuwen", "text", "JSONRPC"),

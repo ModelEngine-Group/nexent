@@ -11,13 +11,26 @@ from management.services.agent import naming, prompt
 
 
 def test_default_generation_keeps_string_fields_without_mutating_resource(mocker):
-    raw = {"DUTY_SYSTEM_PROMPT": "Duty", "USER_PROMPT": "Task", "metadata": {"version": 1}}
+    raw = {"AGENT_NAME_REGENERATE_SYSTEM_PROMPT": "Name", "AGENT_NAME_REGENERATE_USER_PROMPT": "Task",
+           "metadata": {"version": 1}}
     load = mocker.patch.object(agent_prompt_catalog, "load_generation_template", return_value=raw)
 
-    assert prompt.load_default_generation_prompt("en") == {"duty_system_prompt": "Duty", "user_prompt": "Task"}
+    assert prompt.load_default_generation_prompt("en") == {
+        "agent_name_regenerate_system_prompt": "Name", "agent_name_regenerate_user_prompt": "Task",
+    }
     load.assert_called_once_with("en")
-    assert raw["DUTY_SYSTEM_PROMPT"] == "Duty"
-    assert "duty_system_prompt" not in raw
+    assert raw["AGENT_NAME_REGENERATE_SYSTEM_PROMPT"] == "Name"
+    assert "agent_name_regenerate_system_prompt" not in raw
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_default_generation_resource_contains_only_live_naming_prompts(language):
+    templates = prompt.load_default_generation_prompt(language)
+    assert set(templates) == {
+        "agent_name_regenerate_system_prompt", "agent_name_regenerate_user_prompt",
+        "agent_display_name_regenerate_system_prompt", "agent_display_name_regenerate_user_prompt",
+    }
+    assert all(value.strip() for value in templates.values())
 
 
 def test_missing_default_resource_is_reported(mocker):
@@ -40,7 +53,9 @@ async def test_naming_renders_default_resources_without_private_lookup(mocker, l
     request = llm.call_args.kwargs
     assert request["user_id"] == "actor"
     assert request["tenant_id"] == "tenant"
-    assert request["system_prompt"].strip()
+    prefix = f"agent_{field}_regenerate"
+    templates = prompt.load_default_generation_prompt(language)
+    assert request["system_prompt"] == templates[f"{prefix}_system_prompt"]
     assert "old_name" in request["user_prompt"]
     assert "Find deployment documentation" in request["user_prompt"]
 

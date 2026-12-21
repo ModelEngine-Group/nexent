@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: SMOL-DELEGATION-CLARIFICATION-20261221
+  change_type: bugfix
+  bug_id: SMOL-DELEGATION-CLARIFICATION-20261221
+  title: Allow validated root clarification before explicit delegation
+  description: A standalone authorized clarification may precede a required delegation while preserving the pending dispatch and all other execution constraints.
+  observed_behavior: SmolAgents rejected ask_user before parsing the valid clarification form and exhausted the delegation correction budget.
+  expected_behavior: The root may return a valid clarification with no executor or child side effect; all business actions still require the authorized delegation.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: Existing root clarification and delegation tests covered clarification after a child returned missing information, but did not cover an authorized root form before explicit dispatch.
+  feature_contract_changed: false
+  affected_features:
+    existing: [JIUWEN-RESOURCES]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [JIUWEN-RESOURCES-D3-002]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Valid root clarification terminates without execution in ordinary and structured response modes while delegation remains pending.
+      - Mixed clarification and business actions cannot bypass delegation, and existing child identity and target checks still apply.
+    test_selectors:
+      - test/sdk/core/agents/test_clarification_runtime.py
+      - test/sdk/core/agents/test_shared_agent_policy.py
+      - test/sdk/core/agents/test_root_clarification.py
+      - test/sdk/core/agents/test_jiuwen_clarification.py
+    reason: UT verifies form recognition and authorization boundaries; the existing D3 case proves actual Core execution and root-only events.
+  notes: >-
+    Reuse runtime-agent-core-factory/changes/runtime-jiuwen-native-collaboration/design.md.
+    The existing self-contained model fixture owns listeners and managed workers; no new preparation family is needed.
