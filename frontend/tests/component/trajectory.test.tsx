@@ -56,6 +56,7 @@ describe("trajectory state boundaries", () => {
       agent_id: "2",
       conversation_id: "9223372036854775806",
       id_query: "abc",
+      conversation_query: "old name",
     };
     expect(resetFilters(f, "target_user_id", "v")).toEqual({
       tenant_id: "t",

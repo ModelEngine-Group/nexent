@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-LEGACY-FEEDBACK-20261221
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-LEGACY-FEEDBACK-20261221
+  title: 可观测中心显示可核实的历史回复评价
+  description: 老数据缺少运行关联。根据授权归档中的来源消息和唯一历史问答核对反馈，不伪造新回复引用。
+  observed_behavior: 聊天页刷新仍有赞踩，可观测中心独立执行的评价、评论和全选赞踩均为空。
+  expected_behavior: 唯一对应的原始历史回复显示当前评价，筛选和跨页选择一致。歧义、已删除或无来源记录不借用评价。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: 既有脚本只覆盖带运行 ID 的评价和完全无关联的独立执行，缺少有历史来源的独立执行。
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY, MGMT-AGENT-EVOLUTION]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-QUERY-D2-001, AGENT-EVOLUTION-D4-001]
+    modified: [AGENT-EVOLUTION-D2-002, CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 增补来源唯一性、权限和历史反馈的展示与选择。
+    behaviors:
+    - 有效来源唯一，重复执行和无效来源不展示，权限隔离。
+    - 独立执行保持原身份并参与赞踩选择。
+    test_selectors:
+    - test/backend/services/trajectory/test_legacy_feedback.py
+    - frontend/tests/component/trajectoryRounds.test.tsx
+  notes: 复用 nexent-doc/docs/Developing/chat-local-file-trajectory/design.md 的 TRJ-RULE-003 与管理端 EV-R02。D2 证明真实数据库关联和筛选，D4 核实显示、选择及诊断。正常会话和无反馈执行沿用已有覆盖。

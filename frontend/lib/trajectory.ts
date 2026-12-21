@@ -59,6 +59,7 @@ export function resetFilters(
     "conversation_id",
   ];
   const next = { ...filters, [field]: value, id_query: "" };
+  delete next.conversation_query;
   for (const child of order.slice(order.indexOf(field) + 1)) delete next[child];
   if (field !== "conversation_id") delete next.agent_version_no;
   if (field === "tenant_id") delete next.model;

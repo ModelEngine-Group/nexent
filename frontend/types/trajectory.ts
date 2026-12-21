@@ -27,6 +27,7 @@ export interface TrajectoryFilters {
   agent_id?: string;
   conversation_id?: string;
   id_query?: string;
+  conversation_query?: string;
   model?: string[];
   status?: TrajectoryFilterStatus[];
   started_from?: string;
@@ -136,6 +137,7 @@ export interface RecordsRequest extends Omit<
   model?: string | string[];
   status?: TrajectoryFilterStatus | TrajectoryFilterStatus[];
   include_replies?: boolean;
+  include_legacy_feedback?: boolean;
   view?: "execution" | "conversation";
   page?: number;
   page_size?: number;
@@ -161,7 +163,9 @@ export interface ToolArgumentRejection {
 export interface TrajectoryListState {
   scope: string;
   filters: TrajectoryFilters;
+  advancedOpen?: boolean;
   expanded: string[];
+  roundPages?: Record<string, number>;
   paging: { page: number; page_size: number };
   sorting: Pick<RecordsRequest, "sort_by" | "sort_order">;
   directoryLabels: Partial<Record<DirectoryField, string>>;
@@ -252,6 +256,12 @@ export interface CleanupResult {
   failed_runs: number;
   next_cursor: string | null;
   done: boolean;
+}
+
+export interface RoundInputPreview {
+  trajectory_id: string;
+  question_preview?: string | null;
+  input_preview?: string | null;
 }
 
 export interface TrajectoryExecution {

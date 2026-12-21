@@ -250,7 +250,18 @@ async def get_conversation(
     include: str | None = None,
     message_cursor: Annotated[str | None, Query(max_length=8192)] = None,
     snapshot_id: Annotated[str | None, Query(max_length=8192)] = None,
+    trajectory_ids: Annotated[list[str] | None, Query(max_length=10)] = None,
 ):
+    if include == "round_inputs":
+        if cursor or message_cursor or snapshot_id or not trajectory_ids:
+            raise HTTPException(status_code=422, detail={"code": "invalid_parameters"})
+        return await dispatch(
+            request,
+            authorization,
+            lambda service, actor: service.round_inputs(
+                actor, conversation_id, trajectory_ids, tenant_id=tenant_id, target_user_id=target_user_id,
+            ),
+        )
     return await dispatch(
         request,
         authorization,

@@ -31,6 +31,7 @@ from infrastructure.trace.trajectory_io import (
         {"status": ["success", "not_captured"]},
         {"model": ["x" * 201, "valid"]},
         {"id_query": "x" * 201},
+        {"conversation_query": "月" * 201},
     ],
 )
 def test_invalid_collection_parameters(params):
@@ -57,6 +58,14 @@ def test_reply_selection_preserves_model_and_status_multiselect():
     assert filters["has_comment"] is False
     with pytest.raises(ValidationError):
         RecordsQuery(view="conversation", include_replies=True, agent_version_no=0, status=["success", "error"])
+
+
+def test_conversation_search_is_optional_and_does_not_replace_id_filters():
+    assert "conversation_query" not in RecordsQuery().filters
+    filters = RecordsQuery(conversation_query="  对账  ", id_query="61", conversation_id="61").filters
+    assert filters["conversation_query"] == "对账"
+    assert filters["id_query"] == filters["conversation_id"] == "61"
+    assert not RecordsQuery(conversation_query="   ").filters.get("conversation_query")
 
 
 def test_utc_normalization_and_semantically_equal_time_boundaries():

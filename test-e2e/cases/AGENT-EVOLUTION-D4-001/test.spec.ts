@@ -252,6 +252,7 @@ sys.stdout.buffer.write(output.getvalue())`,
       await file.delete();
     }
   };
+  const recordQueries: URLSearchParams[] = [];
   const requests: Array<{ path: string; body: any }> = [];
   const called = (path: string) => requests.filter((c) => c.path === path);
   const traceCases = () =>
@@ -474,7 +475,10 @@ sys.stdout.buffer.write(output.getvalue())`,
       };
       return ok({});
     }
-    if (path === "/trajectory/records") return ok(records(url));
+    if (path === "/trajectory/records") {
+      if (!url.searchParams.has("facet")) recordQueries.push(url.searchParams);
+      return ok(records(url));
+    }
     if (path === conversationPath)
       return ok({
         snapshot_id: "conversation-snapshot",
@@ -865,6 +869,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         );
         await setup();
         await navigate("/observability");
+        await press("更多筛选");
         const version = page.getByRole("combobox", { name: "执行版本" }),
           agent = page.getByRole("combobox", { name: "智能体" });
         await expect(version).toBeDisabled();
@@ -953,9 +958,9 @@ sys.stdout.buffer.write(output.getvalue())`,
         await header.getByRole("button", { name: "关闭", exact: true }).click();
         await expect(header).toHaveCount(0);
         const clearBound = async (input: Locator) => {
-          const picker = page.locator(".ant-picker").filter({ has: input });
-          await picker.hover();
-          await picker.locator(".ant-picker-clear").click();
+          const bound = input === start ? "回复开始时间" : "回复结束时间";
+          await page.locator(".trajectory-active-filters .ant-tag").filter({ hasText: bound })
+            .locator(".ant-tag-close-icon").click();
         };
         const onlyEnd = timeQuery(false, true);
         await clearBound(start);
@@ -966,6 +971,11 @@ sys.stdout.buffer.write(output.getvalue())`,
         ).toBe(new Date("2026-11-12T23:59:59").toISOString());
         await clearBound(end);
         await expect(end).toHaveValue("");
+        const search = page.getByRole("combobox", { name: "搜索会话名称或 ID" });
+        await search.fill("月报");
+        await search.press("Enter");
+        await expect.poll(() => recordQueries.at(-1)?.get("conversation_query")).toBe("月报");
+        const queryStart = recordQueries.length;
         await press("匹配 2 条");
         await expect(box("月报问题 0")).toBeVisible();
         await box("月报问题 0").check();
@@ -999,6 +1009,16 @@ sys.stdout.buffer.write(output.getvalue())`,
           await confirm();
         });
         expect(all).toHaveLength(12);
+        const collected = recordQueries.slice(queryStart);
+        expect(collected.some((q) => q.get("page") === "2")).toBe(true);
+        expect(collected.filter((q) => q.get("page_size") === "20").length).toBeGreaterThanOrEqual(3);
+        for (const q of collected)
+          expect(Object.fromEntries(q)).toMatchObject({
+            conversation_query: "月报",
+            agent_version_no: "7",
+            opinion: "N",
+            has_comment: "true",
+          });
         await page.locator(".ant-pagination-item-1").first().click();
         await box("选中本会话回复").first().check();
         await selected(2);

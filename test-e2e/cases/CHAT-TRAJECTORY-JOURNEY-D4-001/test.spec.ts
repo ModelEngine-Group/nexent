@@ -107,7 +107,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     for (const [label, option] of [
       ["用户", "Owner"],
       ["智能体", "Friday"],
-      ["会话", "并行轨迹评估"],
+      ["搜索会话名称或 ID", "并行轨迹评估"],
     ]) {
       await page.getByRole("combobox", { name: label, exact: true }).click();
       await selectVisibleOption(option);
@@ -487,7 +487,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
   });
   await contract.step(steps[3], async () => {
-    const search = page.getByRole("textbox", { name: "会话 ID" });
+    const search = page.getByRole("combobox", { name: "搜索会话名称或 ID" });
     const oldId = "9223372036854775805";
     const newId = "9223372036854775804";
     state.queriedTitles.set(oldId, "Delayed query result");
@@ -502,13 +502,13 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await search.press("Enter");
     await expect
       .poll(() =>
-        state.records.some((url) => url.searchParams.get("id_query") === oldId),
+        state.records.some((url) => url.searchParams.get("conversation_query") === oldId),
       )
       .toBe(true);
     const staleRequest = page.waitForEvent(
       "requestfailed",
       (request) =>
-        new URL(request.url()).searchParams.get("id_query") === oldId,
+        new URL(request.url()).searchParams.get("conversation_query") === oldId,
     );
     await search.fill(newId);
     await search.press("Enter");
@@ -581,7 +581,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     await search.fill("draft");
     await page.getByRole("combobox", { name: "用户", exact: true }).click();
     await selectVisibleOption("Alternate Owner");
-    await expect(page.getByRole("textbox", { name: "会话 ID" })).toHaveValue(
+    await expect(page.getByRole("combobox", { name: "搜索会话名称或 ID" })).toHaveValue(
       "",
     );
     const currentQuery = () =>

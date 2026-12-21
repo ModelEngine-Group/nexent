@@ -410,6 +410,19 @@ class TrajectoryCatalog:
             raise QueryError("source_coverage_budget_exceeded", 503, retry_after=2)
         return [str(row[0]) for row in rows]
 
+    def question_previews(self, conversation_id, owner, message_ids):
+        """Read only active user messages referenced by this authorized conversation."""
+        message = ConversationMessage
+        with _session() as session:
+            rows = session.query(message.message_id, func.left(message.message_content, 240)).filter(
+                message.conversation_id == int(conversation_id),
+                message.created_by == owner,
+                message.message_role == "user",
+                message.delete_flag == "N",
+                message.message_id.in_([int(value) for value in message_ids]),
+            ).all()
+        return {str(key): content for key, content in rows}
+
     def messages(self, conversation_id, upper, after, limit):
         # Only previews are transferred from PG; large bodies use bounded substrings.
         with _session() as session:

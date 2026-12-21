@@ -36,6 +36,10 @@ def strict_sum(column):
     return f"CASE WHEN count(*) FILTER (WHERE status IN {METRIC_STATUSES}) = count({column}) FILTER (WHERE status IN {METRIC_STATUSES}) THEN sum({column}) FILTER (WHERE status IN {METRIC_STATUSES}) END"
 
 
+def _contains_pattern(value):
+    return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 def _statement(sql):
     return text(sql).bindparams(bindparam("tenants", expanding=True))
 
@@ -122,11 +126,13 @@ class ExecutionCatalog:
             where.append(
                 "CAST(b.conversation_id AS varchar) LIKE :id_query ESCAPE '\\'"
             )
-            params["id_query"] = (
-                "%"
-                + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                + "%"
+            params["id_query"] = _contains_pattern(query)
+        if query := filters.get("conversation_query"):
+            where.append(
+                "(b.conversation_title ILIKE :conversation_query ESCAPE '\\' "
+                "OR CAST(b.conversation_id AS varchar) LIKE :conversation_query ESCAPE '\\')"
             )
+            params["conversation_query"] = _contains_pattern(query)
         predicates = []
         for name, expression in (
             ("agent_id", "b.agent_id = :agent_id"),
@@ -331,9 +337,7 @@ class ExecutionCatalog:
         params = {
             "tenants": tenants,
             "limit": limit + 1,
-            "search": "%"
-            + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            + "%",
+            "search": _contains_pattern(search),
         }
         conditions = ["TRUE"]
         if filters.get("target_user_id"):

@@ -1,0 +1,376 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+.trajectory-table-panel {
+  container: trajectory-list / inline-size;
+}
+.trajectory-table .ant-table-expanded-row > td.ant-table-cell {
+  padding: 0 !important;
+}
+.trajectory-table .ant-table-expanded-row .ant-table-expanded-row-fixed {
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.trajectory-rounds {
+  width: 100cqi;
+  max-width: 100%;
+  position: sticky;
+  left: 0;
+  padding: 8px 18px 12px 43px;
+  background: var(--color-bg-1);
+  font-size: 13px;
+  .round-nav,
+  .round-nav-left,
+  .rating-controls,
+  .round-pages,
+  .round-prompt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .round-nav,
+  .round-pages {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 6px 12px 10px;
+  }
+  .round-nav-left span,
+  .round-pages,
+  small {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+  }
+  .round-nav-left .rounds-only {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--color-text-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .round-nav-left {
+    flex-wrap: wrap;
+  }
+  .round-nav-left .picked {
+    color: var(--color-brand);
+  }
+  .round-pages {
+    padding: 11px 12px 0;
+  }
+  .round-pages .ant-pagination {
+    margin-inline-start: auto;
+  }
+  .rating-controls {
+    gap: 16px;
+    white-space: nowrap;
+  }
+  .ant-checkbox-wrapper {
+    font-size: 13px;
+  }
+  .ant-checkbox-label {
+    padding-inline-end: 0;
+  }
+  .execution-table .ant-table {
+    margin: 0;
+  }
+  .page-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .page-check .ant-checkbox-label {
+    padding-inline: 0;
+  }
+  .page-check .mobile-label {
+    margin-inline-start: 8px;
+  }
+  .mobile-label {
+    display: none;
+  }
+  .round-entry.can-check {
+    cursor: pointer;
+  }
+  .round-entry.is-checked > td.ant-table-cell {
+    background: var(--color-select);
+  }
+  .round-entry.is-checked > td:first-child {
+    box-shadow: inset 3px 0 var(--color-brand);
+  }
+  .round-entry > td.ant-table-cell {
+    font-size: 13px;
+  }
+  .round-comment .comment-text {
+    display: block;
+    min-width: 0;
+  }
+  .trajectory-link:disabled,
+  .prompt-open:disabled span,
+  .exec-id:disabled {
+    color: var(--color-text-disabled);
+    cursor: not-allowed;
+  }
+  .prompt-open {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+    text-align: left;
+  }
+  .prompt-open span {
+    color: var(--color-brand);
+    font-weight: 500;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .prompt-open small,
+  .round-comment .comment-text,
+  .exec-id code {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .prompt-open:hover:not(:disabled) span {
+    text-decoration: underline;
+  }
+  .round-prompt .ant-checkbox-wrapper {
+    margin-inline-start: auto;
+    flex-shrink: 0;
+    color: var(--color-brand);
+    font-size: 12px;
+  }
+  .round-prompt .ant-checkbox-wrapper-disabled {
+    color: var(--color-text-disabled);
+  }
+  .round-models .trajectory-record-model {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    font-size: inherit;
+  }
+  .round-duration,
+  .round-tokens {
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .ant-tag {
+    margin: 0;
+    white-space: nowrap;
+  }
+  .exec-time {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    white-space: nowrap;
+  }
+  .exec-id {
+    max-width: 100%;
+    text-align: left;
+    overflow: hidden;
+  }
+  .exec-id code {
+    display: block;
+  }
+  .exec-id:hover:not(:disabled) code {
+    color: var(--color-brand);
+  }
+  .id-full {
+    display: none;
+  }
+}
+.trajectory-selection-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border-separator);
+  overflow-wrap: anywhere;
+}
+.trajectory-selection-preview small {
+  color: var(--color-text-secondary);
+}
+@container trajectory-list (min-width:2050px) {
+  .trajectory-rounds {
+    .id-compact {
+      display: none;
+    }
+    .id-full {
+      display: inline;
+    }
+  }
+}
+@container trajectory-list (max-width:1450px) {
+  .trajectory-rounds {
+    padding-inline: 14px;
+    .round-prompt {
+      flex-wrap: wrap;
+      gap: 2px;
+    }
+    .round-prompt .ant-checkbox-wrapper {
+      margin: 0;
+    }
+    .exec-time {
+      font-size: 12px;
+    }
+    .execution-table .ant-table-tbody > tr > td.ant-table-cell,
+    .execution-table .ant-table-thead > tr > th.ant-table-cell {
+      padding-inline: 8px;
+    }
+    .execution-table .ant-table-thead > tr > th.ant-table-cell {
+      white-space: normal;
+    }
+  }
+}
+@container trajectory-list (max-width:1150px) {
+  .trajectory-rounds {
+    padding: 8px;
+    .round-nav,
+    .round-pages {
+      padding: 5px 4px;
+      gap: 7px;
+    }
+    .rating-controls {
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .rating-controls small,
+    .id-compact {
+      display: none;
+    }
+    .ant-checkbox-wrapper {
+      font-size: 12px;
+    }
+    .ant-checkbox-label {
+      padding-inline-start: 4px;
+    }
+    .execution-table {
+      table,
+      thead,
+      tbody {
+        display: block;
+      }
+      colgroup,
+      thead th:not(.round-check),
+      thead th.round-check::before {
+        display: none;
+      }
+      thead tr,
+      thead th.round-check {
+        display: block;
+        width: 100%;
+      }
+      .round-entry {
+        display: grid;
+        grid-template-columns: 22px minmax(66px, 1fr) auto auto;
+        gap: 6px;
+        padding: 12px 10px;
+        border-bottom: 1px solid var(--color-border-separator);
+      }
+      .round-entry.is-checked {
+        background: var(--color-select);
+        box-shadow: inset 3px 0 var(--color-brand);
+      }
+      /* Compact rows own the spacing instead of applying table padding to each stacked field. */
+      .round-entry > td.ant-table-cell {
+        padding: 0 !important;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border: 0 !important;
+        box-shadow: none;
+        background: transparent;
+      }
+      .round-check {
+        grid-area: 1 / 1;
+      }
+      .round-cell {
+        grid-area: 1 / 2;
+      }
+      .round-version {
+        grid-area: 1 / 3;
+      }
+      .exec-result {
+        grid-area: 1 / 4;
+      }
+      .round-question {
+        grid-area: 2 / 1 / 3 / 5;
+      }
+      .round-models {
+        grid-area: 3 / 1 / 4 / 5;
+      }
+      .round-models .trajectory-record-model {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .round-duration {
+        grid-area: 4 / 1 / 5 / 5;
+      }
+      .round-tokens {
+        grid-area: 5 / 1 / 6 / 5;
+      }
+      .round-rating {
+        grid-area: 6 / 1 / 7 / 5;
+      }
+      .round-comment {
+        grid-area: 7 / 1 / 8 / 5;
+      }
+      .round-time {
+        grid-area: 8 / 1 / 9 / 5;
+      }
+      .round-id {
+        grid-area: 9 / 1 / 10 / 5;
+      }
+      .round-prompt,
+      .prompt-open {
+        width: 100%;
+      }
+      .round-prompt {
+        min-width: 0;
+      }
+      .exec-time {
+        width: 100%;
+        flex-direction: row;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0 7px;
+        color: var(--color-text-secondary);
+      }
+      .mobile-label {
+        display: inline;
+        flex-shrink: 0;
+      }
+      td[data-label]::before {
+        content: attr(data-label);
+        flex: none;
+        font-size: 12px;
+        color: var(--color-text-secondary);
+      }
+      .id-full {
+        display: inline;
+      }
+      .round-comment .comment-text {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
+    .round-pages .ant-pagination {
+      display: flex;
+      width: 100%;
+      flex-wrap: wrap;
+      gap: 4px 0;
+    }
+    .round-pages .ant-pagination.ant-pagination-mini .ant-pagination-options {
+      display: inline-flex;
+      margin-inline-start: auto;
+    }
+    .ant-pagination-options-quick-jumper input {
+      width: 34px;
+      padding-inline: 3px;
+      margin-inline: 5px;
+    }
+  }
+}

@@ -41,28 +41,23 @@
   gap: 10px;
 }
 .trajectory-filters {
+  container: trajectory-filter / inline-size;
+}
+.trajectory-filter-main,
+.trajectory-filter-advanced:not([hidden]) {
   display: grid;
-  grid-template-columns:
-    repeat(3, minmax(0, 1fr))
-    repeat(2, minmax(188px, 1.2fr)) auto;
+  align-items: center;
   gap: 12px;
-  align-items: end;
 }
-.trajectory-id-filter {
-  grid-column: span 2;
+.trajectory-filter-main {
+  grid-template-columns: 20% 20% minmax(0, 1fr) auto;
 }
-.trajectory-filters[data-role="OPS"] .trajectory-id-filter {
-  grid-column: span 3;
+.trajectory-filter-advanced:not([hidden]) {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(385px, 2fr);
+  margin-top: 12px;
 }
-.trajectory-filters > button {
-  justify-self: end;
-}
-.trajectory-filters label {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 6px;
-  color: #777;
+.trajectory-filters[data-role="SU"] .trajectory-filter-advanced:not([hidden]) {
+  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(385px, 2fr);
 }
 .trajectory-directory {
   width: 180px;
@@ -72,15 +67,91 @@
 .trajectory-filters .ant-picker,
 .trajectory-filters .ant-input-affix-wrapper {
   width: 100%;
+  min-width: 0;
   height: 28px;
 }
-.trajectory-active-filters:empty {
-  display: none;
+.trajectory-filter-advanced > * {
+  min-width: 0;
+}
+.trajectory-filter-toggle.ant-btn {
+  height: 28px;
+  padding-inline: 12px;
+  gap: 6px;
+}
+.trajectory-filter-toggle[aria-expanded="true"],
+.trajectory-search-submit:hover {
+  color: var(--color-brand);
+}
+.trajectory-filter-count {
+  min-width: 18px;
+  line-height: 18px;
+  border-radius: 9px;
+  padding-inline: 4px;
+  color: var(--color-brand);
+  background: var(--color-select);
+  font-size: 12px;
+}
+.trajectory-search-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
 }
 .trajectory-active-filters {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px 8px;
+  margin-top: 12px;
+  font-size: 12px;
+}
+.trajectory-active-filters .ant-tag {
+  max-width: 100%;
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trajectory-active-filters .ant-btn {
+  padding-inline: 2px;
+  font-size: 12px;
+}
+@container trajectory-filter (max-width: 1120px) {
+  .trajectory-filters .trajectory-filter-advanced:not([hidden]),
+  .trajectory-filters[data-role="SU"] .trajectory-filter-advanced:not([hidden]) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .trajectory-reply-time {
+    grid-column: span 2;
+    min-width: min(385px, 100%);
+  }
+}
+@container trajectory-filter (max-width: 815px) {
+  .trajectory-filters .trajectory-filter-advanced:not([hidden]),
+  .trajectory-filters[data-role="SU"] .trajectory-filter-advanced:not([hidden]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .trajectory-reply-time {
+    grid-column: 1 / -1;
+  }
+}
+@container trajectory-filter (max-width: 670px) {
+  .trajectory-filter-main,
+  .trajectory-filters .trajectory-filter-advanced:not([hidden]),
+  .trajectory-filters[data-role="SU"] .trajectory-filter-advanced:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .trajectory-conversation-search {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .trajectory-filter-toggle {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
 }
 .trajectory-summary {
   display: grid;
@@ -860,9 +931,6 @@
   }
 }
 @media (max-width: 1100px) {
-  .trajectory-filters {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .trajectory-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -899,12 +967,6 @@
 @media (max-width: 600px) {
   .trajectory-center {
     padding: 12px;
-  }
-  .trajectory-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .trajectory-filters[data-role="OPS"] .trajectory-id-filter {
-    grid-column: span 2;
   }
   .trajectory-summary {
     gap: 8px;
