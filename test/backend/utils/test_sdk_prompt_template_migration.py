@@ -94,3 +94,6 @@ def test_memory_prompts_render_substitutions_and_output_structure(language):
     }, template_override=load_prompt(language, "memory/dreaming_user"))
     assert "<summary>\n## " in dreaming.user and "</summary>" in dreaming.user
     assert "4321" in dreaming.user and "Source evidence" in dreaming.user
+
+    assert "2025-03-01" not in dreaming.system
+    assert "2026-12-02" not in dreaming.system
