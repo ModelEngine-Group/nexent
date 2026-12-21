@@ -361,6 +361,63 @@ async def test_save_isolates_one_bad_domain_and_recovers_same_version(env, mocke
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("excluded", ["10.96.0.10", "::ffff:10.96.0.10", "2002:0a00:0001::1"])
+async def test_ineligible_literal_preserves_authorized_streams_and_incomplete_receipt(env, mocker, excluded):
+    ack = mocker.patch("runtime.sandbox_proxy_process.acknowledge_proxy_policy")
+    assert await env.refresh() == 1
+    control = env.request(REQUEST.replace(HOST.encode(), A.encode()))
+    healthy = env.request()
+    await until(lambda: len(env.writes) == 2)
+    env.policy = policy(2)
+    blocked = SandboxAllowlistRule(type="ip", address=excluded, port=80)
+    env.policy.rules.append(blocked)
+    for _ in range(2):
+        assert await env.runtime.refresh(env.io, owner_id="owner") == 2
+        assert ack.call_args.kwargs["complete"] is False
+        files = env.proxy.apply.await_args.args[0]
+        assert blocked.address not in files.config
+        assert {target.host for target in files.targets} == {A, HOST}
+    assert env.policy.rules[-1] == blocked
+    if ":" not in blocked.address:
+        denied = env.request(REQUEST.replace(HOST.encode(), blocked.address.encode()))
+        await until(lambda: denied.write.called)
+        assert b"403" in denied.write.call_args.args[0] and len(env.writes) == 2
+
+    # DNS rotation recompiles the same revision outside the periodic refresh.
+    env.addresses = (B,)
+    env.now += 2
+    env.request()
+    await until(lambda: len(env.writes) == 3)
+    assert f"{B} {HOST}" in env.writes[-1][0]
+    healthy.transport.abort.assert_called()
+    control.transport.abort.assert_not_called()
+    env.policy = policy(3)
+    assert await env.runtime.refresh(env.io, owner_id="owner") == 3
+    assert ack.call_args.kwargs["complete"] is True
+    control.transport.abort.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_all_literals_excluded_denies_everything_and_empty_list_recovers(env, mocker):
+    ack = mocker.patch("runtime.sandbox_proxy_process.acknowledge_proxy_policy")
+    assert await env.refresh() == 1
+    client = env.request(REQUEST.replace(HOST.encode(), A.encode()))
+    await until(lambda: env.writes)
+    env.policy = SandboxAllowlist(version=2, rules=[
+        SandboxAllowlistRule(type="ip", address="10.96.0.10", port=443),
+    ])
+    assert await env.runtime.refresh(env.io, owner_id="owner") == 2
+    client.transport.abort.assert_called()
+    files = env.proxy.apply.await_args.args[0]
+    assert not files.targets and "http_access allow" not in files.config
+    assert files.config.endswith("http_access deny all\n")
+    assert ack.call_args.kwargs["complete"] is False
+    env.policy = SandboxAllowlist(version=3)
+    assert await env.runtime.refresh(env.io, owner_id="owner") == 3
+    assert ack.call_args.kwargs["complete"] is True
+
+
+@pytest.mark.asyncio
 async def test_unexpected_resolver_bug_closes_gate(env):
     env.lookup.side_effect = RuntimeError("unexpected")
     assert await env.refresh() is None

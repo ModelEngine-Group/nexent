@@ -323,12 +323,6 @@ def dns_rotation(stack, version):
     for runtime in (owner, stack.b):
         assert runtime.call("dns", original)
     assert owner.kernel(f"retain({stack.destination!r})") == "retained-start"
-    missing = ("missing.nsc.test", port)
-    partial = stack.b.call("save", {"expected_version": version, "rules": [
-        {"type": "ip", "address": original, "port": port},
-        {"type": "domain", "address": missing[0], "port": port},
-    ]})
-    version = partial["desired_version"]
 
     def both_partial():
         return checked_exec(stack.db, [
@@ -337,6 +331,26 @@ def dns_rotation(stack, version):
             f"AND policy_version={int(version)} AND expires_at > clock_timestamp() AND confirmed_until IS NULL",
         ]) == "2"
 
+    # The fixture's own relay is in both owners' protected CIDRs.
+    protected = (stack.address(stack.relay), port)
+    allowed = {"type": "ip", "address": original, "port": port}
+    version = stack.b.call("save", {"expected_version": version, "rules": [
+        allowed, {"type": "ip", "address": protected[0], "port": port},
+    ]})["desired_version"]
+    eventually(both_partial, 10, "Both owners must withhold confirmation for a protected IP")
+    assert stack.b.call("status")["status"] == "pending"
+    for runtime in (owner, stack.b):
+        assert runtime.kernel(f"check(assigned, {protected!r}, 'protected-ip')") == "policy-denied"
+    assert owner.kernel("transfer('during-protected-ip')") == "during-protected-ip"
+    version = stack.policy(version, allow=True)
+    stack.assert_applied(version)
+    assert owner.kernel("transfer('after-protected-ip')") == "after-protected-ip"
+    stack.evidence["protected_ip"] = {"partial_owners": 2, "restored_version": version, "retained_echo": True}
+
+    missing = ("missing.nsc.test", port)
+    version = stack.b.call("save", {"expected_version": version, "rules": [
+        allowed, {"type": "domain", "address": missing[0], "port": port},
+    ]})["desired_version"]
     eventually(both_partial, 10, "Both owners must report the incomplete revision")
     assert stack.b.call("status")["status"] == "pending"
     assert owner.kernel(f"check(assigned, {missing!r}, 'missing-domain')") == "policy-denied"

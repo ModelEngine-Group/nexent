@@ -34,14 +34,14 @@ case:
       action: Hold an authorized tunnel, add a second port, then withdraw only that port after the owner reads the prior policy but before acknowledgment. Reuse a single HTTP client across the update.
       expected: Only the withdrawn port loses access. Both the existing allowed tunnel and HTTP response keep transferring and subsequent requests use the new policy.
     - order: 6
-      action: Rotate an owned short-lived DNS answer between two listeners. Delay the renewal across expiry while checking an unrelated tunnel and new domain submissions.
-      expected: No new request uses the expired address. The removed address loses its tunnel and new traffic reaches the replacement only.
+      action: Add and remove a protected fixture IP alongside an authorized tunnel, then rotate a short-lived DNS answer between two listeners and delay renewal across expiry.
+      expected: Both owners deny the protected IP and withhold confirmation until removal. The authorized tunnel survives. DNS expiry blocks new submissions until renewal and rotation revokes only the removed address.
   expected_results:
     - Unassigned, revoked and expired traffic does not reach the controlled business listener.
     - Policy changes preserve previously computed kernel state and sandbox identity.
     - Runtime events identify the instance, verified sandbox, policy revision, method, host, port and decision when available. Rejected sources are not attributed as verified clients.
     - Surviving traffic crosses a verified policy change on the original client sockets. Withdrawn traffic stops before the new version is acknowledged.
-    - After expiry the original listener receives no new work, the replacement receives fresh traffic and an independent authorized stream survives.
+    - The protected IP remains inaccessible without interrupting a permitted stream or falsely confirming the revision. After DNS expiry the original listener receives no new work and the replacement receives fresh traffic.
   forbidden_side_effects:
     - No unrelated owner or non-fixture destination is used.
     - Cleanup leaves no fixture proxies, sandboxes or policy state.
@@ -75,7 +75,7 @@ case:
       expected_results: [1, 2, 4]
       forbidden_side_effects: [1, 2, 4]
     - id: AC-05
-      description: Verify expiration and selective DNS withdrawal on real proxy and destination sockets.
+      description: Verify protected IP isolation, incomplete receipts and selective DNS withdrawal on real sockets.
       steps: [6]
       expected_results: [5]
       forbidden_side_effects: [1, 2, 4]

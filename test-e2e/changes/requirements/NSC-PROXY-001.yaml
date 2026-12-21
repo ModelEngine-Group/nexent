@@ -17,9 +17,10 @@ change:
     retired: []
   traditional_ut:
     decision: add
-    test_selectors: [test/backend/agents/test_sandbox_proxy_lease.py]
+    test_selectors: [test/backend/agents/test_sandbox_proxy_lease.py, test/backend/agents/test_sandbox_proxy_dns.py]
     behaviors:
       - Apply current policy only after confirming the new proxy generation.
+      - Exclude ineligible literal addresses without losing valid streams or certifying an incomplete policy.
       - Reject stale revisions and expire policy based on request start rather than response arrival.
       - Revoke the older generation on policy change, owner loss or authority failure.
       - Distinguish origin errors from proxy denial, attribute verified sources and exclude secrets from access events.

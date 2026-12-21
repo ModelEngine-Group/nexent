@@ -8,7 +8,7 @@ import os
 import signal
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
@@ -48,6 +48,8 @@ class CompiledPolicy:
     config: str
     hosts: str
     targets: Targets
+    # Receipt metadata alone must not trigger a Squid reload.
+    literals_complete: bool = field(default=True, compare=False)
 
 
 async def render_squid_policy(
@@ -71,7 +73,8 @@ async def render_squid_policy(
     targets: dict[Target, frozenset[str]] = {}
     pins: dict[str, tuple[_IP, ...]] = {}
     rules = sorted(desired.rules, key=lambda rule: (rule.type, rule.address, rule.port))
-    for index, rule in enumerate(rules):
+    literals_complete = True
+    for rule in rules:
         if rule.type == "domain":
             if rule.address not in pins:
                 pins[rule.address] = tuple(sorted({_normalize_ip(ip) for ip in resolved[rule.address]}, key=str))
@@ -79,9 +82,14 @@ async def render_squid_policy(
         else:
             addresses = (_normalize_ip(rule.address),)
         if not addresses or any(not _allowed_ip(address, platform_networks) for address in addresses):
+            if rule.type == "ip":
+                # A deployment-specific exclusion denies only this literal. Never
+                # weaken validation of a mixed DNS answer or mask compiler errors.
+                literals_complete = False
+                continue
             raise ValueError("An allowlisted destination resolves to an ineligible address")
+        prefix = f"rule_{len(targets)}"
         targets[Target(rule.type, rule.address, rule.port)] = frozenset(map(str, addresses))
-        prefix = f"rule_{index}"
         lines.append(f"acl {prefix}_port port {rule.port}")
         lines.append(f"acl {prefix}_ip dst " + " ".join(map(str, addresses)))
         # The declared destination and connection address must both match.
@@ -90,7 +98,8 @@ async def render_squid_policy(
         lines.append(f"http_access allow {prefix}_port {prefix}_host {prefix}_ip")
     lines.append("http_access deny all")
     hosts = [f"{address} {host}" for host, addresses in pins.items() for address in addresses]
-    return CompiledPolicy("\n".join(lines) + "\n", "\n".join(hosts) + "\n", MappingProxyType(targets))
+    return CompiledPolicy("\n".join(lines) + "\n", "\n".join(hosts) + "\n", MappingProxyType(targets),
+                          literals_complete=literals_complete)
 
 
 class SquidPolicyProcess:
@@ -324,7 +333,7 @@ class SandboxProxyRuntime:
             await self._proxy.apply(compiled)
 
         async def acknowledge(version, deadline):
-            complete = self._dns.complete
+            complete = self._dns.complete and compiled is not None and compiled.literals_complete
 
             def write_receipt():
                 acknowledge_proxy_policy(owner_id, version, deadline=deadline, complete=complete)
