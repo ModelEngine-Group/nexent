@@ -74,6 +74,12 @@ def test_empty_identity_ids_skip_database(monkeypatch):
     session.assert_not_called()
 
 
+def test_empty_repository_ids_skip_database(mocker):
+    session = mocker.patch.object(identity_db, "get_db_session")
+    assert identity_db.get_repository_agent_identity_ids([None, "4"]) == {}
+    session.assert_not_called()
+
+
 def test_repository_associations_match_active_source_tenant_and_version(monkeypatch):
     metadata = MetaData()
     listings = Table("listings", metadata,

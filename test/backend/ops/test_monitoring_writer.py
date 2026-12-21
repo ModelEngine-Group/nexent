@@ -127,6 +127,20 @@ def pin_documents(mocker, documents):
     return snapshot, point
 
 
+def test_publication_rejects_unregistered_projection_before_writing(writer, mocker):
+    pin_documents(mocker, [])
+    reducer = mocker.Mock(return_value=[("unexpected", {"fact_kind": "unregistered",
+                                                        "statistic_date": DAY.isoformat()})])
+    writer.kinds["model"] = MonitoringKind(fact_model=ModelFact, aggregate=reducer)
+    bulk = mocker.patch.object(service, "bulk_write")
+
+    with pytest.raises(ValueError, match="unregistered daily projection"):
+        writer.publish("t", "model")
+
+    bulk.assert_not_called()
+    writer.store.publish.assert_not_called()
+
+
 def test_publication_reduces_real_facts_and_updates_pointer_only_after_es(writer, mocker):
     fact = ModelFact.model_validate(payload(record_revision=2, outcome="succeeded", input_tokens=3)).document(writer.zone)
     snapshot, point = pin_documents(mocker, [fact])

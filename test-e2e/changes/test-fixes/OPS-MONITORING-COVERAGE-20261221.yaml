@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-MONITORING-COVERAGE-20261221
+  change_type: test-fix
+  title: Cover Ops monitoring reads and the compaction worker
+  description: Add unit coverage for resource-scoped latency, user Token usage, and context compaction. Verify route
+    error mapping, published results, and worker recovery with controlled database and search boundaries.
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Check scope validation, visible-page percentile enrichment, absent data, and incomplete search results.
+    - Check named usage against the active tenant directory, including search, pagination, covered zero, and missing data.
+    - Check compaction publication scope, retry after a storage error, cancellation, and owned-resource cleanup.
+    - Exercise the companion Management repository lookup and SDK execution timing and model call paths.
+    reason: The existing tests cover exact percentile arithmetic, origin attribution, and compaction handoff. The
+      additional tests cover isolated route handling, read policy, and worker lifecycle branches.
+    test_selectors:
+    - test/backend/ops/test_monitoring_api_metrics.py
+    - test/backend/ops/test_named_token_usage.py
+    - test/backend/ops/test_latency_percentiles.py
+    - test/backend/ops/test_compaction_monitoring.py
+    - test/backend/ops/test_monitoring_search.py
+    - test/backend/ops/test_monitoring_writer.py
+    - test/backend/runtime/test_compaction_monitoring.py
+    - test/backend/database/test_user_identity_db.py
+    - test/sdk/monitor/test_run_timing.py
+    - test/sdk/core/models/test_openai_long_context_model.py
+  affected_features:
+    existing: [OPS-LATENCY-PERCENTILES, OPS-TOKEN-ATTRIBUTION, OPS-CONTEXT-COMPACTION]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [OPS-LATENCY-PERCENTILES-D2-001, OPS-TOKEN-ATTRIBUTION-D2-001, OPS-CONTEXT-COMPACTION-D3-001]
+    added: []
+    modified: []
+    retired: []
+  no_case_change_reason: Existing formal cases cover the latency API, tenant Token summary, and compaction storage
+    handoff. The added tests exercise isolated branches of those components. No formal contract changes.

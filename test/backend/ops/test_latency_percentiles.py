@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from ops.monitoring import latency
+from ops.monitoring import query as monitoring_query
 from ops.monitoring.search import PointInTime
 
 
@@ -116,3 +117,87 @@ def test_mcp_builtin_bucket_excludes_other_unidentified_services(mocker):
     }
     just_builtin = query["bool"]["filter"][0]["bool"]["filter"][-1]["bool"]["should"][-1]["bool"]
     assert just_builtin["must_not"] == [{"exists": {"field": "mcp_server_id"}}]
+
+
+@pytest.mark.parametrize(("metric", "allowed", "expected"), [
+    ("agent_duration", {7, 9}, [{"exists": {"field": "ended_at"}}, {"term": {"agent_id": 7}},
+                               {"terms": {"agent_id": [7, 9]}}]),
+    ("agent_ttft", set(), [{"term": {"agent_id": 7}}, {"match_none": {}}]),
+    ("agent_ttft", None, [{"term": {"agent_id": 7}}]),
+])
+def test_agent_latency_matches_metric_specific_sample_and_group_scope(mocker, metric, allowed, expected):
+    scope = mocker.patch.object(latency, "group_scope_ids", return_value=allowed)
+    mocker.patch.object(latency, "excluded_monitoring_agent_ids", return_value={11})
+    day = date(2026, 12, 1)
+    key = int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp() * 1000)
+    point = mocker.Mock()
+    point.aggregate.side_effect = [
+        {"days": {"buckets": [{"key": key}]}},
+        {"samples": {"buckets": [{"key": {"day": key, "latency": 4}, "doc_count": 1}] if allowed != set() else []}},
+    ]
+    mocker.patch.object(latency, "snapshot", return_value=nullcontext(point))
+
+    result = latency.read_latency_percentiles(SimpleNamespace(es=None), metric=metric, tenant="a",
+                                             start=day, end=day, agent_id=7, resource_group=2)
+    sample_filter = point.aggregate.call_args.args[0]["bool"]["filter"]
+    assert sample_filter[0]["bool"]["must_not"] == [{"terms": {"agent_id": [11]}}]
+    assert sample_filter[1] == {"exists": {"field": latency.METRICS[metric][1]}}
+    assert sample_filter[2:] == expected
+    assert result["summary"]["sample_count"] == int(allowed != set())
+    scope.assert_called_once_with("a", "agent", 2)
+
+
+@pytest.mark.parametrize("missing_index", [False, True])
+def test_latency_keeps_no_facts_days_distinct_from_zero_latency(mocker, missing_index):
+    point = mocker.Mock()
+    point.aggregate.return_value = {"days": {"buckets": []}}
+    mocker.patch.object(latency, "snapshot", return_value=nullcontext(None if missing_index else point))
+    day = date(2026, 12, 1)
+    result = latency.read_latency_percentiles(SimpleNamespace(es=None), metric="model_ttft", tenant="a",
+                                             start=day, end=day)
+    assert result["days"] == [{"statistic_date": day, "has_facts": False, "sample_count": 0,
+                               "p50_ms": None, "p95_ms": None, "p99_ms": None}]
+    assert point.aggregate.call_count == int(not missing_index)
+    if missing_index:
+        rows = [{"tenant_id": "a", "model_id": 7}]
+        result = latency.read_page_latency(SimpleNamespace(es=None), metric="model_ttft", tenant="a",
+                                           start=day, end=day, rows=rows)
+        assert result == [{**rows[0], "latency_percentiles": {"sample_count": 0, "p50_ms": None,
+                                                            "p95_ms": None, "p99_ms": None}}]
+
+
+def test_expired_latency_budget_stops_before_elasticsearch_query(mocker):
+    clock = mocker.patch.object(latency, "monotonic", side_effect=[0, latency.QUERY_BUDGET_SECONDS + 1])
+    point = mocker.Mock()
+    mocker.patch.object(latency, "snapshot", return_value=nullcontext(point))
+    day = date(2026, 12, 1)
+    with pytest.raises(TimeoutError, match="exceeded its budget"):
+        latency.read_latency_percentiles(SimpleNamespace(es=None), metric="model_ttft", tenant="a",
+                                         start=day, end=day)
+    assert clock.call_count == 2
+    point.aggregate.assert_not_called()
+
+
+def test_mcp_latency_uses_registered_group_tool_and_server_scope(mocker):
+    day = date(2026, 12, 1)
+    key = int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()) * 1000
+    inventory = mocker.patch.object(monitoring_query, "_filtered_mcp_inventory",
+                                    return_value=[{"mcp_server_id": 9}])
+    point = mocker.Mock()
+    point.aggregate.side_effect = [
+        {"days": {"buckets": [{"key": key}]}},
+        {"samples": {"buckets": [{"key": {"day": key, "latency": 12}, "doc_count": 2}]}},
+    ]
+    mocker.patch.object(latency, "snapshot", return_value=nullcontext(point))
+
+    result = latency.read_latency_percentiles(
+        SimpleNamespace(es=None), metric="mcp_duration", tenant="a", start=day, end=day,
+        server_id=9, server_type="remote", tool_name="lookup", resource_group=7,
+    )
+    assert result["summary"] == {"sample_count": 2, "p50_ms": 12, "p95_ms": 12, "p99_ms": 12}
+    inventory.assert_called_once_with("a", [], 9, "remote", 7)
+    criteria = point.aggregate.call_args.args[0]["bool"]["filter"]
+    assert criteria[-4:] == [
+        {"terms": {"mcp_server_id": [9]}}, {"term": {"mcp_server_id": 9}},
+        {"term": {"tool_name": "lookup"}}, {"term": {"mcp_server_type": "remote"}},
+    ]
