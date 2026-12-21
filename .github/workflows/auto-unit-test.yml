@@ -95,7 +95,7 @@ jobs:
       fail-fast: false
       matrix:
         module: ${{ fromJSON(needs.plan.outputs.modules) }}
-    runs-on: ut
+    runs-on: ubuntu-latest
     env:
       UV_PYTHON: "3.11.15"
       NEXENT_PYTEST_TARGETS: ""
