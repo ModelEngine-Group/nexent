@@ -320,4 +320,5 @@ def build_knowledge_search_response(
     response = {"notice": notice, "results": results}
     if trace_graph and used_scope:
         response["trace_graph"] = trace_graph
+    # Omit repeated whitespace in graph payloads while preserving the original formatting for other callers.
     return json.dumps(response, ensure_ascii=False, separators=(",", ":") if "trace_graph" in response else None)

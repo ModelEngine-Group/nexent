@@ -2,9 +2,10 @@
 
 """Build the AIDP FusionSearch ``metadata_condition`` from the conversation filter.
 
-The advanced filter combines file names and authorized ontology fields in one list of
-conditions. AIDP applies ``metadata_condition`` before recall, so an invalid
-stored filter must fail loudly instead of silently searching everything.
+Nexent checks knowledge base access and validates the filter structure and values.
+FusionSearch checks field registration and type consistency across the effective
+knowledge bases at retrieval time, avoiding a separate ontology lookup per run.
+Invalid filters must fail rather than silently searching everything.
 """
 
 from __future__ import annotations

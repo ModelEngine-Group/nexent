@@ -381,7 +381,7 @@ def resolve_tree_knowledge_scope(
 
     aidp_metadata_filter: dict[str, Any] = {"enabled": False}
     if scope.aidp.metadata_filter.enabled:
-        aidp_metadata_filter = desired["aidp"]["metadata_filter"]
+        aidp_metadata_filter = scope.aidp.metadata_filter.model_dump(mode="json")
         # The filter applies to every AIDP tool of the run; the tool itself
         # decides the effective kds_list, so no per-tool filtering is needed.
         for agent_name, identifier in aidp_tool_names:

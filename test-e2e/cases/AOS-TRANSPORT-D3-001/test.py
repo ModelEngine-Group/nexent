@@ -640,7 +640,6 @@ def _published_workbench_aidp_catalog(row):
             )
             connection.exec_driver_sql(
                 "CREATE TABLE nexent.ag_tool_instance_t (tool_instance_id INT, agent_id INT, version_no INT, "
-                "is_skill_dependency_only BOOLEAN NOT NULL DEFAULT false, "
                 "tenant_id TEXT, enabled BOOLEAN, delete_flag TEXT, tool_id INT, params JSON, "
                 "is_skill_dependency_only BOOLEAN DEFAULT FALSE, "
                 "user_id TEXT, create_time TIMESTAMP, update_time TIMESTAMP, created_by TEXT, updated_by TEXT)"

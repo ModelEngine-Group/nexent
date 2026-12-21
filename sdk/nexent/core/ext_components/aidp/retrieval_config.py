@@ -179,6 +179,7 @@ def build_payload(config, query, kds_list, metadata_condition=None):
     payload = {key: config[key] for key in (
         "search_method", "score_threshold", "reranking_enable", "rewrite_enable",
         "query_expansion_enable", "related_search_enable")}
+    # FusionSearch applies topk. Both AIDP tools keep all returned records aligned with the retrieval trace.
     payload.update(query=query, kds_list=kds_list, topk=config["top_k"], multi_modal_enable=config["multi_modal"])
     if config["reranking_enable"]:
         payload["reranking_mode"] = config["reranking_mode"]
