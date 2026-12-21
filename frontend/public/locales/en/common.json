@@ -514,6 +514,7 @@
   "filePreview.pdf.showOutline": "Show Outline",
   "filePreview.pdf.hideOutline": "Hide Outline",
   "chatInterface.firstSubmissionPending": "Checking the first message submission",
+  "chatInterface.stopUnconfirmed": "Could not confirm the stop. Refresh the conversation to check its status before sending again.",
   "chatInterface.firstSubmissionRetry": "Retry confirmation",
   "chatInterface.newConversation": "New Conversation",
   "chatInterface.componentUnmount": "Component Unmounted",
