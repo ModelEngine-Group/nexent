@@ -24,6 +24,32 @@ ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
 
 
+@pytest.mark.parametrize("status,expected", [("completed", "failed"), ("stopped", "stopped")])
+def test_pending_workspace_cannot_commit_success(monkeypatch, status, expected):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    slot = SimpleNamespace(cleanup=Mock(return_value=False))
+    finish = Mock(return_value=True)
+    monkeypatch.setattr(prepared_run, "finish_execution", finish)
+    assert prepared_run._commit_terminal(identity, status, slot) == (True, expected)
+    finish.assert_called_once_with(identity, expected)
+    slot.cleanup.assert_called_once_with()
+
+
+def test_pending_skill_retains_staged_files_until_exit(monkeypatch):
+    from runtime.agentos import prepared_evaluation
+
+    remove = Mock()
+    monkeypatch.setattr(prepared_evaluation, "_remove_skill_files", remove)
+    info = SimpleNamespace(thread_future=Future(), workspace_path="/run", _retain_workspace=False)
+    prepared_evaluation.discard_prepared_workspace(info)
+    info._retain_workspace = True
+    info.thread_future.set_result(None)
+    remove.assert_not_called()
+    info._retain_workspace = False
+    prepared_evaluation.discard_prepared_workspace(info)
+    remove.assert_called_once_with("/run")
+
+
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.asyncio
 async def test_summary_covered_original_reader_is_bound_to_signed_identity(monkeypatch, payload, runtime, native):

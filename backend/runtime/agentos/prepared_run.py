@@ -59,7 +59,7 @@ class _AdmissionSlot:
     deferred: DeferredAgentRun | None = None
     ownership: OwnedSandboxRun | None = None
     lease_lost: asyncio.Event | None = None
-    cleanup: Callable[[], None] | None = None
+    cleanup: Callable[[], bool | None] | None = None
 
     async def start_worker(self, run_id):
         self.deferred = DeferredAgentRun()
@@ -354,6 +354,14 @@ async def _run_loaded_snapshot(info, payload, actor, identity, journal, slot, me
                 slot.cleanup = partial(release_prepared_run, info, identity.conversation_id, identity.user_id, status)
 
 
+def _commit_terminal(identity, status, slot=None):
+    """Finish only after worker cleanup, away from the producer event loop."""
+    released = slot is None or slot.cleanup is None or slot.cleanup() is not False
+    if not released and status != "stopped":
+        status = "failed"
+    return finish_execution(identity, status), status
+
+
 async def _finish_producer(runner, monitor, identity, journal, status, slot=None, *, error_code=None):
     for task in (runner, monitor):
         if not task.done():
@@ -363,11 +371,9 @@ async def _finish_producer(runner, monitor, identity, journal, status, slot=None
         slot.cancel_worker()
         if slot.worker is not None and not slot.worker.done():
             await asyncio.gather(asyncio.wrap_future(slot.worker), return_exceptions=True)
-        if slot.cleanup is not None:
-            slot.cleanup()
     try:
-        finished = await run_blocking(
-            "agentos-prepared-finish", finish_execution, identity, status,
+        finished, status = await run_blocking(
+            "agentos-prepared-finish", _commit_terminal, identity, status, slot,
             lane="run-finalization", owner="runtime",
         )
     except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut) as exc:

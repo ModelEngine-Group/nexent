@@ -5,7 +5,6 @@ from contextlib import nullcontext
 from unittest.mock import Mock
 
 import pytest
-
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
 from nexent.core.agents.sandbox_kubernetes_exec import KubernetesProcessAdapter
 
@@ -14,6 +13,7 @@ from nexent.core.agents.sandbox_kubernetes_exec import KubernetesProcessAdapter
 def process(mocker):
     api = Mock()
     api.read_namespaced_pod.return_value = {}
+    api.read_namespaced_service.return_value = {'metadata': {'uid': 'service'}}
     backend = Mock()
     backend.api_factory.side_effect = lambda: nullcontext(api)
     backend.resource_name.return_value = 'owned-sandbox'
@@ -28,6 +28,8 @@ def process(mocker):
     ws.returncode = 7
     stream = mocker.patch('nexent.core.agents.sandbox_kubernetes_exec.stream', return_value=ws)
     adapter = KubernetesProcessAdapter(backend, owner, profile, 'pod:container:0')
+    adapter.gateway = Mock()
+    adapter.gateway.tls_client.ca_file.read_text.return_value = 'certificate'
     return adapter, backend, ws, stream
 
 
@@ -45,6 +47,22 @@ def test_real_exit_channels_and_fixed_nonroot_command(process):
     assert payload == {'argv': ['python', 'a b.py', '$(literal)'], 'cwd': '/mnt/nexent/workdir/run',
                        'env': {'VALUE': 'x y'}}
     ws.close.assert_called_once()
+
+
+@pytest.mark.parametrize('status', [130, None])
+def test_task_cancel_sends_stop_and_requires_remote_exit(process, status):
+    adapter, _, ws, stream = process
+    adapter.run_lifecycle = lifetime = Mock()
+    ws.is_open.side_effect = [True, False]
+    ws.returncode = status
+    adapter.check_cancelled = Mock(side_effect=[None, RuntimeError('cancelled')])
+    with pytest.raises(RuntimeError, match='cancelled' if status else 'definitive exit'):
+        adapter.run(['python', 'task.py'], cwd='/tmp', env={}, timeout_seconds=2, stop_on_cancel=True)
+    assert stream.call_count == 1 and stream.call_args.kwargs['stdin'] is True
+    ws.write_stdin.assert_called_once_with(b'0')
+    ws.close.assert_called_once()
+    assert lifetime.finish.call_count == int(status is not None)
+    assert lifetime.unknown.call_count == int(status is None)
 
 
 @pytest.mark.parametrize('argv,cwd,env,timeout', [([], '/tmp', {}, 1), (['true'], 'relative', {}, 1),
@@ -131,3 +149,62 @@ def test_active_stream_bounds_leave_execution_unknown_without_replay(process, mo
     lifetime.finish.assert_not_called()
     assert stream.call_count == 1
     ws.close.assert_called_once()
+
+
+_SKILL = ['/usr/local/bin/python3', '-I', '-S', '-B', '/usr/local/libexec/nexent/task_guard.py',
+          '/mnt/nexent/workdir/user/' + 'a' * 32, '5', 'python', 'task.py']
+
+
+def test_skill_cannot_start_when_journal_binding_fails(process):
+    adapter, _, ws, _ = process
+    lifetime = adapter.run_lifecycle = Mock()
+    lifetime.bind_process.side_effect = RuntimeError('journal unavailable')
+    ws.read_stdout.return_value = b'SKILL 31 42\n'
+    with pytest.raises(RuntimeError, match='journal unavailable'):
+        adapter.run(_SKILL, cwd='/', env={}, timeout_seconds=8, stop_on_cancel=True)
+    ws.write_stdin.assert_not_called()
+    lifetime.finish.assert_not_called()
+    lifetime.unknown.assert_called_once()
+
+
+def test_skill_reference_is_consumed_before_business_stdout(process):
+    adapter, _, ws, stream = process
+    adapter.run_lifecycle = Mock()
+    ws.is_open.side_effect = [True, False]
+    ws.read_stdout.side_effect = [b'SKILL 31', b' 42\nSKILL 2 3\nresult']
+    result = adapter.run(_SKILL, cwd='/', env={}, timeout_seconds=8, stop_on_cancel=True)
+    assert result.stdout == b'SKILL 2 3\nresult'
+    adapter.run_lifecycle.bind_process.assert_called_once_with(
+        adapter.run_lifecycle.begin.return_value, ('31', '42'), generation=adapter.generation,
+        service_uid='service', certificate='certificate',
+    )
+    ws.write_stdin.assert_called_once_with(b'1')
+    assert stream.call_count == 1
+
+
+@pytest.mark.parametrize('proof', ['stopped', 'active', 'changed', 'missing', 'invalid'])
+def test_lost_skill_checks_only_its_session_and_never_replays(process, proof):
+    adapter, backend, ws, stream = process
+    lifetime = adapter.run_lifecycle = Mock()
+    ws.returncode = None
+    ws.read_stdout.return_value = b'SKILL 31 42\nignored'
+    if proof == 'missing':
+        ws.read_stdout.return_value = b''
+    if proof == 'invalid':
+        ws.read_stdout.return_value = b'SKILL 0 0\nSKILL 31 42\n'
+    check = Mock()
+    check.is_open.return_value = False
+    check.read_stderr.return_value = check.read_stdout.return_value = b''
+    check.returncode = 0 if proof != 'active' else 1
+    stream.side_effect = [ws, check]
+    if proof == 'changed':
+        backend.generation.side_effect = [adapter.generation, 'new']
+    with pytest.raises(RuntimeError, match='Skill identity' if proof == 'invalid' else 'definitive exit'):
+        adapter.run(_SKILL, cwd='/', env={}, timeout_seconds=8, stop_on_cancel=True)
+    assert lifetime.finish.call_count == int(proof == 'stopped')
+    assert lifetime.unknown.call_count == int(proof != 'stopped')
+    assert stream.call_count == (2 if proof in ('active', 'stopped') else 1)
+    if stream.call_count == 2:
+        probe = stream.call_args.kwargs['command']
+        assert 'task.py' not in str(probe)
+        assert probe[-2:] == ['31', '42']

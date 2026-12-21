@@ -133,7 +133,10 @@ def configure_runtime_coordination(manager, state):
                 break
             time.sleep(min(0.1, remaining))
     facts = SandboxOwnerFacts(coordinator.journal, coordinator.owner)
-    facts.initialize(process_identity(status['containerID'], settings.NEXENT_RUNTIME_CONTAINER_NAME))
+    identity = process_identity(status['containerID'], settings.NEXENT_RUNTIME_CONTAINER_NAME)
+    if pod['metadata'].get('resourceVersion'):
+        identity['resource_version'] = pod['metadata']['resourceVersion']
+    facts.initialize(identity)
     coordinator.owner_facts = facts
     from infrastructure.rdb.agent_execution import RunIdentity, recover_stopped_execution
     from infrastructure.rdb.sandbox_recovery import fail_exact_owned_work

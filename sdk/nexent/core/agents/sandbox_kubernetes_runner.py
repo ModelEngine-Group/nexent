@@ -66,7 +66,7 @@ class _ProcessOutput:
 
 class KubernetesSkillScriptRunner(SandboxSkillScriptRunner):
     def __init__(self, executor, *, workspace_access, environment_lease=None, run_lifecycle=None, **kwargs):
-        super().__init__(executor, **kwargs)
+        super().__init__(executor, environment_lease=environment_lease, **kwargs)
         self._access = workspace_access
         self._host_workspace = kwargs['workspace_path']
         if environment_lease is None:
@@ -83,7 +83,7 @@ class KubernetesSkillScriptRunner(SandboxSkillScriptRunner):
             self._invocation = secrets.token_hex(12)
         self._process = KubernetesProcessAdapter(
             connection.backend, connection.owner, connection.profile, connection.generation,
-            check_cancelled=check_cancelled, run_lifecycle=run_lifecycle,
+            check_cancelled=check_cancelled, run_lifecycle=run_lifecycle, gateway=connection,
         )
         # Owned housekeeping is bounded and cannot execute business work.
         self._cleanup_process = KubernetesProcessAdapter(
@@ -100,7 +100,7 @@ class KubernetesSkillScriptRunner(SandboxSkillScriptRunner):
             raise PermissionError('Kubernetes scripts cannot request root or another execution user')
         result = self._process.run(
             command, cwd=kwargs.get('workdir', self._workspace_path), env=kwargs.get('environment', {}),
-            timeout_seconds=self._timeout_seconds + 3,
+            timeout_seconds=self._timeout_seconds + 3, stop_on_cancel=kwargs.get('stop_on_cancel', False),
         )
         return _ProcessOutput(result.exit_code, (result.stdout, result.stderr) if kwargs.get('demux')
                               else result.stdout + result.stderr)
