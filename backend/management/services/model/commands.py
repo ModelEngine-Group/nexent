@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Tenant-scoped model administration. Only inference crosses the AgentOS boundary."""
+"""Tenant-scoped model administration. Only model execution crosses the AgentOS boundary."""
 
 from contracts.errors.exceptions import ModelProviderError
 from agentos.errors import RuntimeServiceUnavailableError
@@ -63,7 +63,7 @@ async def _probe(payload: ModelProbe, actor):
                 )
             if needs_token and payload.model_factory == stored.get("model_factory"):
                 config["access_token"] = stored.get("access_token") or ""
-    return await health.verify_model_config_connectivity(config)
+    return await health.verify_model_config_connectivity(config, user_id=actor.user_id, tenant_id=actor.tenant_id)
 
 
 async def _default_bindings(user_id, tenant_id, created_ids):
@@ -127,7 +127,7 @@ async def list_provider_models_for_tenant(tenant_id, provider, model_type, *, us
 async def check_model_connectivity(display_name, tenant_id, model_type=None, *, user_id, persist_status=True):
     payload = ModelHealthcheck(display_name=display_name, model_type=model_type, persist_status=persist_status)
     return await _execute(health.check_model_connectivity, payload.display_name, tenant_id, payload.model_type,
-                          persist_status=payload.persist_status)
+                          persist_status=payload.persist_status, user_id=user_id)
 
 
 async def verify_model_config_connectivity(model_config, *, user_id, tenant_id):

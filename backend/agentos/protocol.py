@@ -942,6 +942,7 @@ class ModelOperation(str, Enum):
     GET = NAMESPACE + "v1/model/get"
     LIST = NAMESPACE + "v1/model/list"
     INVOKE = NAMESPACE + "v1/model/invoke"
+    PROBE = NAMESPACE + "v1/model/probe"
 
 
 class MemoryOperation(str, Enum):

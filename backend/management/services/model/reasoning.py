@@ -102,7 +102,7 @@ def _enrich_model_reasoning_capability(model: Dict[str, Any]) -> None:
     remainder = model.get("resolved_profile")
     if model.get("profile_schema_version") is not None or (
             isinstance(remainder, dict) and "migration_error" in remainder):
-        from nexent.core.model_service.adapters.factory import project_saved_outlet
+        from management.services.model.outlet.projection import project_saved_outlet
 
         model.update(project_saved_outlet(model))
         return

@@ -460,7 +460,7 @@ async def test_prepare_model_dict_llm():
         base_url = "https://api.openai.com/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("openai/gpt-4")
         mock_add_repo_to_name.assert_called_once_with("openai", "gpt-4")
@@ -511,8 +511,7 @@ async def test_prepare_model_dict_excludes_w11_accept_signal_fields():
             "openai",
             {"id": "openai/gpt-4", "model_type": "llm"},
             "https://api.openai.com/v1",
-            "test-key",
-        )
+            "test-key", user_id="user", tenant_id="tenant")
 
         _, dump_kwargs = mock_model_req_instance.model_dump.call_args
         assert dump_kwargs.get("exclude") == {
@@ -570,8 +569,7 @@ async def test_prepare_model_dict_does_not_persist_provider_capacity_candidates(
             "openai",
             model,
             "https://api.openai.com/v1",
-            "test-key",
-        )
+            "test-key", user_id="user", tenant_id="tenant")
 
         # Result-level: the dumped dict (controlled by the mock) doesn't
         # carry capacity hints downstream.
@@ -644,8 +642,7 @@ async def test_prepare_model_dict_persists_operator_capacity():
             "dashscope",
             model,
             "https://dashscope.aliyuncs.com/compatible-mode/v1/",
-            "dash-key",
-        )
+            "dash-key", user_id="user", tenant_id="tenant")
 
         _, kwargs = mock_model_request.call_args
         # W11 spec L721-727: pin every capacity field the constructor must
@@ -706,7 +703,7 @@ async def test_prepare_model_dict_vlm():
         base_url = "https://api.openai.com/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("openai/gpt-4-vision")
         mock_add_repo_to_name.assert_called_once_with("openai", "gpt-4-vision")
@@ -761,7 +758,7 @@ async def test_prepare_model_dict_vlm_keeps_factory_when_inference_yields_none()
         base_url = "https://api.tokenpony.cn/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("tokenpony/qwen-vl-plus")
         mock_add_repo_to_name.assert_called_once_with("tokenpony", "qwen-vl-plus")
@@ -812,7 +809,7 @@ async def test_prepare_model_dict_embedding():
         base_url = "https://api.openai.com/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with(
             "openai/text-embedding-ada-002")
@@ -832,7 +829,7 @@ async def test_prepare_model_dict_embedding():
         assert kwargs["display_name"] == "openai/text-embedding-ada-002"
         assert kwargs["expected_chunk_size"] == sys.modules["contracts.constants.constants"].DEFAULT_EXPECTED_CHUNK_SIZE
         assert kwargs["maximum_chunk_size"] == sys.modules["contracts.constants.constants"].DEFAULT_MAXIMUM_CHUNK_SIZE
-        mock_emb_dim_check.assert_called_once_with(dump_dict)
+        mock_emb_dim_check.assert_called_once_with(dump_dict, user_id="user", tenant_id="tenant")
 
         expected = dump_dict | {
             "model_repo": "openai",
@@ -888,7 +885,7 @@ async def test_prepare_model_dict_embedding_with_explicit_chunk_sizes():
         base_url = "https://api.openai.com/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Verify ModelRequest received explicit chunk sizes
         _, kwargs = mock_model_request.call_args
@@ -946,7 +943,7 @@ async def test_prepare_model_dict_multi_embedding_defaults():
         base_url = "https://api.openai.com/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with(
             "openai/text-embedding-3-large")
@@ -957,7 +954,7 @@ async def test_prepare_model_dict_multi_embedding_defaults():
         _, kwargs = mock_model_request.call_args
         assert kwargs["expected_chunk_size"] == sys.modules["contracts.constants.constants"].DEFAULT_EXPECTED_CHUNK_SIZE
         assert kwargs["maximum_chunk_size"] == sys.modules["contracts.constants.constants"].DEFAULT_MAXIMUM_CHUNK_SIZE
-        mock_emb_dim_check.assert_called_once_with(dump_dict)
+        mock_emb_dim_check.assert_called_once_with(dump_dict, user_id="user", tenant_id="tenant")
 
         expected = dump_dict | {
             "model_repo": "openai",
@@ -1007,7 +1004,7 @@ async def test_prepare_model_dict_rerank_dashscope():
         base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("Alibaba-NLP/gte-rerank-v2")
         mock_add_repo_to_name.assert_called_once_with("Alibaba-NLP", "gte-rerank-v2")
@@ -1057,8 +1054,7 @@ async def test_prepare_model_dict_dashscope_stt_uses_realtime_ws_url():
             "dashscope",
             {"id": "qwen3-asr-flash-realtime", "model_type": "stt"},
             "https://dashscope.aliyuncs.com/compatible-mode/v1/",
-            "test-key",
-        )
+            "test-key", user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("qwen3-asr-flash-realtime")
         mock_add_repo_to_name.assert_called_once_with(
@@ -1104,8 +1100,7 @@ async def test_prepare_model_dict_dashscope_tts_uses_realtime_ws_url():
             "dashscope",
             {"id": "qwen-tts-realtime", "model_type": "tts"},
             "https://dashscope.aliyuncs.com/compatible-mode/v1/",
-            "test-key",
-        )
+            "test-key", user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("qwen-tts-realtime")
         mock_add_repo_to_name.assert_called_once_with("", "qwen-tts-realtime")
@@ -1153,7 +1148,7 @@ async def test_prepare_model_dict_rerank_non_dashscope():
         base_url = "https://api.jina.ai/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("jina/jina-rerank-v2-base")
         mock_add_repo_to_name.assert_called_once_with("jina", "jina-rerank-v2-base")
@@ -1202,7 +1197,7 @@ async def test_prepare_model_dict_rerank_with_compatible_mode_url():
         base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Verify the URL is properly processed
         assert "compatible-mode/v1" not in result["base_url"]
@@ -1255,7 +1250,7 @@ async def test_prepare_model_dict_modelengine_non_embedding_ssl_verify():
         base_url = "https://modelengine.example.com/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Verify ssl_verify is set to False for ModelEngine
         assert result["ssl_verify"] is False
@@ -1308,7 +1303,7 @@ async def test_prepare_model_dict_modelengine_embedding_ssl_verify():
         base_url = "https://modelengine.example.com/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Verify ssl_verify is set to False for ModelEngine
         assert result["ssl_verify"] is False
@@ -2010,7 +2005,7 @@ async def test_prepare_model_dict_modelengine_llm():
         base_url = "https://api.openai.com/v1"
         api_key = "original-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         expected = dump_dict | {
             "model_repo": "modelengine",
@@ -2069,7 +2064,7 @@ async def test_prepare_model_dict_modelengine_embedding():
         base_url = "https://api.openai.com/v1"
         api_key = "original-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         expected = dump_dict | {
             "model_repo": "modelengine",
@@ -2125,7 +2120,7 @@ async def test_prepare_model_dict_modelengine_base_url_stripping():
         base_url = "https://api.openai.com/v1"
         api_key = "original-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Should have /open/router/v1 appended for ModelEngine
         assert result["base_url"] == "https://120.253.225.102:50001/open/router/v1"
@@ -2772,7 +2767,7 @@ async def test_prepare_model_dict_embedding_dashscope_explicit_embed_url():
         base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Code always appends /embeddings (no deduplication check), so path doubles
         assert result["base_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings/embeddings"
@@ -2820,7 +2815,7 @@ async def test_prepare_model_dict_embedding_with_url_already_has_embeddings_path
         base_url = "https://api.openai.com/v1/embeddings"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Line 134-136 deduplicates: strips trailing slash only
         assert result["base_url"] == "https://api.openai.com/v1/embeddings"
@@ -3072,7 +3067,7 @@ async def test_prepare_model_dict_embedding_dashscope_url_already_has_embeddings
         base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Code always appends /embeddings (no deduplication check)
         assert result["base_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings/embeddings"

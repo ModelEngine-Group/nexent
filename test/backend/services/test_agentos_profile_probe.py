@@ -1,12 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Local profile probes run in Management and retain tenant and cancellation boundaries."""
+"""Profile probes run in Runtime and retain tenant and cancellation boundaries."""
 
 import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.model import profile_probe, profiles
+from management.services.model import probe as profile_probe, profiles
 from nexent.core.model_service.profiles.configuration import build_outlet_draft
 from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
 
@@ -30,7 +30,8 @@ async def test_management_probe_checks_actor_tenant(monkeypatch, profile, tenant
     else:
         assert await profiles.probe_model_profile(profile, "private-probe-key", http_headers=headers,
             user_id="owner", tenant_id=tenant) == {"ok": True, "error": None}
-        probe.assert_awaited_once_with(profile, "private-probe-key", http_headers=headers)
+        probe.assert_awaited_once_with(profile, "private-probe-key", http_headers=headers,
+                                       user_id="owner", tenant_id="tenant")
 
 
 @pytest.mark.asyncio

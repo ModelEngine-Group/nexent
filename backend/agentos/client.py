@@ -594,6 +594,14 @@ class AgentOSClient:
         result = await self._post_json(ModelOperation.LIST, payload, user_id, tenant_id)
         return self._validate_result(ModelCatalogPage, result)
 
+    async def probe_model(self, check, user_id: str, tenant_id: str):
+        from agentos.identity import ServicePrincipal
+        from agentos.model_probe import ProbeResult, SealedProbe
+
+        payload = SealedProbe.seal(check, ServicePrincipal(user_id, tenant_id), self._secret)
+        result = await self._post_json(ModelOperation.PROBE, payload, user_id, tenant_id, _MODEL_TIMEOUT)
+        return self._validate_result(ProbeResult, result)
+
     async def invoke_model(self, payload: ModelInvocation, user_id: str, tenant_id: str) -> ModelResult:
         result = await self._post_json(ModelOperation.INVOKE, payload, user_id, tenant_id, _MODEL_TIMEOUT)
         return self._validate_result(ModelResult, result)

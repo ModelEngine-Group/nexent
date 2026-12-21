@@ -292,7 +292,7 @@ async def _probe_with_disconnect(profile, key, headers, is_disconnected, *, user
 async def probe_model_profile(profile, key, *, http_headers=None, user_id=None, tenant_id=None):
     """Probe the captured profile only in the authenticated tenant."""
     from permission.identity.context import trusted_identity
-    from management.services.model import profile_probe
+    from management.services.model import probe
 
     identity = trusted_identity()
     if identity is not None:
@@ -303,7 +303,8 @@ async def probe_model_profile(profile, key, *, http_headers=None, user_id=None, 
         raise ValueError("Model profile tenant does not match the authenticated actor")
     if not user_id:
         raise ValueError("Authenticated actor is required for model connectivity validation")
-    return await profile_probe.probe_model_profile(profile, key, http_headers=http_headers or {})
+    return await probe.probe_model_profile(profile, key, http_headers=http_headers or {},
+                                           user_id=user_id, tenant_id=profile.identity.tenant_id)
 
 
 def confirm_outlet_migration(model_id, request, user_id, tenant_id):

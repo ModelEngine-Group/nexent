@@ -167,7 +167,7 @@ async def test_agentos_model_over_http(monkeypatch, managed_provider_threads):
         monkeypatch.setattr(registry, "get_created_model_ids", created_ids)
         monkeypatch.setattr(registry, "get_models_by_display_name", lambda *args: [])
         monkeypatch.setattr(health, "get_model_by_display_name", load_saved)
-        monkeypatch.setattr("management.services.model.profile_probe.probe_model_profile", probe_saved)
+        monkeypatch.setattr("runtime.model.probe.probe_model_profile", probe_saved)
 
         app = FastAPI(root_path="/api")
         app.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
@@ -250,7 +250,13 @@ async def test_agentos_model_over_http(monkeypatch, managed_provider_threads):
             "user-a", "tenant-a", registration, skip_default_backfill=True,
         ) == {"auto_configured_defaults": []}
         assert records[("tenant-a", "new-model")]["created_by"] == "user-a"
-        result = await commands.check_model_connectivity("new-model", "tenant-a", "llm", user_id="user-a")
+        # Registration is local. A connectivity check must reach Runtime.
+        with pytest.raises(RuntimeError, match="Model request failed"):
+            await commands.check_model_connectivity("new-model", "tenant-a", "llm", user_id="user-a")
+        assert not checked_keys
+        with serve(app) as runtime_url:
+            monkeypatch.setattr(environment, "RUNTIME_SERVICE_URL", runtime_url)
+            result = await commands.check_model_connectivity("new-model", "tenant-a", "llm", user_id="user-a")
         assert result == {"connectivity": True, "model_name": "new-model"}
         with pytest.raises(LookupError):
             await commands.check_model_connectivity("new-model", "tenant-b", "llm", user_id="user-b")

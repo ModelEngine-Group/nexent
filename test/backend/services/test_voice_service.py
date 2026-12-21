@@ -94,7 +94,7 @@ def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=N
 # ---------------------------------------------------------------------------
 import runtime.model.voice
 from runtime.model.voice import VoiceService, get_voice_service
-from management.services.model.health import _perform_connectivity_check
+from runtime.model.health import _perform_connectivity_check
 
 
 @pytest.mark.asyncio
@@ -108,7 +108,7 @@ async def test_volc_stt_probe_and_chat_use_the_same_resource(model_name, expecte
     ws_url = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
     service = VoiceService()
     websocket = AsyncMock()
-    with patch("management.services.model.health.VoiceProvider", return_value=service), patch(
+    with patch("runtime.model.health.VoiceProvider", return_value=service), patch(
         "nexent.core.models.voice.VolcSTTModel", return_value=MockSTTModel()
     ) as model_class:
         connected = await _perform_connectivity_check(

@@ -7,7 +7,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from fastapi import FastAPI
+
+from contracts.constants import environment
+from management.services.model import runtime_api
+from runtime.agentos.middleware import AgentOSMiddleware
+from runtime.agentos.routers.model import create_model_router
+from web.agentos_client import AgentOSClient
 
 from contracts.model.requests import ModelOutletValidationRequest
 from management.services.model import profiles as service
@@ -22,6 +30,12 @@ pytestmark = [pytest.mark.case_id("MODEL-PROBE-D3-001"), pytest.mark.stage("D3")
 async def test_abandoned_probe(monkeypatch, abandonment):
     from infrastructure.rdb import outlets
 
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-agentos-probe-transport-secret")
+    app = FastAPI(root_path="/api")
+    app.add_middleware(AgentOSMiddleware)
+    app.include_router(create_model_router(Mock()))
+    api = AgentOSClient("http://runtime", lambda **kw: httpx.AsyncClient(transport=httpx.ASGITransport(app), **kw))
+    monkeypatch.setattr(runtime_api, "_model_client", lambda: api)
     received, release = Event(), Event()
 
     class Handler(BaseHTTPRequestHandler):

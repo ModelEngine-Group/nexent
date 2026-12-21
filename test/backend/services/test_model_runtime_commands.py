@@ -88,7 +88,7 @@ async def test_discovery_and_health_keep_local_scope_and_redact(mocker):
     assert await commands.list_provider_models_for_tenant(TENANT, "openai", "llm", user_id=USER) == ["chat"]
     listed.assert_awaited_once_with(TENANT, "openai", "llm")
     result = await commands.check_model_connectivity("Chat", TENANT, "llm", user_id=USER, persist_status=False)
-    check.assert_awaited_once_with("Chat", TENANT, "llm", persist_status=False)
+    check.assert_awaited_once_with("Chat", TENANT, "llm", persist_status=False, user_id=USER)
     assert result == {"connectivity": False, "error": "Model connectivity check failed"}
 
 
@@ -127,7 +127,7 @@ def test_management_owns_commands_and_agentos_exposes_only_execution():
     assert not hasattr(AgentOSClient, "model_command")
     prefix = "/internal/agentos/v1/model/"
     assert {path.removeprefix(prefix) for path in OPERATIONS_BY_PATH if path.startswith(prefix)} == {
-        "get", "list", "invoke",
+        "get", "list", "invoke", "probe",
     }
 
 
@@ -185,9 +185,9 @@ def test_management_model_consumers_do_not_load_provider_adapters():
 
     services = Path(__file__).resolve().parents[3] / "backend/management/services"
     forbidden = (
-        "nexent.core.model_service.adapters.factory", "runtime.model",
+        "nexent.core.model_service.adapters", "nexent.core.model_service.service", "runtime.model",
     )
-    for domain in ("agent/preparation", "tool", "model/resolver.py", "evaluation", "conversation", "knowledge_base/summary", "model/runtime_api.py",
+    for domain in ("agent/preparation", "tool", "model", "evaluation", "conversation", "knowledge_base/summary",
                    "agent/nl2agent/resource_flow.py", "agent/nl2agent/knowledge_recommendations.py"):
         root = services / domain
         for source in [root] if root.is_file() else root.rglob("*.py"):

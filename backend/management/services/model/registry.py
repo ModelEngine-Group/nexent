@@ -190,7 +190,7 @@ async def create_model_for_tenant(
 
         # If embedding or multi_embedding, verify connectivity and get dimension.
         if model_data.get("model_type") in ("embedding", "multi_embedding"):
-            resolved_url, dimension = await resolve_embedding_base_url(model_data)
+            resolved_url, dimension = await resolve_embedding_base_url(model_data, user_id=user_id, tenant_id=tenant_id)
             if dimension is None:
                 raise ValueError(
                     f"Failed to get embedding dimension for model '{model_data.get('display_name', model_data.get('model_name'))}'. "
@@ -426,6 +426,7 @@ async def batch_create_models_for_tenant(
                 model=model,
                 model_url=model_url,
                 model_api_key=model_api_key,
+                user_id=user_id, tenant_id=tenant_id,
             )
             # ============================================================
             # Model Catalog - auto-fill defaults for batch-imported models.
@@ -566,7 +567,7 @@ async def update_single_model_for_tenant(
                 **model_data,
                 "model_type": existing_model_type,
             }
-            resolved_url, _ = await resolve_embedding_base_url(probe_config)
+            resolved_url, _ = await resolve_embedding_base_url(probe_config, user_id=user_id, tenant_id=tenant_id)
             if resolved_url is None:
                 raise ValueError(
                     f"Failed to connect to embedding model at '{model_data['base_url']}'. "

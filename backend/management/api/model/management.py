@@ -760,10 +760,7 @@ async def check_temporary_model_health(
     try:
         result = await verify_model_config_connectivity(request.model_dump(), user_id=current_user.user_id, tenant_id=current_user.tenant_id)
         if result.get("connectivity") is True:
-            # suggest_capacity may now issue an LLM self-report HTTP call
-            # (catalog miss → _llm_infer_capacity). Run it through the
-            # managed thread pool so the 15s probe budget does not block
-            # other requests.
+            # Capacity suggestions use the local model catalog after a successful probe.
             result["capacity_suggestion"] = await run_blocking(
                 "model-capacity-suggestion",
                 _capacity_suggestion_for_model_request,

@@ -65,7 +65,7 @@ async def get_provider_models(model_data: dict) -> List[dict]:
 
 
 async def prepare_model_dict(
-    provider: str, model: dict, model_url: str, model_api_key: str
+    provider: str, model: dict, model_url: str, model_api_key: str, *, user_id, tenant_id
 ) -> dict:
     """
     Construct a model configuration dictionary that is ready to be stored in the
@@ -190,7 +190,7 @@ async def prepare_model_dict(
             model_dict["base_url"] = model_url.rstrip("/")
         else:
             model_dict["base_url"] = f"{model_url.rstrip('/')}/embeddings"
-        model_dict["max_tokens"] = await embedding_dimension_check(model_dict)
+        model_dict["max_tokens"] = await embedding_dimension_check(model_dict, user_id=user_id, tenant_id=tenant_id)
     elif (
         model["model_type"] in ("stt", "tts")
         and provider == ProviderEnum.DASHSCOPE.value

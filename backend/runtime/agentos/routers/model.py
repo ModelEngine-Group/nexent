@@ -17,6 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 from runtime.model.inference import ModelAccessError, ModelService
 from starlette.responses import JSONResponse
 
+from web.server.agentos_lifecycle import run_until_disconnect
 from web.server.knowledge_errors import knowledge_error
 
 _INVOKE = TypeAdapter(ModelInvocation)
@@ -55,6 +56,16 @@ def create_model_router(service: ModelService) -> APIRouter:
     @router.post(ModelOperation.INVOKE.value, include_in_schema=False)
     async def invoke_model(request: Request):
         return await dispatch(request, _INVOKE.validate_json, service.invoke)
+
+    @router.post(ModelOperation.PROBE.value, include_in_schema=False)
+    async def probe_model(request: Request):
+        from agentos.model_probe import SealedProbe
+        from runtime.model.probe import execute_probe
+
+        async def run():
+            return await dispatch(request, SealedProbe.model_validate_json, execute_probe)
+
+        return await run_until_disconnect(request, run())
 
     @router.post(ModelOperation.LIST.value, include_in_schema=False)
     async def list_models(request: Request):

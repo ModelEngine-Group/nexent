@@ -313,7 +313,6 @@ MIGRATED_MODULES = {
     'model/configuration.py',
     'model/health.py',
     'model/probe.py',
-    'model/profile_probe.py',
     'model/provider.py',
     'model/providers/base.py',
     'model/providers/dashscope_provider.py',

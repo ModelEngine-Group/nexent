@@ -329,6 +329,7 @@ def _sort_models_by_id(model_list):
 utils_name_mod.add_repo_to_name = _add_repo_to_name
 utils_name_mod.split_repo_name = _split_repo_name
 utils_name_mod.sort_models_by_id = _sort_models_by_id
+utils_name_mod._embedding_url_candidates = _embedding_url_candidates
 sys.modules["contracts.model.names"] = utils_name_mod
 
 # Stub management.services.file.upload.utils so file_management_service can be imported
@@ -3211,11 +3212,11 @@ def test_backfill_swap_pool_never_resurrects_old_models():
 
 def test_saved_outlet_enrichment_uses_projection_without_legacy_normalization(monkeypatch):
     svc = import_svc("reasoning")
-    projection_module = types.ModuleType("nexent.core.model_service.adapters.factory")
+    projection_module = types.ModuleType("management.services.model.outlet.projection")
     projection_module.project_saved_outlet = mock.Mock(return_value={
         "extra_params": {"enable_thinking": False}, "migration_status": "migrated",
         "migration_review_required": True})
-    monkeypatch.setitem(sys.modules, "nexent.core.model_service.adapters.factory", projection_module)
+    monkeypatch.setitem(sys.modules, "management.services.model.outlet.projection", projection_module)
     model = {"model_type": "llm", "profile_schema_version": 1,
              "extra_params": {"parameter_values": {}, "api_parameters": []}}
     with mock.patch.object(svc, "resolve_reasoning_capability") as old_lookup, \
