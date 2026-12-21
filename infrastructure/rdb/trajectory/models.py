@@ -51,6 +51,9 @@ class TrajectoryExecution(TableBase):
         String(32), nullable=True,
         comment="AgentOS logical run shared by archived execution segments for one business reply",
     )
+    legacy_tenant_id = Column(String(100), comment="Tenant of the verified historical archive receipt")
+    legacy_user_message_id = Column(Integer, comment="Original user message from a unique historical capture")
+    legacy_assistant_message_id = Column(Integer, comment="Sole matching legacy reply for read-only display")
     turn_no = Column(
         Integer,
         nullable=False,

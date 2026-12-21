@@ -7,6 +7,7 @@ from infrastructure.trace.trajectory_reader import JSONReader
 from infrastructure.trace.trajectory_store import parse_time
 
 from .archive import Archive
+from .legacy_feedback import backfill_identity
 from .nodes import build_nodes
 from .primitives import Budget, QueryError, finite_number
 
@@ -190,4 +191,12 @@ class Projector:
                     values["status"] = "partial"
                 self.repository.sync(identity, values)
             self._versions.put(key, True, 512)
+        # The periodic full scan also covers archives projected before reply links existed.
+        # An unchanged manifest needs no extra database work until the bounded cache expires.
+        if trajectory_id is None and any(run.get("source_message_id") for run in runs):
+            key = ("legacy-links", identity, meta.get("revision"))
+            if self._versions.get(key) is None:
+                check()
+                backfill_identity(self.store, self.repository, identity, apply=True)
+                self._versions.put(key, True, 512)
         return samples

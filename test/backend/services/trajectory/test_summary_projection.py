@@ -334,6 +334,9 @@ def test_projection_schema_only_has_approved_business_fields():
         "trajectory_id",
         "conversation_id",
         "source_run_id",
+        "legacy_tenant_id",
+        "legacy_user_message_id",
+        "legacy_assistant_message_id",
         "turn_no",
         "agent_id",
         "agent_version_no",
@@ -346,6 +349,8 @@ def test_projection_schema_only_has_approved_business_fields():
         "output_tokens",
         "total_tokens",
     }
+    for key in ("legacy_tenant_id", "legacy_user_message_id", "legacy_assistant_message_id"):
+        assert TrajectoryExecution.__table__.columns[key].nullable
     assert TrajectoryExecution.__table__.columns.source_run_id.nullable
     assert len(TrajectoryExecution.__table__.primary_key.columns) == 1
     assert "ttft_sample_count" in TrajectoryStatistics.__table__.columns

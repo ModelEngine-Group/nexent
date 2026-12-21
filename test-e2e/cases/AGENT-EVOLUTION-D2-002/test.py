@@ -16,7 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from jiuwen_context_runtime import context_database
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from backend.http.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
@@ -25,6 +25,8 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.evaluation_ownership import AgentEvaluation
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
+from infrastructure.rdb.trajectory.repository import ExecutionRepository
+from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
 from management.api.conversation import conversation_management as chat
 from management.api.evaluation import evaluation_set as sets
 from management.api.evolution import tasks
@@ -34,6 +36,7 @@ from nexent.core.concurrency import LanePolicy, ThreadManager
 from ops.api import trajectory
 from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.db.trajectory.queries import ExecutionCatalog
+from ops.services.trajectory.legacy_feedback import backfill_identity
 from ops.services.trajectory.primitives import ReferenceStore
 from ops.services.trajectory.service import TrajectoryService
 
@@ -434,3 +437,89 @@ def test_evolution_reply_segment_filters_and_task_preview(http, monkeypatch):
     assert http.wakeups == before_preview
     with get_db_session() as session:
         assert session.scalar(select(EvaluationSetCase)) is None and session.scalar(select(EvaluationSet)) is None
+
+
+def test_evolution_reply_legacy_feedback(http, monkeypatch, tmp_path):
+    migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_003_trajectory_reply_links.sql"
+    with get_db_session() as session:
+        # Restore the previous schema on this disposable database, then exercise migration replay.
+        session.execute(text("ALTER TABLE nexent.trajectory_execution_t DROP COLUMN legacy_tenant_id, "
+                             "DROP COLUMN legacy_user_message_id, DROP COLUMN legacy_assistant_message_id"))
+        for _ in range(2):
+            session.execute(text(migration.read_text(encoding="utf8")))
+    store = TrajectoryFileStore(tmp_path / "archive", authorize=lambda _: None)
+    repository = ExecutionRepository()
+    executions = {}
+    with get_db_session() as session:
+        for cid, mid in ((61, 920), (62, 930)):
+            tid = str(uuid.uuid4())
+            identity = CaptureIdentity(TENANT, "owner", str(cid), "42")
+            executions[cid] = (identity, tid)
+            with store.start(identity, tid, str(uuid.uuid4()), core_type="jiuwen",
+                             source_message_id=str(mid), turn_no=25) as writer:
+                writer.finish("completed")
+            for index, role in enumerate(("user", "assistant")):
+                session.add(ConversationMessage(
+                    conversation_id=cid, created_by="owner", message_id=mid + index,
+                    message_index=20 + index, message_role=role, message_content=ASK if not index else WRONG,
+                ))
+            session.add(TrajectoryExecution(
+                conversation_id=cid, created_by="owner", trajectory_id=tid, turn_no=25,
+                agent_id=42, agent_version_no=7, status="success", started_at=http.start,
+            ))
+    # A different conversation's question must not bind, even for the same owner.
+    identity, tid = executions[62]
+    assert repository.link_legacy_replies(identity, [{"tid": tid, "turn_no": 25, "question_id": 920}], apply=True) == 0
+    wrong_tenant = CaptureIdentity("another", "owner", "62", "42")
+    assert repository.link_legacy_replies(wrong_tenant, [{"tid": tid, "turn_no": 25, "question_id": 930}], apply=True) == 0
+    for cid, mid in ((61, 920), (62, 930)):
+        identity, tid = executions[cid]
+        before = store.manifest(identity)
+        assert backfill_identity(store, repository, identity, apply=False) == 1
+        with get_db_session() as session:
+            assert session.get(TrajectoryExecution, tid).legacy_assistant_message_id is None
+        assert backfill_identity(store, repository, identity, apply=True) == 1
+        assert backfill_identity(store, repository, identity, apply=True) == 0
+        assert store.manifest(identity) == before
+        with get_db_session() as session:
+            record = session.get(TrajectoryExecution, tid)
+            assert (record.legacy_tenant_id, record.legacy_user_message_id, record.legacy_assistant_message_id) == (
+                TENANT, mid, mid + 1,
+            )
+            assert record.source_run_id is None and record.turn_no == 25
+            message = session.get(ConversationMessage, mid + 1)
+            assert message.source_run_id is None and message.message_content == WRONG and not message.feedback_revision
+    monkeypatch.setattr(http.service.archive, "manifest", lambda _: pytest.fail("List must use PostgreSQL only"))
+    for mid in (921, 931):
+        _rate(http, mid, "N", comment="Needs work")
+    assert _history(http)[921]["opinion_flag"] == "N"
+    assert _records(http, opinion="N")["total"] == 0
+    opts = dict(include_legacy_feedback=True)
+    row, = _records(http, **opts, conversation_id="61")["items"]
+    segment, = row["independent_executions"]
+    assert segment["feedback"] == {
+        "opinion_flag": "N", "has_comment": True, "comment_preview": "Needs work",
+        "question_preview": ASK, "answer_preview": WRONG,
+    }
+    assert "source" not in segment and "_legacy" not in segment
+    for page in (1, 2):
+        result = _records(http, **opts, opinion="N", has_comment=True, page=page, page_size=1)
+        assert result["total"] == result["independent_execution_count"] == 2
+        assert result["matched_reply_count"] == 0
+        assert len(result["items"]) == 1
+    assert _records(http, **opts, opinion="N", reply_started_from=http.start.isoformat())["total"] == 2
+    later = (http.start + timedelta(seconds=1)).isoformat()
+    assert _records(http, **opts, opinion="N", reply_started_from=later)["total"] == 0
+    assert _records(http, **opts, opinion="N", agent_id="42", agent_version_no=8)["total"] == 0
+    _rate(http, 921, "Y")
+    assert _records(http, **opts, opinion="Y", has_comment=False)["total"] == 1
+    assert _records(http, **opts, opinion="Y", has_comment=True)["total"] == 0
+    _rate(http, 921, None)
+    assert _records(http, **opts, opinion="Y")["total"] == 0
+    result = _records(http, **opts, opinion="none", conversation_id="61")
+    assert result["items"][0]["independent_executions"][0]["feedback"]["opinion_flag"] is None
+    with get_db_session() as session:
+        session.add(ConversationMessage(conversation_id=62, created_by="owner", message_id=932,
+                                        message_index=21, message_role="assistant", message_content=WRONG))
+    assert _records(http, **opts, opinion="N")["total"] == 0
+    assert not http.archive_reads and not http.wakeups

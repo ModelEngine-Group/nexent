@@ -137,6 +137,7 @@ export interface RecordsRequest extends Omit<
   model?: string | string[];
   status?: TrajectoryFilterStatus | TrajectoryFilterStatus[];
   include_replies?: boolean;
+  include_legacy_feedback?: boolean;
   view?: "execution" | "conversation";
   page?: number;
   page_size?: number;

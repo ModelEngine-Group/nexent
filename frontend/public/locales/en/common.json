@@ -6121,6 +6121,7 @@
   "evolution.noComment": "Without comment",
   "evolution.replyTime": "Reply time",
   "evolution.matches": "{{count}} matched",
+  "evolution.matchedSources": "{{count}} matching records · {{selected}} selected",
   "evolution.replies": "{{count}} matched replies · {{selected}} selected",
   "evolution.selectAll": "Select all results",
   "evolution.selectPage": "Select replies on this page",

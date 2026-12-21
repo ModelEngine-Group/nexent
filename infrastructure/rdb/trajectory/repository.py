@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Transactional projections; conversation rows serialize execution registration."""
 
+import json
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from hashlib import md5
@@ -247,6 +248,54 @@ class ExecutionRepository:
             )
             dirty(session, identity.tenant_id)
             return turn
+
+    def link_legacy_replies(self, identity, receipts, *, apply=False):
+        """Fill empty display references only for unique historical business turns."""
+        if not receipts:
+            return 0
+        # The archived source ID identifies the question. The history key identifies its
+        # answer slot. Any sibling, even a soft-deleted retry, makes that slot ambiguous.
+        candidates = """
+            SELECT b.trajectory_id, q.message_id AS question_id, m.message_id AS answer_id
+            FROM jsonb_to_recordset(CAST(:receipts AS jsonb)) AS r(tid uuid, turn_no integer, question_id integer)
+            JOIN nexent.trajectory_execution_t b ON b.trajectory_id=r.tid AND b.turn_no=r.turn_no
+            JOIN nexent.conversation_message_t q
+              ON q.message_id=r.question_id AND q.conversation_id=b.conversation_id AND q.created_by=b.created_by
+            JOIN nexent.conversation_message_t m
+              ON m.conversation_id=q.conversation_id AND m.created_by=q.created_by
+             AND q.message_index >= 0 AND (q.message_index & 1)=0 AND m.message_index=q.message_index+1
+            WHERE b.conversation_id=:cid AND b.created_by=:owner AND b.delete_flag='N'
+              AND b.source_run_id IS NULL AND b.legacy_tenant_id IS NULL
+              AND b.legacy_user_message_id IS NULL AND b.legacy_assistant_message_id IS NULL
+              AND b.status IN ('success','error','partial','cancelled')
+              AND q.message_role='user' AND q.message_source='CHAT' AND q.status='completed' AND q.delete_flag='N'
+              AND m.message_role='assistant' AND m.message_source='CHAT' AND m.status='completed' AND m.delete_flag='N'
+              AND m.source_run_id IS NULL AND m.source_user_message_id IS NULL AND m.reply_revision=1
+              AND NOT EXISTS (
+                  SELECT 1 FROM nexent.conversation_message_t other
+                  WHERE other.conversation_id=m.conversation_id AND other.message_role IN ('user','assistant')
+                    AND other.message_index IN (q.message_index, m.message_index)
+                    AND other.message_id NOT IN (q.message_id, m.message_id)
+              )
+              AND EXISTS (
+                  SELECT 1 FROM nexent.user_account_t u WHERE u.user_id=:owner AND u.delete_flag='N'
+              )
+        """
+        params = {"receipts": json.dumps(receipts), "cid": int(identity.conversation_id),
+                  "owner": identity.owner_user_id, "tenant": identity.tenant_id}
+        with get_db_session() as session:
+            if self._owner(session, identity, allow_missing=True) is None:
+                return 0
+            if not apply:
+                return session.scalar(text(f"SELECT count(*) FROM ({candidates}) eligible"), params)
+            result = session.execute(text(f"""
+                WITH eligible AS ({candidates} FOR UPDATE OF b FOR SHARE OF q, m)
+                UPDATE nexent.trajectory_execution_t e
+                SET legacy_tenant_id=:tenant, legacy_user_message_id=v.question_id,
+                    legacy_assistant_message_id=v.answer_id, updated_by='trajectory', update_time=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+                FROM eligible v WHERE e.trajectory_id=v.trajectory_id
+            """), params)
+            return result.rowcount
 
     def sync(self, identity, values):
         """Idempotent compensation cannot revive deleted or logically expired rows."""

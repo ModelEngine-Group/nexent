@@ -19,6 +19,11 @@ export interface ExecutionSource {
 }
 export type TraceSource = Source | ExecutionSource;
 export interface TraceSegment {
+  feedback?: Pick<
+    MatchedReply,
+    "opinion_flag" | "has_comment" | "comment_preview"
+  > &
+    Partial<Pick<MatchedReply, "question_preview" | "answer_preview">>;
   models?: string[];
   duration_ms?: number | null;
   total_tokens?: number | null;

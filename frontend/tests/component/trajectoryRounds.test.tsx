@@ -371,3 +371,56 @@ it("keeps missing input explicit on failure and cancels pending lookups on page 
   await waitFor(() => expect(signal.aborted).toBe(true));
   expect(roundInputs).toHaveBeenCalledTimes(2);
 });
+
+it("shows verified legacy feedback and selects the original execution across pages", () => {
+  const item = (n: number) => ({
+    ...segment(n),
+    feedback: {
+      opinion_flag: "N" as const,
+      has_comment: true,
+      comment_preview: "Check totals",
+      question_preview: "Original question",
+      answer_preview: "Original answer",
+    },
+  });
+  const list = conversationRounds({
+    ...base,
+    matched_replies: [],
+    independent_executions: [
+      item(1),
+      ...Array.from({ length: 9 }, (_, i) => segment(i + 2)),
+      item(11),
+    ],
+  });
+  const toggle = vi.fn();
+  const { container } = render(
+    <ConversationRounds
+      row={base}
+      rounds={list}
+      page={1}
+      changePage={vi.fn()}
+      selected={new Set()}
+      busy={false}
+      toggle={toggle}
+      open={vi.fn()}
+    />
+  );
+  expect(
+    container.querySelector(".round-entry .round-question")
+  ).toHaveTextContent("Original question");
+  expect(
+    container.querySelector(".round-entry .round-question")
+  ).toHaveTextContent("Original answer");
+  expect(roundInputs.mock.calls[0][1]).not.toContain("run-1");
+  expect(container.querySelector(".round-rating")).toHaveTextContent("N");
+  expect(container.querySelector(".round-comment")).toHaveTextContent(
+    "Check totals"
+  );
+  expect(box("allPositive")).toBeDisabled();
+  fireEvent.click(box("allNegative"));
+  expect(toggle).toHaveBeenCalledWith([list[0], list[10]], true);
+  expect(changeRounds([], toggle.mock.calls[0][0], true)).toEqual([
+    { source: { conversation_id: 61, trajectory_id: "run-1" } },
+    { source: { conversation_id: 61, trajectory_id: "run-11" } },
+  ]);
+});

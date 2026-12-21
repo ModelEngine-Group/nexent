@@ -95,7 +95,10 @@ export function ConversationRounds({
   const subset = visible.slice(start, start + ROUND_PAGE_SIZE);
   const paged = visible.length > ROUND_PAGE_SIZE;
   const missing = subset.flatMap(({ segment, reply, enabled }) =>
-    enabled && segment && !reply?.question_preview?.trim()
+    enabled &&
+    segment &&
+    !reply?.question_preview?.trim() &&
+    !segment.feedback?.question_preview?.trim()
       ? [segment.trajectory_id]
       : []
   );
@@ -141,6 +144,7 @@ export function ConversationRounds({
     const preview = segment && previews.get(segment.trajectory_id);
     const question =
       reply?.question_preview?.trim() ||
+      segment?.feedback?.question_preview?.trim() ||
       preview?.question_preview?.trim() ||
       userInputPreview(preview?.input_preview) ||
       (enabled && segment && inputs.isFetching
@@ -148,7 +152,14 @@ export function ConversationRounds({
         : enabled && segment && inputs.isError
           ? e("questionLoadFailed")
           : e("questionMissing"));
-    return { ...item, first, multi, name, question };
+    return {
+      ...item,
+      first,
+      multi,
+      name,
+      question,
+      feedback: reply ?? segment?.feedback,
+    };
   });
   type Row = (typeof pageRows)[number];
   const columns: TableColumnsType<Row> = [
@@ -199,7 +210,10 @@ export function ConversationRounds({
       key: "question",
       title: e("questionAnswer"),
       className: "round-question",
-      render: (_, { reply, first, question, name, multi, source, enabled }) => {
+      render: (
+        _,
+        { reply, feedback, first, question, name, multi, source, enabled }
+      ) => {
         const group =
           multi && first ? rounds.filter((r) => r.reply === reply) : [];
         return (
@@ -211,9 +225,9 @@ export function ConversationRounds({
               onClick={() => open(reply?.source ?? source)}
             >
               <span title={question}>{question}</span>
-              {reply && (
-                <small title={reply.answer_preview}>
-                  {reply.answer_preview}
+              {feedback?.answer_preview && (
+                <small title={feedback.answer_preview}>
+                  {feedback.answer_preview}
                 </small>
               )}
             </button>
@@ -306,9 +320,9 @@ export function ConversationRounds({
       title: e("opinion"),
       onCell: () => ({ "data-label": e("opinion"), className: "round-rating" }),
       width: 78,
-      render: (_, { reply }) => {
-        if (!reply) return "—";
-        const flag = reply.opinion_flag;
+      render: (_, { feedback }) => {
+        if (!feedback) return "—";
+        const flag = feedback.opinion_flag;
         return (
           <Tag
             color={
@@ -328,9 +342,9 @@ export function ConversationRounds({
         className: "round-comment",
       }),
       width: "8%",
-      render: (_, { reply }) => {
-        const comment = reply?.comment_preview?.trim();
-        if (!comment) return reply?.has_comment ? e("hasComment") : "—";
+      render: (_, { feedback }) => {
+        const comment = feedback?.comment_preview?.trim();
+        if (!comment) return feedback?.has_comment ? e("hasComment") : "—";
         return (
           <Tooltip title={comment}>
             <span className="comment-text">{comment}</span>
@@ -424,7 +438,8 @@ export function ConversationRounds({
           {paged && <small>{e("acrossPages")}</small>}
           {(["Y", "N"] as const).map((flag) => {
             const matching = visible.filter(
-              (item) => item.enabled && item.reply?.opinion_flag === flag
+              ({ enabled, reply, segment }) =>
+                enabled && (reply ?? segment?.feedback)?.opinion_flag === flag
             );
             const name = e(flag === "Y" ? "allPositive" : "allNegative");
             return (

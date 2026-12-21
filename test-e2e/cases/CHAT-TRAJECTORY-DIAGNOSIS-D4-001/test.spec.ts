@@ -172,6 +172,11 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
                   ? []
                   : Array.from({length: 11}, (_, i) => ({
                       trajectory_id: independentId(i),
+                      feedback: i === 0 || i === 10
+                        ? { opinion_flag: "N", has_comment: true, comment_preview: "请核对到账时间",
+                            question_preview: i === 0 ? "订单回款还有哪些未到账？" : "把未到账订单按地区汇总",
+                            answer_preview: "尚有两笔回款需要核实。" }
+                        : i === 1 ? { opinion_flag: "Y", has_comment: false, question_preview: "列出逾期超过一周的订单", answer_preview: "共两笔。" } : undefined,
                       models: ["Qwen3"],
                       duration_ms: 2350,
                       total_tokens: 120 + i,
@@ -229,9 +234,8 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
           inputPages.push(ids);
           return ok({ items: [...ids].reverse().map((id) => ({
             trajectory_id: id,
-            question_preview: id === execution.trajectory_id ? "订单回款还有哪些未到账？"
-              : id === independentId(10) ? "把未到账订单按地区汇总" : null,
-            input_preview: id === independentId(1) ? JSON.stringify({ query: "列出逾期超过一周的订单" }) : null,
+            question_preview: id === independentId(3) ? "查看历史订单" : null,
+            input_preview: id === independentId(4) ? JSON.stringify({ query: "列出到期账单" }) : null,
           })) });
         }
         if (path.endsWith("/trajectory/conversations/62/snapshot")) {
@@ -433,20 +437,33 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await checkbox("核对原问题").check();
     await page.locator(".ant-pagination-item-2").click();
     await button("展开记录").click();
-    await expect(firstRow.locator(".round-question")).toHaveText("订单回款还有哪些未到账？");
-    await expect(rows.nth(1).locator(".round-question")).toHaveText("列出逾期超过一周的订单");
+    await expect(firstRow.locator(".round-question span")).toHaveText("订单回款还有哪些未到账？");
+    await expect(firstRow.locator(".round-question small")).toHaveText("尚有两笔回款需要核实。");
+    await expect(rows.nth(3).locator(".round-question")).toHaveText("查看历史订单");
+    await expect(rows.nth(4).locator(".round-question")).toHaveText("列出到期账单");
+    await expect(rows.nth(1).locator(".round-question span")).toHaveText("列出逾期超过一周的订单");
     await expect(rows.nth(2).locator(".round-question")).toHaveText("未记录问题");
     await expect(firstRow.locator(".round-version")).toHaveText("草稿");
     await expect(firstRow.locator(".round-models")).toHaveText("Qwen3");
     await expect(firstRow.locator(".round-duration")).toHaveText("2.35 s");
     await expect(firstRow.locator(".round-tokens")).toHaveText("120");
-    expect(inputPages).toEqual([Array.from({ length: 10 }, (_, i) => independentId(i))]);
-    await checkbox("独立执行 3").check();
-    await expect(checkbox("全选赞")).toBeDisabled();
+    expect(inputPages).toEqual([Array.from({ length: 8 }, (_, i) => independentId(i + 2))]);
+    expect(latest()?.get("include_legacy_feedback")).toBe("true");
+    await expect(firstRow.locator(".round-rating")).toHaveText("踩");
+    await expect(firstRow.locator(".round-comment")).toHaveText("请核对到账时间");
+    await expect(rows.nth(1).locator(".round-rating")).toHaveText("赞");
+    await expect(rows.nth(2).locator(".round-rating")).toHaveText("—");
+    await checkbox("全选赞").check();
+    await expect(checkbox("独立执行 4")).toBeChecked();
+    await checkbox("全选赞").uncheck();
+    await checkbox("全选踩").check();
+    await expect(checkbox("独立执行 3")).toBeChecked();
     await inner.locator(".ant-pagination-item-2").click();
-    await expect(checkbox("独立执行 13")).toBeVisible();
-    await expect(firstRow.locator(".round-question")).toHaveText("把未到账订单按地区汇总");
-    expect(inputPages[1]).toEqual([independentId(10)]);
+    await expect(checkbox("独立执行 13")).toBeChecked();
+    await checkbox("独立执行 13").uncheck();
+    await expect(checkbox("全选踩")).toHaveJSProperty("indeterminate", true);
+    await expect(firstRow.locator(".round-question span")).toHaveText("把未到账订单按地区汇总");
+    expect(inputPages).toHaveLength(1);
     const count = filters.length;
     await page.getByRole("button", {name: /收起筛选/}).click();
     await expect(bar.getByRole("combobox")).toHaveCount(3);

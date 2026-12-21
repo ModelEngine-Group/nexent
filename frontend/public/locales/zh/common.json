@@ -6049,6 +6049,7 @@
   "evolution.noComment": "无评论",
   "evolution.replyTime": "回复时间",
   "evolution.matches": "匹配 {{count}} 条",
+  "evolution.matchedSources": "命中 {{count}} 条记录 · 已选 {{selected}} 条",
   "evolution.replies": "命中 {{count}} 条回复 · 已选 {{selected}} 条",
   "evolution.selectAll": "全选筛选结果",
   "evolution.selectPage": "选中本页回复",

@@ -61,8 +61,47 @@ def reply_projection(filters, params, conversation_scope):
             WHERE b.delete_flag='N' AND b.turn_no>0 AND b.agent_id=:agent_id
               AND b.agent_version_no >= 0 {owner} ORDER BY b.agent_version_no DESC
         )"""
-    # A message predicate cannot be satisfied by an execution without a reply.
     independent = "FALSE" if message_filters else match
+    legacy_fields = legacy_join = legacy_preview = preview_join = ""
+    if filters.get("include_legacy_feedback"):
+        legacy_fields = ", m.message_id AS answer_id, q.message_id AS question_id"
+        # Keep execution identity and read the current vote; attested IDs are not AgentOS runs.
+        legacy_join = """
+            LEFT JOIN nexent.conversation_message_t q
+              ON b.source_run_id IS NULL AND b.legacy_tenant_id=s.tenant_id
+             AND b.status IN ('success','error','partial','cancelled')
+             AND q.message_id=b.legacy_user_message_id AND q.conversation_id=b.conversation_id
+             AND q.created_by=b.created_by AND q.message_role='user' AND q.delete_flag='N'
+             AND q.message_source='CHAT' AND q.status='completed'
+            LEFT JOIN nexent.conversation_message_t m
+              ON m.message_id=b.legacy_assistant_message_id AND m.conversation_id=q.conversation_id
+             AND m.created_by=q.created_by AND m.message_role='assistant' AND m.delete_flag='N'
+             AND m.message_source='CHAT' AND m.status='completed' AND m.reply_revision=1
+             AND m.source_run_id IS NULL AND m.source_user_message_id IS NULL
+             AND m.message_index=q.message_index+1
+             AND NOT EXISTS (
+                 SELECT 1 FROM nexent.conversation_message_t sibling
+                 WHERE sibling.conversation_id=q.conversation_id AND sibling.message_role IN ('user','assistant')
+                   AND sibling.message_index IN (q.message_index, m.message_index)
+                   AND sibling.message_id NOT IN (q.message_id, m.message_id)
+             )
+        """
+        if message_filters:
+            predicates = conditions.replace("e.started_at", "b.started_at")
+            independent = f"({match}) AND m.message_id IS NOT NULL AND ({predicates})"
+        preview_join = """
+            LEFT JOIN nexent.conversation_message_t m ON m.message_id=i.answer_id
+            LEFT JOIN nexent.conversation_message_t q ON q.message_id=i.question_id
+        """
+        legacy_preview = """
+            || CASE WHEN i.answer_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+                'feedback', jsonb_build_object(
+                    'question_preview', left(q.message_content, 240), 'answer_preview', left(m.message_content, 240),
+                    'opinion_flag', m.opinion_flag, 'comment_preview', left(m.opinion_comment, 240),
+                    'has_comment', nullif(btrim(m.opinion_comment), '') IS NOT NULL
+                )
+            ) END
+        """
     cte = f"""
         replies AS MATERIALIZED (
             SELECT s.conversation_id, m.message_id, e.started_at
@@ -74,9 +113,10 @@ def reply_projection(filters, params, conversation_scope):
             WHERE e.matched AND {conditions}
         ),
         independent AS MATERIALIZED (
-            SELECT s.conversation_id, b.trajectory_id, b.turn_no
+            SELECT s.conversation_id, b.trajectory_id, b.turn_no{legacy_fields}
             FROM scope s JOIN nexent.trajectory_execution_t b
               ON b.conversation_id=s.conversation_id AND b.created_by=s.user_id
+            {legacy_join}
             WHERE b.delete_flag='N' AND b.turn_no>0 AND ({independent})
               AND NOT EXISTS (
                 SELECT 1 FROM nexent.conversation_message_t m
@@ -106,8 +146,9 @@ def reply_projection(filters, params, conversation_scope):
              SELECT jsonb_agg({SEGMENT_JSON} ORDER BY b.turn_no, b.trajectory_id) AS segments
              FROM nexent.trajectory_execution_t b WHERE {SEGMENTS}
          ) e WHERE r.conversation_id=p.conversation_id) AS matched_replies,
-        (SELECT jsonb_agg({SEGMENT_JSON} ORDER BY b.turn_no, b.trajectory_id)
+        (SELECT jsonb_agg({SEGMENT_JSON}{legacy_preview} ORDER BY b.turn_no, b.trajectory_id)
          FROM independent i JOIN nexent.trajectory_execution_t b USING (trajectory_id)
+         {preview_join}
          WHERE i.conversation_id=p.conversation_id) AS independent_executions,
         (SELECT count(*) FROM replies r JOIN candidates v USING (conversation_id)) AS total_replies,
         (SELECT count(*) FROM independent i JOIN candidates v USING (conversation_id)) AS total_independent,

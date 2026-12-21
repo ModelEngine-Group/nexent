@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-REPLY-LINKS-20261221
+  requirement_id: CHAT-TRAJECTORY-REPLY-LINKS-20261221
+  change_type: requirement
+  title: 历史执行补齐可验证的问答关联
+  description: 将授权范围内核实的旧消息关联持久化到执行摘要，评价与筛选只读 PostgreSQL。
+  feature_contract_changed: true
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-EVOLUTION-D4-001, CHAT-TRAJECTORY-QUERY-D2-001]
+    modified: [AGENT-EVOLUTION-D2-002, CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 原测试没有验证持久关联和后台重跑，也没有约束已补齐问题的归档请求。
+    behaviors:
+    - 唯一来源、重复及过期跳过、预演、自动回填和重跑。
+    - 已核实的历史执行直接显示问题和回复，选择保留执行身份。
+    test_selectors:
+    - test/backend/services/trajectory/test_legacy_feedback.py
+    - test/backend/services/trajectory/test_summary_projection.py::test_projection_schema_only_has_approved_business_fields
+    - frontend/tests/component/trajectoryRounds.test.tsx
+  notes: 可观测性负责，沿用隔离临时数据库及私有浏览器上下文，自建自清理。

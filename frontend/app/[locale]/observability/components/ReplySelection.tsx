@@ -269,7 +269,9 @@ export function useReplySelection(
     <Flex align="center" justify="end" gap={8} wrap>
       <span>
         {filtered
-          ? e("replies", { count, selected: chosen.length })
+          ? total > count
+            ? e("matchedSources", { count: total, selected: chosen.length })
+            : e("replies", { count, selected: chosen.length })
           : e("selectedCount", { count: chosen.length })}
       </span>
       <Button

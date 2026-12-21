@@ -130,6 +130,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
   };
   const request: RecordsRequest = {
     include_replies: true,
+    include_legacy_feedback: true,
     view: "conversation",
     ...filters,
     ...paging,

@@ -344,6 +344,24 @@ Historical summary backfill is now:
 python -m ops.scripts.backfill_trajectory_summaries
 ```
 
+Apply `v2.9.2_003_trajectory_reply_links.sql` before upgrading Ops. The periodic
+summary scan then fills verified legacy question and answer references, including
+unrated replies. A run without a unique archived source and one active chat
+answer stays unlinked. No feedback, message content or AgentOS identity is copied.
+The list reads current feedback directly from PostgreSQL.
+
+To inspect one tenant or conversation in the configured Ops environment, run
+from the backend directory. Omit `--conversation` for the full tenant.
+
+```shell
+python -m ops.scripts.backfill_trajectory_reply_links --tenant TENANT_ID --conversation 19
+python -m ops.scripts.backfill_trajectory_reply_links --tenant TENANT_ID --conversation 19 --apply
+```
+
+The default previews the eligible count. With `--apply`, `links` counts committed
+references. Each conversation commits independently. Reruns skip existing links.
+The automatic worker may finish between a preview and an explicit apply.
+
 ### Agent directory, trends and rankings
 
 All three routes use the same session authorization, date range, tenant,

@@ -40,6 +40,7 @@ class RecordsQuery(BaseModel):
     id_query: str = Field("", max_length=200)
     conversation_query: str | None = Field(None, max_length=200)
     include_replies: bool = False
+    include_legacy_feedback: bool = False
     agent_version_no: int | None = Field(None, ge=0)
     reply_status: Literal["success", "error", "cancelled", "partial"] | None = None
     opinion: Literal["Y", "N", "none"] | None = None
@@ -95,6 +96,8 @@ class RecordsQuery(BaseModel):
     def validate_range(self):
         reply_fields = (self.agent_version_no, self.reply_status, self.opinion, self.has_comment,
                         self.reply_started_from, self.reply_started_to)
+        if self.include_legacy_feedback and not self.include_replies:
+            raise ValueError("Historical feedback requires reply details")
         if self.include_replies and (self.view != "conversation" or self.facet):
             raise ValueError("Reply details require the conversation list")
         if not self.include_replies and any(value is not None for value in reply_fields):
@@ -128,6 +131,7 @@ class RecordsQuery(BaseModel):
                 "started_to",
                 "id_query",
                 "conversation_query",
+                *(("include_legacy_feedback",) if self.include_legacy_feedback else ()),
                 *(("include_replies", "agent_version_no", "reply_status", "opinion", "has_comment",
                    "reply_started_from", "reply_started_to") if self.include_replies else ()),
             },
