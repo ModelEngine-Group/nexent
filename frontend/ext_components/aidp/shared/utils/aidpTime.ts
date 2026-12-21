@@ -20,23 +20,23 @@ export const parseAidpDateTime = (value?: unknown): Dayjs | null => {
   return parsed.isValid() ? parsed : null;
 };
 
-/** Format AIDP audit values, which arrive as ISO strings or Unix seconds/ms. */
-export const formatAidpDateTime = (value?: string | number | null): string => {
-  if (value === null || value === undefined || value === "") return "—";
-  if (typeof value === "string") {
-    const text = value.trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
-    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(text)) {
-      return text.slice(0, 16).replace("T", " ");
-    }
-  }
-  const parsed = parseAidpDateTime(value);
-  return parsed ? parsed.format("YYYY-MM-DD HH:mm") : String(value) || "—";
-};
-
-export const formatAidpDate = (value?: string | number | null): string => {
-  const formatted = formatAidpDateTime(value);
-  return /^\d{4}-\d{2}-\d{2}/.test(formatted)
-    ? formatted.slice(0, 10)
-    : formatted;
+/** Display audit timestamps in local time. Keep calendar dates free of invented times. */
+export const formatAidpDateTime = (value: unknown, fallback = "—"): string => {
+  const text = typeof value === "string" ? value.trim() : value;
+  if (
+    typeof text !== "string" &&
+    typeof text !== "number" &&
+    !dayjs.isDayjs(text)
+  )
+    return fallback;
+  const dateOnly =
+    typeof text === "string" && /^\d{4}[-/]\d{2}[-/]\d{2}$/.test(text);
+  const parsed = parseAidpDateTime(
+    typeof text === "string" && /^\d+(?:\.\d+)?$/.test(text)
+      ? Number(text)
+      : text
+  );
+  return parsed?.isValid()
+    ? parsed.format(dateOnly ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm:ss")
+    : fallback;
 };

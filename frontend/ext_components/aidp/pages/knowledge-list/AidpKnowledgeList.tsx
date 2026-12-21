@@ -43,10 +43,7 @@ import {
   AIDP_UNKNOWN_VALUE,
   formatAidpCreator,
 } from "@/ext_components/aidp/shared/utils/aidpKnowledgeDisplay";
-import {
-  formatAidpDate,
-  formatAidpDateTime,
-} from "@/ext_components/aidp/shared/utils/aidpTime";
+import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { useAidpGroupOptions } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
 import { usePermission } from "@/hooks/permission/usePermission";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -67,11 +64,6 @@ import {
   AIDP_KB_PAGE_SIZE_OPTIONS,
   COLUMN_LABEL_KEYS,
 } from "./constants";
-
-/** Keep the compact card date in the UCD year-month-day format. */
-function formatCardDate(value: unknown): string {
-  return formatAidpDate(value as string | number | null | undefined);
-}
 
 interface AidpKnowledgeListProps {
   kbs: AidpKnowledgeBaseItem[];
@@ -321,7 +313,8 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
             >
               <ClockCircleOutlined aria-hidden="true" />
               <span className={styles.metadataValue}>
-                {t("aidpKnowledge.cardCreated")} {formatCardDate(kb.created_at)}
+                {t("aidpKnowledge.cardCreated")}{" "}
+                {formatAidpDateTime(kb.created_at)}
               </span>
             </span>
             <span
