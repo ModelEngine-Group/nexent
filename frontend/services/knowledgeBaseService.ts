@@ -770,6 +770,10 @@ class KnowledgeBaseService {
     // fields) onto the ``KnowledgeBase`` shape shared across all tool types.
     return items.map((item) => ({
       id: String(item.kds_id),
+      ontologyDomainId:
+        item.bind_lib_type === "ontology" && item.bind_lib_id
+          ? String(item.bind_lib_id)
+          : undefined,
       name: item.kds_name || String(item.kds_id),
       display_name: item.kds_name || String(item.kds_id),
       description: item.description || null,

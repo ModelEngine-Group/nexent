@@ -2,6 +2,10 @@
 
 "use client";
 
+import {
+  collectTrace,
+  type RetrievalTrace,
+} from "@/ext_components/aidp/pages/knowledge-graph/utils/traceGraph";
 import { createPlanStore } from "@/lib/planStore";
 import type { PlanData } from "@/types/planning";
 import { isPlanningEnabled, parseReviewPlan } from "@/lib/planning";
@@ -2456,6 +2460,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     };
     const invocationSlots = new Map<string, InvocationSlot>();
     const contentParts: any[] = [];
+    const traces = new Map<string, RetrievalTrace>();
+    let aidpTraceGraphs: RetrievalTrace[] = [];
+    const appendTrace = (part: Parameters<typeof collectTrace>[1]) => {
+      const trace = collectTrace(traces, part);
+      if (trace) aidpTraceGraphs = [...aidpTraceGraphs, trace];
+    };
     const reviewPlans = new Map<string, ReviewPlan>();
     const streamTokenCounts = new Map<string, StepTokenCount>();
     let turnMetrics: TurnMetrics | undefined;
@@ -3102,6 +3112,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             ...(workflowStates.length
               ? { nl2agentStates: workflowStates }
               : {}),
+            ...(aidpTraceGraphs.length ? { aidpTraceGraphs } : {}),
             stepTokenCounts: [...streamTokenCounts.values()],
             ...(turnMetrics ? { turnMetrics } : {}),
           },
@@ -3278,6 +3289,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             continue;
           }
 
+          if (chunk.type === "aidp_trace_graph") {
+            appendTrace(chunk);
+            yield buildStreamResult(contentParts);
+            continue;
+          }
           // Attach execution logs to their originating tool call. Ignore
           // uncorrelated logs so internal data is never rendered as chat text.
           if (chunk.type === "execution_logs") {
@@ -3790,6 +3806,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             const update = parsePlanStepUpdate(chunk.content);
             if (update && planStore.isCurrent(planGeneration))
               planStore.updateStep(update.stepId, update.status);
+          } else if (chunk.type === "aidp_trace_graph") {
+            appendTrace(chunk);
+            yield buildStreamResult(contentParts);
           } else if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);

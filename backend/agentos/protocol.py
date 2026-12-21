@@ -3,6 +3,9 @@
 
 import base64
 import binascii
+import math
+import re
+from datetime import date
 from enum import Enum
 from typing import Annotated, Literal
 
@@ -17,6 +20,7 @@ from pydantic import (
     FiniteFloat,
     JsonValue,
     PositiveInt,
+    StringConstraints,
     field_validator,
     model_serializer,
     model_validator,
@@ -468,20 +472,63 @@ class SkillDerivedLocalToolBinding(LocalToolBinding):
     tool_id: PositiveInt
 
 
-class ScopedSharedAidpFileNameCondition(RunSpecModel):
-    operator: Literal["contains", "is", "starts_with", "ends_with"] = "contains"
-    value: str = Field(min_length=1, max_length=256)
+# AgentOS validates signed retrieval options independently of the execution SDK.
+_FilterText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+_FILTER_OPERATORS = {
+    "string": {"contains", "not_contains", "is", "is_not", "starts_with", "ends_with", "in", "not_in"},
+    "number": {"=", "!=", ">", "<", ">=", "<="},
+    "date": {"before", "after"},
+}
+
+
+class _AidpFileNameCondition(RunSpecModel):
+    operator: str = "contains"
+    value: _FilterText | list[_FilterText] | None = None
+
+    @model_validator(mode="after")
+    def validate_comparison(self):
+        kind = self.field_type if isinstance(self, _AidpOntologyCondition) else "string"
+        if self.operator in {"empty", "not_empty"}:
+            if self.value is not None:
+                raise ValueError("Empty checks do not take a value")
+        elif self.operator not in _FILTER_OPERATORS[kind]:
+            raise ValueError("Unsupported operator for metadata field type")
+        elif self.operator in {"in", "not_in"}:
+            if not isinstance(self.value, list) or not self.value:
+                raise ValueError("Expected a non-empty list of strings")
+        elif not isinstance(self.value, str):
+            raise ValueError("Expected a single comparison value")
+        elif kind == "number":
+            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+            if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
+                raise ValueError("Expected a finite number")
+        elif kind == "date" and date.fromisoformat(self.value).isoformat() != self.value:
+            raise ValueError("Expected YYYY-MM-DD")
+        return self
+
+
+class _AidpOntologyCondition(_AidpFileNameCondition):
+    field_name: str = Field(min_length=1, max_length=63)
+    field_type: Literal["string", "number", "date"]
+
+    @field_validator("field_name")
+    @classmethod
+    def validate_name(cls, name: str) -> str:
+        if name != name.strip() or name in {
+            "original_file_name", "uploader", "source", "upload_time", "last_update_time"
+        }:
+            raise ValueError("Invalid ontology field name")
+        return name
 
 
 class ScopedSharedAidpMetadataFilter(RunSpecModel):
     enabled: bool = False
     match: Literal["all", "any"] = "all"
-    conditions: list[ScopedSharedAidpFileNameCondition] = Field(
+    conditions: list[_AidpOntologyCondition | _AidpFileNameCondition] = Field(
         default_factory=list, max_length=20
     )
 
 
-# AgentOS validates signed retrieval options independently of the execution SDK.
 _SCOPED_AIDP_CHANNELS = frozenset({"vector_search", "full_text_search", "graph_search"})
 _SCOPED_AIDP_RERANK_METHODS = frozenset(
     {"doc_name", "ontology_entity_enhance", "ontology_rule_enhance"}
