@@ -104,6 +104,83 @@ def test_recovery_reads_dynamic_mapping_on_bridge(system):
     s.run.assert_not_called()
 
 
+@pytest.mark.parametrize("disabled,mode", [(False, "enabled"), (True, "disabled")])
+def test_system_creation_stamps_mode_over_caller_labels(system, disabled, mode):
+    config = replace(system.config, network_disabled=disabled)
+    options = {"labels": {"com.nexent.sandbox.network": "restricted", "com.nexent.workspace": "owned"}}
+    system.pool._build_system_docker_executor(config, system.logger, options)
+    labels = system.run.call_args.kwargs["labels"]
+    assert labels["com.nexent.sandbox.network"] == mode
+    assert labels["com.nexent.workspace"] == "owned"
+    assert labels[sb.TLS_LABEL] == sb.TLS_VERSION
+
+
+@pytest.mark.parametrize("mode", [None, "enabled"])
+@pytest.mark.parametrize("proxy", ["HTTP_PROXY=http://corp.example:3128", "https_proxy=http://proxy:8080",
+                                   "ALL_PROXY=socks5://[2001:db8::1]:1080"])
+def test_online_system_recovers_ordinary_proxy_without_recreation(system, mode, proxy):
+    config = replace(system.config, network_disabled=False)
+    if mode:
+        system.container.labels["com.nexent.sandbox.network"] = mode
+    system.container.attrs["Config"]["Env"] = [proxy, "NO_PROXY=localhost"]
+    owner = system.pool._recover_docker_container(config, system.logger, False)
+    assert owner.base_url == "https://127.0.0.1:49173"
+    system.run.assert_not_called()
+    system.container.remove.assert_not_called()
+
+
+@pytest.mark.parametrize("mode,disabled,proxy", [
+    ("restricted", False, ""),
+    ("disabled", False, ""),
+    ("enabled", True, ""),
+    ("unknown", False, ""),
+    (None, False, "http_proxy=http://172.20.0.2:19091"),
+    (None, False, "ALL_PROXY=http://[fd00::1]:19091"),
+    (None, False, "HTTP_PROXY=host:19091"),
+    (None, False, "HTTPS_PROXY=http://proxy:bad"),
+    (None, False, "HTTPS_PROXY=not a valid proxy"),
+    (None, True, "HTTPS_PROXY=http://proxy:3128"),
+])
+def test_recovery_rejects_conflicting_or_ambiguous_network_without_probing(system, mode, disabled, proxy):
+    if mode:
+        system.container.labels["com.nexent.sandbox.network"] = mode
+    system.container.attrs["Config"]["Env"] = [proxy]
+    config = replace(system.config, network_disabled=disabled)
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        system.pool._recover_docker_container(config, system.logger, False)
+    system.get.assert_not_called()
+    system.container.remove.assert_not_called()
+
+
+def test_legacy_online_proxy_requires_egress_bridge(system):
+    system.container.attrs["NetworkSettings"]["Networks"] = {sb.SANDBOX_NETWORK_NAME: {}}
+    system.container.attrs["Config"]["Env"] = ["HTTP_PROXY=http://proxy:3128"]
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        system.pool._recover_docker_container(replace(system.config, network_disabled=False), system.logger, False)
+    system.get.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["enabled", "restricted", None])
+def test_restricted_recovery_still_verifies_trusted_network_before_binding(system, mocker, mode):
+    config = replace(system.config, network_proxy=MagicMock(), require_internal_docker_network=True,
+                     failure_policy="error")
+    if mode:
+        system.container.labels["com.nexent.sandbox.network"] = mode
+    verify = mocker.patch.object(sb, "_check_managed_docker_network")
+    bind = mocker.patch.object(sb, "_bind_docker_proxy")
+    if mode == "enabled":
+        with pytest.raises(sb.SandboxBackendUnavailableError, match="network mode"):
+            system.pool._recover_docker_container(config, system.logger, False)
+        verify.assert_not_called()
+        bind.assert_not_called()
+        system.get.assert_not_called()
+    else:
+        owner = system.pool._recover_docker_container(config, system.logger, False)
+        verify.assert_called_once_with(config, system.container)
+        bind.assert_called_once_with(config, system.container)
+        assert owner.container is system.container
+
+
 def test_protected_recovery_preserves_bridge_owner_without_opening_gateway(system, monkeypatch):
     s = system
     s.config.require_internal_docker_network = True

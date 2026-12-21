@@ -55,7 +55,7 @@ from nexent.core.agents.sandbox.compatibility import (
     _make_local_executor,
     _make_smolagents_logger,
 )
-from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope, ShellPolicy
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxNetworkMode, SandboxScope, ShellPolicy
 from nexent.core.agents.sandbox.tls import (
     TLS_BOOTSTRAP,
     TLS_CERTIFICATE,
@@ -71,6 +71,7 @@ from nexent.core.agents.sandbox.tls import (
 from nexent.core.agents.sandbox_callbacks import SandboxCallbackContextError, SandboxCallbackPublicError
 from nexent.core.agents.sandbox_contracts import (
     DEFAULT_PNPM_STORE_PATH,
+    SANDBOX_PROXY_PORT,
     SandboxBackendUnavailableError,
     SandboxGenerationChangedError,
     SandboxOwner,
@@ -1483,6 +1484,7 @@ def cleanup_executor(executor: Any, logger_: logging.Logger, timeout: float = 5.
 
 SANDBOX_CONTAINER_NAME = "nexent-runtime-sandbox"
 SANDBOX_NETWORK_NAME = "nexent_sandbox_control"
+_SYSTEM_NETWORK_LABEL = "com.nexent.sandbox.network"
 SANDBOX_JUPYTER_PORT = 8888
 SANDBOX_SESSION_CONTAINER_PREFIX = "nexent-runtime-sandbox-session"
 SANDBOX_PNPM_STORE_SOURCE = "/opt/nexent/pnpm-store"
@@ -1828,6 +1830,40 @@ def _matches_docker_workspace(owner, previous: SandboxConfig, requested: Sandbox
 
 _DOCKER_CPU_PERIOD = 100_000
 _STOPPED_DOCKER_STATES = {"exited", "dead"}
+
+
+def _system_network_mode(config: SandboxConfig) -> SandboxNetworkMode:
+    if config.network_proxy is not None:
+        return SandboxNetworkMode.RESTRICTED
+    return SandboxNetworkMode.DISABLED if config.network_disabled else SandboxNetworkMode.ENABLED
+
+
+def _validate_system_network_mode(container, config: SandboxConfig) -> None:
+    """Check the creation mode in addition to the inspected network and proxy settings."""
+    mode = _system_network_mode(config)
+    recorded = container.labels.get(_SYSTEM_NETWORK_LABEL)
+    if recorded is not None and recorded != mode.value:
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox network mode differs; container preserved")
+    if mode == SandboxNetworkMode.RESTRICTED:
+        # _check_managed_docker_network verifies the exact endpoint, isolation and capabilities.
+        return
+    if mode == SandboxNetworkMode.ENABLED and recorded is not None:
+        return
+
+    # Older containers have no mode label. An ordinary corporate proxy on the
+    # egress bridge is compatible, but an ambiguous managed endpoint is not.
+    for entry in container.attrs["Config"].get("Env") or []:
+        key, _, value = entry.partition("=")
+        if key.lower() not in {"http_proxy", "https_proxy", "all_proxy"} or not value:
+            continue
+        if mode == SandboxNetworkMode.ENABLED:
+            try:
+                endpoint = urlsplit(value if "://" in value else f"//{value}")
+                if endpoint.hostname and not any(c.isspace() for c in value) and endpoint.port != SANDBOX_PROXY_PORT:
+                    continue
+            except ValueError:
+                pass
+        raise SandboxBackendUnavailableError("Running SYSTEM sandbox has unexpected proxy settings")
 
 
 def _validate_recovered_docker_config(container, config: SandboxConfig) -> None:
@@ -3403,19 +3439,15 @@ class SandboxPoolManager:
                     "Drain active runs and explicitly stop it before recreating."
                 )
             _validate_recovered_docker_config(container, config)
+            _validate_system_network_mode(container, config)
             _check_managed_docker_network(config, container)
 
             networks = (container.attrs.get("NetworkSettings") or {}).get("Networks") or {}
             containerized_runtime = _is_containerized_runtime()
             if containerized_runtime and SANDBOX_NETWORK_NAME not in networks:
                 raise SandboxBackendUnavailableError("Missing SYSTEM sandbox control network; container preserved")
-            if containerized_runtime and not config.network_disabled and "bridge" not in networks:
+            if not config.network_disabled and "bridge" not in networks:
                 raise SandboxBackendUnavailableError("Running SYSTEM sandbox lacks the requested egress network")
-            if config.network_proxy is None and any(
-                key.lower() in {"http_proxy", "https_proxy", "all_proxy"} and value
-                for key, _, value in (entry.partition("=") for entry in container.attrs["Config"].get("Env") or [])
-            ):
-                raise SandboxBackendUnavailableError("Running SYSTEM sandbox has unexpected proxy settings")
 
             connection_port = SANDBOX_JUPYTER_PORT if containerized_runtime else _published_sandbox_port(container)
             try:
@@ -3710,7 +3742,11 @@ class SandboxPoolManager:
         client = docker.from_env()
         run_kwargs = dict(container_run_kwargs)
         run_kwargs["command"] = _kernel_gateway_command()
-        run_kwargs["labels"] = {**run_kwargs.get("labels", {}), TLS_LABEL: TLS_VERSION}
+        run_kwargs["labels"] = {
+            **run_kwargs.get("labels", {}),
+            TLS_LABEL: TLS_VERSION,
+            _SYSTEM_NETWORK_LABEL: _system_network_mode(config).value,
+        }
         _apply_legacy_docker_seccomp_compatibility(client, run_kwargs, logger_)
         containerized_runtime = _is_containerized_runtime()
         if containerized_runtime:
