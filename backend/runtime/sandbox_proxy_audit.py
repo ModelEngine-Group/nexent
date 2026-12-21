@@ -19,7 +19,6 @@ logger = logging.getLogger(__name__)
 LOG_FORMAT = "logformat nexent %>p %rm %>rd %>rP %Ss %>Hs %tr %err_code"
 _METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"}
 _HOST = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}")
-_CONNECT = re.compile(rb"CONNECT (\[[a-fA-F0-9:]+\]|[a-zA-Z0-9.-]+):([0-9]{1,5}) HTTP/1\.[01]\r?")
 
 
 def _host(value: str) -> str:
@@ -52,35 +51,32 @@ class ConnectionAudit:
     target: str = "method=- host=- port=-"
     tunnel_open: bool = False
     revoked: bool = False
-    _request: bytes | None = b""
-    _response: bytes | None = b""
+    configuration: int = 0
+    dns_serial: int = 0
+    remaining: int = -1
+    resolution: str = "literal"
+    evidence: str = "unknown"
+    phase: str = "pending"
+
+    def submitted(self) -> None:
+        self.phase = "submitted"
+        self.log("submit", f"{self.target} config={self.configuration} dns={self.dns_serial} "
+                 f"resolution={self.resolution} remaining_ms={self.remaining} evidence={self.evidence}")
 
     def log(self, action: str, details: str) -> None:
-        event(action, self.version, source=self.source, details=f"connection={self.connection} {details}")
+        event(action, self.version, source=self.source,
+              details=f"connection={self.connection} phase={self.phase} {details}")
 
-    def observe(self, data: bytes, *, response: bool) -> None:
-        # Squid completes a CONNECT transaction only at tunnel close. Observe just
-        # the initial handshake so even a tunnel killed at revocation has a record.
-        prefix = self._response if response else self._request
-        if prefix is None:
-            return
-        line, end, _ = (prefix + data[:320]).partition(b"\n")
-        pending = line if not end and len(line) < 320 else None
-        if response:
-            self._response = pending
-            if end and self.target.startswith("method=CONNECT ") and re.match(rb"HTTP/1\.[01] 200 ", line):
-                self.tunnel_open = True
-                elapsed = int((monotonic() - self.started) * 1000)
-                self.log("tunnel_open", f"decision=allow {self.target} status=200 elapsed_ms={elapsed}")
-        else:
-            self._request = pending
-            if end and (match := _CONNECT.fullmatch(line)):
-                host = _host(match[1].decode("ascii"))
-                port = int(match[2])
-                if host != "-" and 1 <= port <= 65535:
-                    self.target = f"method=CONNECT host={host} port={port}"
-            elif pending is None or not b"CONNECT ".startswith(line[:8]):
-                self._request = self._response = None
+    def set_target(self, method: bytes, host: str, port: int) -> None:
+        name = method.decode("ascii")
+        self.target = f"method={name if name in _METHODS else '-'} host={_host(host)} port={port}"
+
+    def opened(self, status: int) -> None:
+        # Squid reports CONNECT at close. Record the parsed switch before
+        # relaying any tunnel bytes, even if the tunnel is later revoked.
+        self.tunnel_open = True
+        elapsed = int((monotonic() - self.started) * 1000)
+        self.log("tunnel_open", f"decision=allow {self.target} status={status} elapsed_ms={elapsed}")
 
 
 class ProxyAudit:
@@ -95,6 +91,18 @@ class ProxyAudit:
         self._connections[port] = audit
         audit.log("connection", "state=verified")
         return audit
+
+    def denied(self, source: "ProxySource", version: int, method: bytes, host: str, port: int) -> None:
+        audit = ConnectionAudit(source, version, next(self._sequence))
+        audit.log("connection", "state=verified")
+        audit.set_target(method, host, port)
+        audit.log("access", f"decision=deny reason=policy_denied {audit.target} status=403 elapsed_ms=0")
+
+    def unavailable(self, source: "ProxySource", version: int, method: bytes, host: str, port: int) -> None:
+        audit = ConnectionAudit(source, version, next(self._sequence))
+        audit.log("connection", "state=verified")
+        audit.set_target(method, host, port)
+        audit.log("access", f"decision=deny reason=dns_unavailable {audit.target} status=503 elapsed_ms=0")
 
     def release(self, port: int, audit: ConnectionAudit) -> None:
         if self._connections.get(port) is audit:
@@ -116,14 +124,9 @@ class ProxyAudit:
         else:
             decision, reason = "allow", "forwarded"
         target = f"method={method if method in _METHODS else '-'} host={_host(host)} port={port}"
-        if method == "CONNECT" and audit.tunnel_open:
-            # Squid may finish reporting the old tunnel after the gate has
-            # already revoked it. A close must never look like a new grant.
-            if not audit.revoked:
-                audit.log("tunnel_closed", f"{target} status={status} elapsed_ms={elapsed}")
+        if audit.revoked:
             return
-        # An idle HTTP connection may outlive a transaction and serve several
-        # destinations. Only the last completed transaction is known at revoke.
-        if method != "CONNECT":
-            audit.target = f"target_scope=last_completed {target}"
+        if method == "CONNECT" and audit.tunnel_open:
+            audit.log("tunnel_closed", f"{target} status={status} elapsed_ms={elapsed}")
+            return
         audit.log("access", f"decision={decision} reason={reason} {target} status={status} elapsed_ms={elapsed}")

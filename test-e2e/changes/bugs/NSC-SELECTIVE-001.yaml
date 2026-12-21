@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: NSC-SELECTIVE-001
+  change_type: bugfix
+  bug_id: NSC-SELECTIVE-001
+  title: Preserve authorized sandbox streams during allowlist updates
+  description: Recheck the active target and pinned addresses before acknowledging the new policy.
+  observed_behavior: Adding or removing an unrelated rule aborts permitted transfers on the same Runtime.
+  expected_behavior: Only withdrawn or no longer provable targets close. Authority or lease failure still fences all traffic.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: The original test removed the only destination and never kept an authorized stream open.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [NSC-NETWORK]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NSC-PROXY-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/agents/test_sandbox_proxy_lease.py
+      - test/backend/agents/test_sandbox_proxy_selective.py
+    behaviors:
+      - Preserve exact authorized targets across revisions and close ambiguous DNS changes locally.
+      - Verify request framing and renewal, failure and revocation ordering.
+    reason: Unit tests isolate lease and transaction boundaries. D5 verifies real sockets across two owners.
+  notes: >-
+    See runtime-sandbox-network-control/design.md NET-R03. EX01-03 exposed all-connection
+    resets. Sandbox owns this self-contained D5 with case-owned database, relay, targets,
+    Runtime and sandbox lifecycles. No shared preparation. No UI or API contract change.

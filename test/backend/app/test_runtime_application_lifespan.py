@@ -91,6 +91,12 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ),
     )
     manager = RuntimeThreadManager()
+    start_proxy = MagicMock()
+    stop_proxy = AsyncMock()
+    monkeypatch.setitem(
+        sys.modules, "runtime.sandbox_proxy_lifecycle",
+        _module("runtime.sandbox_proxy_lifecycle", start_sandbox_proxy=start_proxy, stop_sandbox_proxy=stop_proxy),
+    )
     shutdown_streams = AsyncMock(return_value=[])
     close_journal_follower = AsyncMock()
     monkeypatch.setitem(
@@ -265,6 +271,14 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
                 ("control-io", "sandbox-owner-startup"),
                 ("control-io", "agent-core-warmup"),
             ]
+            policy_io = start_proxy.call_args.args[0]
+            source_io = start_proxy.call_args.kwargs["run_source_io"]
+            assert await policy_io(lambda: "current") == "current"
+            assert await source_io(lambda: "verified") == "verified"
+            assert manager.tasks[-2:] == [
+                ("sandbox-policy", "sandbox-policy-refresh"),
+                ("sandbox-source", "sandbox-source-verify"),
+            ]
             await asyncio.sleep(0)
             assert first_turn_events == ["started"]
             assert memory_events == ["started"]
@@ -295,6 +309,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     trajectory_processor.request_stop.assert_called_once_with()
     trajectory_processor.shutdown.assert_called_once_with()
     initialize_sandbox.assert_called_once_with(manager, application.app.state)
+    start_proxy.assert_called_once()
+    stop_proxy.assert_awaited_once_with()
     if recovery_mode == "fixed_replicas":
         recover_models.assert_not_called()
         recover.assert_not_called()

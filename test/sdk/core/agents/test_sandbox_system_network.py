@@ -48,6 +48,23 @@ def system(monkeypatch, docker_system_inspect):
     )
 
 
+def test_session_attachment_freshness_uses_one_network_inspection_per_check(mocker):
+    container = mocker.Mock()
+    container.attrs = {"HostConfig": {"NetworkMode": "control"}, "NetworkSettings": {
+        "Networks": {"control": {"NetworkID": "net-1"}},
+    }}
+    client = container.client
+    network = client.networks.get.return_value
+    network.id = "net-1"
+    network.attrs = {"Name": "control", "Driver": "bridge", "Internal": True}
+    assert sb._require_docker_attachment(client, container, "control", internal=True) is network
+    network.attrs["Internal"] = False
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        sb._require_docker_attachment(client, container, "control", internal=True)
+    assert container.reload.call_count == client.networks.get.call_count == 2
+    network.reload.assert_not_called()
+
+
 def test_native_system_uses_actual_dynamic_port(system):
     s = system
     owner = s.pool._build_system_docker_executor(s.config, s.logger, {"network": sb.SANDBOX_NETWORK_NAME})

@@ -12,6 +12,7 @@ from time import monotonic, sleep
 
 import docker
 import pytest
+
 from shared.case_evidence import write_case_evidence
 
 CASE = Path(__file__).resolve().parent
@@ -181,8 +182,10 @@ class OwnedStack:
         )
         return Owner(runtime, control)
 
-    def policy(self, expected_version, *, allow):
+    def policy(self, expected_version, *, allow, second=False):
         rules = [{"type": "ip", "address": self.destination[0], "port": self.destination[1]}] if allow else []
+        if second:
+            rules.append({"type": "ip", "address": self.destination[0], "port": self.destination[1] + 1})
         report = self.b.call("save", {"expected_version": expected_version, "rules": rules})
         assert report["desired_version"] == expected_version + 1
         return report["desired_version"]
@@ -220,14 +223,104 @@ class OwnedStack:
 
 @pytest.fixture
 def stack():
-    with TemporaryDirectory(prefix="proxy-d5-", dir=os.environ.get("NEXENT_TEST_HOME")) as directory:
-        with closing(docker.from_env(timeout=45)) as client:
-            owned = OwnedStack(client, Path(directory))
-            try:
-                owned.prepare()
-                yield owned
-            finally:
-                owned.cleanup()
+    with (
+        TemporaryDirectory(prefix="proxy-d5-", dir=os.environ.get("NEXENT_TEST_HOME")) as directory,
+        closing(docker.from_env(timeout=45)) as client,
+    ):
+        owned = OwnedStack(client, Path(directory))
+        try:
+            owned.prepare()
+            yield owned
+        finally:
+            owned.cleanup()
+
+
+def selective_revocation(stack, version):
+    owner, first = stack.a, stack.destination
+    second = (first[0], first[1] + 1)
+    assert owner.kernel(f"retain({first!r})") == "retained-start"
+    before = stack.target_events()
+    assert owner.kernel(f"reuse({first!r})") == 403
+    assert stack.target_events() == before + ["connected", "origin-GET"]
+    version = stack.policy(version, allow=True, second=True)
+    stack.assert_applied(version)
+    assert owner.kernel("transfer('after-add')") == "after-add"
+    assert owner.kernel(f"hold({second!r}, 'held-before-selective')") == "allowed"
+    # Finish a request to B, then switch the same client socket to a live A response.
+    before = stack.target_events()
+    assert owner.kernel(f"reuse({second!r})") == 403
+    assert stack.target_events() == before + ["connected", "origin-GET"]
+    assert owner.kernel(f"start_other({second!r})") is True
+    assert owner.kernel(f"stream({first!r})") is True
+    events = stack.target_events()
+    (owner.control / "pause").touch()
+    observed = owner.control / "observed"
+    eventually(lambda: observed.is_file() and observed.read_text() == str(version), 6, "Missing authority read")
+    version = stack.policy(version, allow=True)
+    (owner.control / "resume").touch()
+    stack.assert_applied(version)
+    assert (owner.control / "conflict").is_file()
+    assert owner.kernel("closed(1)") is True
+    assert owner.kernel("truncated()") is True
+    assert stack.target_events() == events
+    stack.audit.with_name("release").touch()
+    assert owner.kernel("finish()") == "retained-end"
+    assert stack.target_events() == events + ["retained-end"]
+    assert owner.kernel(f"reuse({second!r})") == 403
+    assert owner.kernel(f"check(assigned, {second!r}, 'removed-second')") == "policy-denied"
+    assert stack.target_events() == events + ["retained-end"]
+    assert owner.kernel(f"reuse({first!r})") == 403
+    assert stack.target_events() == events + ["retained-end", "connected", "origin-GET"]
+    assert owner.kernel("release()") is True
+    owner.assert_retained()
+    stack.evidence["AC-04"] = {
+        "concurrent_save_before_receipt": True,
+        "original_tunnel_echo_after_add_and_remove": True, "withdrawn_second_port_closed": True,
+        "withdrawn_http_interrupted": True,
+        "same_http_socket": True, "complete_response_bytes": 16384, "denied_without_origin_request": True,
+    }
+    return version
+
+
+def dns_rotation(stack, version):
+    owner = stack.a
+    folder = stack.folder / "replacement"
+    folder.mkdir()
+    replacement = stack.fixture_process("replacement", ["target", "/control/requests"], folder)
+    audit = folder / "requests"
+    eventually(audit.is_file, 12, "Replacement destination did not start")
+    address = stack.address(replacement)
+    original, port = stack.destination
+    assert address != original
+    domain = ("rotate.nsc.test", port)
+    for runtime in (owner, stack.b):
+        assert runtime.call("dns", original)
+    report = stack.b.call("save", {"expected_version": version, "rules": [
+        {"type": "ip", "address": original, "port": port},
+        {"type": "domain", "address": domain[0], "port": port},
+    ]})
+    stack.assert_applied(report["desired_version"])
+    assert owner.kernel(f"retain({stack.destination!r})") == "retained-start"
+    assert owner.kernel(f"hold({domain!r}, 'before-rotation')") == "allowed"
+    assert stack.target_events()[-2:] == ["connected", "before-rotation"]
+    before = stack.target_events()
+    assert owner.call("rotate", address)
+    eventually((owner.control / "renewing").exists, 6, "Active domain did not renew at expiry")
+    # Run a non-idempotent transaction during the delayed A and AAAA replies.
+    assert owner.kernel(f"http_probe({domain!r}, 'POST')") == 200
+    assert owner.kernel("closed(2)") is True
+    assert stack.target_events() == before
+    assert audit.read_text(encoding="utf-8").splitlines() == ["connected", "origin-POST"]
+    assert owner.kernel("transfer('dns-control')") == "dns-control"
+    assert stack.target_events() == before + ["dns-control"]
+    assert owner.kernel("release()")
+    owner.assert_retained()
+    owner.assert_event(event="revoke", reason="dns_changed", host=domain[0])
+    stack.evidence["AC-05"] = {
+        "ttl_seconds": 2, "refresh_delay_seconds": 1, "original": original, "replacement": address,
+        "original_new_requests": 0, "replacement_posts": 1, "removed_tunnel_closed": True,
+        "independent_tunnel_continued": True, "kernel_and_container_retained": True,
+    }
 
 
 def test_proxy_ownership_revocation_and_authority_loss(stack):
@@ -255,6 +348,7 @@ def test_proxy_ownership_revocation_and_authority_loss(stack):
         owner.assert_event(event="tunnel_open", decision="allow", method="CONNECT", version=str(version),
                            status="200", **target)
 
+    version = selective_revocation(stack, version)
     assert a.kernel(f"hold({destination!r}, 'held-before-removal')") == "allowed"
     version = stack.policy(version, allow=False)
     assert a.kernel("closed(12)") is True
@@ -332,6 +426,7 @@ def test_proxy_ownership_revocation_and_authority_loss(stack):
         "revocation_and_recovery_verified": True, "sensitive_markers_absent": True,
         "runtime_events": {name: owner.audit() for name, owner in (("a", a), ("b", b))},
     }
+    dns_rotation(stack, version)
     for owner in (a, b):
         owner.call("stop")
     assert checked_exec(stack.db, ["psql", "-U", "root", "-d", "nexent", "-Atc",

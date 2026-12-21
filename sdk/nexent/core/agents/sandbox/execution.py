@@ -1629,8 +1629,8 @@ def _require_docker_attachment(
             _published_sandbox_port(container)
         elif any(bindings.values()) or any(active_ports.values()):
             raise SandboxBackendUnavailableError("Docker sandbox control network must not publish ports")
+        # Docker networks.get performs a new inspect on every admission.
         network = client.networks.get(network_id)
-        network.reload()
         if (
             network.id != network_id or network.attrs.get("Name") != network_name
             or network.attrs.get("Driver") != "bridge" or network.attrs.get("Internal") is not internal

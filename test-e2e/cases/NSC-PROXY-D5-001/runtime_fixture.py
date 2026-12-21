@@ -59,6 +59,63 @@ def http_probe(destination, method):
     finally:
         connection.close()
 
+def retain(destination):
+    global retained, session, original
+    outcome, retained = connect(assigned, destination, "retained-first")
+    assert outcome == "allowed"
+    session = http.client.HTTPConnection(assigned, proxy_port, timeout=6)
+    session.connect()
+    original = session.sock
+    return transfer("retained-start")
+
+def transfer(marker):
+    retained.sock.sendall(marker.encode() + b"\\n")
+    with retained.sock.makefile("rb") as reader:
+        return reader.readline().decode().strip()
+
+def request(destination, path):
+    session.request("GET", "http://%s:%s/" % tuple(destination) + path)
+    response = session.getresponse()
+    assert session.sock is original
+    return response
+
+def reuse(destination):
+    result = request(destination, "private-reused")
+    result.read()
+    return result.status
+
+def stream(destination):
+    global pending
+    pending = request(destination, "private-stream")
+    assert pending.status == 200
+    return pending.read(8192) == b"a" * 8192
+
+def start_other(destination):
+    global other, partial
+    other = http.client.HTTPConnection(assigned, proxy_port, timeout=6)
+    other.request("GET", "http://%s:%s/private-stream" % tuple(destination))
+    partial = other.getresponse()
+    return partial.status == 200 and partial.read(8192) == b"a" * 8192
+
+def truncated():
+    other.sock.settimeout(1)
+    try:
+        partial.read()
+    except (http.client.IncompleteRead, ConnectionError):
+        return True
+    finally:
+        other.close()
+    return False
+
+def finish():
+    assert pending.read() == b"b" * 8192
+    return transfer("retained-end")
+
+def release():
+    session.close()
+    retained.close()
+    return True
+
 def hold(destination, marker):
     global tunnel
     outcome, tunnel = connect(assigned, destination, marker)
@@ -83,6 +140,49 @@ def publish(path, value):
     temporary.replace(path)
 
 
+class OwnedDNS(asyncio.DatagramProtocol):
+    """Serve only the fixture name inside a disposable Runtime network namespace."""
+
+    def __init__(self, control, address):
+        self.control = control
+        self.address = address
+        self.delay = 0
+        self.forwarders = set()
+        self.original = next(line.split()[1] for line in Path("/etc/resolv.conf").read_text().splitlines()
+                             if line.startswith("nameserver "))
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    async def docker_query(self, query, peer):
+        import dns.asyncquery
+        import dns.exception
+
+        with suppress(dns.exception.DNSException, OSError):
+            reply = await dns.asyncquery.udp(query, self.original, timeout=1)
+            self.transport.sendto(reply.to_wire(), peer)
+
+    def datagram_received(self, data, peer):
+        import dns.message
+        import dns.rdatatype
+        import dns.rrset
+
+        query = dns.message.from_wire(data)
+        reply = dns.message.make_response(query)
+        question = query.question[0]
+        if question.name.to_text() != "rotate.nsc.test.":
+            # Keep the original Docker resolver for the sandbox control channel.
+            task = asyncio.create_task(self.docker_query(query, peer))
+            self.forwarders.add(task)
+            task.add_done_callback(self.forwarders.discard)
+            return
+        elif question.rdtype == dns.rdatatype.A:
+            reply.answer.append(dns.rrset.from_text(question.name, 2, "IN", "A", self.address))
+            if self.delay:
+                (self.control / "renewing").touch()
+        asyncio.get_running_loop().call_later(self.delay, self.transport.sendto, reply.to_wire(), peer)
+
+
 async def run_runtime(name, control):
     from contracts.configuration import SandboxAllowlistUpdate
     from infrastructure.system_configuration.sandbox_proxy_status import PROXY_LEASE_SECONDS
@@ -105,12 +205,26 @@ async def run_runtime(name, control):
     manager.start()
     pool = sandbox.SandboxPoolManager()
     executor = None
+    dns_transport = None
 
     async def run(lane, function, *args):
         return await manager.run(lane, ManagedTaskSpec(task_name="proxy-d5", owner=name), function, *args)
 
     async def configuration_io(function):
-        return await run("control-io", function)
+        try:
+            result = await run("control-io", function)
+        except ValueError:
+            if (control / "observed").exists():
+                (control / "conflict").touch()
+            raise
+        # Suspend only after the transaction has released its database locks.
+        if getattr(function, "__name__", "") == "read_policy" and (control / "pause").exists():
+            (control / "pause").unlink()
+            (control / "observed").write_text(str(result.version))
+            async with asyncio.timeout(6):
+                while not (control / "resume").exists():
+                    await asyncio.sleep(0.025)
+        return result
 
     try:
         proxy = start_sandbox_proxy(configuration_io)
@@ -144,6 +258,16 @@ async def run_runtime(name, control):
             command, argument = json.loads(request.read_text(encoding="utf-8"))
             if command == "kernel":
                 result = await evaluate(argument)
+            elif command == "dns":
+                # Only this case-owned container's resolver file is changed.
+                dns_transport, server = await asyncio.get_running_loop().create_datagram_endpoint(
+                    lambda address=argument: OwnedDNS(control, address), local_addr=("127.0.0.53", 53))
+                Path("/etc/resolv.conf").write_text("nameserver 127.0.0.53\n", encoding="ascii")
+                result = True
+            elif command == "rotate":
+                server.address = argument
+                server.delay = 1.0
+                result = True
             elif command == "unassigned":
                 destination, port = argument
                 result = await reject_unassigned(await evaluate("assigned"), await evaluate("proxy_port"),
@@ -154,12 +278,15 @@ async def run_runtime(name, control):
                 result = await run("control-io", read_sandbox_allowlist)
             elif command == "save":
                 update = SandboxAllowlistUpdate.model_validate(argument)
-                result = await configuration_io(lambda: save_sandbox_allowlist(update, actor="proxy-d5"))
+                result = await configuration_io(lambda update=update: save_sandbox_allowlist(update, actor="proxy-d5"))
             else:
                 assert command == "stop"
                 break
             publish(control / f"{sequence}.reply.json", result)
     finally:
+        if dns_transport is not None:
+            await asyncio.gather(*server.forwarders, return_exceptions=True)
+            dns_transport.close()
         try:
             if executor is not None:
                 await run("sandbox", pool.release, executor, log)
@@ -209,6 +336,15 @@ async def serve_target(audit):
                         return
                     with audit.open("a", encoding="utf-8") as stream:
                         print("origin-" + method, file=stream)
+                    if line.startswith(b"GET /private-stream "):
+                        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 16384\r\n\r\n" + b"a" * 8192)
+                        await writer.drain()
+                        async with asyncio.timeout(30):
+                            while not audit.with_name("release").exists():
+                                await asyncio.sleep(0.05)
+                        writer.write(b"b" * 8192)
+                        await writer.drain()
+                        return
                     status = b"403 Forbidden" if method == "GET" else b"200 OK"
                     writer.write(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     await writer.drain()
@@ -222,9 +358,12 @@ async def serve_target(audit):
             with suppress(ConnectionError):
                 await writer.wait_closed()
 
-    async with await asyncio.start_server(echo, "0.0.0.0", TARGET_PORT) as server:
+    async with (
+        await asyncio.start_server(echo, "0.0.0.0", TARGET_PORT) as server,
+        await asyncio.start_server(echo, "0.0.0.0", TARGET_PORT + 1) as other,
+    ):
         audit.touch()
-        await server.serve_forever()
+        await asyncio.gather(server.serve_forever(), other.serve_forever())
 
 
 async def serve_authority_relay(database):

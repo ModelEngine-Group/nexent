@@ -30,14 +30,23 @@ case:
     - order: 4
       action: Compare both Runtime container logs with HTTP and CONNECT results, wrong-source rejection, policy removal and outage recovery. Include private markers in request components.
       expected: Each owner records its own access outcomes, revocation and restored policy. An origin 403 differs from a denied request and no private marker appears in proxy events.
+    - order: 5
+      action: Hold an authorized tunnel, add a second port, then withdraw only that port after the owner reads the prior policy but before acknowledgment. Reuse a single HTTP client across the update.
+      expected: Only the withdrawn port loses access. Both the existing allowed tunnel and HTTP response keep transferring and subsequent requests use the new policy.
+    - order: 6
+      action: Rotate an owned short-lived DNS answer between two listeners. Delay the renewal across expiry while checking an unrelated tunnel and new domain submissions.
+      expected: No new request uses the expired address. The removed address loses its tunnel and new traffic reaches the replacement only.
   expected_results:
     - Unassigned, revoked and expired traffic does not reach the controlled business listener.
     - Policy changes preserve previously computed kernel state and sandbox identity.
     - Runtime events identify the instance, verified sandbox, policy revision, method, host, port and decision when available. Rejected sources are not attributed as verified clients.
+    - Surviving traffic crosses a verified policy change on the original client sockets. Withdrawn traffic stops before the new version is acknowledged.
+    - After expiry the original listener receives no new work, the replacement receives fresh traffic and an independent authorized stream survives.
   forbidden_side_effects:
     - No unrelated owner or non-fixture destination is used.
     - Cleanup leaves no fixture proxies, sandboxes or policy state.
     - No request path, query, authorization, cookie, body or tunnel payload marker appears in proxy events.
+    - No reconnect or replay hides a broken allowed stream.
   risk_type: SECURITY
   risk: A revoked or foreign authorization remains usable after policy changes or authority loss.
   condition: [Owned test resources execute a positive connection and denial controls using the same destination.]
@@ -60,3 +69,13 @@ case:
       steps: [1, 2, 3, 4]
       expected_results: [3]
       forbidden_side_effects: [3]
+    - id: AC-04
+      description: Verify selective withdrawal and HTTP request boundaries when the old receipt conflicts with a concurrent save.
+      steps: [5]
+      expected_results: [1, 2, 4]
+      forbidden_side_effects: [1, 2, 4]
+    - id: AC-05
+      description: Verify expiration and selective DNS withdrawal on real proxy and destination sockets.
+      steps: [6]
+      expected_results: [5]
+      forbidden_side_effects: [1, 2, 4]

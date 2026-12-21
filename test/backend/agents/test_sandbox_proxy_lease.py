@@ -8,9 +8,11 @@ import logging
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
+
 from contracts.configuration import SandboxAllowlist, SandboxAllowlistRule
 from runtime.sandbox_proxy import ProxySource, SandboxProxyGate
-from runtime.sandbox_proxy_process import SandboxProxyRuntime, render_squid_policy
+from runtime.sandbox_proxy_http import HttpRelay
+from runtime.sandbox_proxy_process import CompiledPolicy, SandboxProxyRuntime, render_squid_policy
 
 
 @pytest.fixture
@@ -78,7 +80,9 @@ async def test_old_connection_cannot_write_after_reapply(gate):
     source = AsyncMock()
     source.read.return_value = b"data received before revocation"
     destination = Mock()
-    await gate._copy(starting_generation, source, destination)
+    relay = HttpRelay(source, destination, lambda: starting_generation == gate._generation)
+    with pytest.raises(ConnectionAbortedError):
+        await relay._copy(source, destination, b"")
     destination.write.assert_not_called()
 
 
@@ -106,6 +110,85 @@ async def test_proxy_exit_reinstalls_the_same_policy_before_renewing(gate):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["rollback", "expired", "unavailable"])
+async def test_superseded_receipt_never_renews_without_a_timely_new_version(gate, mocker, failure):
+    from infrastructure.system_configuration.sandbox_proxy_status import PolicySuperseded
+
+    clock = mocker.patch("runtime.sandbox_proxy.monotonic", return_value=0.0)
+    old = SandboxAllowlist(version=4)
+    assert await gate.reconcile(AsyncMock(return_value=old), AsyncMock()) == 4
+    clock.return_value = 4.0
+    ack = AsyncMock(side_effect=PolicySuperseded(6))
+
+    async def read():
+        if not ack.await_count:
+            return old
+        if failure == "unavailable":
+            raise OSError()
+        if failure == "expired":
+            clock.return_value = 5.0
+        return SandboxAllowlist(version=5 if failure == "rollback" else 6)
+
+    apply = AsyncMock()
+    assert await gate.reconcile(read, apply, acknowledge=ack) is None
+    assert gate.applied_version is None
+    ack.assert_awaited_once_with(4)
+    apply.assert_not_awaited()
+    assert await gate.reconcile(AsyncMock(return_value=old), apply) is None
+
+
+@pytest.mark.asyncio
+async def test_renewal_cadence_accounts_for_slow_refresh(mocker):
+    from runtime import sandbox_proxy_lifecycle as lifecycle
+
+    controller = Mock(refresh=AsyncMock())
+    mocker.patch.object(lifecycle, "monotonic", side_effect=[0.0, 1.75, 2.0, 5.0])
+    sleep = mocker.patch.object(lifecycle.asyncio, "sleep", side_effect=[None, asyncio.CancelledError()])
+    proxy = lifecycle.RuntimeSandboxProxy(controller, AsyncMock())
+    with pytest.raises(asyncio.CancelledError):
+        await proxy._task
+    assert [c.args[0] for c in sleep.await_args_list] == [0.25, 0]
+
+
+@pytest.mark.asyncio
+async def test_isolated_proxy_io_keeps_attachment_checks_out_of_renewal(mocker):
+    from runtime.sandbox_proxy_lifecycle import RuntimeSandboxProxy
+
+    gate = Mock(wait_ready=AsyncMock(return_value=1), bind=AsyncMock())
+    controller = Mock(gate=gate, refresh=AsyncMock(), close=AsyncMock())
+    policy, source = AsyncMock(), AsyncMock()
+    proxy = RuntimeSandboxProxy(controller, policy, source)
+    verify = Mock()
+    pending = []
+    mocker.patch.object(proxy, "_wait", side_effect=pending.append)
+    try:
+        proxy.attach("uid", "10.10.1.2", "10.10.1.3", verify=verify)
+        await pending.pop()
+        await gate.bind.await_args.kwargs["verify"]()
+        source.assert_awaited_once_with(verify)
+        policy.assert_not_awaited()
+        await asyncio.sleep(0)
+        assert controller.refresh.await_args.args == (policy,)
+    finally:
+        await proxy.close()
+
+
+@pytest.mark.parametrize("actual, advanced", [(3, True), (1, False)])
+def test_only_locked_newer_version_can_signal_conflict(mocker, actual, advanced):
+    from infrastructure.system_configuration import sandbox_proxy_status as status
+
+    db = mocker.patch.object(status, "configuration_database")
+    session = db.session.return_value.__enter__.return_value
+    repo = mocker.patch.object(status, "SystemConfigurationRepository").return_value
+    repo.load_sandbox_allowlist.return_value.version = actual
+    with pytest.raises(ValueError) as error:
+        status.acknowledge_proxy_policy("runtime", 2)
+    assert isinstance(error.value, status.PolicySuperseded) is advanced
+    repo.lock_configuration.assert_called_once_with(session)
+    session.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_rejected_proxy_acknowledgment_prevents_forwarding(gate):
     desired = SandboxAllowlist(version=4)
     authority = AsyncMock(return_value=desired)
@@ -118,14 +201,15 @@ async def test_rejected_proxy_acknowledgment_prevents_forwarding(gate):
 @pytest.mark.asyncio
 async def test_runtime_reads_policy_through_managed_io_and_stops_on_authority_loss(gate):
     proxy = Mock()
-    proxy.compile = AsyncMock(return_value=("config", "hosts"))
+    files = CompiledPolicy("config", "hosts", {})
+    proxy.compile = AsyncMock(return_value=files)
     proxy.apply = AsyncMock()
     proxy.stop = AsyncMock()
     manager = SandboxProxyRuntime(gate, proxy)
     runner = AsyncMock(side_effect=[SandboxAllowlist(version=2), OSError()])
     assert await manager.refresh(runner) == 2
     runner.assert_awaited_once_with(manager.read_policy)
-    proxy.apply.assert_awaited_once_with(("config", "hosts"))
+    proxy.apply.assert_awaited_once_with(files)
     assert await manager.refresh(runner) is None
     proxy.stop.assert_awaited_once()
     assert gate.applied_version is None
@@ -134,8 +218,8 @@ async def test_runtime_reads_policy_through_managed_io_and_stops_on_authority_lo
 @pytest.mark.asyncio
 async def test_dns_pin_change_rotates_the_proxy_without_a_different_allowlist_version(gate):
     proxy = Mock()
-    first = ("squid config", "192.168.44.10 shop.test.example")
-    second = ("squid config", "192.168.44.11 shop.test.example")
+    first = CompiledPolicy("squid config", "192.168.44.10 shop.test.example", {})
+    second = CompiledPolicy("squid config", "192.168.44.11 shop.test.example", {})
     proxy.compile = AsyncMock(side_effect=[first, first, second])
     proxy.apply = AsyncMock()
     proxy.has_policy.side_effect = [True, False]
@@ -147,13 +231,12 @@ async def test_dns_pin_change_rotates_the_proxy_without_a_different_allowlist_ve
 
 @pytest.mark.asyncio
 async def test_squid_configuration_pins_exact_dns_authority_and_port(tmp_path, mocker):
-    resolver = AsyncMock(return_value=[(0, 0, 0, "", ("192.168.44.10", 8443))])
-    mocker.patch.object(asyncio.get_running_loop(), "getaddrinfo", new=resolver)
     desired = SandboxAllowlist(rules=[SandboxAllowlistRule(type="domain", address="shop.test.example", port=8443)])
-    config, hosts = await render_squid_policy(
-        desired, port=39001, hosts_path=tmp_path / "hosts", platform_networks=(ipaddress.ip_network("10.0.0.0/8"),),
+    compiled = await render_squid_policy(
+        desired, resolved={"shop.test.example": frozenset(["192.168.44.10"])},
+        port=39001, hosts_path=tmp_path / "hosts", platform_networks=(ipaddress.ip_network("10.0.0.0/8"),),
     )
-    assert resolver.await_args.args == ("shop.test.example.", 8443)
+    config, hosts = compiled.config, compiled.hosts
     assert hosts == "192.168.44.10 shop.test.example\n"
     assert "http_port 127.0.0.1:39001" in config
     assert "max_filedescriptors 1024" in config
@@ -168,12 +251,11 @@ async def test_squid_configuration_pins_exact_dns_authority_and_port(tmp_path, m
 
 @pytest.mark.asyncio
 async def test_policy_rejects_a_dns_result_that_includes_platform_address(tmp_path, mocker):
-    resolver = AsyncMock(return_value=[(0, 0, 0, "", ("192.168.44.10", 8443)), (0, 0, 0, "", ("10.0.0.1", 8443))])
-    mocker.patch.object(asyncio.get_running_loop(), "getaddrinfo", new=resolver)
     desired = SandboxAllowlist(rules=[SandboxAllowlistRule(type="domain", address="shop.test.example", port=8443)])
     with pytest.raises(ValueError, match="ineligible address"):
         await render_squid_policy(
-            desired, port=39001, hosts_path=tmp_path / "hosts", platform_networks=(ipaddress.ip_network("10.0.0.0/8"),),
+            desired, resolved={"shop.test.example": frozenset(["192.168.44.10", "10.0.0.1"])},
+            port=39001, hosts_path=tmp_path / "hosts", platform_networks=(ipaddress.ip_network("10.0.0.0/8"),),
         )
 
 
@@ -249,15 +331,32 @@ async def test_invalid_peer_is_never_attributed_as_owner(gate, caplog):
     writer.transport.abort.assert_called_once()
 
 
-def test_tunnel_handshake_is_logged_before_close_without_tunnel_data(gate, caplog):
+@pytest.mark.asyncio
+async def test_tunnel_handshake_is_logged_before_close_without_tunnel_data(gate, caplog):
     caplog.set_level(logging.INFO)
     source = ProxySource("verified-pod", "10.100.0.2", "10.100.0.3")
     audit = gate.audit.register(41235, source, 6)
-    for part in (b"CON", b"NECT [2001:db8::1]:443 HTTP/1.1\r", b"\nCookie: private\r\n\r\n"):
-        audit.observe(part, response=False)
+    audit.set_target(b"CONNECT", "2001:db8::1", 443)
+    client = asyncio.StreamReader()
+    writer = Mock()
+    writer.drain = AsyncMock()
+    relay = HttpRelay(client, writer, lambda: True)
+    for part in (b"CON", b"NECT [2001:db8::1]:443 HTTP/1.0\r", b"\nCookie: private\r\n\r\n"):
+        client.feed_data(part)
+    target, request = await relay.request()
+    assert target.host == "2001:db8::1"
     assert "event=tunnel_open" not in caplog.text
-    for part in (b"HTTP/1.1 2", b"00 Connection established\r\n\r\nprivate", b"HTTP/1.1 200 OK\r\n"):
-        audit.observe(part, response=True)
+    upstream = Mock()
+    upstream.drain = AsyncMock()
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"HTTP/1.1 2")
+    task = asyncio.create_task(relay.exchange(request, reader, upstream, audit, Mock()))
+    await asyncio.sleep(0)
+    assert "event=tunnel_open" not in caplog.text
+    reader.feed_data(b"00 Connection established\r\n\r\nprivate")
+    reader.feed_eof()
+    await asyncio.wait_for(task, timeout=1)
+    writer.write.assert_any_call(b"private")
     assert caplog.text.count("event=tunnel_open") == 1
     assert "method=CONNECT host=2001:db8::1 port=443 status=200" in caplog.text
     assert "private" not in caplog.text
@@ -277,7 +376,7 @@ def test_retiring_old_socket_does_not_discard_a_new_owner_on_the_same_port(gate,
     assert "decision=error" in caplog.text
     assert "sandbox=current" in caplog.text and "sandbox=old" not in caplog.text
     gate.audit.record(b"41235 POST api.example 8080 TCP_MISS 201 2 -")
-    assert current.target == "target_scope=last_completed method=POST host=api.example port=8080"
+    assert current.target == "method=- host=- port=-"  # Late access records never set the active target.
     assert caplog.text.count("event=access") == 2
     gate.audit.release(41235, current)
     gate.audit.record(b"41235 GET ignored.example 80 TCP_MISS 200 2 -")

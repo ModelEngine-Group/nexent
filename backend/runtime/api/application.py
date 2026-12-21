@@ -137,7 +137,17 @@ async def runtime_lifespan(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
-        start_sandbox_proxy(run_configuration_io)
+        async def run_proxy_policy(fn):
+            return await runtime_thread_manager.run(
+                "sandbox-policy", ManagedTaskSpec(task_name="sandbox-policy-refresh", owner="runtime"), fn,
+            )
+
+        async def run_proxy_source(fn):
+            return await runtime_thread_manager.run(
+                "sandbox-source", ManagedTaskSpec(task_name="sandbox-source-verify", owner="runtime"), fn,
+            )
+
+        start_sandbox_proxy(run_proxy_policy, run_source_io=run_proxy_source)
         await _warm_agent_core(NEXENT_AGENT_CORE)
         recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
         first_recovery = asyncio.create_task(recover_first_turns(), name="first-conversation-recovery")

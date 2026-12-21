@@ -8,14 +8,14 @@ import logging
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
 from pathlib import Path
+from time import monotonic
 
 from contracts.constants import environment
+from infrastructure.system_configuration.sandbox_proxy_status import PROXY_LEASE_SECONDS, retire_proxy_policy
+from nexent.core.agents.sandbox_contracts import SANDBOX_PROXY_PORT, SandboxBackendUnavailableError
 from runtime.identity import PROCESS_EPOCH
 from runtime.sandbox_proxy import ProxySource, SandboxProxyGate
 from runtime.sandbox_proxy_process import SandboxProxyRuntime, SquidPolicyProcess
-
-from infrastructure.system_configuration.sandbox_proxy_status import PROXY_LEASE_SECONDS, retire_proxy_policy
-from nexent.core.agents.sandbox_contracts import SANDBOX_PROXY_PORT, SandboxBackendUnavailableError
 
 logger = logging.getLogger(__name__)
 _SQUID_PORT = 19092
@@ -23,20 +23,23 @@ _current = None
 
 
 class RuntimeSandboxProxy:
-    def __init__(self, controller, run_io):
+    def __init__(self, controller, run_io, run_source_io=None):
         self._controller = controller
         self._run_io = run_io
+        self._run_source_io = run_source_io or run_io
         self._loop = asyncio.get_running_loop()
         self._task = self._loop.create_task(self._refresh(), name="sandbox-proxy-policy-refresh")
 
     async def _refresh(self):
         while True:
+            started = monotonic()
             try:
                 await self._controller.refresh(self._run_io, owner_id=PROCESS_EPOCH)
             except Exception as exc:  # noqa: BLE001 - forwarding must close even if process cleanup fails
                 self._controller.gate.revoke("renewal_failed")
                 logger.warning("Sandbox proxy policy renewal stopped forwarding: %s", type(exc).__name__)
-            await asyncio.sleep(2)
+            # Schedule from the read, just like the lease, not from completion.
+            await asyncio.sleep(max(0, started + 2 - monotonic()))
 
     def _wait(self, operation):
         if not self._loop.is_running():
@@ -58,11 +61,11 @@ class RuntimeSandboxProxy:
         gate = self._controller.gate
 
         async def bind():
-            if gate.applied_version is None:
+            if await gate.wait_ready() is None:
                 raise SandboxBackendUnavailableError("Restricted sandbox proxy has no current allowlist lease")
 
             async def verify_source():
-                await self._run_io(verify)
+                await self._run_source_io(verify)
 
             await gate.bind(source, SANDBOX_PROXY_PORT, verify=verify_source if verify is not None else None)
 
@@ -82,7 +85,7 @@ class RuntimeSandboxProxy:
             logger.warning("Cannot retire stopped sandbox proxy receipt: %s", type(exc).__name__)
 
 
-def start_sandbox_proxy(run_io):
+def start_sandbox_proxy(run_io, *, run_source_io=None):
     global _current
     if (environment.NEXENT_SANDBOX_NETWORK_MODE != "restricted" or not environment.NEXENT_SANDBOX_ENABLED
             or not environment.NEXENT_SANDBOX_RESTRICTED_VERIFIED):
@@ -102,7 +105,7 @@ def start_sandbox_proxy(run_io):
     except (ImportError, KeyError, OSError, ValueError) as exc:
         logger.error("Restricted sandbox proxy cannot start: %s", type(exc).__name__)
         return None
-    _current = RuntimeSandboxProxy(SandboxProxyRuntime(gate, process), run_io)
+    _current = RuntimeSandboxProxy(SandboxProxyRuntime(gate, process), run_io, run_source_io)
     return _current
 
 

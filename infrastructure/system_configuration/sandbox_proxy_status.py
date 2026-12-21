@@ -10,13 +10,24 @@ from infrastructure.system_configuration.repository import SystemConfigurationRe
 PROXY_LEASE_SECONDS = 12
 
 
+class PolicySuperseded(ValueError):
+    """The locked authority has advanced past the proposed receipt."""
+
+    def __init__(self, version: int):
+        self.version = version
+        super().__init__("Sandbox allowlist changed before proxy acknowledgment")
+
+
 def acknowledge_proxy_policy(owner_id: str, version: int) -> None:
     repository = SystemConfigurationRepository()
     with configuration_database.session() as session:
         # Serialize the version check with Ops updates. The database receipt outlives
         # the local lease, which started before entering this transaction.
         repository.lock_configuration(session)
-        if repository.load_sandbox_allowlist(session).version != version:
+        current = repository.load_sandbox_allowlist(session).version
+        if current > version:
+            raise PolicySuperseded(current)
+        if current != version:
             raise ValueError("Sandbox allowlist changed before proxy acknowledgment")
         session.execute(text("""
             DELETE FROM nexent.sys_sandbox_proxy_lease_t

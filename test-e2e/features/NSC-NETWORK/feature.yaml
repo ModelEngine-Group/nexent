@@ -19,7 +19,7 @@ feature:
     - rule_id: NSC-NETWORK-R5
       description: Only super administrators can manage the versioned allowlist. Saved configuration is distinct from applied Runtime policy.
     - rule_id: NSC-NETWORK-R6
-      description: A restricted proxy serves only a verified local owner while its authoritative policy lease is current. Revision changes and lease loss terminate connections made under the old authorization. Runtime logs correlate sanitized access decisions and revocations with the verified owner and policy revision.
+      description: A restricted proxy serves only a verified local owner while its authoritative policy lease is current. On revision or DNS changes preserve transactions whose exact target and original candidates remain authorized, close revoked or ambiguous transactions locally and recheck each new request. Lease loss closes all forwarding. Runtime logs correlate sanitized access decisions and revocations with the verified owner and policy revision. Each new domain submission to Squid requires current DNS evidence independent of the policy lease. Zero TTL permits only the triggering transaction. Expired evidence cannot authorize new work during a bounded recheck of existing streams.
   required_test_stages: [D2, D4, D5]
   source:
     requirement_ids: [NET-R01, NET-R02, NET-R03]
