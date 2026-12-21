@@ -471,15 +471,6 @@
   color: var(--color-text-secondary);
 }
 
-.pendingTag {
-  flex-shrink: 0;
-  padding: 1px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--color-fill);
-  font-size: var(--font-body-1);
-  color: var(--color-text-secondary);
-}
-
 /* A resource row whose tabs are all hidden only reads. */
 .rowLocked .resourceName,
 .rowLocked .pointCell {

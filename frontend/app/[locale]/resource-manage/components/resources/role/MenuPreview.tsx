@@ -85,10 +85,6 @@ export default function MenuPreview({
                 <span className={styles.hiddenTag}>
                   {t("tenantResources.roles.menuHidden")}
                 </span>
-              ) : pending ? (
-                <span className={styles.pendingTag}>
-                  {t("tenantResources.roles.menuPending")}
-                </span>
               ) : null}
               {editable &&
                 eyeToggle(name, menuHidden, () =>

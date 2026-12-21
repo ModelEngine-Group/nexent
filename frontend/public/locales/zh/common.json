@@ -8829,7 +8829,6 @@
   "tenantResources.roles.total": "共 {{count}} 个",
   "tenantResources.roles.hideMenu": "隐藏菜单",
   "tenantResources.roles.menuHidden": "菜单已隐藏",
-  "tenantResources.roles.menuPending": "待授权",
   "tenantResources.roles.hiddenTabLocked": "该资源的页签已在右侧预览中隐藏，角色访问不到，所以不能配置。在右侧预览中再点一次眼睛图标恢复显示后再勾选。",
   "tenantResources.roles.tabHidden": "页签已隐藏",
   "tenantResources.roles.hiddenMenuLocked": "该菜单已在右侧预览中隐藏，角色访问不到这一组，所以不能配置。在右侧预览中再点一次眼睛图标恢复显示后再勾选。",

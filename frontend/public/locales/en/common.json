@@ -8841,7 +8841,6 @@
   "tenantResources.roles.total": "Total {{count}}",
   "tenantResources.roles.hideMenu": "Hide menu",
   "tenantResources.roles.menuHidden": "Menu hidden",
-  "tenantResources.roles.menuPending": "Awaiting authorization",
   "tenantResources.roles.hiddenTabLocked": "This resource's tab is hidden in the preview, so the role cannot reach it and it cannot be configured. Click the eye icon again in the preview to show the tab first.",
   "tenantResources.roles.tabHidden": "Tabs hidden",
   "tenantResources.roles.hiddenMenuLocked": "This menu is hidden in the preview, so the role cannot reach this group and it cannot be configured. Click the eye icon again in the preview to show the menu first.",

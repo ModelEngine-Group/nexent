@@ -794,11 +794,9 @@ describe("MenuPreview", () => {
     expect(screen.getByText("记忆配置")).toBeVisible();
     expect(screen.getByText("tenantResources.tabs.users")).toBeVisible();
     expect(screen.queryByText("tenantResources.tabs.groups")).toBeNull();
-    // Menus without permissions are listed by default as awaiting grants.
+    // Menus without permissions are listed by default, dimmed, no tag.
     expect(screen.getByText("模型配置")).toBeVisible();
-    expect(
-      screen.getAllByText("tenantResources.roles.menuPending").length
-    ).toBeGreaterThan(0);
+    expect(screen.queryByText("tenantResources.roles.menuPending")).toBeNull();
   });
 
   it("hides a single tab and shows it again with the same eye toggle", () => {
@@ -840,9 +838,6 @@ describe("MenuPreview", () => {
     expect(screen.getByText("资源管理")).toBeVisible();
     expect(screen.queryByText("tenantResources.roles.menuHidden")).toBeNull();
     expect(screen.queryByText("tenantResources.tabs.users")).toBeNull();
-    expect(
-      screen.getAllByText("tenantResources.roles.menuPending").length
-    ).toBeGreaterThan(0);
   });
 
   it("offers no hide or restore control in read-only mode", () => {
