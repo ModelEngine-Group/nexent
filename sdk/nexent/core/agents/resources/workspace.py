@@ -753,8 +753,10 @@ class WorkspaceResources:
 
         skill_owner = getattr(self, "_sandbox_skill_cleanup_owner", self)
         if skill_owner is self:
+            # Recovery owns the staged files until the original process exits.
             for runner in self._sandbox_skill_runners:
-                runner.cleanup()
+                if getattr(runner, "execution_pending", False) is not True:
+                    runner.cleanup()
         else:
             # Shared skills remain available until the root drains every child.
             with skill_owner._subagent_invocations_lock:

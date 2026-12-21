@@ -80,3 +80,23 @@ def test_kernel_recovery_requires_exact_receipt(status, identical, deleted, gone
         http.delete.assert_not_called()
     else:
         http.delete.assert_called_once_with(f'https://sandbox/api/kernels/{kernel}', timeout=5)
+
+
+def test_multiple_receipts_and_untrusted_reference_are_kept_separate(tmp_path):
+    live = task(tmp_path, "user")
+    kernel, process = str(uuid4()), "e" * 64
+    live.add(GENERATION, "kernel", kernel)
+    try:
+        live.add(GENERATION, "exec", process)
+        with pytest.raises(SandboxCoordinationUnknown, match="Invalid"):
+            live.add(GENERATION, "exec", process)
+        live.finish(process)
+        assert live.journal._read(live.path)["refs"] == {kernel: "kernel"}
+        other = task(tmp_path, "other")
+        other.journal._write(other.path, {"key": other.key, "generation": GENERATION, "refs": {"bad": "exec"}})
+        (tmp_path / (other.prefix + "invalid.json")).write_text("{}")
+        confirm = Mock()
+        live.reconcile(GENERATION, confirm)
+        confirm.assert_not_called()
+    finally:
+        live.finish(kernel)

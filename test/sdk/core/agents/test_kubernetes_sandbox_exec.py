@@ -208,3 +208,24 @@ def test_lost_skill_checks_only_its_session_and_never_replays(process, proof):
         probe = stream.call_args.kwargs['command']
         assert 'task.py' not in str(probe)
         assert probe[-2:] == ['31', '42']
+
+
+@pytest.mark.parametrize("case", ["stopped", "running", "expired", "timeout", "lost"])
+def test_session_exit_probe_requires_clean_bounded_result(case, mocker):
+    from nexent.core.agents import sandbox_kubernetes_exec as transport
+
+    ws = Mock(returncode=int(case == "running"))
+    ws.read_stdout.return_value = ws.read_stderr.return_value = b""
+    ws.is_open.side_effect = [True, True, False]
+    if case == "lost":
+        ws.update.side_effect = ConnectionError("lost")
+    stream = mocker.patch.object(transport, "stream", return_value=ws)
+    clock = iter([0, 1, 4 if case == "timeout" else 2])
+    mocker.patch.object(transport, "time", monotonic=lambda: next(clock))
+    stopped = transport.confirm_session_exit(Mock(), "pod", "ns", ("31", "42"), 0 if case == "expired" else 3)
+    assert stopped is (case == "stopped")
+    if case == "expired":
+        stream.assert_not_called()
+    else:
+        ws.close.assert_called_once()
+        assert not stream.call_args.kwargs["stdin"]

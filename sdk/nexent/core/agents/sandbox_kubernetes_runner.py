@@ -98,10 +98,14 @@ class KubernetesSkillScriptRunner(SandboxSkillScriptRunner):
     def _execute_process(self, command, **kwargs):
         if kwargs.get('user', 'sandbox') not in ('sandbox', '1000'):
             raise PermissionError('Kubernetes scripts cannot request root or another execution user')
-        result = self._process.run(
-            command, cwd=kwargs.get('workdir', self._workspace_path), env=kwargs.get('environment', {}),
-            timeout_seconds=self._timeout_seconds + 3, stop_on_cancel=kwargs.get('stop_on_cancel', False),
-        )
+        try:
+            result = self._process.run(
+                command, cwd=kwargs.get('workdir', self._workspace_path), env=kwargs.get('environment', {}),
+                timeout_seconds=self._timeout_seconds + 3, stop_on_cancel=kwargs.get('stop_on_cancel', False),
+            )
+        finally:
+            if kwargs.get('stop_on_cancel'):
+                self.execution_pending = self._process.execution_pending
         return _ProcessOutput(result.exit_code, (result.stdout, result.stderr) if kwargs.get('demux')
                               else result.stdout + result.stderr)
 

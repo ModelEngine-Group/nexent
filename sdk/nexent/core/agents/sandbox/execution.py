@@ -98,6 +98,7 @@ def _get_sandbox_thread_manager():
     return manager
 
 
+_TASK_EXEC_GRACE = 3.0
 _TOOL_BRIDGE_VALUE_MARKER = "__nexent_tool_bridge_value__"
 
 
@@ -153,6 +154,7 @@ class SandboxSkillScriptRunner:
         self._network_enabled = bool(network_enabled)
         self._pin_staged_skills = pin_staged_skills
         self._environment_lease = environment_lease
+        self.execution_pending = False
         self._task_workspace = getattr(environment_lease, "task_workspace", None)
         if self._task_workspace is not None and self._task_workspace != workspace_mapping:
             raise PermissionError("Skill task workspace changed")
@@ -233,6 +235,7 @@ class SandboxSkillScriptRunner:
                     release()
 
             started = True
+            self.execution_pending = guarded
             if guarded:
                 output = self._read_task_exec(api, exec_id, lease.cancellation_scope)
             else:
@@ -249,30 +252,59 @@ class SandboxSkillScriptRunner:
             if not started:
                 finish()
             elif guarded:
-                lease.defer_docker_execution(exec_id, finish)
+                def settle():
+                    try:
+                        self.cleanup()
+                    finally:
+                        finish()
+
+                lease.defer_docker_execution(exec_id, settle)
             else:
                 self._settle_interrupted_script(api, exec_id, finish)
             raise
+        self.execution_pending = False
         finish()
         if guarded and lease.cancellation_scope.stop_event.is_set():
             raise FuturesCancelledError("Shared Skill cancelled")
         lease.connection
         return ExecResult(exit_code, output)
 
-    @staticmethod
-    def _read_task_exec(api, exec_id, scope):
+    def _read_task_exec(self, api, exec_id, scope):
         stream = api.exec_start(exec_id, socket=True, tty=False)
         token = None
+        expired = threading.Event()
+
+        def interrupt():
+            expired.set()
+            # close alone cannot wake a concurrent recv on a Unix socket.
+            sock = getattr(stream, "_sock", stream)
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                stream.close()
+
+        deadline = threading.Timer(self._timeout_seconds + _TASK_EXEC_GRACE, interrupt)
+        grace = threading.Timer(_TASK_EXEC_GRACE, interrupt)
+
+        def cancel():
+            grace.start()
+            _docker_send(stream, b"0")
+
         stdout, stderr = bytearray(), bytearray()
+        deadline.start()
         try:
-            token = scope.register_closer(lambda: _docker_send(stream, b"0"))
+            token = scope.register_closer(cancel)
             for out, err in _docker_frames(stream):
                 if len(stdout) + len(stderr) + len(out or b"") + len(err or b"") > 16 * 1024 * 1024:
                     raise RuntimeError("Sandbox Skill output exceeds the bounded response")
                 stdout.extend(out or b"")
                 stderr.extend(err or b"")
+            if expired.is_set():
+                raise TimeoutError("Docker Skill transport deadline exceeded")
             return bytes(stdout), bytes(stderr)
         finally:
+            deadline.cancel()
+            grace.cancel()
             if token is not None:
                 scope.unregister_closer(token)
             stream.close()
@@ -540,6 +572,11 @@ class SandboxSkillScriptRunner:
             workspace_dir = "/home/sandbox/workdir"
             output_dir = "/home/sandbox/workdir/output"
         self._ensure_output_directory(output_dir)
+        if self._task_workspace is not None:
+            # The image seed is already read-only under /opt/nexent. Never grant the shared mount.
+            store = f"{workspace_dir}/tmp/pnpm-store" if self._network_enabled else SANDBOX_PNPM_STORE_SOURCE
+        else:
+            store = self._resolve_network_pnpm_store(workspace_dir) if self._network_enabled else SANDBOX_PNPM_STORE_PATH
         execution_environment = {
             "NEXENT_WORKSPACE": workspace_dir,
             "NEXENT_OUTPUT_DIR": output_dir,
@@ -547,19 +584,8 @@ class SandboxSkillScriptRunner:
             "PNPM_CONFIG_OFFLINE": "false" if self._network_enabled else "true",
             "npm_config_offline": "false" if self._network_enabled else "true",
             "COREPACK_ENABLE_NETWORK": "1" if self._network_enabled else "0",
-            "PNPM_CONFIG_STORE_DIR": (
-                self._resolve_network_pnpm_store(workspace_dir)
-                if self._network_enabled
-                else SANDBOX_PNPM_STORE_PATH
-            ),
-            # pnpm follows npm's environment-variable convention for this
-            # option. Keep the uppercase key for compatibility, but use the
-            # npm_config spelling to make the per-run store effective.
-            "npm_config_store_dir": (
-                self._resolve_network_pnpm_store(workspace_dir)
-                if self._network_enabled
-                else SANDBOX_PNPM_STORE_PATH
-            ),
+            "PNPM_CONFIG_STORE_DIR": store,
+            "npm_config_store_dir": store,
             "PIP_USER": "1",
             "PYTHONPATH": ":".join(
                 path
@@ -570,7 +596,9 @@ class SandboxSkillScriptRunner:
                 if path
             ),
         }
-        if self._network_enabled and interpreter_args[0] == "bash":
+        if self._task_workspace is not None:
+            execution_environment["NEXENT_TASK_NETWORK"] = "online" if self._network_enabled else "offline"
+        elif self._network_enabled and interpreter_args[0] == "bash":
             with self._stage_lock:
                 self._ensure_network_pnpm_store(workspace_dir)
         result = self._run_script_process(
@@ -1099,14 +1127,21 @@ class _ToolBridge:
     @contextmanager
     def execution_context(self):
         """Retain the current Python execution context only while it is active."""
+        from nexent.core.agents.sandbox.run_state import callback_owner, python_owner
+
         execution_id = secrets.token_hex(16)
+        owner = object()
+        context = copy_context()
+        context.run(callback_owner.set, owner)
         with self._context_lock:
             if self._closed:
                 raise ValueError("Tool bridge execution context is closed")
-            self._execution_contexts[execution_id] = (copy_context(), dict(self._tools))
+            self._execution_contexts[execution_id] = (context, dict(self._tools))
+        token = python_owner.set(owner)
         try:
             yield execution_id
         finally:
+            python_owner.reset(token)
             with self._context_lock:
                 self._execution_contexts.pop(execution_id, None)
 
@@ -1821,6 +1856,7 @@ class _JupyterKernelLease:
     _task_workspace: SandboxWorkspace | None = None
     _docker_references = None
     _task_state = None
+    _task_network_enabled = False
 
     def __init__(
         self,
@@ -1865,7 +1901,8 @@ class _JupyterKernelLease:
                 raise PermissionError("Invalid sandbox callback port")
         self.run_code_raise_errors(
             "import runpy as _nexent_runpy\n"
-            f"_nexent_runpy.run_path('/usr/local/libexec/nexent/task_guard.py')['confine']({root}, callback_port={port})"
+            f"_nexent_runpy.run_path('/usr/local/libexec/nexent/task_guard.py')['confine']("
+            f"{root}, callback_port={port}, network_enabled={self._task_network_enabled})"
         )
         self._task_workspace = workspace
 
@@ -2262,7 +2299,9 @@ class _JupyterKernelLease:
         if getattr(self, "_nexent_online_user_site", False):
             code_action = _ONLINE_USER_SITE_BOOTSTRAP + code_action
         if self._task_state is not None:
-            with self._task_state.reserve(write=True):
+            from nexent.core.agents.sandbox.run_state import python_owner
+
+            with self._task_state.reserve(write=True, owner=python_owner.get()):
                 self._validate_task()
                 try:
                     result = self.run_code_raise_errors(code_action)
@@ -3147,6 +3186,7 @@ class SandboxPoolManager:
                     lease._assert_docker_generation = environment.assert_docker_generation
                     lease._generation = environment.generation
                     lease._journal_kernel = True
+                lease._task_network_enabled = config.network_disabled is False
                 lease._confine_task(environment.task_workspace)
                 lease._task_state = config.task_state
                 lease._validate_task = environment._validate
@@ -3220,6 +3260,7 @@ class SandboxPoolManager:
                     raise RuntimeError('Kubernetes sandbox requires the fixed owner callback route')
                 lease = _install_host_tool_bridge(lease, logger_, config.host_tool_timeout_seconds, cancellation_scope)
             if environment is not None and environment.task_workspace is not None:
+                lease._task_network_enabled = config.network_disabled is False
                 lease._confine_task(environment.task_workspace)
                 lease._task_state = config.task_state
                 lease._validate_task = environment._validate

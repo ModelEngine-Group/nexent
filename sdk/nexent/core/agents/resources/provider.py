@@ -224,7 +224,7 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
         def execute(**arguments):
             if state is None:
                 return run_script(arguments)
-            with state.exclusive():
+            with state.reserve(write=True):
                 result = run_script(arguments)
                 after_script(result)
                 return result
@@ -233,7 +233,12 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
             check()
             runner = self._get_sandbox_script_runner(session, parallel, host_tools_exist)
             started = time.time()
-            result = runner(**arguments, check_cancelled=check)
+            try:
+                result = runner(**arguments, check_cancelled=check)
+            except BaseException:
+                if state is not None and runner.execution_pending:
+                    state.freeze()
+                raise
             facts.record("run_skill_script", runner.execution_backend, started)
             return result
 

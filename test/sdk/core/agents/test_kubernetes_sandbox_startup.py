@@ -157,3 +157,24 @@ def test_ready_fact_failure_never_publishes_a_usable_connection(startup):
         backend.ensure_system(owner, profile)
     assert not backend._connections
     tls.close.assert_called_once()
+
+
+@pytest.mark.parametrize("drift", ["service", "before", "ready"])
+def test_resume_rejects_replaced_gateway_without_recreating_resources(startup, drift):
+    backend, owner, profile, api, runtime, pod, process, _ = startup
+    api.read_namespaced_service.return_value = api.create_namespaced_service.return_value
+    backend.resume_gateway = {"epoch": owner.epoch, "generation": backend.generation(pod),
+                              "service_uid": "service-uid", "certificate": "test"}
+    if drift == "service":
+        backend.resume_gateway["service_uid"] = "other"
+    elif drift == "before":
+        backend.resume_gateway["generation"] = "other"
+    else:
+        changed = deepcopy(pod)
+        changed["status"]["containerStatuses"][0]["restartCount"] += 1
+        api.read_namespaced_pod.side_effect = [runtime, pod, changed]
+    with pytest.raises(SandboxGenerationChangedError):
+        backend.ensure_system(owner, profile)
+    api.create_namespaced_pod.assert_not_called()
+    api.create_namespaced_service.assert_not_called()
+    process.run.assert_not_called()

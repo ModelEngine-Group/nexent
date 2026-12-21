@@ -130,7 +130,7 @@ def test_last_shared_run_does_not_retire_live_pod(pair):
     p.api.delete_namespaced_service.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["live", "active", "service", "restart", "absent", "mismatch", "lost", "process"])
+@pytest.mark.parametrize("case", ["live", "active", "service", "restart", "absent", "mismatch", "lost", "process", "deleting", "still_running", "path", "owner"])
 def test_unproved_recovery_keeps_task_and_peer(pair, case):
     p = pair
     if case == "process":
@@ -147,10 +147,18 @@ def test_unproved_recovery_keeps_task_and_peer(pair, case):
         p.tls.http.get.side_effect = [Mock(status_code=404)]
     if case == "mismatch":
         p.tls.http.get.side_effect = [Mock(status_code=200, json=lambda: {"id": "peer"})]
+    if case == "deleting":
+        p.service["metadata"]["deletionTimestamp"] = "now"
+    if case == "still_running":
+        p.tls.http.get.side_effect = [Mock(status_code=200, json=lambda: {"id": KERNEL}), Mock(status_code=200)]
+    if case == "owner":
+        p.engine.resume_gateway = {"service_uid": "unexpected"}
+    if case == "path":
+        p.engine.workspace_root = p.path
     if case == "lost":
         p.tls.http.delete.return_value.status_code = 404
     p.engine.recover()
-    if case not in ("lost", "process"):
+    if case not in ("lost", "process", "still_running"):
         p.tls.http.delete.assert_not_called()
     assert p.journal.read_run("a" * 32).phase != "TERMINAL"
     assert p.journal.read_run("b" * 32).phase == "ACTIVE"
@@ -178,3 +186,77 @@ def test_lost_gateway_reply_freezes_only_its_run(pair):
     assert p.journal.read_run("b" * 32).phase == "ACTIVE"
     p.api.delete_namespaced_pod.assert_not_called()
     p.fail.assert_not_called()
+
+
+def test_shared_scan_rotates_after_deadline(pair, monkeypatch):
+    from runtime import sandbox_recovery
+
+    p = pair
+    p.life.unknown(p.holder)
+    p.facts.record_process_stopped()
+    first, second = p.engine._run_paths()
+    original = p.journal.read_run
+    clock = Mock(return_value=0)
+
+    def read(run):
+        if run == first.stem:
+            clock.return_value = 11
+        return original(run)
+
+    monkeypatch.setattr(p.journal, "read_run", read)
+    monkeypatch.setattr(sandbox_recovery, "time", SimpleNamespace(monotonic=clock))
+    with pytest.raises(SandboxCoordinationUnknown, match="deadline"):
+        p.engine._recover_shared_executions(p.owner, p.facts.read("old"), 10, {})
+    assert p.engine._run_paths() == [second, first]
+    p.tls.http.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("changes", [
+    {"gateway": {}}, {"execution_refs": []}, {"execution_refs": {"unknown": None}},
+    {"gateway": None}, {"execution_refs": {"process:" + "a" * 32: "42:42"}},
+])
+def test_invalid_shared_receipt_is_never_recovered(pair, changes):
+    record = pair.journal.read_run("a" * 32)
+    with pytest.raises(SandboxCoordinationUnknown, match="Invalid shared"):
+        replace(record, **changes).validate()
+
+
+def test_lifecycle_rejects_cross_holder_rebinding_and_frozen_admission(pair):
+    p = pair
+    pin = {"generation": "sandbox:cid:1", "service_uid": "service", "certificate": "test"}
+    with pytest.raises(SandboxCoordinationUnknown, match="Skill holder"):
+        p.life.bind_process(p.holder, ("12", "13"), **pin)
+    with pytest.raises(SandboxCoordinationUnknown, match="not available"):
+        p.life.bind_kernel(p.holder, KERNEL, **pin)
+    p.life.unknown(p.holder)
+    with pytest.raises(SandboxCoordinationUnknown):
+        p.life.begin("process")
+    assert p.journal.read_run("a" * 32).execution_refs == {p.holder: KERNEL}
+
+
+def test_gateway_handoff_rejects_unproven_or_conflicting_owner(pair):
+    p = pair
+    facts = p.new.owner_facts
+    old = p.facts.read("old")
+    pin = old["gateway"]
+    with pytest.raises(SandboxCoordinationUnknown, match="predecessor"):
+        facts.pin_gateway(pin, previous=old)
+    with pytest.raises(SandboxCoordinationUnknown, match="not ready"):
+        facts.pin_gateway(pin)
+    p.facts.record_process_stopped()
+    old = p.facts.read("old")
+    facts.pin_gateway(pin, previous=old)
+    with pytest.raises(SandboxCoordinationUnknown, match="predecessor changed"):
+        facts.pin_gateway(pin, previous={**old, "pod_uid": "other"})
+    with pytest.raises(SandboxCoordinationUnknown, match="gateway changed"):
+        facts.pin_gateway({**pin, "service_uid": "other"})
+    with pytest.raises(SandboxCoordinationUnknown, match="owner facts"):
+        facts.validate({**old, "gateway": {}})
+    assert facts.read("new")["gateway"] == pin
+
+
+def test_unconfirmed_scan_checks_deadline_and_ignores_other_owners(pair):
+    with pytest.raises(SandboxCoordinationUnknown, match="deadline"):
+        pair.engine._has_unconfirmed_shared_task(pair.owner, time.monotonic() - 1)
+    assert not pair.engine._has_unconfirmed_shared_task(pair.new.owner, time.monotonic() + 3)
+    assert pair.engine._has_unconfirmed_shared_task(pair.owner, time.monotonic() + 3)

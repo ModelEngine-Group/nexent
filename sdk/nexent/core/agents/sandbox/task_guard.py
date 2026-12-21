@@ -44,7 +44,7 @@ def _check_descriptors():
             raise PermissionError("Shared task has an open file or directory")
 
 
-def confine(root: str, *, callback_port=None):
+def confine(root: str, *, callback_port=None, network_enabled=False):
     """Constrain this thread and future children. Never grant the shared mount."""
     abi = launcher.check_identity()
     if abi < 4:
@@ -86,6 +86,17 @@ def confine(root: str, *, callback_port=None):
                 launcher._protected(fd)
                 rights[fd] = read | launcher._EXECUTE
         ports = () if callback_port is None else (callback_port,)
+        if network_enabled is True:
+            # Web downloads need DNS and CA roots, never the gateway or arbitrary local ports.
+            ports += (80, 443)
+            for path in ("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ssl/certs"):
+                try:
+                    fd = os.open(path, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
+                except FileNotFoundError:
+                    continue
+                stack.callback(os.close, fd)
+                launcher._protected(fd)
+                rights[fd] = read if path.endswith("/certs") else launcher._READ_FILE
         launcher.restrict({}, abi, listing=False, rights=rights, tcp_ports=ports)
 
 
@@ -125,7 +136,7 @@ if __name__ == "__main__":
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
         sys.exit(125)
     workspace = sys.argv[1]
-    confine(workspace)
+    confine(workspace, network_enabled=os.environ.pop("NEXENT_TASK_NETWORK", "") == "online")
     os.environ["TMPDIR"] = workspace + "/tmp"
     os.chdir(workspace + "/outputs")
     sys.exit(supervise(sys.argv[3:], int(sys.argv[2])))

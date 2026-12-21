@@ -3,7 +3,13 @@
 """Shared run ownership and workspace coordination, independent of tool authorization."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Lock
+
+
+# Only the bridge's saved host context receives the matching capability.
+callback_owner = ContextVar("sandbox_callback_owner", default=None)
+python_owner = ContextVar("sandbox_python_owner", default=None)
 
 
 class SandboxRunState:
@@ -16,7 +22,7 @@ class SandboxRunState:
         self._frozen = False
         self._owns_hold = False
         self._readers = 0
-        self._writer = False
+        self._writer = None
         self._generation = None
         self._pending = {}
 
@@ -68,20 +74,27 @@ class SandboxRunState:
         return pending, outcome
 
     @contextmanager
-    def reserve(self, *, write=False):
+    def reserve(self, *, write=False, owner=None):
         with self._lock:
-            if self._closed or self._frozen or self._writer or (write and self._readers):
+            parent = self._writer
+            if (self._closed or self._frozen or (parent and parent is not callback_owner.get())
+                    or (write and self._readers)):
                 raise RuntimeError("Sandbox workspace busy or retained")
-            if write:
-                self._writer = True
+            # A synchronous callback borrows the writer, even for a read.
+            if write or parent:
+                self._writer = current = owner or object()
             else:
                 self._readers += 1
         try:
             yield
         finally:
             with self._lock:
-                if write:
-                    self._writer = False
+                if write or parent:
+                    if self._writer is current:
+                        self._writer = parent
+                    else:
+                        # A callback outlived its submitting execution.
+                        self._frozen = self.root._retain_workspace = True
                 else:
                     self._readers -= 1
 

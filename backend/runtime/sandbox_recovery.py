@@ -126,6 +126,7 @@ class SandboxRuntimeRecovery:
         workspace = KubernetesWorkspace(self.workspace_root, owner, execution_gid=1000)
         for path in self._run_paths():
             timeout()
+            self._run_cursor = path
             record = self.journal.read_run(path.stem)
             if (not record or record.phase not in ('ACTIVE', 'UNKNOWN') or not record.gateway
                     or SandboxOwner(**record.owner) != owner):

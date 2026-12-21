@@ -88,6 +88,7 @@ def confirm_session_exit(api, name, namespace, reference, deadline):
 class KubernetesProcessAdapter:
     def __init__(self, backend, owner, profile, generation: str, *, check_cancelled=lambda: None,
                  run_lifecycle=None, gateway=None):
+        self.execution_pending = False
         self.gateway = gateway
         self.backend, self.owner, self.profile = backend, owner, profile
         self.generation = generation
@@ -174,6 +175,7 @@ class KubernetesProcessAdapter:
             try:
                 # The request may commit remotely even if opening its stream fails.
                 attempted = True
+                self.execution_pending = stop_on_cancel
                 ws = stream(api.connect_get_namespaced_pod_exec, self.backend.resource_name(self.owner),
                             self.owner.namespace, container='sandbox', command=command,
                             stderr=True, stdout=True, stdin=stop_on_cancel, tty=False, binary=True,
@@ -199,6 +201,7 @@ class KubernetesProcessAdapter:
                 if type(exit_code) is not int or not 0 <= exit_code <= 255:
                     raise RuntimeError('Sandbox exec closed without a definitive exit status')
                 exited = True
+                self.execution_pending = False
                 self._assert_generation(api)
                 if cancelled is not None:
                     raise cancelled
@@ -210,6 +213,7 @@ class KubernetesProcessAdapter:
                 finally:
                     if holder is not None:
                         if exited or not attempted or (reference and self._session_stopped(reference)):
+                            self.execution_pending = False
                             self.run_lifecycle.finish(holder)
                         else:
                             self.run_lifecycle.unknown(holder)

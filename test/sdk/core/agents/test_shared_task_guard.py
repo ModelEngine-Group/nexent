@@ -6,7 +6,7 @@ from concurrent.futures import CancelledError
 from pathlib import PurePosixPath
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, mock_open
 
 import pytest
 from nexent.core.agents.resources.workspace import SandboxWorkspace, WorkspaceResources
@@ -63,6 +63,10 @@ def test_kernel_replacement_confines_before_restoring_state(resources, mocker):
     kernel = object.__new__(execution._JupyterKernelLease)
     kernel._task_workspace = resources.workspace_mapping
     kernel._requests = Mock()
+    kernel._requests.delete.return_value.status_code = 204
+    kernel._assert_docker_generation, kernel._docker_references = Mock(), Mock()
+    kernel._generation = ("container", "start")
+    kernel._journal_kernel = True
     kernel._logger = Mock()
     kernel._create_kernel = Mock(return_value="new")
     kernel._build_channels_url = Mock()
@@ -76,6 +80,14 @@ def test_kernel_replacement_confines_before_restoring_state(resources, mocker):
                      side_effect=lambda *args, label=name: order.append(label))
     kernel._replace_kernel_and_restore_state()
     assert order == ["guard", "send_variables", "send_tools", "workspace"]
+    kernel._docker_references.add.assert_called_once_with(kernel._generation, "kernel", "new", "old")
+    kernel._requests.delete.return_value.status_code = 404
+    with pytest.raises(RuntimeError, match="unconfirmed"):
+        kernel._replace_kernel_and_restore_state()
+    kernel._requests.delete.return_value.status_code = 204
+    kernel._closed = False
+    kernel.cleanup()
+    kernel._docker_references.finish.assert_called_once_with("new")
 
 
 def test_workspace_drift_stops_before_bootstrap(resources):
@@ -154,6 +166,7 @@ def test_docker_lost_stream_releases_only_after_original_exit(resources, mocker)
     lease.cancellation_scope = RunCancellationScope()
     runner = execution.SandboxSkillScriptRunner(owner, workspace_mapping=resources.workspace_mapping,
                                                environment_lease=lease)
+    runner.cleanup = Mock()
     with pytest.raises(OSError, match="lost"):
         runner._run_script_process(["python", "test.py"])
     lease.close()
@@ -169,9 +182,11 @@ def test_docker_lost_stream_releases_only_after_original_exit(resources, mocker)
     api.exec_inspect.return_value["ExitCode"] = False
     lease._reconcile_docker_executions()
     release.assert_not_called()
+    runner.cleanup.assert_not_called()
     api.exec_inspect.return_value["ExitCode"] = 130
     lease._reconcile_docker_executions()
     lease._reconcile_docker_executions()
+    runner.cleanup.assert_called_once_with()
     release.assert_called_once_with(lease)
     assert api.exec_start.call_count == 1
 
@@ -221,3 +236,281 @@ def test_only_own_group_is_stopped_before_reaping(mode, expected, mocker):
     assert task_guard.supervise(["python", "run.py"], 0 if mode == "timeout" else 3) == expected
     assert launch.call_args.kwargs["start_new_session"]
     child.wait.assert_called_once_with()
+
+
+@pytest.mark.skipif(task_guard.sys.platform != "linux", reason="Linux syscall and descriptor ABI")
+@pytest.mark.parametrize("online", [False, True])
+def test_task_policy_grants_only_pinned_paths_and_callback(resources, mocker, online):
+    import ctypes
+    import errno
+    import os
+
+    launcher = task_guard.launcher
+    libc = mocker.patch.object(ctypes, "CDLL").return_value
+    libc.prctl.return_value = 0
+    mocker.patch.object(launcher, "open", mock_open(read_data="CapEff: 0\nCapPrm: 0\n"), create=True)
+    history = Mock()
+    mocker.patch.dict(task_guard.sys.modules, {"IPython": Mock(get_ipython=lambda: SimpleNamespace(history_manager=history))})
+    fs = mocker.patch.object(launcher, "os", wraps=os)
+    mocker.patch.object(task_guard, "os", fs)
+    for key in ("O_PATH", "O_DIRECTORY", "O_CLOEXEC", "O_NOFOLLOW"):
+        setattr(fs, key, getattr(os, key))
+    fs.getresuid.return_value = (1000,) * 3
+    fs.geteuid.return_value = 1000
+    fs.listdir.return_value = ["11"]
+
+    def inspect_fd(fd):
+        if fd == 11:
+            raise OSError(errno.EBADF, "closed")
+        return SimpleNamespace(st_uid=0, st_mode=0o40750)
+
+    fs.fstat.side_effect = inspect_fd
+    fs.open.side_effect = [21, FileNotFoundError(), 22, 23, 24, 25, 26, FileNotFoundError(), 27]
+    fs.close = Mock()
+    paths, rights, ports = {}, {}, []
+
+    def syscall(number, *args):
+        if number == launcher._OPENAT2:
+            parent, name, how, _ = args
+            if name == b"skills":
+                ctypes.set_errno(errno.ENOENT)
+                return -1
+            assert how._obj.resolve & launcher._NO_SYMLINKS
+            if parent != -100:
+                assert how._obj.resolve & launcher._BENEATH
+            paths[name] = 30 + len(paths)
+            return paths[name]
+        if number == launcher._CREATE_RULESET:
+            return 5 if args[-1] == 1 else 60
+        if number == launcher._ADD_RULE:
+            fd, kind, ref, _ = args
+            assert fd == 60
+            if kind == 2:
+                ports.append(ref._obj[1])
+            else:
+                rights[ref._obj.fd] = ref._obj.access
+            return 0
+        assert number == launcher._RESTRICT_SELF and args[0] == 60
+        return 0
+
+    libc.syscall.side_effect = syscall
+    task_guard.confine(str(resources.workspace_mapping.container_root), callback_port=5014, network_enabled=online)
+    history.save_thread.stop.assert_called_once()
+    history.db.close.assert_called_once()
+    assert not history.enabled
+    assert set(ports) == ({5014, 80, 443} if online else {5014})
+    assert rights[paths[b"inputs"]] == launcher._READ_FILE | launcher._READ_DIR
+    assert all(rights[paths[name]] & launcher._WRITE_FILE for name in (b"outputs", b"tmp", b".cache"))
+    assert rights[21] & launcher._EXECUTE and not rights[21] & launcher._WRITE_FILE
+    assert not (set(paths.values()) - {paths[n] for n in (b"inputs", b"outputs", b"tmp", b".cache")}) & rights.keys()
+    network_files = [25, 26, 27] if online else []
+    assert all(not rights[fd] & launcher._WRITE_FILE for fd in network_files)
+    assert sorted(c.args[0] for c in fs.close.call_args_list) == sorted([*paths.values(), 21, 22, 23, 24, 60, *network_files])
+
+
+def test_supervisor_forwards_only_confirmed_session(mocker):
+    os = mocker.patch.object(task_guard, "os")
+    mocker.patch.object(task_guard, "signal")
+    os.waitid.side_effect = [None, object()]
+    os.read.return_value = b"1"
+    mocker.patch.object(task_guard.select, "select", side_effect=[([], [], []), ([0], [], [])])
+    launch = mocker.patch.object(task_guard.subprocess, "Popen")
+    child = launch.return_value
+    child.returncode = 0
+    assert task_guard.supervise(["--confirm-session", "python", "script"], 3) == 0
+    assert launch.call_args.args[0] == ["python", "script"]
+    os.write.assert_called_once_with(child.stdin.fileno(), b"1")
+    child.wait.assert_called_once()
+
+
+@pytest.mark.parametrize("preexisting", [True, False])
+def test_reconciliation_requires_exit_and_final_file_state(preexisting):
+    from nexent.core.agents.sandbox.run_state import SandboxRunState
+
+    root = SimpleNamespace(_retain_workspace=preexisting)
+    state = SandboxRunState(root)
+    pending = Mock(reconciling=False)
+    state._pending["original"] = pending
+    with state.reserve():
+        state.freeze()
+        assert not state.reconcile_pending("original", lambda _: "committed")
+    assert state.pending is pending
+    assert not state.reconcile_pending("original", lambda _: "unknown")
+    pending.release_reconciled.assert_not_called()
+    assert state.reconcile_pending("original", lambda _: "partial") == (pending, "partial")
+    pending.release_reconciled.assert_called_once_with()
+    assert root._retain_workspace is preexisting
+    assert state.pending is None
+    with state.reserve():
+        state.close()
+    assert root._retain_workspace
+
+
+def test_only_current_python_callback_may_borrow_writer():
+    from contextvars import Context
+    from threading import Lock
+
+    from nexent.core.agents.sandbox.run_state import SandboxRunState
+
+    state = SandboxRunState(SimpleNamespace(_retain_workspace=False))
+    bridge = object.__new__(execution._ToolBridge)
+    bridge._context_lock, bridge._closed, bridge._execution_contexts = Lock(), False, {}
+    kernel = object.__new__(execution._JupyterKernelLease)
+    kernel._task_state, kernel._validate_task = state, Mock()
+    kernel._nexent_tool_bridge = bridge
+
+    def skill():
+        with state.reserve(write=True):
+            with pytest.raises(RuntimeError), state.reserve(write=True):
+                pytest.fail("concurrent writer admitted")
+            return 42
+
+    def submit(code):
+        if code == "invoke":
+            with pytest.raises(RuntimeError):
+                Context().run(skill)
+            return bridge._invoke_tool({"tool": "run_skill_script", "execution_id": next(iter(bridge._execution_contexts))})
+
+    bridge.register({"run_skill_script": skill})
+    kernel.run_code_raise_errors = submit
+    assert execution._execute_with_tool_context(kernel, "invoke") == 42
+    assert not bridge._execution_contexts and not state.root._retain_workspace
+    assert skill() == 42
+
+
+def test_stalled_docker_read_is_interrupted_and_retained(resources, mocker):
+    import socket
+
+    owner = Mock()
+    api = owner.container.client.api
+    api.exec_create.return_value = {"Id": "stalled"}
+    lease = execution.SandboxEnvironmentLease(owner, ("shared", "started"), Mock(), Mock(), None)
+    lease.task_workspace = resources.workspace_mapping
+    lease.cancellation_scope = RunCancellationScope()
+    runner = execution.SandboxSkillScriptRunner(owner, workspace_mapping=resources.workspace_mapping,
+                                                environment_lease=lease)
+    left, right = socket.socketpair()
+    with left, right:
+        left.settimeout(3)
+        api.exec_start.return_value = left
+        mocker.patch.object(execution, "_TASK_EXEC_GRACE", 0.05, create=True)
+
+        def stalled(sock):
+            lease.cancellation_scope.cancel()
+            assert right.recv(1) == b"0"
+            assert sock.recv(1) == b""
+            return []
+
+        mocker.patch.object(execution, "_docker_frames", stalled)
+        with pytest.raises(TimeoutError, match="transport"):
+            runner._run_script_process(["python", "script.py"])
+    assert runner.execution_pending
+    assert "stalled" in lease._pending_docker_execs
+    api.exec_start.assert_called_once()
+
+
+@pytest.mark.parametrize("online", [False, True])
+def test_shared_skill_uses_trusted_network_and_isolated_pnpm_store(resources, online):
+    mapping = resources.workspace_mapping
+    lease = Mock(task_workspace=mapping)
+    runner = execution.SandboxSkillScriptRunner(Mock(_nexent_backend="docker"), workspace_mapping=mapping, network_enabled=online,
+                                                environment_lease=lease)
+    runner._stage_skill = Mock(return_value=("skills/run.sh", "run.sh"))
+    runner._ensure_output_directory = Mock()
+    runner._ensure_network_pnpm_store = Mock()
+    runner._run_script_process = Mock(return_value=SimpleNamespace(exit_code=0, output=(b"ok", b"")))
+    runner(manager=Mock(), skill_name="example", script_path="run.sh", params="", tenant_id="t",
+           working_directory=None)
+    env = runner._run_script_process.call_args.kwargs["environment"]
+    expected = str(mapping.container_root / "tmp/pnpm-store") if online else "/opt/nexent/pnpm-store"
+    assert env["PNPM_CONFIG_STORE_DIR"] == env["npm_config_store_dir"] == expected
+    assert env["NEXENT_TASK_NETWORK"] == ("online" if online else "offline")
+    runner._ensure_network_pnpm_store.assert_not_called()
+
+
+def test_guard_refuses_untrusted_identity_or_paths(mocker):
+    import ctypes
+
+    launcher = task_guard.launcher
+    with pytest.raises(PermissionError):
+        launcher.check_support(1000, 2)
+    with pytest.raises(ValueError):
+        launcher.run_parts("/mnt/nexent/workdir/user/" + "a" * 32, "b" * 32)
+    fs = mocker.patch.object(launcher, "os")
+    fs.fstat.return_value = SimpleNamespace(st_uid=0, st_mode=0o777)
+    with pytest.raises(PermissionError):
+        launcher._protected(10)
+    mocker.patch.object(launcher, "sys", platform="linux")
+    with pytest.raises(PermissionError, match="platform"):
+        launcher.check_identity()
+    fs.uname.return_value.machine = "x86_64"
+    fs.getresuid.return_value = (0, 1000, 1000)
+    with pytest.raises(PermissionError, match="identity"):
+        launcher.check_identity()
+    fs.getresuid.return_value = (1000,) * 3
+    mocker.patch.object(ctypes, "CDLL").return_value.prctl.return_value = 0
+
+    mocker.patch.object(launcher, "open", mock_open(read_data="CapEff: 01\n"), create=True)
+    with pytest.raises(PermissionError, match="Privileged"):
+        launcher.check_identity()
+
+
+def test_docker_control_message_handles_partial_write_and_rejects_no_progress():
+    import socket
+
+    partial = SimpleNamespace(write=Mock(side_effect=[1, 1, 0]))
+    execution._docker_send(partial, b"ok")
+    assert bytes(partial.write.call_args.args[0]) == b"k"
+    with pytest.raises(OSError):
+        execution._docker_send(partial, b"0")
+    left, right = socket.socketpair()
+    with left, right, left.makefile("rb", buffering=0) as stream:
+        execution._docker_send(stream, b"0")
+        right.settimeout(1)
+        assert right.recv(1) == b"0"
+
+
+def test_guarded_docker_script_journals_until_verified_exit(resources, mocker):
+    owner = Mock()
+    api = owner.container.client.api
+    api.exec_create.return_value = {"Id": "owned"}
+    api.exec_inspect.return_value = {"ID": "owned", "ContainerID": "shared", "Running": False, "ExitCode": 0}
+    lease = execution.SandboxEnvironmentLease(owner, ("shared", "started"), Mock(), Mock(), None)
+    lease.task_workspace, lease.cancellation_scope = resources.workspace_mapping, RunCancellationScope()
+    lease.docker_references, lease.assert_docker_generation = Mock(), Mock()
+    runner = execution.SandboxSkillScriptRunner(owner, workspace_mapping=resources.workspace_mapping,
+                                                environment_lease=lease)
+    frames = mocker.patch("docker.utils.socket.frames_iter", return_value=[(1, b"result"), (2, b"log")])
+    result = runner._run_script_process(["python", "script.py"])
+    assert result.output == (b"result", b"log")
+    lease.docker_references.add.assert_called_once_with(lease.generation, "exec", "owned")
+    lease.docker_references.finish.assert_called_once_with("owned")
+    assert not runner.execution_pending
+    frames.return_value = [(1, b"x" * (16 * 1024 * 1024 + 1))]
+    with pytest.raises(RuntimeError, match="bounded"):
+        runner._run_script_process(["python", "script.py"])
+    assert runner.execution_pending and lease.docker_references.finish.call_count == 1
+
+
+def test_shared_skill_requires_mapping_and_cancellation_scope(resources):
+    lease = SimpleNamespace(task_workspace=resources.workspace_mapping, cancellation_scope=None)
+    with pytest.raises(PermissionError, match="workspace"):
+        execution.SandboxSkillScriptRunner(Mock(), environment_lease=lease)
+    runner = execution.SandboxSkillScriptRunner(Mock(), workspace_mapping=resources.workspace_mapping,
+                                                environment_lease=lease)
+    with pytest.raises(PermissionError, match="cancellation"):
+        runner._run_script_process(["python"])
+
+
+@pytest.mark.parametrize("exit_code", [0, -9])
+def test_supervisor_reaps_even_when_group_already_exited(mocker, exit_code):
+    fs = mocker.patch.object(task_guard, "os")
+    mocker.patch.object(task_guard, "signal")
+    fs.killpg.side_effect = ProcessLookupError()
+    mocker.patch.object(task_guard.select, "select", return_value=([], [], []))
+    child = mocker.patch.object(task_guard.subprocess, "Popen").return_value
+    child.stdin, child.returncode = None, exit_code
+    assert task_guard.supervise(["python"], 1) == (137 if exit_code else 0)
+    child.wait.assert_called_once()
+    mocker.patch.object(task_guard.select, "select", return_value=([0], [], []))
+    assert task_guard.supervise(["python"], 1) == 130
