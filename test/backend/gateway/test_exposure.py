@@ -162,6 +162,12 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     ("GET", "/api/ops/authorization"),
     ("GET", "/api/ops/scope"),
     ("GET", "/api/indices/kb/documents/error-info"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/delete"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/query"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/export"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/preview"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/alias-mappings"),
     ("GET", "/api/tag-libraries/documents/assignments"),
     ("PUT", "/api/tag-libraries/documents/assignments"),
 ])
@@ -169,6 +175,10 @@ def test_web_features_are_exposed_only_to_sessions(method, path):
     match = default_registry().match(method, path)
     assert match.target == "management"
     assert match.credential_kinds == ("session",)
+
+
+def test_triples_do_not_expose_graph_statistics():
+    assert default_registry().match("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/statistics") is None
 
 
 @pytest.mark.parametrize("operation", [

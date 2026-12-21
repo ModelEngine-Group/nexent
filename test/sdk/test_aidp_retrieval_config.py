@@ -38,7 +38,7 @@ def test_complete_payload_filters_channels(method):
         assert "hybrid_search_config" not in payload
     assert ("graph_search_config" in payload) == ("graph_search" in channels)
     if "graph_search" in channels:
-        assert payload["graph_search_config"] == {"graph_top_k": 2, "graph_score_threshold": 0, "graph_reranking_enable": True}
+        assert payload["graph_search_config"] == {"graph_top_k": 2, "graph_score_threshold": 0, "graph_reranking_enable": True, "with_logic_chain": True}
 
     # Default caps are omitted from the payload; AIDP fills in its own values.
     default_payload = build_payload(validate_config({"search_method": method, "multi_modal": False}), "query", ["kb"])
