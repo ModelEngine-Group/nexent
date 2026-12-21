@@ -86,6 +86,7 @@ def test_real_reader_no_label_or_hidden_code(tmp_path, objective):
     reason = inputs[0].evaluation_reason
     if objective:
         assert objective in reason and "wrong unit" in reason
+        assert "Simplified Chinese" in reason
     else:
         assert reason == "wrong unit"
     assert rows[0]["reason"] == "wrong unit"

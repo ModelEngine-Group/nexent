@@ -225,6 +225,11 @@ def export_batch(root, snapshot, rows, changes):
                 evidence["selected_findings"] = selected
         if snapshot.get("objective"):
             evidence["business_objective"] = snapshot["objective"]
+        if re.search(r"[一-龥]", query) or re.search(r"[一-龥]", snapshot.get("objective") or ""):
+            evidence["report_language"] = (
+                "Use Simplified Chinese for the user-facing issue summary, recommendation, "
+                "rationale and expected behavior. Preserve identifiers and output contracts."
+            )
         process = [s["reason"] for s in row.get("scores", []) if s.get("process_metrics") and s["reason"] != reason]
         if process:
             evidence["process_evidence"] = process

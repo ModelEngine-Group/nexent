@@ -34,6 +34,7 @@ import {
   reviewRejected,
 } from "@/lib/evolution";
 import type {
+  Change,
   EvolutionAttempt,
   EvolutionTask,
   TaskAction,
@@ -200,6 +201,66 @@ function HistoryDelta({ id, task }: { id: number; task: EvolutionTask }) {
   ) : query.error ? (
     <span>{e("restricted")}</span>
   ) : null;
+}
+
+function TaskExplanation({
+  lines,
+  excerpt,
+  label,
+}: {
+  lines: [string, string | undefined][];
+  excerpt?: Change["before"];
+  label: string;
+}) {
+  const e = useEvolutionText();
+  const { locale } = useEvolutionAccess();
+  const original = lines.filter(([, value]) => value);
+  if (!original.length) return null;
+  const foreign = (text?: string) =>
+    locale === "zh" &&
+    !!text &&
+    /[a-z]{3}/i.test(text) &&
+    !/[一-龥]/.test(text);
+  const render = ([key, value]: [string, string | undefined]) => (
+    <div key={key}>
+      {e(key)} · {value}
+    </div>
+  );
+  const untranslated = original.filter(([, value]) => foreign(value));
+  const rule =
+    typeof excerpt === "string" && /[一-龥]/.test(excerpt)
+      ? excerpt.trim()
+      : "";
+  return (
+    <>
+      {original.filter(([, value]) => !foreign(value)).map(render)}
+      {!!untranslated.length && (
+        <>
+          {rule && (
+            <div>
+              <strong>{e(label)}</strong>
+              <Typography.Paragraph
+                className="!mb-0 whitespace-pre-wrap break-words"
+                ellipsis={{
+                  rows: 4,
+                  expandable: true,
+                  symbol: e("expandRule"),
+                }}
+              >
+                {rule}
+              </Typography.Paragraph>
+            </div>
+          )}
+          <details>
+            <summary className="cursor-pointer text-[var(--color-brand)]">
+              {e("viewOriginalExplanation")}
+            </summary>
+            {untranslated.map(render)}
+          </details>
+        </>
+      )}
+    </>
+  );
 }
 
 function TaskDetail({
@@ -429,32 +490,45 @@ function TaskDetail({
                 {e("expected")} · {a.expected_answer}
               </div>
             )}
-            {(a?.diagnosis_category || a?.diagnosis) && (
-              <div>
-                {e("diagnosis")} · {a.diagnosis_category} {a.diagnosis}
-              </div>
-            )}
-            {a?.recommended_action && (
-              <div>
-                {e("recommendation")} · {a.recommended_action}
-              </div>
-            )}
+            <TaskExplanation
+              label="previousRule"
+              excerpt={
+                c?.delta?.component !== "skill_script"
+                  ? c?.delta?.before
+                  : undefined
+              }
+              lines={[
+                ["diagnosis", a?.diagnosis],
+                ["recommendation", a?.recommended_action],
+              ]}
+            />
             {!t.stop_reason && <DiagnosticGaps gaps={a?.gaps} />}
           </Flex>
         </Card>
         <Card title={e("changes")} size="small" loading={current.isLoading}>
           <Flex vertical gap={8}>
-            {a?.rationale && a.rationale !== t.suggestion?.summary && (
-              <div>
-                {e("rationale")} · {a.rationale}
-              </div>
-            )}
-            {a?.expected_behavior &&
-              a.expected_behavior !== t.suggestion?.summary && (
-                <div>
-                  {e("outcome")} · {a.expected_behavior}
-                </div>
-              )}
+            <TaskExplanation
+              label="proposedRule"
+              excerpt={
+                c?.delta?.component !== "skill_script"
+                  ? c?.delta?.after
+                  : undefined
+              }
+              lines={[
+                [
+                  "rationale",
+                  a?.rationale !== t.suggestion?.summary
+                    ? a?.rationale
+                    : undefined,
+                ],
+                [
+                  "outcome",
+                  a?.expected_behavior !== t.suggestion?.summary
+                    ? a?.expected_behavior
+                    : undefined,
+                ],
+              ]}
+            />
             {c?.cumulative_diff.map((d) => (
               <button
                 key={changeKey(d)}

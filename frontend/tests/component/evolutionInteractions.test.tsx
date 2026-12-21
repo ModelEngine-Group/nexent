@@ -52,6 +52,7 @@ vi.mock("@assistant-ui/react", async (importOriginal) => ({
 }));
 
 const api = vi.hoisted(() => ({
+  locale: "en",
   analyze: vi.fn(),
   diagnosisHistory: vi.fn(),
   diagnosisDetail: vi.fn(),
@@ -82,7 +83,7 @@ vi.mock("@/services/conversationService", async (importOriginal) => ({
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("next/navigation", () => ({
-  useParams: () => ({ locale: "en" }),
+  useParams: () => ({ locale: api.locale }),
   useRouter: () => ({ push: api.push }),
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -228,6 +229,7 @@ const task = {
   attempts,
 };
 beforeEach(() => {
+  api.locale = "en";
   api.canAccessRoute.mockReturnValue(false);
   api.analyze.mockClear();
   api.diagnosisHistory.mockReset().mockResolvedValue({ total: 0, items: [] });
@@ -2074,4 +2076,40 @@ it("passes reviewed trace material and a distinct control to the current candida
   ]);
   expect(JSON.stringify(payload)).not.toContain("prior answer");
   expect(payload).not.toHaveProperty("evaluation_set_id");
+});
+
+it("shows localized rules for a legacy English diagnosis in Chinese without changing the original", async () => {
+  api.locale = "zh";
+  api.canAccessRoute.mockReturnValue(true);
+  api.task.mockResolvedValue({
+    ...task,
+    attempts: attempts.map((a) => ({
+      ...a,
+      diagnosis_category: "instruction",
+      diagnosis: "The invoice rule mixes currencies.",
+      recommended_action: "Group the invoice amounts.",
+      rationale: "The old skill is responsible.",
+      expected_behavior: "Separate currencies.",
+    })),
+  });
+  const delta = {
+    ...changes[3],
+    before: "按首个币种累加",
+    after: "按币种分别汇总",
+  };
+  api.candidate.mockResolvedValue({
+    task_id: 5,
+    candidate_id: 14,
+    delta,
+    cumulative_diff: [delta],
+    actions: [],
+  });
+  mount(<TaskView id={5} />);
+  expect(await screen.findByText("previousRule")).toBeVisible();
+  expect(screen.getByText("proposedRule")).toBeVisible();
+  const raw = screen.getByText(/The invoice rule mixes currencies/);
+  expect(raw).not.toBeVisible();
+  expect(screen.queryByText(/instruction/)).toBeNull();
+  fireEvent.click(screen.getAllByText("viewOriginalExplanation")[0]);
+  await waitFor(() => expect(raw).toBeVisible());
 });
