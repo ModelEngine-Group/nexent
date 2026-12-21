@@ -47,8 +47,6 @@ class TestModelCatalogLoaderSmoke:
             "infer_provider_from_base_url",
             "MODEL_CATALOG_JSON_PATH",
         ):
-            # Note: MODEL_CATALOG_JSON_PATH lives in contracts.constants.environment; the loader
-            # re-exports it from the consts module so tests/mocks can patch it.
             assert hasattr(model_catalog_loader, name), f"Missing symbol: {name}"
 
     def test_load_catalog_succeeds_with_current_json(self):
