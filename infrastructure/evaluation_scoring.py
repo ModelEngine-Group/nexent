@@ -3,15 +3,22 @@
 """Score an Agent response with the published evaluation rules."""
 
 import ast
-import logging
 import json
+import logging
+import subprocess
+import sys
 from concurrent.futures import as_completed
 from contextlib import suppress
 from math import isfinite
+from pathlib import Path
 from typing import Any
 
-from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
+from contracts.constants.environment import (
+    EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS,
+    EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS,
+)
+from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from nexent.core.agents.prompt.evaluation import (
     compose_evaluator_run_prompt,
@@ -19,47 +26,79 @@ from nexent.core.agents.prompt.evaluation import (
 )
 from nexent.core.agents.sandbox.execution import _scan_shell_calls
 
+# Re-exported for the Management evaluation modules that historically import
+# the whitelist from this module.
+from infrastructure.evaluation_sandbox_runner import ALLOWED_BUILTINS  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_BUILTINS = {
-    "int": int,
-    "float": float,
-    "str": str,
-    "bool": bool,
-    "list": list,
-    "dict": dict,
-    "tuple": tuple,
-    "set": set,
-    "abs": abs,
-    "round": round,
-    "min": min,
-    "max": max,
-    "sum": sum,
-    "pow": pow,
-    "len": len,
-    "range": range,
-    "sorted": sorted,
-    "reversed": reversed,
-    "enumerate": enumerate,
-    "zip": zip,
-    "map": map,
-    "filter": filter,
-    "any": any,
-    "all": all,
-    "isinstance": isinstance,
-    "True": True,
-    "False": False,
-    "None": None,
-    "Exception": Exception,
-    "ValueError": ValueError,
-    "TypeError": TypeError,
-    "KeyError": KeyError,
-    "IndexError": IndexError,
-    "AttributeError": AttributeError,
-}
-
 _EVALUATOR_FILENAME = "<evaluator>"
+
+# Standalone child script that executes user code with the same builtins
+# whitelist. Spawned with ``python -I`` so the child cannot import repository
+# or site packages; the parent enforces the timeout by killing the process.
+_SANDBOX_RUNNER_PATH = Path(__file__).with_name("evaluation_sandbox_runner.py")
+
+
+def _run_evaluator_sandbox(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """Execute one evaluator payload in the sandbox child process.
+
+    Returns the child's result envelope, or a synthesised ``{"ok": False}``
+    envelope for timeout/crash/driver failures — never raises.  ``timeout``
+    bounds the whole child lifetime (startup included); on expiry the child
+    is killed, which is the only way to stop non-terminating user code.
+    """
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-I", str(_SANDBOX_RUNNER_PATH)],
+            input=json.dumps(payload),
+            capture_output=True,
+            encoding="utf-8",
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "ok": False,
+            "stage": "timeout",
+            "error_type": "TimeoutExpired",
+            "message": "sandbox execution exceeded the configured timeout",
+        }
+    except OSError as exc:
+        return {
+            "ok": False,
+            "stage": "driver",
+            "error_type": type(exc).__name__,
+            "message": str(exc),
+        }
+    stdout = (completed.stdout or "").strip()
+    if completed.returncode != 0 or not stdout:
+        stderr_tail = (completed.stderr or "").strip()[-500:]
+        return {
+            "ok": False,
+            "stage": "crash",
+            "error_type": "SandboxCrash",
+            "message": f"sandbox exited with code {completed.returncode}: {stderr_tail}",
+        }
+    try:
+        outcome = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        return {
+            "ok": False,
+            "stage": "crash",
+            "error_type": "SandboxCrash",
+            "message": f"sandbox produced invalid output: {exc}",
+        }
+    return outcome if isinstance(outcome, dict) else {
+        "ok": False,
+        "stage": "crash",
+        "error_type": "SandboxCrash",
+        "message": "sandbox produced a non-object result",
+    }
+
+
+def _effective_timeout(requested: float | None, default: float) -> float:
+    return float(requested) if requested is not None else float(default)
 
 _EVENT_LABELS: dict[str, str] = {
     "tool": "runtime_label_tool",
@@ -110,7 +149,7 @@ def _scan_evaluator_introspection(code: str) -> list[str]:
     return violations
 
 
-def validate_code_evaluator(code: str) -> None:
+def validate_code_evaluator(code: str, timeout: float | None = None) -> None:
     """Validate a code-type evaluator submission before DB persistence.
 
     Validators run in four sequential stages; the first failure aborts the
@@ -124,10 +163,13 @@ def validate_code_evaluator(code: str) -> None:
        similar dangerous primitives.  The evaluator sandbox *also* restricts
        ``__builtins__`` at runtime, so this stage + the next one form a
        defence-in-depth belt.
-    3. **Sandboxed trial exec** — run the code with a whitelisted ``__builtins__``
-       environment (``ALLOWED_BUILTINS`` + ``json``) and an empty locals dict.
-       ``NameError`` here means the user tried to import a module outside the
-       whitelist; any other ``Exception`` bubbles up as a validation message.
+    3. **Sandboxed trial exec** — run the code in an isolated child process
+       (``python -I``) with a whitelisted ``__builtins__`` environment
+       (``ALLOWED_BUILTINS`` + ``json``) and an empty locals dict, bounded by
+       a hard timeout.  The child is killed on expiry, so non-terminating
+       user code cannot freeze the service.  ``NameError`` here means the
+       user tried to import a module outside the whitelist; any other
+       ``Exception`` bubbles up as a validation message.
     4. **Function-signature** — after exec the callable must expose
        ``evaluate(query, expected, actual, runtime_events, **kwargs)``.
        If ``inspect.signature`` fails (C-level callables, partial
@@ -138,7 +180,13 @@ def validate_code_evaluator(code: str) -> None:
     All validation errors are immediate and raise an ``AppException``; on
     success a single summary log is emitted at INFO level so support teams
     can correlate unusual evaluator submissions with later runtime issues.
+
+    ``timeout`` (seconds) bounds the child process lifetime; ``None`` reads
+    the deployment default ``EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS``.
     """
+    effective_timeout = _effective_timeout(
+        timeout, EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS
+    )
     # Stage 1: pure-syntax check.  The error line number reported by the
     # exception is preserved verbatim so the user can jump to the problem.
     try:
@@ -162,96 +210,61 @@ def validate_code_evaluator(code: str) -> None:
             f"{', '.join(violations)}. Only pure Python functions are allowed.",
         )
 
-    # Stage 3: sandbox execution against the builtins whitelist.
-    # This verifies the user's top-level statements (imports, helpers, ...)
-    # actually work *before* being stored as DRAFT / PUBLISHED.
-    #
-    # Defence-in-depth (already enforced BEFORE this exec is reached):
-    #   1. compile() syntax check (stage 1) — trivial typos rejected first.
-    #   2. _scan_shell_calls() + _scan_evaluator_introspection() AST scans
-    #      (stage 2) — shell primitives and any ``__``-prefixed attribute/name
-    #      (object-introspection escapes) are rejected statically before ANY
-    #      code runs.
-    #   3. __builtins__ is restricted to the ALLOWED_BUILTINS whitelist
-    #      (int/float/str/list/dict/math/json.* + a dozen read-only helpers);
-    #      __import__, open, breakpoint, globals/locals are NOT in the dict
-    #      so any reference raises NameError immediately.
-    #   4. Stage 4 (below) then validates the exposed `evaluate()` signature
-    #      before the evaluator is persisted as DRAFT / PUBLISHED.
-    # Static-analysis suppression: this is a deliberate sandboxed exec used
-    # as a code-evaluator authoring facility; it is NOT generic code injection.
-    local_vars: dict = {}
-    try:
-        # Defence-in-depth (compile syntax check, AST shell-call scan, dunder
-        # introspection scan, ALLOWED_BUILTINS whitelist, evaluate() signature
-        # check) is applied BEFORE the evaluator reaches this call — see
-        # docstring.
-        # Compile the source to a code object first so ``exec`` never receives
-        # the raw, unvalidated user string directly (the same pure-syntax gate
-        # as stage 1); runtime execution stays inside the ALLOWED_BUILTINS
-        # sandbox.
-        exec(  # nosec B102  # NOSONAR
-            compile(code, _EVALUATOR_FILENAME, "exec"),
-            {"__builtins__": ALLOWED_BUILTINS, "json": json},
-            local_vars,
-        )
-    except NameError as e:
+    # Stages 3 + 4 run in the sandbox child process: the whitelisted trial
+    # exec and the evaluate() signature inspection are both driven by the
+    # user's code, so a non-terminating snippet must not be able to block
+    # the caller (historically the whole Management event loop).
+    outcome = _run_evaluator_sandbox(
+        {"mode": "validate", "code": code}, effective_timeout
+    )
+    if not outcome.get("ok"):
+        _raise_validation_error(outcome, effective_timeout)
+    result = outcome.get("result") or {}
+    logger.info(
+        "validate_code_evaluator: passed code_len=%s chars has_var_keyword=%s sig=%s",
+        len(code or ""),
+        bool(result.get("has_var_keyword")),
+        result.get("signature") or "<unknown>",
+    )
+
+
+def _raise_validation_error(outcome: dict[str, Any], timeout: float) -> None:
+    """Map a sandbox failure envelope to the authoring-time error message."""
+    stage = outcome.get("stage")
+    message = str(outcome.get("message") or "")
+    if stage == "timeout":
         raise AppException(
             ErrorCode.COMMON_VALIDATION_ERROR,
-            f"Code rejected — forbidden or undefined name: {e}. Only built-in Python functions are allowed.",
+            f"Code validation timed out after {timeout:g}s — remove unbounded "
+            f"loops or heavy computation from the evaluator code",
         )
-    except Exception as e:
+    if stage == "exec":
+        if outcome.get("error_type") == "NameError":
+            raise AppException(
+                ErrorCode.COMMON_VALIDATION_ERROR,
+                f"Code rejected — forbidden or undefined name: {message}. "
+                f"Only built-in Python functions are allowed.",
+            )
         raise AppException(
             ErrorCode.COMMON_VALIDATION_ERROR,
-            f"Code execution failed during validation: {e}",
+            f"Code execution failed during validation: {message}",
         )
-
-    # Stage 4: callable presence + parameter introspection.
-    # ``inspect`` is imported lazily because it is only used for code-type
-    # evaluators; 90% of runs use LLM evaluators so top-level import would be
-    # wasted.
-    import inspect
-
-    fn = local_vars.get("evaluate")
-    if not callable(fn):
+    if stage == "signature":
+        if outcome.get("error_type") == "MissingParameters":
+            raise AppException(
+                ErrorCode.COMMON_VALIDATION_ERROR,
+                f"'evaluate' function missing required parameters: {message}. "
+                f"Expected signature: evaluate(query, expected, actual, runtime_events, **kwargs=None)",
+            )
         raise AppException(
             ErrorCode.COMMON_VALIDATION_ERROR,
             "Code must define an 'evaluate(query, expected, actual, runtime_events)' function",
         )
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        # Introspection failed (C callable, partial, object with __call__,
-        # etc.).  We do not reject such callables here because they CAN be
-        # valid if the user accepts the runtime contract; the signature check
-        # is strictly a "fail early" hint, not a hard guarantee.
-        sig = None
-    if sig is not None:
-        required = ["query", "expected", "actual", "runtime_events"]
-        params = sig.parameters
-        # Presence of **kwargs means the function silently accepts unknown
-        # keyword arguments; consider it "covers everything" and disable the
-        # missing-parameter check.
-        has_var_keyword = any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-        )
-        missing = [name for name in required if name not in params]
-        if missing and not has_var_keyword:
-            raise AppException(
-                ErrorCode.COMMON_VALIDATION_ERROR,
-                "'evaluate' function missing required parameters: "
-                f"{', '.join(missing)}. Expected signature: evaluate(query, expected, actual, runtime_events, **kwargs=None)",
-            )
-    logger.info(
-        "validate_code_evaluator: passed code_len=%s chars has_var_keyword=%s sig=%s",
-        len(code or ""),
-        (sig is not None)
-        and any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        )
-        if sig
-        else False,
-        "<custom-callable>" if sig is None else str(sig),
+    # Sandbox infrastructure failure (process crash or spawn error) is not a
+    # user-code mistake; surface it as an internal error.
+    raise AppException(
+        ErrorCode.SYSTEM_INTERNAL_ERROR,
+        f"Code evaluator validation sandbox failed: {message}",
     )
 
 
@@ -674,40 +687,55 @@ def _run_code_evaluators(
     expected: str,
     actual: str,
     runtime_events: list[dict] | None,
+    timeout: float | None = None,
 ) -> tuple[dict, dict]:
     """Run code-type evaluators serially (pure Python, no I/O).
 
-    Each evaluator code snippet has already been validated at authoring
-    time by ``validate_code_evaluator()`` (4-stage pipeline: compile syntax →
-    AST shell-call scan → sandboxed trial exec → signature inspection).
-    The same ``ALLOWED_BUILTINS`` whitelist is re-applied here for runtime
-    parity with the authoring-validation environment.
+    Each evaluator code snippet runs in its own sandbox child process (the
+    same ``ALLOWED_BUILTINS`` whitelist as authoring-time validation, plus a
+    hard timeout that kills the child).  A timed-out or crashing evaluator
+    records a zero score with an explicit reason so the case keeps running —
+    one bad evaluator must not freeze the evaluation worker.  ``timeout``
+    (seconds, per evaluator) defaults to
+    ``EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS``.
     """
+    effective_timeout = _effective_timeout(
+        timeout, EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS
+    )
     scores: dict[str, float] = {}
     reasons: dict[str, str] = {}
     for eid, ev in code_evals.items():
         name = ev["name"]
-        try:
-            local_vars = {}
-            # Compile first so ``exec`` never receives the raw stored string
-            # directly; authoring-time validation already gated the same source.
-            exec(  # nosec B102  # NOSONAR
-                compile(ev["code"], _EVALUATOR_FILENAME, "exec"),
-                {"__builtins__": ALLOWED_BUILTINS, "json": json},
-                local_vars,
-            )
-            fn = local_vars.get("evaluate")
-            result = fn(
-                query=query,
-                expected=expected,
-                actual=actual,
-                runtime_events=runtime_events or [],
-            )
+        outcome = _run_evaluator_sandbox(
+            {
+                "mode": "evaluate",
+                "code": ev["code"],
+                "query": query or "",
+                "expected": expected or "",
+                "actual": actual or "",
+                "runtime_events": runtime_events or [],
+            },
+            effective_timeout,
+        )
+        if outcome.get("ok"):
+            result = outcome.get("result") or {}
             scores[name] = float(result.get("score", 0))
             reasons[name] = str(result.get("reason", ""))
-        except Exception as exc:
+        else:
             scores[name] = 0.0
-            reasons[name] = f"Code evaluator error: {exc}"
+            if outcome.get("stage") == "timeout":
+                reasons[name] = f"Code evaluator timed out after {effective_timeout:g}s"
+                logger.warning(
+                    "Code evaluator timed out and was terminated: "
+                    "evaluator=%s evaluator_id=%s timeout_seconds=%s",
+                    name,
+                    eid,
+                    effective_timeout,
+                )
+            else:
+                reasons[name] = (
+                    f"Code evaluator error: {outcome.get('message') or outcome.get('stage')}"
+                )
     return scores, reasons
 
 

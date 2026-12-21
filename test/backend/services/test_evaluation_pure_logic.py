@@ -3,13 +3,19 @@
 """Unit tests for evaluation scoring and code validation."""
 
 import inspect
+import time
 
 import pytest
-
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from management.services.evaluation.scoring import _is_all_pass, validate_code_evaluator
+from management.services.evaluation.scoring import (
+    _is_all_pass,
+    _run_code_evaluators,
+    validate_code_evaluator,
+)
+
+from infrastructure import evaluation_sandbox_runner
 
 
 class TestIsAllPass:
@@ -135,6 +141,10 @@ def evaluate(query, expected):
         validate_code_evaluator(_GOOD_EVAL_EXACT_4_PARAMS)
 
     def test_stage4_non_introspectable_callable_allowed(self, monkeypatch):
+        # Validation runs user code in a sandbox child process, so an
+        # in-process inspect monkeypatch cannot reach it any more. Exercise
+        # the runner's signature stage directly: the introspection failure
+        # must fall back to accepting the callable.
         signature = inspect.signature
 
         def reject_evaluator_signature(callable_object, *args, **kwargs):
@@ -143,7 +153,12 @@ def evaluate(query, expected):
             return signature(callable_object, *args, **kwargs)
 
         monkeypatch.setattr(inspect, "signature", reject_evaluator_signature)
-        validate_code_evaluator(_GOOD_EVAL_EXACT_4_PARAMS)
+        outcome = evaluation_sandbox_runner.run_payload(
+            {"mode": "validate", "code": _GOOD_EVAL_EXACT_4_PARAMS}
+        )
+        assert outcome["ok"] is True
+        assert outcome["result"]["signature_introspectable"] is False
+        assert outcome["result"]["signature"] == "<custom-callable>"
 
 
 # ---------------------------------------------------------------------------
@@ -154,3 +169,171 @@ def evaluate(query, expected):
 def test_default_pass_threshold_is_half():
     """Keep the default threshold aligned with the fallback assertions."""
     assert DEFAULT_PASS_THRESHOLD == 0.5
+
+
+# ---------------------------------------------------------------------------
+# 7. Regression – user evaluator code must run in a killed-on-timeout child
+# ---------------------------------------------------------------------------
+
+# Reproduces the audit defect: top-level `while True: pass` used to freeze the
+# whole Management event loop (validation) and the evaluation worker
+# (scoring) because exec ran in-process without any timeout.
+_INFINITE_TOP_LEVEL_LOOP = """
+while True:
+    pass
+
+
+def evaluate(query, expected, actual, runtime_events):
+    return {"score": 1.0, "reason": "unreachable"}
+"""
+
+# Bounded loop that still exceeds the 1s test timeout (~2.7s measured).
+_SLOW_FINITE_TOP_LEVEL_LOOP = """
+total = 0
+for i in range(150_000_000):
+    total = total + i
+
+
+def evaluate(query, expected, actual, runtime_events):
+    return {"score": 1.0, "reason": "done"}
+"""
+
+_CODE_STRICT_EQUALITY = """
+def evaluate(query, expected, actual, runtime_events, **kwargs):
+    score = 1.0 if expected == actual else 0.0
+    return {"score": score, "reason": "strict equality"}
+"""
+
+_CODE_COUNTS_RUNTIME_EVENTS = """
+def evaluate(query, expected, actual, runtime_events, **kwargs):
+    return {"score": float(len(runtime_events)), "reason": "counted"}
+"""
+
+_CODE_RAISES_VALUE_ERROR = """
+def evaluate(query, expected, actual, runtime_events):
+    raise ValueError("boom")
+"""
+
+_CODE_RETURNS_NON_DICT = """
+def evaluate(query, expected, actual, runtime_events):
+    return 5
+"""
+
+_CODE_INFINITE_EVALUATE_LOOP = """
+def evaluate(query, expected, actual, runtime_events):
+    x = 0
+    while True:
+        x = x + 1
+"""
+
+
+class TestCodeEvaluatorSandboxIsolation:
+    """Non-terminating or crashing user code stays bounded and isolated."""
+
+    def test_validation_infinite_loop_times_out(self):
+        start = time.monotonic()
+        with pytest.raises(AppException) as exc_info:
+            validate_code_evaluator(_INFINITE_TOP_LEVEL_LOOP, timeout=1.0)
+        elapsed = time.monotonic() - start
+        assert exc_info.value.error_code == ErrorCode.COMMON_VALIDATION_ERROR
+        assert "timed out" in exc_info.value.message
+        # Pre-fix this call never returned; keep the bound generous for CI.
+        assert elapsed < 20
+
+    def test_validation_slow_finite_loop_times_out(self):
+        with pytest.raises(AppException) as exc_info:
+            validate_code_evaluator(_SLOW_FINITE_TOP_LEVEL_LOOP, timeout=1.0)
+        assert exc_info.value.error_code == ErrorCode.COMMON_VALIDATION_ERROR
+        assert "timed out" in exc_info.value.message
+
+    def test_scoring_infinite_loop_returns_zero_score(self):
+        start = time.monotonic()
+        scores, reasons = _run_code_evaluators(
+            {1: {"name": "loop", "code": _CODE_INFINITE_EVALUATE_LOOP}},
+            "q",
+            "e",
+            "a",
+            [],
+            timeout=1.0,
+        )
+        elapsed = time.monotonic() - start
+        assert scores == {"loop": 0.0}
+        assert "timed out" in reasons["loop"]
+        assert elapsed < 20
+
+    def test_scoring_success_roundtrip_preserves_inputs(self):
+        scores, reasons = _run_code_evaluators(
+            {2: {"name": "eq", "code": _CODE_STRICT_EQUALITY}},
+            "q",
+            "same",
+            "same",
+            [],
+            timeout=5.0,
+        )
+        assert scores == {"eq": 1.0}
+        assert reasons == {"eq": "strict equality"}
+
+    def test_scoring_passes_runtime_events_through(self):
+        scores, _reasons = _run_code_evaluators(
+            {3: {"name": "cnt", "code": _CODE_COUNTS_RUNTIME_EVENTS}},
+            "q",
+            "e",
+            "a",
+            [{"type": "tool"}, {"type": "kb"}],
+            timeout=5.0,
+        )
+        assert scores == {"cnt": 2.0}
+
+    def test_scoring_exception_records_zero_and_error_reason(self):
+        scores, reasons = _run_code_evaluators(
+            {4: {"name": "boom", "code": _CODE_RAISES_VALUE_ERROR}},
+            "q",
+            "e",
+            "a",
+            [],
+            timeout=5.0,
+        )
+        assert scores == {"boom": 0.0}
+        assert reasons["boom"].startswith("Code evaluator error")
+        assert "boom" in reasons["boom"]
+
+    def test_scoring_non_dict_result_records_zero_and_error_reason(self):
+        scores, reasons = _run_code_evaluators(
+            {5: {"name": "int_result", "code": _CODE_RETURNS_NON_DICT}},
+            "q",
+            "e",
+            "a",
+            [],
+            timeout=5.0,
+        )
+        assert scores == {"int_result": 0.0}
+        assert reasons["int_result"].startswith("Code evaluator error")
+
+    def test_runner_classifies_name_error(self):
+        # In-process runner check: an unavailable builtin must be reported as
+        # an exec-stage NameError so validation maps it to the whitelist copy.
+        outcome = evaluation_sandbox_runner.run_payload(
+            {"mode": "validate", "code": f"open\n{_GOOD_EVAL_EXACT_4_PARAMS}"}
+        )
+        assert outcome["ok"] is False
+        assert outcome["stage"] == "exec"
+        assert outcome["error_type"] == "NameError"
+
+    def test_whitelist_excludes_interpreter_escape_hatches(self):
+        # The whitelist must never gain names that let user code bypass the
+        # per-stage error reporting (SystemExit/exit), flood the stdout
+        # protocol channel (print), touch the filesystem (open) or re-enter
+        # the interpreter (eval/exec/input).  The runner's BaseException
+        # guard stays as defence-in-depth even though these names already
+        # fail with NameError.
+        for name in (
+            "SystemExit",
+            "exit",
+            "print",
+            "open",
+            "eval",
+            "exec",
+            "input",
+            "compile",
+        ):
+            assert name not in evaluation_sandbox_runner.ALLOWED_BUILTINS

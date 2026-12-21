@@ -216,6 +216,13 @@ MAX_SKILL_UPLOAD_SIZE_BYTES = MAX_SKILL_UPLOAD_SIZE_MB * 1024 * 1024
 MAX_EVALUATION_SET_FILE_SIZE_MB = parse_positive_int(os.getenv('MAX_EVALUATION_SET_FILE_SIZE_MB'), 'MAX_EVALUATION_SET_FILE_SIZE_MB', 20)
 MAX_EVALUATION_SET_FILE_SIZE_BYTES = MAX_EVALUATION_SET_FILE_SIZE_MB * 1024 * 1024
 
+# Code-type evaluator execution ceilings (seconds). User-submitted evaluator
+# code runs in an isolated child process that is killed on timeout: the
+# validation value bounds the authoring-time trial exec, the scoring value
+# bounds each evaluator's evaluate() call during a run.
+EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS = parse_positive_float(os.getenv('EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS'), 'EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS', 5.0)
+EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS = parse_positive_float(os.getenv('EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS'), 'EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS', 60.0)
+
 # When false, block ASSET_OWNER invites, registrations, and sign-in.
 ENABLE_ASSET_OWNER_ROLE = os.getenv('ENABLE_ASSET_OWNER_ROLE', 'false').lower() == 'true'
 
