@@ -15,7 +15,7 @@ from contracts.configuration import SandboxAllowlist
 from infrastructure.system_configuration.sandbox_proxy_status import PolicySuperseded
 from runtime.sandbox_proxy_audit import ConnectionAudit, ProxyAudit, event
 from runtime.sandbox_proxy_dns import DomainPins
-from runtime.sandbox_proxy_http import AdmissionExpired, HttpRelay, Target
+from runtime.sandbox_proxy_http import AdmissionExpired, ClientDisconnected, HttpRelay, Target
 
 logger = logging.getLogger(__name__)
 _ADMISSION_SECONDS = 3.0
@@ -42,6 +42,25 @@ class ProxySource:
 
 
 Targets = Mapping[Target, frozenset[str]]
+
+
+def _exchange_failed(audit: ConnectionAudit, exc: Exception) -> None:
+    """Keep the original transaction identity even if the policy changed during I/O."""
+    if audit.revoked:
+        return
+    # TaskGroup may report both pumps together. A client disconnect must
+    # never mask an upstream or protocol failure in the same group.
+    errors = exc if isinstance(exc, ExceptionGroup) else ExceptionGroup("exchange", [exc])
+    _, remaining = errors.split(ClientDisconnected)
+    if remaining is None:
+        audit.log("exchange", f"reason=client_disconnected {audit.target}")
+        return
+    _, other = remaining.split(ConnectionError)
+    reason = "upstream_error" if other is None else "exchange_error"
+    cause = other or remaining
+    while isinstance(cause, ExceptionGroup):
+        cause = cause.exceptions[0]
+    audit.log("exchange", f"decision=error reason={reason} {audit.target} error={type(cause).__name__}")
 
 
 @dataclass
@@ -185,7 +204,7 @@ class SandboxProxyGate:
         compile_targets: Callable[[SandboxAllowlist], Awaitable[Targets]] | None = None,
         is_proxy_current: Callable[[], bool] | None = None,
         revalidate: Callable[[SandboxAllowlist], Awaitable[Targets]] | None = None,
-        acknowledge: Callable[[int], Awaitable[None]] | None = None,
+        acknowledge: Callable[[int, float], Awaitable[None]] | None = None,
     ) -> int | None:
         """Fence old traffic before applying changed rules; only a fresh read can renew access."""
         async with self._refresh_lock:
@@ -257,7 +276,9 @@ class SandboxProxyGate:
                         if acknowledge is not None:
                             phase = "acknowledge"
                             try:
-                                await acknowledge(desired.version)
+                                # A renewal cannot certify beyond the previous lease until
+                                # this round has actually returned to the local gate.
+                                await acknowledge(desired.version, limit)
                             except PolicySuperseded as conflict:
                                 if conflict.version <= desired.version:
                                     raise
@@ -464,6 +485,9 @@ class SandboxProxyGate:
                         await relay.exchange(request, remote, upstream, audit, conn.connected, can_submit)
                     except AdmissionExpired:
                         continue
+                    except (OSError, ValueError, h11.ProtocolError, ExceptionGroup) as exc:
+                        _exchange_failed(audit, exc)
+                        return
                     finally:
                         upstream.transport.abort()
                         conn.upstream = conn.audit = conn.target = None
@@ -472,6 +496,9 @@ class SandboxProxyGate:
                 if not relay.reusable():
                     return
                 phase = "request"
+        except ClientDisconnected:
+            # The client left before submitting a request or between transactions.
+            return
         except (OSError, ValueError, h11.ProtocolError, ExceptionGroup) as exc:
             event("admission", self.applied_version, peer=conn.source.sandbox_ip,
                   details=f"decision=deny reason={phase}_failed error={type(exc).__name__}")

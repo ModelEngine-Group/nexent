@@ -24,4 +24,12 @@ feature:
   source:
     requirement_ids: [NET-R01, NET-R02, NET-R03]
     spec_path: docs/Developing/runtime-sandbox-network-control/proposal.md
-    notes: NET-T01 configuration increment. Runtime data plane, proxy, administration and T2/T7 acceptance remain subsequent work.
+    notes: >-
+      Runtime enforces deployment network modes through the sandbox provider and a restricted proxy.
+      Ops and the administration page manage the versioned allowlist. A failed DNS target is withheld
+      while other authorized targets retain their leases. Only current, complete receipts from all
+      observed owners certify application. D2 and D4 cover the API and editor. D5 exercises two
+      Docker Runtime owners, Squid, DNS and PostgreSQL. After a client FIN the relay drains a
+      CONNECT reply for at most five seconds. Squid cannot signal end of input to an origin
+      that requires EOF before replying. Kubernetes CNI isolation and each additional
+      deployment topology require separate target-environment verification.

@@ -3,7 +3,9 @@
 """Regression tests for live transactions during sandbox allowlist changes."""
 
 import asyncio
+import errno
 import ipaddress
+import logging
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -81,6 +83,131 @@ async def tunnel(relay, host):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("half", ["client", "origin"])
+async def test_connect_half_close_drains_reverse_reply(relay, half):
+    gate, _, _ = relay
+    await gate.reconcile(AsyncMock(return_value=policy(1, A)), AsyncMock())
+    client, origin = await tunnel(relay, A)
+    source, peer = (client, origin) if half == "client" else (origin, client)
+    source.reader.feed_eof()
+    await asyncio.sleep(0.03)
+    assert gate._connections
+    origin.writer.write_eof.assert_not_called()
+    peer.reader.feed_data(b"late reply")
+    peer.reader.feed_eof()
+    await source.received(b"late reply")
+    async with asyncio.timeout(1):
+        while gate._connections:
+            await asyncio.sleep(0)
+    client.writer.write_eof.assert_called_once()
+    origin.writer.write_eof.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", ["timeout", "revoke", "reset"])
+async def test_half_closed_tunnel_does_not_outlive_timeout_reset_or_revocation(relay, mocker, stop, caplog):
+    caplog.set_level(logging.INFO)
+    gate, _, _ = relay
+    if stop == "timeout":
+        mocker.patch("runtime.sandbox_proxy_http._HALF_CLOSE_SECONDS", 0.05)
+    await gate.reconcile(AsyncMock(return_value=policy(1, A)), AsyncMock())
+    client, origin = await tunnel(relay, A)
+    client.reader.feed_eof()
+    async with asyncio.timeout(1):
+        await asyncio.sleep(0)
+        origin.writer.write_eof.assert_not_called()
+        if stop == "revoke":
+            gate.revoke()
+        elif stop == "reset":
+            origin.reader.set_exception(ConnectionResetError())
+        while gate._connections:
+            await asyncio.sleep(0)
+    if stop == "revoke":
+        client.writer.transport.abort.assert_called()
+        origin.writer.transport.abort.assert_called()
+        assert caplog.text.count("event=revoke ") == 1
+    assert "event=admission " not in caplog.text
+    if stop == "reset":
+        assert "decision=error reason=upstream_error" in caplog.text
+    else:
+        assert "decision=error" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["drain", "write", "fin", "disconnected", "io", "read", "upstream", "mixed"])
+async def test_transfer_failure_keeps_original_identity_and_does_not_deny(relay, caplog, failure):
+    caplog.set_level(logging.INFO)
+    gate, _, _ = relay
+    await gate.reconcile(AsyncMock(return_value=policy(7, A)), AsyncMock())
+    client, origin = await tunnel(relay, A)
+    origin.reader.feed_data(b"complete response")
+    await client.received(b"complete response")
+    await gate.reconcile(AsyncMock(return_value=policy(8, A, B)), AsyncMock())
+    caplog.clear()
+    if failure in ("read", "mixed"):
+        client.reader.set_exception(ConnectionResetError("private-client"))
+    else:
+        client.reader.feed_eof()
+    if failure in ("upstream", "mixed"):
+        origin.reader.set_exception(ConnectionResetError("private-proxy"))
+    elif failure in ("fin", "disconnected", "io"):
+        client.writer.write_eof.side_effect = {
+            "fin": BrokenPipeError("private-fin"),
+            "disconnected": OSError(errno.ENOTCONN, "private-fin"),
+            "io": OSError(errno.EIO, "private-io"),
+        }[failure]
+        origin.reader.feed_eof()
+    elif failure in ("write", "drain"):
+        getattr(client.writer, failure).side_effect = ConnectionResetError("private-tail")
+        origin.reader.feed_data(b"private-tail")
+    async with asyncio.timeout(1):
+        while gate._connections:
+            await asyncio.sleep(0)
+    assert "event=admission " not in caplog.text and "decision=deny" not in caplog.text
+    assert "private-" not in caplog.text
+    records = [r.message for r in caplog.records if "event=exchange " in r.message]
+    assert len(records) == 1
+    assert "sandbox=sandbox-a source=10.100.0.2 version=7 connection=1 phase=transferring" in records[0]
+    assert f"method=CONNECT host={A} port=443" in records[0]
+    if failure in ("upstream", "mixed"):
+        assert "decision=error reason=upstream_error" in records[0]
+    elif failure == "io":
+        assert "decision=error reason=exchange_error" in records[0]
+    else:
+        assert "reason=client_disconnected" in records[0] and "decision=" not in records[0]
+
+
+@pytest.mark.asyncio
+async def test_proxy_failure_before_reply_is_an_error_not_a_policy_denial(relay, caplog):
+    gate, accept, upstreams = relay
+    caplog.set_level(logging.INFO)
+    await gate.reconcile(AsyncMock(return_value=policy(3, A)), AsyncMock())
+    client = accept()
+    client.reader.feed_data(f"GET http://{A}:443/private-path HTTP/1.0\r\n\r\n".encode())
+    async with asyncio.timeout(1):
+        while not upstreams:
+            await asyncio.sleep(0)
+        await upstreams[0].received(b"GET")
+        upstreams[0].reader.set_exception(ConnectionResetError("private-error"))
+        while gate._connections:
+            await asyncio.sleep(0)
+    assert "version=3 connection=1 phase=submitted decision=error reason=upstream_error" in caplog.text
+    assert "decision=deny" not in caplog.text and "private-" not in caplog.text
+
+
+@pytest.mark.parametrize("literal", [b"[::ffff:192.168.44.10]", b"[::ffff:c0a8:2c0a]"])
+@pytest.mark.parametrize("method", [b"GET", b"CONNECT"])
+def test_mapped_ip_and_host_share_one_canonical_authority(literal, method):
+    authority = literal + b":443"
+    raw = authority if method == b"CONNECT" else b"http://" + authority + b"/path"
+    request = h11.Request(method=method, target=raw, headers=[(b"host", A.encode() + b":443")])
+    target, outgoing = destination(request)
+    assert target == Target("ip", A, 443)
+    assert dict(outgoing.headers)[b"host"] == A.encode() + b":443"
+    assert literal not in outgoing.target
+
+
+@pytest.mark.asyncio
 async def test_superseded_receipt_keeps_authorized_socket_and_pauses_admission(relay):
     from infrastructure.system_configuration.sandbox_proxy_status import PolicySuperseded
 
@@ -99,7 +226,7 @@ async def test_superseded_receipt_keeps_authorized_socket_and_pauses_admission(r
         assert gate._deadline == deadline
         return new
 
-    async def acknowledge(version):
+    async def acknowledge(version, deadline):
         seen.append(version)
         if version == 1:
             raise PolicySuperseded(2)
@@ -122,7 +249,7 @@ async def test_update_keeps_authorized_tunnel_and_revokes_only_removed_peer_befo
     client.writer.transport.abort.assert_not_called()
     other, removed = await tunnel(relay, B)
 
-    async def check(version):
+    async def check(version, deadline):
         assert version == 3
         other.writer.transport.abort.assert_called()
         removed.writer.transport.abort.assert_called()
@@ -431,7 +558,7 @@ async def test_blocked_upload_is_cancelled_before_ack_without_writing_buffered_t
     await peer.received(b"part")
     client.reader.feed_data(b"tail")
 
-    async def ack(_):
+    async def ack(_, deadline):
         peer.writer.transport.abort.assert_called()
         blocked.set()
         await asyncio.sleep(0)
@@ -451,7 +578,7 @@ async def test_new_arrivals_wait_for_ack_and_close_on_failure(relay):
     waiting = []
     before_failure = []
 
-    async def ack(_):
+    async def ack(_, deadline):
         waiting.append(accept())
         waiting[0].reader.feed_data(get(B))
         await asyncio.sleep(0)

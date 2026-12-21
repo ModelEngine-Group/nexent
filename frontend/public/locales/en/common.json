@@ -2787,6 +2787,7 @@
   "systemConfig.sandbox.status.pending": "Pending application",
   "systemConfig.sandbox.status.failed": "Application failed",
   "systemConfig.sandbox.hint": "The allowlist applies only in restricted mode. If the list is empty, the sandbox cannot connect to the network.",
+  "systemConfig.sandbox.changed": "The allowlist has changed. Your draft is still open. Reopen the editor to see the latest version.",
   "systemConfig.sandbox.type": "Address type",
   "systemConfig.sandbox.domain": "Domain",
   "systemConfig.sandbox.address": "Address",

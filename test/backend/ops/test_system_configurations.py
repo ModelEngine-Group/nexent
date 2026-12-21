@@ -51,6 +51,21 @@ def _request(method, path, user=OPS_USER, **kwargs):
         return client.request(method, path, **kwargs)
 
 
+@pytest.mark.parametrize("conflict", [True, False])
+def test_allowlist_save_does_not_expose_exception_text(mocker, conflict):
+    from ops.services.system_configuration import SandboxAllowlistConflict
+
+    user = CurrentUser("admin", "tenant", "SU", roles=("SU",))
+    mocker.patch("permissions.operations.has_permission", return_value=True)
+    error = SandboxAllowlistConflict if conflict else RuntimeError
+    mocker.patch("ops.api.system_configurations.save_sandbox_allowlist", side_effect=error("private-backend-detail"))
+    response = _request("PUT", "/system_configurations/sandbox_network_allowlist", user,
+                        json={"expected_version": 0, "rules": []})
+    assert response.status_code == (409 if conflict else 503)
+    assert response.json()["detail"]["code"] == ("ALLOWLIST_VERSION_CONFLICT" if conflict else "ALLOWLIST_UNAVAILABLE")
+    assert "private-backend-detail" not in response.text
+
+
 def test_anonymous_request_is_rejected_before_configuration_lookup(mocker):
     lookup = mocker.patch(
         "ops.api.system_configurations.list_system_configurations",

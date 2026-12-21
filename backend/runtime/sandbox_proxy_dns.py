@@ -13,12 +13,17 @@ from pathlib import Path
 from time import monotonic
 
 import dns.asyncresolver
+import dns.exception
 import dns.rdatatype
 
 from contracts.configuration import SandboxAllowlist
 
 logger = logging.getLogger(__name__)
 RECHECK_SECONDS = 2.0
+
+
+class InvalidAnswer(ValueError):
+    """A single domain has no usable, authorized answer."""
 
 
 @dataclass(frozen=True)
@@ -65,7 +70,7 @@ async def resolve(resolver: dns.asyncresolver.Resolver, host: str, serial: int,
         received = monotonic()
         if answer.rrset is None:
             if any(rr.rdtype == dns.rdatatype.NS for rr in answer.response.authority):
-                raise ValueError("Incomplete DNS referral")
+                raise InvalidAnswer("Incomplete DNS referral")
             return (), float("inf"), False
         ttl = answer.chaining_result.minimum_ttl
         records = set()
@@ -73,7 +78,10 @@ async def resolve(resolver: dns.asyncresolver.Resolver, host: str, serial: int,
             address = ipaddress.ip_address(record.address)
             records.add(str(getattr(address, "ipv4_mapped", None) or address))
         # A prohibited answer is conclusive even when the sibling query stalls.
-        validate(frozenset(records))
+        try:
+            validate(frozenset(records))
+        except ValueError as exc:
+            raise InvalidAnswer("Prohibited DNS answer") from exc
         return records, received + ttl, ttl == 0
 
     async with asyncio.TaskGroup() as group:
@@ -81,13 +89,13 @@ async def resolve(resolver: dns.asyncresolver.Resolver, host: str, serial: int,
     results = [query.result() for query in queries]
     addresses = frozenset(ip for records, _, _ in results for ip in records)
     if not addresses:
-        raise ValueError("No positive DNS answers")
+        raise InvalidAnswer("No positive DNS answers")
     # A zero-TTL family never overrides the other family's positive deadline.
     single = any(zero for _, _, zero in results)
     expires = min(end for _, end, _ in results)
     positive = min((end for _, end, zero in results if not zero), default=float("inf"))
     if monotonic() >= positive:
-        raise ValueError("DNS answer expired during resolution")
+        raise InvalidAnswer("DNS answer expired during resolution")
     return Snapshot(addresses, serial, expires, single, positive_deadline=positive)
 
 
@@ -119,6 +127,7 @@ class DomainPins:
         self._serial = count(1)
         self._limit = asyncio.Semaphore(8)
         self._domains: dict[str, _Domain] = {}
+        self._missing: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
         self._version: int | None = None
         self._resolver: dns.asyncresolver.Resolver | None = None
@@ -133,8 +142,30 @@ class DomainPins:
     def installation_current(self) -> bool:
         return all(not entry.blocked and entry.snapshot.usable() for entry in self._domains.values())
 
+    @property
+    def complete(self) -> bool:
+        return not self._missing and not any(entry.blocked for entry in self._domains.values())
+
+    def effective(self, desired: SandboxAllowlist) -> SandboxAllowlist:
+        """Filter only classified lookup failures. Preserve the authority for revision checks."""
+        if not self._missing:
+            return desired
+        return desired.model_copy(update={"rules": [
+            rule for rule in desired.rules if rule.type != "domain" or rule.address not in self._missing
+        ]})
+
+    async def _lookup_for_install(self, name: str) -> Snapshot | None:
+        # A/AAAA errors can arrive in an ExceptionGroup. Unexpected errors and
+        # cancellation must still fail the entire installation.
+        try:
+            return await self._query(name)
+        except* (dns.exception.DNSException, InvalidAnswer, TimeoutError) as exc:
+            if name not in self._missing:
+                logger.warning("Sandbox DNS target withheld error=%s", type(exc.exceptions[0]).__name__)
+        return None
+
     async def prepare(self, policy: SandboxAllowlist, run_io: Callable) -> dict[str, frozenset[str]]:
-        """Compile the entire new revision. Same-version lease reads never await DNS."""
+        """Recheck missing domains on the normal renewal cadence, even for the same revision."""
         names = {rule.address for rule in policy.rules if rule.type == "domain"}
         hosts = {}
         resolver_changed = False
@@ -155,31 +186,37 @@ class DomainPins:
                         entries[name] = old
                     else:
                         entries[name] = _Domain(Snapshot(addresses, next(self._serial), float("inf"), static=True))
-                elif (old and not old.snapshot.static and not resolver_changed
-                      and (policy.version == self._version or (not old.blocked and old.snapshot.reusable()))):
+                elif (old and not old.blocked and not old.snapshot.static and not resolver_changed
+                      and (policy.version == self._version or old.snapshot.reusable())):
                     entries[name] = old
                 else:
-                    lookups[name] = group.create_task(self._query(name))
+                    lookups[name] = group.create_task(self._lookup_for_install(name))
         for name, task in lookups.items():
-            entries[name] = _Domain(task.result())
+            if (snapshot := task.result()) is not None:
+                entries[name] = _Domain(snapshot)
         for name, old in self._domains.items():
             if entries.get(name) is not old:
                 old.disarm()
         self._domains = entries
+        self._missing = names - entries.keys()
         self._version = policy.version
-        for name in lookups:
+        for name in lookups.keys() & entries.keys():
             self._arm(name, entries[name])
         return self.pins()
 
     async def revalidate_installation(self) -> None:
         """One bounded retry before acknowledging a slow initial/revision install."""
         async with asyncio.TaskGroup() as group:
-            pending = {name: group.create_task(self._query(name)) for name, entry in self._domains.items()
+            pending = {name: group.create_task(self._lookup_for_install(name)) for name, entry in self._domains.items()
                        if entry.blocked or not entry.snapshot.usable()}
         for name, task in pending.items():
             old = self._domains[name]
             old.disarm()
-            self._domains[name] = _Domain(task.result())
+            if (snapshot := task.result()) is None:
+                del self._domains[name]
+                self._missing.add(name)
+                continue
+            self._domains[name] = _Domain(snapshot)
             self._arm(name, self._domains[name])
 
     def _arm(self, name: str, entry: _Domain) -> None:
@@ -264,6 +301,7 @@ class DomainPins:
         for entry in self._domains.values():
             entry.disarm()
         self._domains.clear()
+        self._missing.clear()
         self._version = None
         for task in self._tasks:
             if task is not asyncio.current_task():

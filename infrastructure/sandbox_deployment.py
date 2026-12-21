@@ -4,8 +4,21 @@
 from contracts.constants import environment
 
 
+def validate_restricted_deployment() -> None:
+    """Reject contradictory settings before a local or disabled fallback is possible."""
+    if environment.NEXENT_SANDBOX_NETWORK_MODE != "restricted":
+        return
+    provider = environment.NEXENT_SANDBOX_PROVIDER
+    if not environment.NEXENT_SANDBOX_ENABLED or provider not in {"docker", "kubernetes"}:
+        raise ValueError("A restricted sandbox requires an enabled container provider")
+    # Kubernetes derives isolation from the trusted Runtime owner and SYSTEM profile.
+    if provider == "docker" and environment.NEXENT_SANDBOX_DEFAULT_LEVEL != "docker":
+        raise ValueError("A restricted Docker sandbox requires NEXENT_SANDBOX_DEFAULT_LEVEL=docker")
+
+
 def default_sandbox_policy() -> dict | None:
     """Build the deployment policy, leaving local execution unconfigured."""
+    validate_restricted_deployment()
     level = environment.NEXENT_SANDBOX_DEFAULT_LEVEL
     if level == "local":
         return None

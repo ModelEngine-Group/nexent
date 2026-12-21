@@ -322,6 +322,72 @@ async def test_background_recheck_timeout_preserves_only_unrelated_traffic(env, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["nxdomain", "timeout", "empty", "mixed"])
+async def test_save_isolates_one_bad_domain_and_recovers_same_version(env, mocker, failure):
+    ack = mocker.patch("runtime.sandbox_proxy_process.acknowledge_proxy_policy")
+    assert await env.refresh() == 1
+    control = env.request(REQUEST.replace(HOST.encode(), A.encode()))
+    healthy = env.request()
+    await until(lambda: len(env.writes) == 2)
+    broken = "broken.example"
+    env.policy = policy(2)
+    env.policy.rules.append(SandboxAllowlistRule(type="domain", address=broken, port=80))
+
+    async def lookup(host, family, **kwargs):
+        if host == HOST + ".":
+            return await env.resolve(host, family, **kwargs)
+        if failure == "nxdomain":
+            raise dns.resolver.NXDOMAIN()
+        if failure == "timeout":
+            raise TimeoutError
+        ips = [B, "10.0.0.1"] if failure == "mixed" else [B] if failure == "recovered" else []
+        return answer(host, family, 30, ips if family == "A" else [])
+
+    env.lookup.side_effect = lookup
+    assert await env.runtime.refresh(env.io, owner_id="owner") == 2
+    assert not ack.call_args.kwargs["complete"]
+    assert broken not in env.proxy.apply.await_args.args[0].config
+    denied = env.request(REQUEST.replace(HOST.encode(), broken.encode()))
+    await until(lambda: denied.write.called)
+    assert b"403" in denied.write.call_args.args[0] and len(env.writes) == 2
+    failure = "recovered"
+    assert await env.runtime.refresh(env.io, owner_id="owner") == 2
+    assert ack.call_args.kwargs["complete"]
+    env.request(REQUEST.replace(HOST.encode(), broken.encode()))
+    await until(lambda: len(env.writes) == 3)
+    assert f"{B} {broken}" in env.writes[-1][0]
+    for client in (control, healthy):
+        client.transport.abort.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unexpected_resolver_bug_closes_gate(env):
+    env.lookup.side_effect = RuntimeError("unexpected")
+    assert await env.refresh() is None
+    assert env.gate.applied_version is None
+
+
+@pytest.mark.asyncio
+async def test_failed_install_recheck_removes_expired_domain_but_keeps_ip(env, mocker):
+    def expire(*_):
+        env.now += 1
+        env.lookup.side_effect = dns.resolver.NXDOMAIN()
+
+    ack = mocker.patch("runtime.sandbox_proxy_process.acknowledge_proxy_policy")
+    env.proxy.apply.side_effect = expire
+    assert await env.runtime.refresh(env.io, owner_id="runtime") == 1
+    assert env.proxy.apply.await_count == 2
+    assert not ack.call_args.kwargs["complete"]
+    files = env.proxy.apply.await_args.args[0]
+    assert not files.hosts.strip() and HOST not in files.config
+    denied = env.request()
+    await until(lambda: denied.write.called)
+    assert b"403" in denied.write.call_args.args[0] and not env.writes
+    env.request(REQUEST.replace(HOST.encode(), A.encode()))
+    await until(lambda: len(env.writes) == 1)
+
+
+@pytest.mark.asyncio
 async def test_install_expiring_twice_cannot_issue_receipt(env, mocker):
     def slow(*_):
         env.now += 1
@@ -383,8 +449,15 @@ async def test_timeout_of_one_family_cannot_authorize_the_other(env):
         return answer(host, family, 5, [A])
 
     env.lookup.side_effect = partial
-    assert await env.refresh() is None
-    env.proxy.apply.assert_not_called()
+    assert await env.refresh() == 1
+    assert not env.gate.dns.complete
+    files = env.proxy.apply.await_args.args[0]
+    assert HOST not in files.config and not files.hosts.strip()
+    denied = env.request()
+    await until(lambda: denied.write.called)
+    assert b"403" in denied.write.call_args.args[0] and not env.writes
+    env.request(REQUEST.replace(HOST.encode(), A.encode()))
+    await until(lambda: len(env.writes) == 1)
 
 
 @pytest.mark.asyncio

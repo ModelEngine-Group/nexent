@@ -61,7 +61,8 @@ def render_entrypoint_containers(*args):
         pytest.skip("Helm is required to render the Web and Gateway Deployments")
     result = subprocess.run(
         [
-            helm, "template", "nexent", "deploy/k8s/helm/nexent", *args,
+            helm, "template", "nexent", "deploy/k8s/helm/nexent",
+            "--set", "global.sandboxNetworkPolicyVerified=true", *args,
             "--set-string", "nexent-common.secrets.jwtSecret=test-only",
         ],
         cwd=REPO,

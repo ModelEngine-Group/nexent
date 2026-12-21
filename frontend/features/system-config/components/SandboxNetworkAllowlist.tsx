@@ -113,22 +113,11 @@ export function SandboxNetworkAllowlist() {
     });
   };
   const [editingVersion, setEditingVersion] = useState<number | null>(null);
-  const { data, error, isPending, refetch } = useQuery({
-    queryKey: SANDBOX_ALLOWLIST_QUERY_KEY,
-    queryFn: ({ signal }) => getSandboxNetworkAllowlist(signal),
-    select: (policy) => {
-      if (
-        !Array.isArray(policy?.rules) ||
-        !Number.isSafeInteger(policy.desired_version)
-      ) {
-        throw new Error("Invalid sandbox allowlist response");
-      }
-      return policy;
-    },
-    refetchInterval: ({ state }) =>
-      state.data && policyStatus(state.data) === "pending" ? 5000 : false,
-  });
-  const status = data && policyStatus(data);
+  const cancelReads = () =>
+    queryClient.cancelQueries({
+      queryKey: SANDBOX_ALLOWLIST_QUERY_KEY,
+      exact: true,
+    });
   const save = useMutation({
     mutationFn: ({
       version,
@@ -137,11 +126,44 @@ export function SandboxNetworkAllowlist() {
       version: number;
       rules: SandboxNetworkRule[];
     }) => saveSandboxNetworkAllowlist(version, rules),
-    onSuccess: (result) => {
-      queryClient.setQueryData(SANDBOX_ALLOWLIST_QUERY_KEY, result);
+    onMutate: cancelReads,
+    onSuccess: async (result) => {
+      await cancelReads();
+      queryClient.setQueryData<Allowlist>(
+        SANDBOX_ALLOWLIST_QUERY_KEY,
+        (current) =>
+          current && current.desired_version > result.desired_version
+            ? current
+            : result
+      );
       setEditingVersion(null);
     },
   });
+  const { data, error, isPending, refetch } = useQuery({
+    queryKey: SANDBOX_ALLOWLIST_QUERY_KEY,
+    enabled: !save.isPending,
+    queryFn: async ({ signal }) => {
+      const policy = await getSandboxNetworkAllowlist(signal);
+      if (
+        !Array.isArray(policy?.rules) ||
+        !Number.isSafeInteger(policy.desired_version)
+      ) {
+        throw new Error("Invalid sandbox allowlist response");
+      }
+      // The same revision may lose its receipt. Only discard older revisions.
+      const current = queryClient.getQueryData<Allowlist>(
+        SANDBOX_ALLOWLIST_QUERY_KEY
+      );
+      return current && current.desired_version > policy.desired_version
+        ? current
+        : policy;
+    },
+    refetchInterval: ({ state }) =>
+      state.data?.network_mode === "restricted" ? 5000 : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: "always",
+  });
+  const status = data && policyStatus(data);
 
   return (
     <>
@@ -217,6 +239,15 @@ export function SandboxNetworkAllowlist() {
         keyboard={!save.isPending}
       >
         <Alert showIcon type="info" title={t("systemConfig.sandbox.hint")} />
+        {editingVersion !== null &&
+          data &&
+          data.desired_version > editingVersion && (
+            <Alert
+              showIcon
+              type="warning"
+              title={t("systemConfig.sandbox.changed")}
+            />
+          )}
         {save.error && (
           <Alert showIcon type="error" title={save.error.message} />
         )}

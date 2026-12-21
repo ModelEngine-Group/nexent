@@ -68,10 +68,13 @@ def test_save_checks_expected_version_and_does_not_claim_effective_policy(mocker
     publish.assert_called_once()
 
 
-@pytest.mark.parametrize('versions,applied', [([], None), ([7], 7), ([6], None), ([7, 6], None), ([6, 7], None)])
+@pytest.mark.parametrize('versions,applied', [
+    ([], None), ([7], 7), ([6], None), ([7, 6], None), ([6, 7], None), ([None, 7], None), ([None], None),
+])
 def test_only_unexpired_agreement_certifies_an_applied_version(versions, applied, mocker):
     session = mocker.Mock()
     session.scalars.return_value.all.return_value = versions
     assert effective_proxy_policy(session, 7) == applied
     sql = str(session.scalars.call_args.args[0])
     assert "delete_flag = 'N'" in sql and "expires_at > clock_timestamp()" in sql
+    assert "CASE WHEN confirmed_until > clock_timestamp() THEN policy_version END" in sql

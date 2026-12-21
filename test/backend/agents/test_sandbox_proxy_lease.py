@@ -5,7 +5,7 @@
 import asyncio
 import ipaddress
 import logging
-from unittest.mock import AsyncMock, Mock, call
+from unittest.mock import ANY, AsyncMock, Mock, call
 
 import pytest
 
@@ -132,7 +132,7 @@ async def test_superseded_receipt_never_renews_without_a_timely_new_version(gate
     apply = AsyncMock()
     assert await gate.reconcile(read, apply, acknowledge=ack) is None
     assert gate.applied_version is None
-    ack.assert_awaited_once_with(4)
+    ack.assert_awaited_once_with(4, 5.0)
     apply.assert_not_awaited()
     assert await gate.reconcile(AsyncMock(return_value=old), apply) is None
 
@@ -182,10 +182,58 @@ def test_only_locked_newer_version_can_signal_conflict(mocker, actual, advanced)
     repo = mocker.patch.object(status, "SystemConfigurationRepository").return_value
     repo.load_sandbox_allowlist.return_value.version = actual
     with pytest.raises(ValueError) as error:
-        status.acknowledge_proxy_policy("runtime", 2)
+        status.acknowledge_proxy_policy("runtime", 2, deadline=status.monotonic() + 5, complete=True)
     assert isinstance(error.value, status.PolicySuperseded) is advanced
     repo.lock_configuration.assert_called_once_with(session)
-    session.execute.assert_not_called()
+    assert all("INSERT" not in str(c.args[0]) for c in session.execute.call_args_list)
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_db_receipt_uses_remaining_time_after_db_clock_sample(mocker, complete):
+    from datetime import datetime, timezone, timedelta
+    from infrastructure.system_configuration import sandbox_proxy_status as status
+
+    db = mocker.patch.object(status, "configuration_database")
+    session = db.session.return_value.__enter__.return_value
+    anchor = datetime.now(timezone.utc)
+    session.scalar.return_value = anchor
+    session.execute.return_value.rowcount = 1
+    repo = mocker.patch.object(status, "SystemConfigurationRepository").return_value
+    repo.load_sandbox_allowlist.return_value.version = 7
+    mocker.patch.object(status, "monotonic", side_effect=[10, 11, 11.3, 11.5, 11.8])
+    status.acknowledge_proxy_policy("runtime", 7, deadline=12, complete=complete)
+    params = session.execute.call_args.args[1]
+    assert params["until"] == anchor + timedelta(seconds=1)
+    assert params["complete"] is complete and params["lease"] == 12
+
+
+@pytest.mark.parametrize("clock", [[12], [1, 12], [1, 2, 12], [1, 2, 3, 12], [1, 2, 3, 4, 12]])
+def test_expired_ack_raises_before_transaction_can_commit(mocker, clock):
+    from infrastructure.system_configuration import sandbox_proxy_status as status
+
+    db = mocker.patch.object(status, "configuration_database")
+    repo = mocker.patch.object(status, "SystemConfigurationRepository").return_value
+    repo.load_sandbox_allowlist.return_value.version = 7
+    mocker.patch.object(status, "monotonic", side_effect=clock)
+    with pytest.raises(TimeoutError):
+        status.acknowledge_proxy_policy("runtime", 7, deadline=12, complete=True)
+    if len(clock) == 1:
+        db.session.assert_not_called()
+    else:
+        assert db.session.return_value.__exit__.call_args.args[0] is TimeoutError
+
+
+@pytest.mark.asyncio
+async def test_receipt_budget_starts_before_authority_io(gate, mocker):
+    clock = mocker.patch("runtime.sandbox_proxy.monotonic", return_value=20.0)
+
+    async def read():
+        clock.return_value = 24.0
+        return SandboxAllowlist(version=7)
+
+    ack = AsyncMock()
+    assert await gate.reconcile(read, AsyncMock(), acknowledge=ack) == 7
+    ack.assert_awaited_once_with(7, 25.0)
 
 
 @pytest.mark.asyncio
@@ -195,7 +243,7 @@ async def test_rejected_proxy_acknowledgment_prevents_forwarding(gate):
     acknowledge = AsyncMock(side_effect=ValueError("policy changed"))
     assert await gate.reconcile(authority, AsyncMock(), acknowledge=acknowledge) is None
     assert gate.applied_version is None
-    acknowledge.assert_awaited_once_with(4)
+    acknowledge.assert_awaited_once_with(4, ANY)
 
 
 @pytest.mark.asyncio
@@ -355,6 +403,7 @@ async def test_tunnel_handshake_is_logged_before_close_without_tunnel_data(gate,
     assert "event=tunnel_open" not in caplog.text
     reader.feed_data(b"00 Connection established\r\n\r\nprivate")
     reader.feed_eof()
+    client.feed_eof()
     await asyncio.wait_for(task, timeout=1)
     writer.write.assert_any_call(b"private")
     assert caplog.text.count("event=tunnel_open") == 1

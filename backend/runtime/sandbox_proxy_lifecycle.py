@@ -11,6 +11,7 @@ from pathlib import Path
 from time import monotonic
 
 from contracts.constants import environment
+from infrastructure.sandbox_deployment import validate_restricted_deployment
 from infrastructure.system_configuration.sandbox_proxy_status import PROXY_LEASE_SECONDS, retire_proxy_policy
 from nexent.core.agents.sandbox_contracts import SANDBOX_PROXY_PORT, SandboxBackendUnavailableError
 from runtime.identity import PROCESS_EPOCH
@@ -87,8 +88,8 @@ class RuntimeSandboxProxy:
 
 def start_sandbox_proxy(run_io, *, run_source_io=None):
     global _current
-    if (environment.NEXENT_SANDBOX_NETWORK_MODE != "restricted" or not environment.NEXENT_SANDBOX_ENABLED
-            or not environment.NEXENT_SANDBOX_RESTRICTED_VERIFIED):
+    validate_restricted_deployment()
+    if environment.NEXENT_SANDBOX_NETWORK_MODE != "restricted" or not environment.NEXENT_SANDBOX_RESTRICTED_VERIFIED:
         return None
     try:
         import pwd

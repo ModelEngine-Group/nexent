@@ -66,6 +66,7 @@ def test_nb_ac004_northbound_enables_existing_monitoring_and_deployment_config()
         services = yaml.safe_load((root/'deploy/docker/compose'/name).read_text())['services']
         assert '../../env/monitoring.env' in services['nexent-config']['env_file']
     rendered = subprocess.run(["helm", "template", "telemetry-fixture", str(root / "deploy/k8s/helm/nexent"),
+        "--set", "global.sandboxNetworkPolicyVerified=true",
         "--set", "nexent-common.secrets.jwtSecret=telemetry-fixture"], capture_output=True, text=True, timeout=30)
     assert rendered.returncode == 0, rendered.stderr
     documents = [item for item in yaml.safe_load_all(rendered.stdout) if item]

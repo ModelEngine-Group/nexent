@@ -95,7 +95,7 @@ def test_kubernetes_default_requires_verification_and_renders_policy_without_run
     assert result.returncode == 0, result.stderr
     policies = [item for item in yaml.safe_load_all(result.stdout) if item]
     assert {item['metadata']['name'] for item in policies} == {
-        'nexent-sandbox-control', 'nexent-sandbox-online', 'nexent-sandbox-restricted',
+        'nexent-sandbox-control', 'nexent-sandbox-online', 'nexent-sandbox-restricted', 'nexent-sandbox-offline-dns',
     }
     assert all(item['kind'] == 'NetworkPolicy' for item in policies)
 
@@ -111,7 +111,10 @@ def test_kubernetes_rbac_and_network_policy_are_scoped_to_execution():
     policy = next(o for o in objects if o['kind'] == 'NetworkPolicy' and o['metadata']['name'] == 'nexent-sandbox-control')
     assert policy['spec']['podSelector']['matchLabels'] == {'nexent.ai/sandbox': 'system'}
     assert policy['spec']['ingress'][0]['ports'] == [{'protocol': 'TCP', 'port': 8080}]
-    assert policy['spec']['egress'][1]['ports'] == [{'protocol': 'TCP', 'port': 5014}]
+    assert policy['spec']['egress'] == [{
+        'to': [{'podSelector': {'matchLabels': {'app': 'nexent-runtime'}}}],
+        'ports': [{'protocol': 'TCP', 'port': 5014}],
+    }]
     restricted = next(o for o in objects if o['kind'] == 'NetworkPolicy'
                       and o['metadata']['name'] == 'nexent-sandbox-restricted')
     assert restricted['spec']['podSelector']['matchLabels']['nexent.ai/network'] == 'restricted'
@@ -119,6 +122,32 @@ def test_kubernetes_rbac_and_network_policy_are_scoped_to_execution():
         'to': [{'podSelector': {'matchLabels': {'app': 'nexent-runtime'}}}],
         'ports': [{'protocol': 'TCP', 'port': 19091}],
     }]
+
+
+def test_restricted_pods_have_no_dns_or_unrestricted_egress_in_combined_policies():
+    result = render('--set', 'global.sandboxProvider=kubernetes,global.sharedStorage.mode=existing')
+    assert result.returncode == 0, result.stderr
+    policies = [doc['spec'] for doc in yaml.safe_load_all(result.stdout)
+                if doc and doc['kind'] == 'NetworkPolicy' and 'Egress' in doc['spec']['policyTypes']]
+
+    def egress(mode):
+        labels = {'nexent.ai/sandbox': 'system', 'nexent.ai/network': mode}
+        rules = []
+        for spec in policies:
+            selector = spec['podSelector']
+            assert not selector.get('matchExpressions')
+            if selector.get('matchLabels', {}).items() <= labels.items():
+                rules.extend(spec.get('egress', []))
+        return rules
+
+    runtime = [{'podSelector': {'matchLabels': {'app': 'nexent-runtime'}}}]
+    assert sorted(egress('restricted'), key=lambda r: r['ports'][0]['port']) == [
+        {'to': runtime, 'ports': [{'protocol': 'TCP', 'port': port}]} for port in (5014, 19091)
+    ]
+    assert any('ipBlock' in peer for rule in egress('online') for peer in rule['to'])
+    assert any(rule['to'][0].get('podSelector', {}).get('matchLabels') == {'k8s-app': 'kube-dns'}
+               and {(p['protocol'], p['port']) for p in rule['ports']} == {('UDP', 53), ('TCP', 53)}
+               for rule in egress('offline'))
 
 
 def test_kubernetes_controller_uses_root_only_projected_token():

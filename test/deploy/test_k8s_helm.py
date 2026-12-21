@@ -407,6 +407,7 @@ def _infrastructure_existing_args() -> list[str]:
 
 def _template(chart: Path, release: str, args: list[str]) -> subprocess.CompletedProcess[str]:
     baseline = [
+        "--set", "global.sandboxNetworkPolicyVerified=true",
         "--set", "nexent-runtime.replicaCount=1",
         "--set", "nexent-common.secrets.jwtSecret=helm-test-fixture-not-a-deployment-secret",
     ] if chart.name == "nexent" else []

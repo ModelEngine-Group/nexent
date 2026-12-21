@@ -289,7 +289,7 @@ class SandboxProxyRuntime:
             pins[name] = result.addresses
 
             async def install(desired):
-                files = await self._proxy.compile(desired, pins)
+                files = await self._proxy.compile(self._dns.effective(desired), pins)
                 await self._proxy.apply(files)
 
             return await self.gate.rotate(name, result.addresses, install)
@@ -309,13 +309,13 @@ class SandboxProxyRuntime:
         async def compile_targets(desired):
             nonlocal compiled
             pins = await self._dns.prepare(desired, run_configuration_io)
-            compiled = await self._proxy.compile(desired, pins)
+            compiled = await self._proxy.compile(self._dns.effective(desired), pins)
             return compiled.targets
 
         async def revalidate(desired):
             nonlocal compiled
             await self._dns.revalidate_installation()
-            compiled = await self._proxy.compile(desired, self._dns.pins())
+            compiled = await self._proxy.compile(self._dns.effective(desired), self._dns.pins())
             return compiled.targets
 
         async def apply(_desired):
@@ -323,8 +323,13 @@ class SandboxProxyRuntime:
                 raise RuntimeError("No compiled proxy policy is available")
             await self._proxy.apply(compiled)
 
-        async def acknowledge(version):
-            await run_configuration_io(lambda: acknowledge_proxy_policy(owner_id, version))
+        async def acknowledge(version, deadline):
+            complete = self._dns.complete
+
+            def write_receipt():
+                acknowledge_proxy_policy(owner_id, version, deadline=deadline, complete=complete)
+
+            await run_configuration_io(write_receipt)
 
         async with self._lock:
             version = await self.gate.reconcile(

@@ -15,6 +15,7 @@ AUTHORITY_PORT = 15432
 KERNEL_PROBE = """
 import http.client
 import errno
+import socket
 import json
 import os
 from urllib.parse import urlsplit
@@ -46,6 +47,17 @@ def check(peer, destination, marker):
     if connection is not None:
         connection.close()
     return outcome
+
+def half_close(destination):
+    outcome, connection = connect(assigned, destination, "before-fin")
+    assert outcome == "allowed"
+    try:
+        connection.sock.sendall(b"after-fin\\n")
+        connection.sock.shutdown(socket.SHUT_WR)
+        with connection.sock.makefile("rb") as reader:
+            return reader.read().decode().strip()
+    finally:
+        connection.close()
 
 def http_probe(destination, method):
     connection = http.client.HTTPConnection(assigned, proxy_port, timeout=4)
@@ -170,7 +182,12 @@ class OwnedDNS(asyncio.DatagramProtocol):
         query = dns.message.from_wire(data)
         reply = dns.message.make_response(query)
         question = query.question[0]
-        if question.name.to_text() != "rotate.nsc.test.":
+        if question.name.to_text() == "missing.nsc.test." and not (self.control / "recovered").exists():
+            import dns.rcode
+            reply.set_rcode(dns.rcode.NXDOMAIN)
+            self.transport.sendto(reply.to_wire(), peer)
+            return
+        if question.name.to_text() not in {"rotate.nsc.test.", "missing.nsc.test."}:
             # Keep the original Docker resolver for the sandbox control channel.
             task = asyncio.create_task(self.docker_query(query, peer))
             self.forwarders.add(task)
@@ -211,6 +228,13 @@ async def run_runtime(name, control):
         return await manager.run(lane, ManagedTaskSpec(task_name="proxy-d5", owner=name), function, *args)
 
     async def configuration_io(function):
+        if (getattr(function, "__name__", "") == "write_receipt"
+                and (control / "conflict").exists() and not (control / "before-receipt").exists()):
+            # Stop only A's replacement write before entering its database transaction.
+            (control / "before-receipt").touch()
+            async with asyncio.timeout(7):
+                while not (control / "allow-receipt").exists():
+                    await asyncio.sleep(0.025)
         try:
             result = await run("control-io", function)
         except ValueError:
@@ -351,8 +375,22 @@ async def serve_target(audit):
                     return
                 with audit.open("a", encoding="utf-8") as stream:
                     print(line.decode().strip(), file=stream)
+                if line == b"after-fin\n":
+                    await asyncio.sleep(0.1)
+                    writer.write(line)
+                    await writer.drain()
+                    return
                 writer.write(line)
                 await writer.drain()
+                if line == b"close-before-tail\n":
+                    # The kernel closes after the echo. Later writes can race
+                    # the client's TCP reset while the relay drains Squid.
+                    with suppress(ConnectionError):
+                        for _ in range(2):
+                            await asyncio.sleep(0.15)
+                            writer.write(b"private-tail")
+                            await writer.drain()
+                    return
         finally:
             writer.close()
             with suppress(ConnectionError):
@@ -391,6 +429,48 @@ async def serve_authority_relay(database):
         await server.serve_forever()
 
 
+def check_receipt_deadline():
+    """Delay the real PostgreSQL commit after the writer's final deadline check."""
+    from contextlib import contextmanager
+    from time import monotonic, sleep
+    from unittest.mock import patch
+
+    from sqlalchemy import text
+
+    from infrastructure.system_configuration import sandbox_proxy_status as status
+
+    session = status.configuration_database.session
+
+    @contextmanager
+    def delayed_commit():
+        with session() as db:
+            yield db
+            sleep(max(0, deadline - monotonic()) + 0.2)
+
+    status.acknowledge_proxy_policy("healthy", 0, deadline=monotonic() + 12, complete=True)
+    with session() as db:
+        assert status.effective_proxy_policy(db, 0) == 0
+    deadline = monotonic() + 2
+    with patch.object(status.configuration_database, "session", delayed_commit):
+        status.acknowledge_proxy_policy("late", 0, deadline=deadline, complete=True)
+    with session() as db:
+        assert db.scalar(text("""
+            SELECT count(*) FROM nexent.sys_sandbox_proxy_lease_t
+            WHERE expires_at > clock_timestamp() AND owner_id IN ('healthy', 'late')
+        """)) == 2
+        assert db.scalar(text("""
+            SELECT owner_id FROM nexent.sys_sandbox_proxy_lease_t
+            WHERE confirmed_until <= clock_timestamp()
+        """)) == "late"
+        assert status.effective_proxy_policy(db, 0) is None
+    status.retire_proxy_policy("late")
+    with session() as db:
+        assert status.effective_proxy_policy(db, 0) == 0
+    status.retire_proxy_policy("healthy")
+    with session() as db:
+        assert status.effective_proxy_policy(db, 0) is None
+
+
 if __name__ == "__main__":
     operation, *arguments = sys.argv[1:]
     if operation == "runtime":
@@ -399,3 +479,5 @@ if __name__ == "__main__":
         asyncio.run(serve_target(Path(arguments[0])))
     elif operation == "authority-relay":
         asyncio.run(serve_authority_relay(arguments[0]))
+    elif operation == "receipts":
+        check_receipt_deadline()

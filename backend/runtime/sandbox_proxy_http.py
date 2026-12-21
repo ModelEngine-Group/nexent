@@ -3,6 +3,7 @@
 """Frame one HTTP transaction per Squid connection, retaining the client socket."""
 
 import asyncio
+import errno
 import ipaddress
 import re
 from collections.abc import Callable
@@ -12,15 +13,20 @@ import h11
 
 from runtime.sandbox_proxy_audit import ConnectionAudit
 
-_AUTHORITY = re.compile(rb"(\[[a-fA-F0-9:]+\]|[a-zA-Z0-9.-]{1,254})(?::([0-9]{1,5}))?")
+_AUTHORITY = re.compile(rb"(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]{1,254})(?::([0-9]{1,5}))?")
 _ABSOLUTE = re.compile(rb"(?i:http)://([^/?#\\]+)([/?][^#]*)?")
 _HOP = {b"connection", b"proxy-connection", b"keep-alive", b"upgrade", b"te",
         b"proxy-authorization", b"proxy-authenticate"}
 _LIMIT = 64 * 1024
+_HALF_CLOSE_SECONDS = 5
 
 
 class AdmissionExpired(Exception):
     """The request is still local and has written no bytes."""
+
+
+class ClientDisconnected(ConnectionError):
+    """A socket operation failed on the sandbox side of the relay."""
 
 
 @dataclass(frozen=True)
@@ -39,7 +45,8 @@ class Target:
             raise ValueError("Invalid destination port")
         host = match[1].decode("ascii").lower()
         if host.startswith("["):
-            return cls("ip", str(ipaddress.IPv6Address(host[1:-1])), port)
+            address = ipaddress.IPv6Address(host[1:-1])
+            return cls("ip", str(address.ipv4_mapped or address), port)
         host = host.removesuffix(".")
         try:
             return cls("ip", str(ipaddress.IPv4Address(host)), port)
@@ -85,14 +92,6 @@ def destination(request: h11.Request) -> tuple[Target, h11.Request]:
     return target, h11.Request(method=request.method, target=uri, headers=outgoing)
 
 
-async def _next(protocol: h11.Connection, reader: asyncio.StreamReader):
-    while (item := protocol.next_event()) is h11.NEED_DATA:
-        protocol.receive_data(await reader.read(_LIMIT))
-    if item is h11.PAUSED:
-        raise ValueError("Unexpected HTTP state")
-    return item
-
-
 class HttpRelay:
     """Keep h11's buffered pipeline on the client side until the next admission."""
 
@@ -102,16 +101,41 @@ class HttpRelay:
         self.valid = valid
         self.client = h11.Connection(h11.SERVER, max_incomplete_event_size=_LIMIT)
 
-    async def _write(self, writer: asyncio.StreamWriter, data: bytes) -> None:
+    async def _read(self, reader: asyncio.StreamReader) -> bytes:
+        try:
+            return await reader.read(_LIMIT)
+        except ConnectionError as exc:
+            if reader is self.reader:
+                raise ClientDisconnected from exc
+            raise
+
+    async def _next(self, protocol: h11.Connection, reader: asyncio.StreamReader):
+        while (item := protocol.next_event()) is h11.NEED_DATA:
+            protocol.receive_data(await self._read(reader))
+        if item is h11.PAUSED:
+            raise ValueError("Unexpected HTTP state")
+        return item
+
+    async def _write(self, writer: asyncio.StreamWriter, data: bytes, *, eof: bool = False) -> None:
         if not self.valid():
             raise ConnectionAbortedError
-        if data:
-            writer.write(data)
+        try:
+            if eof:
+                writer.write_eof()
+            elif data:
+                writer.write(data)
+            else:
+                return
             await writer.drain()
+        except OSError as exc:
+            # shutdown(SHUT_WR) can race the peer closing an already drained socket.
+            if writer is self.writer and (isinstance(exc, ConnectionError) or (eof and exc.errno == errno.ENOTCONN)):
+                raise ClientDisconnected from exc
+            raise
 
     async def request(self) -> tuple[Target, h11.Request] | None:
         async with asyncio.timeout(60):
-            request = await _next(self.client, self.reader)
+            request = await self._next(self.client, self.reader)
         if isinstance(request, h11.ConnectionClosed):
             return None
         return destination(request)
@@ -140,14 +164,14 @@ class HttpRelay:
 
     async def _upload(self, proxy: h11.Connection, upstream: asyncio.StreamWriter) -> None:
         while True:
-            item = await _next(self.client, self.reader)
+            item = await self._next(self.client, self.reader)
             await self._write(upstream, proxy.send(item))
             if isinstance(item, h11.EndOfMessage):
                 return
 
     async def _response(self, proxy, reader, audit, connected) -> None:
         while True:
-            item = await _next(proxy, reader)
+            item = await self._next(proxy, reader)
             if isinstance(item, (h11.Response, h11.InformationalResponse)):
                 if item.status_code == 101:
                     raise ValueError("Unsupported upgrade")
@@ -163,10 +187,20 @@ class HttpRelay:
             if isinstance(item, h11.EndOfMessage):
                 return
 
-    async def _copy(self, reader, writer, initial: bytes) -> None:
+    async def _copy(self, reader, writer, initial: bytes) -> bool:
         await self._write(writer, initial)
-        while chunk := await reader.read(_LIMIT):
+        while chunk := await self._read(reader):
             await self._write(writer, chunk)
+        if not self.valid():
+            return False
+        # Squid closes both CONNECT directions on a client FIN, even with
+        # half_closed_clients enabled. Drain its reply before closing upstream.
+        if writer is not self.writer:
+            return True
+        if not writer.can_write_eof():
+            return False
+        await self._write(writer, b"", eof=True)
+        return True
 
     async def exchange(self, request, reader, upstream, audit: ConnectionAudit, connected: Callable[[], None],
                        can_submit: Callable[[], bool] | None = None) -> None:
@@ -185,7 +219,11 @@ class HttpRelay:
                 async with asyncio.TaskGroup() as group:
                     pumps = [group.create_task(self._copy(self.reader, upstream, self.client.trailing_data[0])),
                              group.create_task(self._copy(reader, self.writer, proxy.trailing_data[0]))]
-                    _, pending = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+                    done, pending = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+                    # A FIN ends only the sender's half of the tunnel. Revocation
+                    # and socket errors still cancel the entire task group.
+                    if pending and all(task.result() for task in done):
+                        _, pending = await asyncio.wait(pending, timeout=_HALF_CLOSE_SECONDS)
                     for task in pending:
                         task.cancel()
             return

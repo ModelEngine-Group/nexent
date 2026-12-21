@@ -119,8 +119,9 @@ async def put_sandbox_allowlist(
         return await run_system_configuration_io(
             request.app.state.thread_manager, save_sandbox_allowlist, payload, actor=actor,
         )
-    except SandboxAllowlistConflict as exc:
-        return _error(HTTPStatus.CONFLICT, "ALLOWLIST_VERSION_CONFLICT", str(exc))
+    except SandboxAllowlistConflict:
+        return _error(HTTPStatus.CONFLICT, "ALLOWLIST_VERSION_CONFLICT",
+                      "The sandbox allowlist changed. Reload before saving.")
     except Exception:  # noqa: BLE001 - return a safe dependency error
         logger.error("Sandbox allowlist save failed")
         return _error(HTTPStatus.SERVICE_UNAVAILABLE, "ALLOWLIST_UNAVAILABLE", "Sandbox allowlist is unavailable")

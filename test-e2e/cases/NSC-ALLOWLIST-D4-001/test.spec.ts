@@ -125,6 +125,12 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
     await expect(filter).toHaveCount(0);
     await expect(summary).toContainText("共 2 条网络设置，已生效 2 条");
     await expect(summary).not.toContainText(/已保存版本|已生效版本/);
+    // A Runtime can lose its receipt without an administrator saving a new revision.
+    applied = false;
+    await expect(summary).toContainText("共 2 条网络设置，已生效 0 条");
+    await expect(summary).toContainText("待生效");
+    applied = true;
+    await expect(summary).toContainText("共 2 条网络设置，已生效 2 条");
     await configure.click();
     await expect(modal).toContainText("名单为空时，沙箱无法联网。");
     await expect(modal.getByRole("button", { name: "新增地址" })).toBeVisible();

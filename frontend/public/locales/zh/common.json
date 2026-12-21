@@ -2671,6 +2671,7 @@
   "systemConfig.sandbox.status.pending": "待生效",
   "systemConfig.sandbox.status.failed": "生效失败",
   "systemConfig.sandbox.hint": "白名单仅在受限联网模式下生效。名单为空时，沙箱无法联网。",
+  "systemConfig.sandbox.changed": "白名单已被更新。当前草稿已保留，请重新打开配置查看最新版本。",
   "systemConfig.sandbox.type": "地址类型",
   "systemConfig.sandbox.domain": "域名",
   "systemConfig.sandbox.address": "地址",

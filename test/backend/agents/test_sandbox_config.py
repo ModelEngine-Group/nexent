@@ -135,6 +135,7 @@ def test_restricted_deployment_policy_reaches_runtime_unchanged(monkeypatch):
 
     from infrastructure.sandbox_deployment import default_sandbox_policy
 
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_PROVIDER', 'docker')
     monkeypatch.setattr(environment, 'NEXENT_SANDBOX_DEFAULT_LEVEL', 'docker')
     monkeypatch.setattr(environment, 'NEXENT_SANDBOX_ENABLED', True)
     monkeypatch.setattr(environment, 'NEXENT_SANDBOX_NETWORK_MODE', 'restricted')
@@ -143,3 +144,45 @@ def test_restricted_deployment_policy_reaches_runtime_unchanged(monkeypatch):
     assert 'network_disabled' not in policy
     with pytest.raises(SandboxBackendUnavailableError, match='verified'):
         resolve_deployed_sandbox(None)
+
+
+@pytest.mark.parametrize('scope', ['session', 'system'])
+def test_verified_restricted_docker_deployment_keeps_container_and_error_policy(monkeypatch, mocker, scope):
+    from contracts.constants import environment
+    from runtime.adapters.nexent.sandbox import resolve_deployed_sandbox
+
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_PROVIDER', 'docker')
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_ENABLED', True)
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_DEFAULT_LEVEL', 'docker')
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_DEFAULT_SCOPE', scope)
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_NETWORK_MODE', 'restricted')
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_FAILURE_POLICY', 'local')
+    binding = mocker.patch('runtime.sandbox_proxy_lifecycle.get_sandbox_proxy').return_value
+    config = resolve_deployed_sandbox(None)
+    assert config.level == SandboxLevel.DOCKER and config.scope.value == scope
+    assert config.network_proxy is binding and config.network_disabled
+    assert config.failure_policy == 'error'
+    for policy in ({'level': 'local'}, {'enabled': False}, {'failure_policy': 'local'}):
+        with pytest.raises(ValueError):
+            resolve_deployed_sandbox(policy)
+
+
+@pytest.mark.parametrize('provider,level,enabled', [
+    ('docker', 'local', True), ('docker', 'kubernetes', True),
+    ('docker', 'docker', False), ('kubernetes', 'kubernetes', False),
+])
+@pytest.mark.parametrize('policy', [None, {'level': 'local'}])
+def test_restricted_deployment_rejects_missing_isolation_before_fallback(monkeypatch, provider, level, enabled, policy):
+    from contracts.constants import environment
+    from runtime.adapters.nexent.sandbox import resolve_deployed_sandbox
+    from runtime.sandbox_proxy_lifecycle import start_sandbox_proxy
+
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_PROVIDER', provider)
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_DEFAULT_LEVEL', level)
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_ENABLED', enabled)
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_NETWORK_MODE', 'restricted')
+    monkeypatch.setattr(environment, 'NEXENT_SANDBOX_RESTRICTED_VERIFIED', False)
+    with pytest.raises(ValueError, match='restricted'):
+        resolve_deployed_sandbox(policy)
+    with pytest.raises(ValueError, match='restricted'):
+        start_sandbox_proxy(None)

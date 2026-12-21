@@ -436,6 +436,75 @@ test("validates each rule, discards invalid edits, and submits numeric ports onl
   expect(screen.getByText("共 2 条网络设置，已生效 0 条")).toBeVisible();
 });
 
+test("allows editing rules independently of a failed initial parameter load", async () => {
+  state.list.mockRejectedValue(new Error("catalog unavailable"));
+  state.saveRules.mockResolvedValue({ ...policy, desired_version: 4 });
+  renderPage();
+  expect(await screen.findByText("catalog unavailable")).toBeVisible();
+  expect(screen.queryByTestId("config-table")).toBeNull();
+  fireEvent.click(
+    within(screen.getByTestId("config-filter")).getByText("沙箱管理")
+  );
+  const configure = screen.getByRole("button", { name: /配\s*置/ });
+  await waitFor(() => expect(configure).toBeEnabled());
+  fireEvent.click(configure);
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByText("保存白名单"));
+  await waitFor(() =>
+    expect(state.saveRules).toHaveBeenCalledWith(3, policy.rules)
+  );
+});
+
+test("rechecks an applied receipt and preserves the open draft", async () => {
+  const editor = await openSandboxEditor();
+  const input = editor.getAllByLabelText("地址")[0];
+  fireEvent.change(input, { target: { value: "draft.example.org" } });
+  state.readRules.mockResolvedValue({
+    ...policy,
+    status: "pending",
+    applied_version: null,
+  });
+  expect(
+    await screen.findByText("待生效", {}, { timeout: 7500 })
+  ).toBeInTheDocument();
+  expect(input).toHaveValue("draft.example.org");
+  state.readRules.mockResolvedValue({
+    ...policy,
+    desired_version: 4,
+    applied_version: 4,
+  });
+  fireEvent.click(screen.getByLabelText("systemConfig.refresh"));
+  expect(
+    await editor.findByText(zh["systemConfig.sandbox.changed"])
+  ).toBeVisible();
+  expect(input).toHaveValue("draft.example.org");
+});
+
+test("cancels a stale read and never reopens older rules after a successful save", async () => {
+  const pending = deferred();
+  const editor = await openSandboxEditor();
+  state.readRules.mockReturnValueOnce(pending.promise);
+  fireEvent.click(screen.getByLabelText("systemConfig.refresh"));
+  await waitFor(() => expect(state.readRules).toHaveBeenCalledTimes(2));
+  const signal = state.readRules.mock.calls[1][0] as AbortSignal;
+  const updated = { ...policy.rules[0], address: "new.example.org" };
+  state.saveRules.mockResolvedValue({
+    ...policy,
+    rules: [updated],
+    desired_version: 4,
+    applied_version: null,
+    status: "pending",
+  });
+  fireEvent.click(editor.getByText("保存白名单"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(signal.aborted).toBe(true);
+  await act(async () => pending.resolve(policy));
+  expect(await screen.findByText("共 1 条网络设置，已生效 0 条")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /配\s*置/ }));
+  const reopened = within(await screen.findByRole("dialog"));
+  expect(reopened.getByLabelText("地址")).toHaveValue(updated.address);
+});
+
 test("keeps other parameters available when the allowlist response is incomplete", async () => {
   state.readRules.mockResolvedValue({ data: {} });
   renderPage();

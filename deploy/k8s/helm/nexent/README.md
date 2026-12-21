@@ -126,7 +126,7 @@ Set `nexent-web.replicaCount` to run multiple Web Pods with the same image and c
 
 Set `global.sandboxProvider: kubernetes` in this chart's `values.yaml` and deploy with the project script. Kubernetes SYSTEM creates one sandbox Pod per Runtime Pod on first use. Existing Agent sandbox policies at the `docker` level select the Kubernetes provider when this setting is enabled.
 
-Set `global.sandboxNetworkPolicyVerified: true` after verifying that the cluster's CNI enforces the sandbox NetworkPolicy. Use shared RWX workspace storage, or set `global.sandboxSingleNodeDevelopment: true` for a single-node development cluster. The sandbox image configured for Nexent must be available to Kubernetes when the first Agent run needs it.
+After verifying that the cluster's CNI enforces the sandbox policies, run `bash deploy.sh k8s --sandbox-network-policy-verified` from the repository root. The flag applies to this deployment only. For direct Helm use, pass `--set global.sandboxNetworkPolicyVerified=true` after the same checks. Use shared RWX workspace storage, or set `global.sandboxSingleNodeDevelopment: true` for a single-node development cluster. The sandbox image configured for Nexent must be available to Kubernetes when the first Agent run needs it.
 
 For restricted egress, configure the Runtime environment with `NEXENT_SANDBOX_NETWORK=restricted`. Set `NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS` to the comma-separated Pod, Service, node, and platform control ranges that must remain outside the business allowlist. Confirm `NEXENT_SANDBOX_RESTRICTED_VERIFIED=true` after the target topology verifies direct egress denial, authorized proxy and callback traffic, and denial of traffic through another Runtime's proxy. Restricted Docker deployments also require a containerized Runtime with forwarding disabled.
 
@@ -141,6 +141,8 @@ helm template nexent ./helm/nexent -f ./helm/nexent/values.yaml \
 ```
 
 Apply those policies before running the target-cluster probes. Check an independently reachable target, allowed Runtime control and callbacks, blocked offline egress, and blocked access between independently owned sandboxes. Check other policies in the namespace because their allow rules are additive. Repeat verification when the CNI, policies, or relevant topology changes.
+
+From a restricted sandbox, check that direct UDP and TCP queries to port 53 fail for the DNS Service, its endpoints and any node-local resolver. Verify the same queries succeed from an online control Pod. The restricted sandbox uses the Runtime Pod IP for callbacks (5014) and proxy traffic (19091). Verify that Runtime can reach the sandbox control port (8080). If any probe fails, leave verification disabled.
 
 ### Deploying During an Idle Window
 

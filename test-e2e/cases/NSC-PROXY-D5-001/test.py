@@ -76,7 +76,7 @@ class Owner:
     def assert_event(self, **expected):
         expected["runtime"] = self.ready["process_epoch"]
         expected["mode"] = "restricted"
-        if expected["event"] in ("access", "tunnel_open", "revoke"):
+        if expected["event"] in ("access", "tunnel_open", "revoke", "exchange"):
             expected["sandbox"] = self.ready["container"]
         eventually(lambda: any(expected.items() <= row.items() for row in self.audit()), 3,
                    f"Missing Runtime audit event {expected}")
@@ -149,6 +149,15 @@ class OwnedStack:
         self.relay = self.fixture_process("relay", ["authority-relay", self.db.name])
         protected = f"{self.address(self.db)}/32,{self.address(self.relay)}/32,169.254.0.0/16"
         db_environment.update(NEXENT_POSTGRES_PASSWORD=password)
+        receipts = self.fixture_process(
+            "receipts", ["receipts"],
+            volumes={str(ROOT / part): {"bind": f"/source/{part}", "mode": "ro"}
+                     for part in ("backend", "infrastructure", "sdk")},
+            environment={**db_environment, "POSTGRES_HOST": self.db.name, "POSTGRES_PORT": "5432",
+                         "PYTHONPATH": "/source:/source/backend:/source/sdk"},
+        )
+        assert receipts.wait(timeout=30)["StatusCode"] == 0, receipts.logs(tail=20).decode(errors="replace")
+        self.evidence["late_commit"] = {"observed_owners": 2, "expired_confirmation_rejected": True}
         self.a = self.runtime("a", self.relay.name, AUTHORITY_PORT, db_environment, protected)
         self.b = self.runtime("b", self.db.name, 5432, db_environment, protected)
         self.evidence["prepared"] = True
@@ -258,10 +267,26 @@ def selective_revocation(stack, version):
     eventually(lambda: observed.is_file() and observed.read_text() == str(version), 6, "Missing authority read")
     version = stack.policy(version, allow=True)
     (owner.control / "resume").touch()
+    try:
+        eventually((owner.control / "before-receipt").is_file, 6, "Missing replacement receipt barrier")
+        assert (owner.control / "conflict").is_file()
+        assert owner.kernel("closed(1)") is True
+        assert owner.kernel("truncated()") is True
+        assert stack.target_events() == events
+        assert owner.kernel("transfer('before-receipt')") == "before-receipt"
+        events.append("before-receipt")
+        epoch = owner.ready["process_epoch"]
+        assert len(epoch) == 32 and all(c in "0123456789abcdef" for c in epoch)
+        previous = checked_exec(stack.db, [
+            "psql", "-U", "root", "-d", "nexent", "-Atc",
+            "SELECT policy_version FROM nexent.sys_sandbox_proxy_lease_t "
+            f"WHERE owner_id='{epoch}' AND delete_flag='N' AND confirmed_until > clock_timestamp()",
+        ])
+        assert previous == str(version - 1)
+        assert stack.b.call("status")["status"] == "pending"
+    finally:
+        (owner.control / "allow-receipt").touch()
     stack.assert_applied(version)
-    assert (owner.control / "conflict").is_file()
-    assert owner.kernel("closed(1)") is True
-    assert owner.kernel("truncated()") is True
     assert stack.target_events() == events
     stack.audit.with_name("release").touch()
     assert owner.kernel("finish()") == "retained-end"
@@ -274,6 +299,8 @@ def selective_revocation(stack, version):
     assert owner.kernel("release()") is True
     owner.assert_retained()
     stack.evidence["AC-04"] = {
+        "verified_before_receipt": {"prior_version": int(previous), "replacement": version,
+                                    "connect_closed": True, "http_truncated": True, "retained_echo": True},
         "concurrent_save_before_receipt": True,
         "original_tunnel_echo_after_add_and_remove": True, "withdrawn_second_port_closed": True,
         "withdrawn_http_interrupted": True,
@@ -295,6 +322,32 @@ def dns_rotation(stack, version):
     domain = ("rotate.nsc.test", port)
     for runtime in (owner, stack.b):
         assert runtime.call("dns", original)
+    assert owner.kernel(f"retain({stack.destination!r})") == "retained-start"
+    missing = ("missing.nsc.test", port)
+    partial = stack.b.call("save", {"expected_version": version, "rules": [
+        {"type": "ip", "address": original, "port": port},
+        {"type": "domain", "address": missing[0], "port": port},
+    ]})
+    version = partial["desired_version"]
+
+    def both_partial():
+        return checked_exec(stack.db, [
+            "psql", "-U", "root", "-d", "nexent", "-Atc",
+            "SELECT count(*) FROM nexent.sys_sandbox_proxy_lease_t WHERE delete_flag='N' "
+            f"AND policy_version={int(version)} AND expires_at > clock_timestamp() AND confirmed_until IS NULL",
+        ]) == "2"
+
+    eventually(both_partial, 10, "Both owners must report the incomplete revision")
+    assert stack.b.call("status")["status"] == "pending"
+    assert owner.kernel(f"check(assigned, {missing!r}, 'missing-domain')") == "policy-denied"
+    assert owner.kernel("transfer('during-nxdomain')") == "during-nxdomain"
+    for runtime in (owner, stack.b):
+        (runtime.control / "recovered").touch()
+    stack.assert_applied(version)
+    assert owner.kernel(f"check(assigned, {missing!r}, 'after-dns-recovery')") == "allowed"
+    assert owner.kernel("transfer('after-recovery')") == "after-recovery"
+    assert owner.kernel("release()")
+    stack.evidence["dns_failure"] = {"partial_owners": 2, "recovered_version": version, "retained_echo": True}
     report = stack.b.call("save", {"expected_version": version, "rules": [
         {"type": "ip", "address": original, "port": port},
         {"type": "domain", "address": domain[0], "port": port},
@@ -348,6 +401,16 @@ def test_proxy_ownership_revocation_and_authority_loss(stack):
         owner.assert_event(event="tunnel_open", decision="allow", method="CONNECT", version=str(version),
                            status="200", **target)
 
+    assert a.kernel(f"half_close({destination!r})") == "after-fin"
+    stack.evidence["client_half_close"] = {"delayed_response_ms": 100, "reply_complete": True}
+    previous = {row["connection"] for row in a.audit() if row["event"] == "tunnel_open"}
+    assert a.kernel(f"check(assigned, {destination!r}, 'close-before-tail')") == "allowed"
+    (opened,) = eventually(
+        lambda: [row for row in a.audit() if row["event"] == "tunnel_open" and row["connection"] not in previous],
+        3, "Missing CONNECT before client disconnect",
+    )
+    a.assert_event(event="exchange", reason="client_disconnected", phase="transferring",
+                   connection=opened["connection"], version=str(version), method="CONNECT", **target)
     version = selective_revocation(stack, version)
     assert a.kernel(f"hold({destination!r}, 'held-before-removal')") == "allowed"
     version = stack.policy(version, allow=False)
@@ -413,15 +476,18 @@ def test_proxy_ownership_revocation_and_authority_loss(stack):
         assert all(row["runtime"] == owner.ready["process_epoch"] and row["sandbox"] in ("-", owner.ready["container"])
                    for row in owner.audit())
         rows = owner.audit()
+        assert not any(row.get("reason") == "exchange_failed" for row in rows)
+        assert all("decision" not in row for row in rows if row.get("reason") == "client_disconnected")
         connected = {row["connection"] for row in rows if row["event"] == "connection"}
         assert connected
         assert all(row["connection"] in connected for row in rows
-                   if row["event"] in {"tunnel_open", "tunnel_closed", "access", "revoke"})
+                   if row["event"] in {"tunnel_open", "tunnel_closed", "access", "revoke", "exchange"})
         for index, row in enumerate(rows):
             if row["event"] == "revoke" and row["method"] == "CONNECT":
                 assert not any(later.get("connection") == row["connection"] and later.get("decision") == "allow"
                                for later in rows[index + 1:])
     stack.evidence["AC-03"] = {
+        "client_disconnect_not_denied": True,
         "origin_403_distinguished": True, "proxy_denial_verified": True, "both_owners_verified": True,
         "revocation_and_recovery_verified": True, "sensitive_markers_absent": True,
         "runtime_events": {name: owner.audit() for name, owner in (("a", a), ("b", b))},

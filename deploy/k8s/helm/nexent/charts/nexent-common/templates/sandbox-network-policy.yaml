@@ -20,6 +20,27 @@ spec:
           port: 8080
   egress:
     - to:
+        - podSelector:
+            matchLabels:
+              app: nexent-runtime
+      ports:
+        - protocol: TCP
+          port: 5014
+---
+# Policies are additive. Only offline Pods retain the legacy cluster DNS exception.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nexent-sandbox-offline-dns
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      nexent.ai/sandbox: system
+      nexent.ai/network: offline
+  policyTypes: [Egress]
+  egress:
+    - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
@@ -31,13 +52,6 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    - to:
-        - podSelector:
-            matchLabels:
-              app: nexent-runtime
-      ports:
-        - protocol: TCP
-          port: 5014
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -294,7 +294,7 @@ Web 使用 `Recreate` 更新 Pod 模板。请预留维护窗口，从旧 Pod 停
 
 Runtime 的副本数和沙箱的运行方式可以分别配置。默认沙箱提供方为 `docker`。如果希望使用集群 Pod 执行智能体的 SYSTEM 沙箱任务，需要先确认目标集群的 CNI 能实际阻断 NetworkPolicy 禁止的连接，并确保集群节点能获取沙箱镜像。
 
-在 `deploy/k8s/helm/nexent/values.yaml` 已有的 `global` 配置块中，将 `sandboxProvider` 设为 `kubernetes`。验证网络策略生效后，将 `sandboxNetworkPolicyVerified` 设为 `true`，再运行部署脚本。工作区使用共享 RWX 存储。仅在单节点开发环境使用本地工作区时，可显式设置 `global.sandboxSingleNodeDevelopment: true`。多副本仍需满足上一节的存储要求。
+在 `deploy/k8s/helm/nexent/values.yaml` 已有的 `global` 配置块中，将 `sandboxProvider` 设为 `kubernetes`。在目标集群验证网络隔离，确认受限 Pod 无法通过 UDP 或 TCP 直接查询 DNS，再运行 `bash deploy.sh k8s --sandbox-network-policy-verified`。该参数只对本次部署生效。更换集群、CNI 或网络策略后须重新验证。工作区使用共享 RWX 存储。仅在单节点开发环境使用本地工作区时，可显式设置 `global.sandboxSingleNodeDevelopment: true`。多副本仍需满足上一节的存储要求。
 
 每个 Runtime Pod 首次执行需要 SYSTEM 沙箱的任务时，会创建自己的沙箱 Pod。运行一次使用该沙箱的智能体后，可以查看实际创建的 Pod。
 

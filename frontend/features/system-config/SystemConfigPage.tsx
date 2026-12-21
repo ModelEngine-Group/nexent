@@ -253,7 +253,7 @@ export function SystemConfigPage() {
                       className="mt-4"
                       type="error"
                       showIcon
-                      message={error.message}
+                      title={error.message}
                       action={
                         <Button onClick={() => void refetch()}>
                           {t("systemConfig.retry")}
@@ -261,75 +261,70 @@ export function SystemConfigPage() {
                       }
                     />
                   ) : null}
-                  {!error || items.length ? (
-                    <>
-                      <div
-                        data-testid="config-filter"
-                        className="mt-5 flex flex-wrap items-center gap-3"
-                      >
-                        <div className="w-full lg:w-[320px] lg:shrink-0">
-                          <Input
-                            id="system-config-search"
-                            allowClear
-                            value={query}
-                            onChange={(event) => setQuery(event.target.value)}
-                            prefix={
-                              <Search className="h-4 w-4 text-[var(--color-icon-tertiary)]" />
-                            }
-                            placeholder={t("systemConfig.searchPlaceholder")}
-                            className="w-full"
-                          />
-                        </div>
-                        <Segmented
-                          className="max-w-full [&_.ant-segmented-group]:flex-wrap"
-                          value={groupFilter}
-                          onChange={(value) =>
-                            setGroupFilter(value as GroupFilter)
-                          }
-                          options={[
-                            {
-                              label: `${t("systemConfig.filter.all")} ${items.length}`,
-                              value: "all",
-                            },
-                            ...CONFIG_GROUPS.map((group) => ({
-                              label: `${t(group.labelKey)} ${items.filter((item) => item.group === group.id).length}`,
-                              value: group.id,
-                            })),
-                            {
-                              label: t("systemConfig.sandbox.title"),
-                              value: "sandbox",
-                            },
-                          ]}
+                  <div
+                    data-testid="config-filter"
+                    className="mt-5 flex flex-wrap items-center gap-3"
+                  >
+                    <div className="w-full lg:w-[320px] lg:shrink-0">
+                      <Input
+                        id="system-config-search"
+                        allowClear
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        prefix={
+                          <Search className="h-4 w-4 text-[var(--color-icon-tertiary)]" />
+                        }
+                        placeholder={t("systemConfig.searchPlaceholder")}
+                        className="w-full"
+                      />
+                    </div>
+                    <Segmented
+                      className="max-w-full [&_.ant-segmented-group]:flex-wrap"
+                      value={groupFilter}
+                      onChange={(value) => setGroupFilter(value as GroupFilter)}
+                      options={[
+                        {
+                          label: `${t("systemConfig.filter.all")} ${items.length}`,
+                          value: "all",
+                        },
+                        ...CONFIG_GROUPS.map((group) => ({
+                          label: `${t(group.labelKey)} ${items.filter((item) => item.group === group.id).length}`,
+                          value: group.id,
+                        })),
+                        {
+                          label: t("systemConfig.sandbox.title"),
+                          value: "sandbox",
+                        },
+                      ]}
+                    />
+                    {groupFilter !== "sandbox" && (
+                      <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--color-text-secondary)] md:ml-auto">
+                        <Switch
+                          size="small"
+                          checked={onlyModified}
+                          onChange={setOnlyModified}
+                          aria-label={t("systemConfig.onlyModified")}
                         />
-                        {groupFilter !== "sandbox" && (
-                          <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--color-text-secondary)] md:ml-auto">
-                            <Switch
-                              size="small"
-                              checked={onlyModified}
-                              onChange={setOnlyModified}
-                              aria-label={t("systemConfig.onlyModified")}
-                            />
-                            {t("systemConfig.onlyModified")}
-                          </label>
-                        )}
-                      </div>
-                      {groupFilter !== "sandbox" && (
-                        <ConfigTable
-                          key={`${query}\n${groupFilter}\n${onlyModified}`}
-                          items={visibleItems}
-                          loading={isLoading}
-                          valueOf={valueOf}
-                          isModified={isModified}
-                          errorByKey={errorByKey}
-                          onValueChange={updateDraft}
-                          onReset={(item) =>
-                            updateDraft(item, item.default_value)
-                          }
-                        />
-                      )}
-                      {showSandboxAllowlist && <SandboxNetworkAllowlist />}
-                    </>
-                  ) : null}
+                        {t("systemConfig.onlyModified")}
+                      </label>
+                    )}
+                  </div>
+                  {groupFilter !== "sandbox" &&
+                    (!error || items.length > 0) && (
+                      <ConfigTable
+                        key={`${query}\n${groupFilter}\n${onlyModified}`}
+                        items={visibleItems}
+                        loading={isLoading}
+                        valueOf={valueOf}
+                        isModified={isModified}
+                        errorByKey={errorByKey}
+                        onValueChange={updateDraft}
+                        onReset={(item) =>
+                          updateDraft(item, item.default_value)
+                        }
+                      />
+                    )}
+                  {showSandboxAllowlist && <SandboxNetworkAllowlist />}
                   {changes.length ? (
                     <div
                       data-testid="config-save-bar"
