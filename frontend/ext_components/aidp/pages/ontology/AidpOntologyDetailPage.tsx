@@ -320,7 +320,7 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                       {t("aidpKnowledge.ontologyDomainColumnUpdateTime")}
                     </span>
                     <span className={styles.statValue}>
-                      <AidpOverflowText>
+                      <AidpOverflowText focusable>
                         {formatAidpDateTime(domain.update_time)}
                       </AidpOverflowText>
                     </span>
@@ -413,8 +413,12 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
           domainName={domain?.name ?? ""}
           onClose={() => setImportOpen(false)}
           onImported={(taskId) => {
-            if (taskId) setPendingImports((ids) => [...ids, String(taskId)]);
-            else refreshEntities();
+            if (taskId != null && String(taskId)) {
+              const id = String(taskId);
+              setPendingImports((ids) =>
+                ids.includes(id) ? ids : [...ids, id]
+              );
+            } else refreshEntities();
           }}
         />
         <AidpOntologyExportModal

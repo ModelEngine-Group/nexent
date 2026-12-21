@@ -224,7 +224,7 @@ export const AidpMetadataDetailDrawer: React.FC<{
       onClose={onClose}
       destroyOnHidden
       title={
-        <AidpOverflowText>
+        <AidpOverflowText focusable>
           {field?.field_name ?? t("aidpKnowledge.ontologyMetadataDetailTitle")}
         </AidpOverflowText>
       }

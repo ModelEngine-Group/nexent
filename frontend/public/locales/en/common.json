@@ -8715,6 +8715,7 @@
   "aidpKnowledge.ontologyEntityPropertyTypeHelp": "Data type of the property, which determines how the value is entered.",
   "aidpKnowledge.ontologyEntityPropertyTypeMultiText": "Multi-text",
   "aidpKnowledge.entityIdentifierCount": "{{count}}/64 characters",
+  "aidpKnowledge.clearPropertyValue": "Clear property value",
   "aidpKnowledge.expandPropertyNote": "Expand property note editor",
   "aidpKnowledge.ontologyEntityPropertyValueHelp": "Enter the actual value. For example, enter 6.5 for screen size or select the product release date for launch date. You can include units in the property note.",
   "aidpKnowledge.ontologyEntityPropertyValue": "Property value",

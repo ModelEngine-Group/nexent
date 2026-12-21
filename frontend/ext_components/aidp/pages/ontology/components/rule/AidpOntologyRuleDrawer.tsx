@@ -30,7 +30,10 @@ import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErro
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
-import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
+import {
+  ruleOperatorLabel,
+  NO_VALUE_OPERATORS,
+} from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
 import { parseAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import {
   RULE_DESCRIPTION_MAX_BYTES,
@@ -88,8 +91,6 @@ interface RuleFormValues {
 }
 
 const CONDITION_LIMIT = 10;
-
-const NO_VALUE_OPERATORS = new Set(["exists", "not_exists"]);
 
 const OPERATORS_BY_TYPE: Record<FieldType, string[]> = {
   string: [

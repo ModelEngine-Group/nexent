@@ -10,6 +10,7 @@ import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
 import type { AidpOntologyRule } from "@/ext_components/aidp/shared/types/ontology";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import {
+  NO_VALUE_OPERATORS,
   ruleFieldLabel,
   ruleOperatorLabel,
 } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
@@ -48,13 +49,15 @@ const AidpOntologyRuleDetailDrawer: React.FC<
               {ruleFieldLabel(condition.field)}
             </span>
             <span>{ruleOperatorLabel(condition.operator, t)}</span>
-            <span className={styles.conditionValue}>
-              {condition.value === null ||
-              condition.value === undefined ||
-              condition.value === ""
-                ? "—"
-                : String(condition.value)}
-            </span>
+            {!NO_VALUE_OPERATORS.has(condition.operator) && (
+              <span className={styles.conditionValue}>
+                {condition.value === null ||
+                condition.value === undefined ||
+                condition.value === ""
+                  ? "—"
+                  : String(condition.value)}
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -70,7 +73,7 @@ const AidpOntologyRuleDetailDrawer: React.FC<
       destroyOnHidden
       mask={false}
       title={
-        <AidpOverflowText>
+        <AidpOverflowText focusable>
           {rule?.name ?? t("aidpKnowledge.ontologyRulesDetailTitle")}
         </AidpOverflowText>
       }

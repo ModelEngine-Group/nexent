@@ -100,9 +100,8 @@ function TaskFailure({ raw }: { raw: string }) {
   const hasDetail =
     typeof detail === "string"
       ? !!detail.trim()
-      : !!detail &&
-        typeof detail === "object" &&
-        Object.keys(detail).length > 0;
+      : detail != null &&
+        (typeof detail !== "object" || Object.keys(detail).length > 0);
   if (!reason && !hasCode && !hasDetail) return <>{raw}</>;
   return (
     <>

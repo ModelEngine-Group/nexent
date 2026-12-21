@@ -179,8 +179,10 @@ function decimalParts(text: string) {
   const [whole, fraction = ""] = mantissa.split(".");
   const digits = (whole + fraction).replace(/^0+/, "");
   if (!digits) return "0";
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
   return (
-    digits.replace(/0+$/, "") +
+    digits.slice(0, end) +
     "e" +
     (digits.length - fraction.length + Number(exponent ?? 0))
   );
@@ -188,7 +190,7 @@ function decimalParts(text: string) {
 
 export function numericInputError(value: string) {
   const text = value.trim();
-  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text))
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text))
     return "aidpKnowledge.validation.number";
   const parsed = Number(text);
   if (!Number.isFinite(parsed)) return "aidpKnowledge.validation.numberRange";

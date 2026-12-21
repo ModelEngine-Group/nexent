@@ -34,6 +34,7 @@ import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErro
 import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import {
+  NO_VALUE_OPERATORS,
   ruleFieldLabel,
   ruleOperatorLabel,
 } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
@@ -279,7 +280,8 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
               <div key={`${condition.field}-${index}`}>
                 {ruleFieldLabel(condition.field)}{" "}
                 {ruleOperatorLabel(condition.operator, t)}
-                {condition.value !== undefined &&
+                {!NO_VALUE_OPERATORS.has(condition.operator) &&
+                condition.value !== undefined &&
                 condition.value !== null &&
                 condition.value !== ""
                   ? ` ${condition.value}`

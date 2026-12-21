@@ -40,5 +40,7 @@ export const ruleOperatorLabel = (operator: string, t: TFunction): string => {
   return key ? t(key) : operator;
 };
 
+export const NO_VALUE_OPERATORS = new Set(["exists", "not_exists"]);
+
 export const ruleFieldLabel = (field: string) =>
   field.replace(/^metadata_json\./, "");

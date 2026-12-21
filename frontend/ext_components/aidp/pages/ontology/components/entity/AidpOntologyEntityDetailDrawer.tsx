@@ -72,7 +72,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
       destroyOnHidden
       mask={false}
       title={
-        <AidpOverflowText>
+        <AidpOverflowText focusable>
           {entity ? entity.display_name || entity.api_name : ""}
         </AidpOverflowText>
       }

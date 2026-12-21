@@ -106,21 +106,14 @@
 }
 
 .note {
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: center;
 }
 
 .note textarea:global(.ant-input) {
   resize: none;
-  padding-inline-end: 26px;
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.note > button {
-  position: absolute;
-  right: 2px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 1;
 }

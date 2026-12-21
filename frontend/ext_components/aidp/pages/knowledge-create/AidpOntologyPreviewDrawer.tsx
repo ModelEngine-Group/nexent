@@ -269,7 +269,7 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
                     {t("aidpKnowledge.ontologyDomainColumnUpdateTime")}
                   </span>
                   <span className={styles.statValue}>
-                    <AidpOverflowText>
+                    <AidpOverflowText focusable>
                       {formatAidpDateTime(domain?.update_time)}
                     </AidpOverflowText>
                   </span>

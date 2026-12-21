@@ -8703,6 +8703,7 @@
   "aidpKnowledge.ontologyEntityPropertyTypeHelp": "属性的数据类型，决定属性值的填写方式。",
   "aidpKnowledge.ontologyEntityPropertyTypeMultiText": "多文本",
   "aidpKnowledge.entityIdentifierCount": "{{count}}/64 字符",
+  "aidpKnowledge.clearPropertyValue": "清空属性值",
   "aidpKnowledge.expandPropertyNote": "展开编辑属性备注",
   "aidpKnowledge.ontologyEntityPropertyValueHelp": "填写这项特征的具体内容。例如，“屏幕尺寸”填 6.5，“上市日期”选择产品发布的日期。需要补充单位时，可写在属性备注中。",
   "aidpKnowledge.ontologyEntityPropertyValue": "属性值",

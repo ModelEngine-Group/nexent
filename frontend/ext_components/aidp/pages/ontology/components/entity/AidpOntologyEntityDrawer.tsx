@@ -15,6 +15,7 @@ import {
   Select,
 } from "antd";
 import {
+  CloseCircleOutlined,
   DeleteOutlined,
   ExpandOutlined,
   DownOutlined,
@@ -212,6 +213,7 @@ const PropertyValueInput: React.FC<PropertyValueInputProps> = ({
   id,
   disabled,
 }) => {
+  const { t } = useTranslation();
   switch (dataType) {
     case "list[str]": {
       const listValue = Array.isArray(value)
@@ -233,15 +235,32 @@ const PropertyValueInput: React.FC<PropertyValueInputProps> = ({
         />
       );
     }
-    case "datetime":
+    case "datetime": {
+      const date = parseAidpDateTime(value);
       // Preserve legacy free-form dates without interpreting digit strings as epochs.
       if (
         typeof value === "string" &&
         value &&
-        (!/^\d{4}[-/]\d{2}[-/]\d{2}/.test(value) ||
-          !parseAidpDateTime(value)?.isValid())
+        date?.format("YYYY-MM-DD HH:mm") !== value
       ) {
-        return <Input id={id} value={value} allowClear onChange={onChange} />;
+        return (
+          <Input
+            id={id}
+            value={value}
+            readOnly
+            title={value}
+            suffix={
+              <Button
+                size="small"
+                type="text"
+                disabled={disabled}
+                aria-label={t("aidpKnowledge.clearPropertyValue")}
+                icon={<CloseCircleOutlined />}
+                onClick={() => onChange?.("")}
+              />
+            }
+          />
+        );
       }
       return (
         <DatePicker
@@ -251,14 +270,11 @@ const PropertyValueInput: React.FC<PropertyValueInputProps> = ({
           format="YYYY-MM-DD HH:mm"
           inputReadOnly
           className={styles.valueControl}
-          value={
-            value === null || value === undefined || value === ""
-              ? null
-              : parseAidpDateTime(value)
-          }
+          value={date}
           onChange={onChange}
         />
       );
+    }
   }
   return (
     <Input

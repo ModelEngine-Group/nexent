@@ -3,12 +3,20 @@
 import { Typography } from "antd";
 
 /** Keep link and table typography while exposing only clipped text on hover. */
-export default function AidpOverflowText({ children }: { children: string }) {
+export default function AidpOverflowText({
+  children,
+  focusable = false,
+}: {
+  children: string;
+  focusable?: boolean;
+}) {
   return (
     <Typography.Text
+      tabIndex={focusable ? 0 : undefined}
       ellipsis={{
         tooltip: {
           title: children,
+          trigger: focusable ? ["hover", "focus"] : "hover",
           styles: {
             container: { overflowWrap: "anywhere", whiteSpace: "pre-wrap" },
           },
