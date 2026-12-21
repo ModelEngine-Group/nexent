@@ -45,6 +45,7 @@ class DreamingSummarizationRequest(BaseModel):
     run_id: Optional[int] = None
     agent_id: Optional[str] = None
     validation_feedback: List[str] = Field(default_factory=list)
+    deadline: float | None = Field(default=None, exclude=True)
 
 
 class DreamingSummarizationOutput(BaseModel):
@@ -179,6 +180,7 @@ def build_user_memory_summary(
                         run_id=run_id,
                         agent_id=agent_id,
                         validation_feedback=feedback,
+                        deadline=deadline,
                     )
                 )
                 if not isinstance(output, DreamingSummarizationOutput):

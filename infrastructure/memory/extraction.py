@@ -66,21 +66,39 @@ class FaMemoryExtractor:
         matches = re.findall(r"<memory-item>(.*?)</memory-item>", raw, re.DOTALL)
         return [m.strip() for m in matches if m.strip()]
 
-    async def select_items(self, final_answer: str, user_query: str = "", *, turn_time: str | None = None) -> list[str]:
+    async def select_items(
+        self, final_answer: str, user_query: str = "", *, turn_time: str | None = None,
+        shorten: bool = True,
+    ) -> list[str]:
         messages = self._build_messages(final_answer[: self.MAX_INPUT_CHARS], user_query=user_query,
                                         turn_time=turn_time)
         items = self._parse_items(await self.model_client.chat(messages))
+        if not shorten:
+            return items
+        accepted = [item for item in items if len(item) <= AGENT_MEMORY_MAX_CHARS]
+        revised = await self.shorten_items([item for item in items if len(item) > AGENT_MEMORY_MAX_CHARS])
+        return accepted + revised
+
+    async def shorten_items(self, items: list[str], *, deadline: float | None = None) -> list[str]:
+        loop = asyncio.get_running_loop()
+        cutoff = loop.time() + PROVIDER_REQUEST_TIMEOUT_SECONDS
+        if deadline is not None:
+            cutoff = min(cutoff, deadline)
+        template = self._load_prompt() if items else {}
         accepted = []
         for item in items:
-            if len(item) <= AGENT_MEMORY_MAX_CHARS:
-                accepted.append(item)
-                continue
-            retry = self._load_prompt()["retry"].format(content=item, max_chars=AGENT_MEMORY_TARGET_CHARS)
+            if loop.time() >= cutoff:
+                break
+            retry = template["retry"].format(content=item, max_chars=AGENT_MEMORY_TARGET_CHARS)
             try:
-                async with asyncio.timeout(PROVIDER_REQUEST_TIMEOUT_SECONDS):
+                async with asyncio.timeout_at(cutoff):
                     revised = self._parse_items(await self.model_client.chat([
-                        messages[0], {"role": "user", "content": retry},
+                        {"role": "system", "content": template["system"]},
+                        {"role": "user", "content": retry},
                     ]))
+            except TimeoutError:
+                logger.warning("Agent memory shortening budget expired")
+                break
             except Exception as exc:
                 logger.warning("Agent memory shortening failed: %s", type(exc).__name__)
                 continue

@@ -2,6 +2,7 @@
 """Deliver recoverable Memory work from committed conversation projections."""
 
 import asyncio
+import hashlib
 import logging
 
 from dataclasses import dataclass
@@ -48,15 +49,21 @@ class RuntimeMemoryExtractionModel:
         return content if isinstance(content, str) else ""
 
 
-def build_memory_service_for_fa_extraction(*, agent_version_no: int, source_turn_time: str | None = None) -> MemoryService:
+def build_memory_service_for_fa_extraction(
+    *, agent_version_no: int, source_turn_time: str | None = None, source_turn_id: str | None = None,
+) -> MemoryService:
     original_turn = datetime.fromisoformat(source_turn_time) if source_turn_time else None
 
     async def store(payload):
         actor = ServicePrincipal(payload["user_id"], payload["tenant_id"])
+        key = payload["idempotency_key"]
+        # Equal text in a different dated turn can refer to a different event.
+        if original_turn is not None and source_turn_id is not None:
+            key = hashlib.sha256(f"fa-turn:{source_turn_id}:{key}".encode()).hexdigest()
         request = AgentMemoryStore(
             agent_id=int(payload["agent_id"]), agent_version_no=agent_version_no,
             conversation_id=int(payload["conversation_id"]), content=payload["content"],
-            idempotency_key=payload["idempotency_key"], embedding=payload.get("embedding"),
+            idempotency_key=key, embedding=payload.get("embedding"),
             source_turn_time=original_turn,
         )
         deadline = memory_write_deadline()
@@ -94,7 +101,7 @@ async def _ingest_turn(job, source):
         raise RuntimeError("An external Memory provider failed to ingest the completed turn")
 
 
-async def _extract_answer(job, source, span):
+async def _extract_answer(job, source, span, deadline: float):
     items = job.selected_items
     memory_facts(span, source_message_id=source.message_id, conversation_id=source.conversation_id,
                  turn_time=source.turn_time, reused_selection=items is not None)
@@ -102,24 +109,31 @@ async def _extract_answer(job, source, span):
         tenant_id=source.tenant_id, user_id=source.user_id, agent_id=str(job.agent_id),
         conversation_id=str(source.conversation_id), memory_service=build_memory_service_for_fa_extraction(
             agent_version_no=source.agent_version_no, source_turn_time=source.turn_time,
+            source_turn_id=f"message:{job.source_message_id}" if job.source_message_id is not None else f"run:{job.run_id}",
         ),
     )
-    if items is None:
+    async def select_model():
         model_id = await _io(
             "memory-completion-model", read_memory_model_id, source.tenant_id, "llm",
         )
+        if model_id:
+            extractor.model_client = RuntimeMemoryExtractionModel(int(model_id), source.user_id, source.tenant_id)
+        return model_id
+
+    if items is None:
+        model_id = await select_model()
         if not model_id:
             memory_facts(span, outcome="no_extraction_model")
             return
-        extractor.model_client = RuntimeMemoryExtractionModel(int(model_id), source.user_id, source.tenant_id)
         with memory_span("memory.extraction.select", **{"memory.model_id": int(model_id)}) as selection_span:
             memory_payload(selection_span, input_value={"turn_time": source.turn_time,
                            "user_query": memory_text(source.query), "final_answer": memory_text(source.answer)})
             items = list(dict.fromkeys(await extractor.select_items(
-                source.answer, source.query, turn_time=source.turn_time,
+                source.answer, source.query, turn_time=source.turn_time, shorten=False,
             )))
-            memory_facts(selection_span, selected_count=len(items))
-            memory_payload(selection_span, output_value={"items": memory_sample(items, memory_text)})
+            selected = [item for item in items if len(item) <= AGENT_MEMORY_MAX_CHARS]
+            memory_facts(selection_span, selected_count=len(selected), oversized_count=len(items) - len(selected))
+            memory_payload(selection_span, output_value={"items": memory_sample(selected, memory_text)})
         if not await _io("memory-completion-checkpoint", queue.checkpoint, job, items):
             memory_facts(span, outcome="lease_lost")
             return
@@ -127,8 +141,20 @@ async def _extract_answer(job, source, span):
     accepted = [item for item in items if len(item) <= AGENT_MEMORY_MAX_CHARS]
     for item in accepted:
         await extractor.store_item(item)
-    memory_facts(span, outcome="stored" if accepted else "no_memory",
-                 oversized_checkpoint_count=len(items) - len(accepted))
+    oversized = [item for item in items if len(item) > AGENT_MEMORY_MAX_CHARS]
+    repaired = []
+    if oversized and (extractor.model_client is not None or await select_model()):
+        # Leave time to checkpoint the repaired items and attempt their writes.
+        cutoff = deadline - 2 * MEMORY_WRITE_TIMEOUT_SECONDS
+        repaired = list(dict.fromkeys(await extractor.shorten_items(oversized, deadline=cutoff)))
+        repaired = [item for item in repaired if item not in accepted]
+        if not await _io("memory-completion-checkpoint", queue.checkpoint, job, accepted + repaired):
+            memory_facts(span, outcome="lease_lost")
+            return
+        for item in repaired:
+            await extractor.store_item(item)
+    memory_facts(span, outcome="stored" if accepted or repaired else "no_memory",
+                 oversized_checkpoint_count=len(oversized), repaired_count=len(repaired))
 
 
 async def process_memory_job(job):
@@ -137,7 +163,8 @@ async def process_memory_job(job):
     }) as span:
         retry = False
         try:
-            async with asyncio.timeout(240):
+            deadline = asyncio.get_running_loop().time() + 240
+            async with asyncio.timeout_at(deadline):
                 source = await _io("memory-completion-source", queue.read_source, job)
                 if source is not None and await _io(
                     "memory-completion-switch", automatic_memory_allowed,
@@ -148,7 +175,7 @@ async def process_memory_job(job):
                             await _ingest_turn(job, source)
                         memory_facts(span, outcome="ingested")
                     else:
-                        await _extract_answer(job, source, span)
+                        await _extract_answer(job, source, span, deadline)
                 else:
                     memory_facts(span, outcome="source_unavailable" if source is None else "disabled")
         except Exception as exc:

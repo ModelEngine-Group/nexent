@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -24,7 +25,8 @@ def worker(monkeypatch):
     enabled = Mock(return_value=True)
     settle = Mock(return_value=True)
     checkpoint = Mock(return_value=True)
-    extractor = SimpleNamespace(select_items=AsyncMock(return_value=["memo", "memo"]), store_item=AsyncMock())
+    extractor = SimpleNamespace(select_items=AsyncMock(return_value=["memo", "memo"]), store_item=AsyncMock(),
+                                model_client=None, shorten_items=AsyncMock(return_value=[]))
     monkeypatch.setattr(completion, "run_blocking", inline)
     monkeypatch.setattr(queue, "read_source", read)
     monkeypatch.setattr(queue, "settle", settle)
@@ -154,7 +156,7 @@ async def test_extraction_uses_the_original_turn_clock(worker):
     await completion.process_memory_job(JOB)
 
     worker.extractor.select_items.assert_awaited_once_with(
-        "final answer", "original query", turn_time=time,
+        "final answer", "original query", turn_time=time, shorten=False,
     )
     model = SimpleNamespace(chat=AsyncMock(return_value="<memory-item>Listened to “Tomorrow” yesterday</memory-item>"))
     extractor = FaMemoryExtractor(
@@ -216,3 +218,57 @@ async def test_extraction_retries_only_the_item_above_the_character_limit(retry_
     retry_prompt = model.chat.await_args_list[1].args[0][1]["content"]
     assert "1000" in original_prompt and "1000" in retry_prompt
     assert oversized in retry_prompt and accepted not in retry_prompt
+
+
+@pytest.mark.asyncio
+async def test_dated_fa_deduplication_distinguishes_turns_and_is_stable_on_retry(monkeypatch):
+    from contracts.agentos import AgentMemoryReceipt
+
+    store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=19, event="ADD"))
+    monkeypatch.setattr(completion, "get_memory_store_service", lambda: SimpleNamespace(store=store))
+    monkeypatch.setattr(completion, "notify_memory_stored", AsyncMock())
+    for source, time in [("101", "2026-12-17T20:00:00+08:00"), ("101", "2026-12-17T20:00:00+08:00"),
+                         ("102", "2026-12-18T20:00:00+08:00")]:
+        service = completion.build_memory_service_for_fa_extraction(
+            agent_version_no=1, source_turn_time=time, source_turn_id=source,
+        )
+        await service.store_memory(content="I plan to walk tomorrow", tenant_id="tenant", user_id="user",
+                                   agent_id="7", conversation_id="42")
+    first, retry, later = [call.args[0] for call in store.await_args_list]
+    assert first.idempotency_key == retry.idempotency_key != later.idempotency_key
+    assert first.source_turn_time != later.source_turn_time
+
+
+@pytest.mark.asyncio
+async def test_completion_saves_accepted_items_before_attempting_shortening(worker):
+    oversized = "x" * 1051
+    worker.extractor.select_items.return_value = ["accepted", oversized]
+
+    async def shorten(items, *, deadline):
+        assert items == [oversized]
+        assert 0 < deadline - asyncio.get_running_loop().time() < 240
+        worker.extractor.store_item.assert_awaited_once_with("accepted")
+        worker.checkpoint.assert_called_once_with(JOB, ["accepted", oversized])
+        return ["shortened"]
+
+    worker.extractor.shorten_items.side_effect = shorten
+    await completion.process_memory_job(JOB)
+
+    assert [call.args[0] for call in worker.extractor.store_item.await_args_list] == ["accepted", "shortened"]
+    worker.checkpoint.assert_called_with(JOB, ["accepted", "shortened"])
+    worker.settle.assert_called_once_with(JOB, retry=False)
+
+
+@pytest.mark.asyncio
+async def test_shortening_uses_one_deadline_and_drops_unfinished_items():
+    from time import monotonic
+
+    async def slow(_):
+        await asyncio.sleep(1)
+
+    model = SimpleNamespace(chat=AsyncMock(side_effect=slow))
+    extractor = FaMemoryExtractor(
+        tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42", model_client=model,
+    )
+    assert await extractor.shorten_items(["x" * 1051, "y" * 1051], deadline=monotonic() + 0.02) == []
+    model.chat.assert_awaited_once()

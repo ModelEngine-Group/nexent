@@ -257,3 +257,29 @@ def test_legacy_reduce_receives_the_full_prior_markdown(managed_model_lane):
     assert len(inputs) > 2
     assert all(prior not in value for value in inputs[:-1])
     assert prior in inputs[-1] and "Task mode: reduce" in inputs[-1]
+
+
+def test_legacy_map_waves_share_run_deadline_and_skip_reduce(monkeypatch):
+    from concurrent.futures import Future
+
+    now = 100.0
+    deadlines = []
+
+    def submit(lane, spec, target, source, request, operation, index, deadline):
+        nonlocal now
+        deadlines.append((operation, deadline))
+        now += 1
+        future = Future()
+        future.set_result("## Topic\n\n- Evidence")
+        return SimpleNamespace(future=future)
+
+    monkeypatch.setattr(memory_dreaming_summarizer, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(memory_dreaming_summarizer, "config_thread_manager", SimpleNamespace(submit=submit))
+    unit = DreamingMemoryUnit(unit_id="legacy", content="x" * 65536, is_new=True)
+    request = _request([unit]).model_copy(update={"deadline": 105.0})
+    summarizer = _summarizer(None)
+    summarizer.request_timeout = 30
+    with pytest.raises(TimeoutError):
+        summarizer(request)
+
+    assert deadlines == [("dreaming_summarization_map", 105.0)] * 6

@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from itertools import islice
+from time import monotonic
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -16,6 +17,7 @@ from contracts.constants.environment import (
     DREAMING_RUN_EVIDENCE_TOKENS,
     DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
     DREAMING_SUMMARIZATION_MAX_ATTEMPTS,
+    DREAMING_SCHEDULER_LEASE_SECONDS,
     LIGHT_SLEEP_WINDOW_DAYS,
     MIN_PROMOTION_SCORE,
     MIN_RECALL_COUNT,
@@ -220,6 +222,7 @@ class MemoryDreamingService:
         config_snapshot: Optional[Dict[str, Any]] = None,
         *,
         pending_ids: frozenset[int] | set[int] = frozenset(),
+        deadline: float | None = None,
         batch_limit: int | None = None,
     ) -> DreamingPublication | None:
         active = memory_long_term_db.get_active(tenant_id, "user", user_id)
@@ -266,6 +269,8 @@ class MemoryDreamingService:
                 break
             if run_tokens and run_tokens + tokens > DREAMING_RUN_EVIDENCE_TOKENS:
                 break
+            if deadline is not None and monotonic() >= deadline:
+                break
             run_tokens += tokens
             try:
                 with memory_span("memory.dreaming.summary_batch", **{
@@ -285,6 +290,7 @@ class MemoryDreamingService:
                         summarizer=summarizer,
                         prior_source=(active or {}).get("source", "none") if result is None else "dreaming",
                         max_attempts=effective_summarization_max_attempts,
+                        deadline=deadline,
                         run_id=run_id,
                         agent_id=agent_id,
                         backoff_base_seconds=DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
@@ -408,6 +414,8 @@ class MemoryDreamingService:
         trigger_source: str = "manual",
         batch_limit: int | None = None,
     ) -> Dict[str, Any]:
+        # Yield the scheduler slot within one lease interval, across all model stages and retries.
+        deadline = monotonic() + DREAMING_SCHEDULER_LEASE_SECONDS
         if not tenant_id or not user_id or not agent_id:
             raise DreamingRunError("tenant_id, user_id and agent_id are required")
         if run_id is None:
@@ -583,7 +591,7 @@ class MemoryDreamingService:
                         decision.reason = "eligible"
                 publication = self._build_version(
                     tenant_id, user_id, agent_id, run_id, decisions, config_snapshot,
-                    pending_ids=pending_ids, batch_limit=batch_limit,
+                    pending_ids=pending_ids, batch_limit=batch_limit, deadline=deadline,
                 ) if any(decision.promote for decision in decisions) else None
                 version = publication.version if publication else None
                 published_ids = publication.published_ids if publication else set()

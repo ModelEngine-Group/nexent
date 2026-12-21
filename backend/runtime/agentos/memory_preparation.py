@@ -31,6 +31,8 @@ from nexent.memory.models import (
 )
 from nexent.memory.policy import MemoryRetrievalPolicy
 from nexent.memory.retrieval.pipeline import RetrievalPipeline
+from nexent.monitor.local_content import local_capture_enabled
+from nexent.monitor.monitoring import get_monitoring_manager
 from nexent.monitor.phase_capture import trace_phase
 from runtime.agentos.memory import _load_embedding, get_memory_store_service
 from runtime.agentos.memory_delivery import external_memory_provider
@@ -113,12 +115,14 @@ def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict
                      authorized_ids=[str(item.memory_id) for item in results[:TRACE_DETAIL_LIMIT]])
         if memory_payload_enabled(span):
             memory_payload(span, output_value={
-                "authorized": memory_sample(results, _trace_result),
+                "authorized": memory_sample(results, lambda item: {"id": str(item.memory_id), "score": item.score}),
                 "excluded_before_recheck_count": len(raw_hits) - len(candidates),
                 "no_longer_eligible": memory_sample(
                     [memory_id for memory_id in candidates if memory_id not in records], str,
                 ),
             })
+    with trace_phase("memory.presearch.local_candidates") as local:
+        local.set_output(memory_sample(results, _trace_result))
     return results
 
 
@@ -134,24 +138,24 @@ async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, 
             )
             memory_facts(eligible_span, count=len(ids) if ids is not None else None,
                          outcome="unavailable" if ids is None else "read")
-            if memory_payload_enabled(eligible_span):
-                samples = ids[:TRACE_PAYLOAD_ITEMS] if ids else []
-                records = await optional_memory_io(
-                    "prompt-memory-eligible-preview", read_prompt_memory_hits, request, samples,
-                    deadline=min(deadline, monotonic() + 0.05),
-                ) if samples else {}
-                memory_payload(eligible_span, output_value={
-                    "outcome": "unavailable" if ids is None else "read",
-                    "eligible_count": len(ids) if ids is not None else None,
-                    "eligible_sample": [
-                        {"id": memory_id, **(
-                            {"content": memory_text(records[memory_id]["content"])}
-                            if records and memory_id in records else {}
-                        )} for memory_id in samples
-                    ],
-                    "sampled": bool(ids and len(ids) > len(samples)),
-                    "preview_unavailable": records is None,
-                })
+            samples = ids[:TRACE_PAYLOAD_ITEMS] if ids else []
+            memory_payload(eligible_span, output_value={
+                "outcome": "unavailable" if ids is None else "read",
+                "eligible_count": len(ids) if ids is not None else None,
+                "eligible_sample": [{"id": memory_id} for memory_id in samples],
+                "sampled": bool(ids and len(ids) > len(samples)),
+            })
+            if samples and local_capture_enabled(get_monitoring_manager()):
+                with trace_phase("memory.presearch.eligible_preview") as local:
+                    records = await optional_memory_io(
+                        "prompt-memory-eligible-preview", read_prompt_memory_hits, request, samples,
+                        deadline=min(deadline, monotonic() + 0.05),
+                    )
+                    local.set_output({
+                        "sample": [{"id": memory_id, "content": memory_text(records[memory_id]["content"])}
+                                   for memory_id in samples if records and memory_id in records],
+                        "preview_unavailable": records is None,
+                    })
         if not ids:
             memory_facts(span, outcome="unavailable" if ids is None else "no_active_records")
             memory_payload(span, output_value={"outcome": "unavailable" if ids is None else "no_active_records"})
@@ -211,7 +215,7 @@ async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, 
                      authorized_count=len(results) if results is not None else None)
         if memory_payload_enabled(span):
             memory_payload(span, output_value={"outcome": "unavailable" if results is None else "searched",
-                           "authorized": memory_sample(results or [], _trace_result)})
+                           "authorized": memory_sample(results or [], lambda item: {"id": str(item.memory_id), "score": item.score})})
         return results
 
 
@@ -232,7 +236,7 @@ def _search_external(request: MemorySearchRequest, top_k: int, deadline: float):
             for result in results
         ]
         if memory_payload_enabled(span):
-            memory_payload(span, output_value={"results": memory_sample(items, _trace_result)})
+            memory_payload(span, output_value={"results": memory_sample(items, lambda item: {"id": item.id, "score": item.score})})
         return items
 
 

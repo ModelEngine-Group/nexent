@@ -142,7 +142,12 @@ class TenantDreamingSummarizer:
 
     def _generate_stage(self, sources: list[str], request: DreamingSummarizationRequest, operation: str) -> list[str]:
         """Bound each model stage, including time spent waiting for a worker."""
-        deadline = time.monotonic() + self.request_timeout
+        now = time.monotonic()
+        deadline = now + self.request_timeout
+        if request.deadline is not None:
+            deadline = min(deadline, request.deadline)
+        if now >= deadline:
+            raise TimeoutError("Dreaming run expired before model dispatch")
         executions = {}
         summaries = [""] * len(sources)
         try:

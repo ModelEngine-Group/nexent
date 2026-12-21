@@ -167,7 +167,8 @@ async def test_empty_scope_exports_correlated_presearch_without_query_text(mocke
     provider.shutdown()
 
 @pytest.mark.asyncio
-async def test_eligible_payload_shows_only_scoped_preview_and_keeps_search_ids(mocker):
+@pytest.mark.parametrize("capture_local", [False, True])
+async def test_eligible_payload_keeps_text_in_local_only_capture(mocker, capture_local):
     import json
 
     from nexent.monitor.monitoring import get_monitoring_manager
@@ -184,11 +185,20 @@ async def test_eligible_payload_shows_only_scoped_preview_and_keeps_search_ids(m
         build_openinference_attributes=manager.build_openinference_attributes,
     ))
     mocker.patch("infrastructure.memory.telemetry.environment.MONITORING_TRACE_CONTENT_MODE", "summary")
+    local_manager = SimpleNamespace(
+        is_enabled=True, tracer=provider.get_tracer("local-test"),
+        _config=SimpleNamespace(capture_local_traces=capture_local),
+    )
+    mocker.patch.object(preparation, "get_monitoring_manager", return_value=local_manager)
+    mocker.patch("nexent.monitor.phase_capture._manager", return_value=local_manager)
+    read_preview = mocker.Mock()
+
 
     async def optional(name, fn, *args, deadline):
         if name == "prompt-memory-eligible-ids":
             return [1, 2]
         if name == "prompt-memory-eligible-preview":
+            read_preview()
             return {1: {"content": '{"note": "lake sunrise", "password": "trace-test-secret"}'}}
         return None
 
@@ -200,10 +210,18 @@ async def test_eligible_payload_shows_only_scoped_preview_and_keeps_search_ids(m
     assert json.loads(span.attributes["input.value"])["status"] == "active"
     output = json.loads(span.attributes["output.value"])
     assert output["eligible_count"] == 2
-    assert output["eligible_sample"] == [
-        {"id": 1, "content": '{"note": "lake sunrise"}'}, {"id": 2},
-    ]
-    assert "trace-test-secret" not in str(span.attributes)
+    assert output["eligible_sample"] == [{"id": 1}, {"id": 2}]
+    assert "lake sunrise" not in str(span.attributes)
+    spans = {finished.name: finished for finished in exporter.get_finished_spans()}
+    if capture_local:
+        read_preview.assert_called_once()
+        local = spans["memory.presearch.eligible_preview"]
+        assert local.attributes["nexent.local_only"] is True
+        assert "lake sunrise" in str(local.attributes)
+        assert "trace-test-secret" not in str(local.attributes)
+    else:
+        read_preview.assert_not_called()
+        assert "memory.presearch.eligible_preview" not in spans
     assert span.attributes["output.mime_type"] == "application/json"
     provider.shutdown()
 
@@ -266,7 +284,7 @@ async def test_presearch_trace_distinguishes_rechecked_local_external_and_long_t
     recheck = json.loads(spans["memory.presearch.postgresql_recheck"].attributes["output.value"])
     assert recheck["no_longer_eligible"]["sample"] == ["8"]
     assert recheck["excluded_before_recheck_count"] == 1
-    assert recheck["authorized"]["sample"][0]["content"] == "Prefers natural light"
+    assert recheck["authorized"]["sample"] == [{"id": "7", "score": 0.95}]
     output = json.loads(spans["memory.presearch"].attributes["output.value"])
     assert output["long_term"]["sample"][0]["id"] == 22
     assert output["short_term"]["sample"][0]["id"] == "7"
