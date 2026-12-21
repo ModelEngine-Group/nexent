@@ -102,7 +102,6 @@ export function ModelMonitoringDetails({
     sortDirections: ["ascend", "descend"],
     sortOrder:
       list.sortBy === key ? (list.descending ? "descend" : "ascend") : null,
-    align: "right",
   });
   const numericColumns = {
     request_count: { label: "requests", width: 92 },
@@ -202,7 +201,6 @@ export function ModelMonitoringDetails({
           {
             key: "duration_percentiles",
             width: 230,
-            align: "right" as const,
             title: label("durationPercentiles"),
             render: (_: unknown, row: ModelMonitoringRow) => (
               <LatencyListValues values={row.latency_percentiles} />
@@ -216,7 +214,6 @@ export function ModelMonitoringDetails({
           {
             key: "ttft_percentiles",
             width: 230,
-            align: "right" as const,
             title: label("firstTokenPercentiles"),
             render: (_: unknown, row: ModelMonitoringRow) => (
               <LatencyListValues

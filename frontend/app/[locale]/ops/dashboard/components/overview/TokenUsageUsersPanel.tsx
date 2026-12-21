@@ -93,7 +93,6 @@ export function TokenUsageUsersPanel({
       dataIndex: field,
       width: 132,
       ellipsis: true,
-      align: "right" as const,
       render: token,
     })),
     {
@@ -101,7 +100,6 @@ export function TokenUsageUsersPanel({
       dataIndex: "request_count",
       width: 176,
       ellipsis: true,
-      align: "right" as const,
       render: count,
     },
   ] satisfies TableColumnsType<TokenUsageMetrics>;
@@ -272,7 +270,6 @@ export function TokenUsageUsersPanel({
                 {
                   title: t("ops.monitoring.tokenUsage.coverage"),
                   key: "reporting_coverage",
-                  align: "right",
                   render: (_, day) => coverage(day),
                 },
               ]}

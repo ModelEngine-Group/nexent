@@ -256,7 +256,6 @@ export function SkillMonitoring({
                 title: t("ops.monitoring.skill.usageColumn"),
                 key: "usage",
                 width: 150,
-                align: "right",
                 ellipsis: { showTitle: false },
                 sorter: true,
                 sortDirections: ["ascend", "descend"],

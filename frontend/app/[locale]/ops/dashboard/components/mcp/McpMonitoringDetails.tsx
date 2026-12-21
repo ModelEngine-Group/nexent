@@ -96,7 +96,6 @@ export function McpMonitoringDetails({
     title,
     key,
     width,
-    align: "right",
     ellipsis: { showTitle: false },
     sorter: true,
     sortDirections: ["ascend", "descend"],
@@ -153,7 +152,6 @@ export function McpMonitoringDetails({
         title: label("activeTools"),
         key: "active_tools",
         width: 138,
-        align: "right",
         ellipsis: true,
         render: (_, row) => format(row.active_tools),
       }
@@ -166,7 +164,6 @@ export function McpMonitoringDetails({
     columns.push({
       key: "latency_percentiles",
       width: 250,
-      align: "right",
       title: label("latencyPercentiles"),
       render: (_, row) => (
         <LatencyListValues values={row.latency_percentiles} />

@@ -388,14 +388,14 @@ journey("OPS-LATENCY-PERCENTILES-D4-001", async ({ page, contract }) => {
     const emptyModel = modelTable.getByRole("row", { name: /无耗时样本的模型/ });
     await expect(emptyModel.getByRole("cell", { name: "0", exact: true })).toHaveCSS(
       "text-align",
-      "right",
+      "start",
     );
     const latencyColumnIndex = await modelTable
       .getByRole("columnheader", { name: "请求耗时分位数（ms）", exact: true })
       .evaluate((header: HTMLTableCellElement) => header.cellIndex);
     const emptyLatency = emptyModel.getByRole("cell").nth(latencyColumnIndex);
     await expect(emptyLatency).toHaveText("—");
-    await expect(emptyLatency).toHaveCSS("text-align", "right");
+    await expect(emptyLatency).toHaveCSS("text-align", "start");
     const source = modelTable.getByRole("cell", { name: modelSource, exact: true });
     await expect(source).toHaveCSS("text-align", "start");
     await expect(source).toHaveCSS("text-overflow", "ellipsis");
@@ -493,7 +493,7 @@ journey("OPS-LATENCY-PERCENTILES-D4-001", async ({ page, contract }) => {
     ).toHaveCount(2);
     await expect(
       detailTable("智能体明细").getByText("P50 10", { exact: true }).first(),
-    ).toHaveCSS("text-align", "right");
+    ).toHaveCSS("text-align", "start");
     await expectLatencyColumnOrder("智能体明细", [
       "平均执行耗时（ms）",
       "执行耗时分位数（ms）",
@@ -535,10 +535,10 @@ journey("OPS-LATENCY-PERCENTILES-D4-001", async ({ page, contract }) => {
     ]);
     await expect(
       detailTable("MCP 服务明细").getByText("P99 30", { exact: true }),
-    ).toHaveCSS("text-align", "right");
+    ).toHaveCSS("text-align", "start");
     await expect(
       detailTable("MCP 服务明细").getByRole("cell", { name: "0", exact: true }),
-    ).toHaveCSS("text-align", "right");
+    ).toHaveCSS("text-align", "start");
     await expect
       .poll(() => listRequests.at(-1))
       .toMatchObject({
@@ -576,7 +576,7 @@ journey("OPS-LATENCY-PERCENTILES-D4-001", async ({ page, contract }) => {
     await expectTableFits("Skill 明细");
     await expect(
       detailTable("Skill 明细").getByRole("cell", { name: "5", exact: true }),
-    ).toHaveCSS("text-align", "right");
+    ).toHaveCSS("text-align", "start");
     const skillName = detailTable("Skill 明细")
       .locator("span")
       .and(page.getByTitle(longSkillName));

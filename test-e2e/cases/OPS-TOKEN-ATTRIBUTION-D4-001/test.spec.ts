@@ -252,11 +252,11 @@ journey("OPS-TOKEN-ATTRIBUTION-D4-001", async ({ page, contract }) => {
     await expect(userRow).toContainText("部分请求未上报");
     await expect(userRow.getByRole("cell", { name: "125", exact: true })).toHaveCSS(
       "text-align",
-      "right",
+      "start",
     );
     await expect(userRow.getByRole("cell", { name: "2", exact: true })).toHaveCSS(
       "text-align",
-      "right",
+      "start",
     );
     await expect(
       panel().getByRole("columnheader", { name: "Token 上报覆盖率" }),

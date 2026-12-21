@@ -157,7 +157,6 @@ export function AgentMonitoringDetails({
     sortDirections: ["ascend", "descend"],
     sortOrder:
       list.sortBy === key ? (list.descending ? "descend" : "ascend") : null,
-    align: "right" as const,
   });
   const columns: NonNullable<TableProps<AgentMonitoringRow>["columns"]> = [
     {
@@ -272,7 +271,6 @@ export function AgentMonitoringDetails({
           {
             key: "duration_percentiles",
             width: 230,
-            align: "right" as const,
             title: label("durationPercentiles"),
             render: (_: unknown, row: AgentMonitoringRow) => (
               <LatencyListValues values={row.latency_percentiles} />
@@ -289,7 +287,6 @@ export function AgentMonitoringDetails({
           {
             key: "ttft_percentiles",
             width: 230,
-            align: "right" as const,
             title: label("firstAnswerPercentiles"),
             render: (_: unknown, row: AgentMonitoringRow) => (
               <LatencyListValues
