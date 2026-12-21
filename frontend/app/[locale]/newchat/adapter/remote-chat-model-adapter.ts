@@ -1992,26 +1992,30 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const workbenchConfig = custom?.workbenchConfig;
     const workbenchStart =
       !!workbenchConfig && !isResume && !isEphemeralRuntime;
-    const agentFollowup =
-      hasServerConversationId && !workbenchConfig && !isResume && !isEphemeralRuntime &&
+    const ordinarySend =
+      !isResume && !isEphemeralRuntime &&
       !custom?.automationEntry && !clarificationResponse &&
       custom?.retry_user_message_id == null && custom?.retry_message_index == null;
+    const agentFollowup = hasServerConversationId && !workbenchConfig && ordinarySend;
     const trackRun = workbenchStart || agentFollowup;
-    const stopKey = agentFollowup
-      ? `agent:${numericServerThreadId}`
-      : workbenchStart ? (unstable_threadId ?? serverThreadId) : undefined;
+    const stopKey = trackRun && hasServerConversationId ? String(numericServerThreadId) : undefined;
     if (!isResume && !abortSignal.aborted) custom?.onRunSubmitting?.();
     const pendingStop = stopKey && stoppingThreads.get(stopKey);
     if (stopKey && pendingStop) {
       await pendingStop.done;
-      if (pendingStop.deadline) {
+      if (pendingStop.deadline && ordinarySend) {
         if (stoppingThreads.get(stopKey) === pendingStop) {
           await waitForStoppedTurn(String(numericServerThreadId), AbortSignal.any([abortSignal, pendingStop.deadline]));
         }
         if (abortSignal.aborted) {
           // This new message was never submitted while the old run was closing.
-          if (!abortSignal.reason?.detach)
+          if (!abortSignal.reason?.detach) {
+            // Starting the unsent turn cleared the local stop marker. Keep
+            // recovery from replaying the previous run while it shuts down.
+            custom?.onGenerationStopped?.(numericServerThreadId);
+            if (workbenchStart) custom?.onMessageRejected?.(visibleQuery);
             custom?.onRunRejected?.(new Error("agent_run_conflict"), messages[lastUserIndex]);
+          }
           return;
         }
         if (stoppingThreads.get(stopKey) === pendingStop) stoppingThreads.delete(stopKey);
@@ -2062,6 +2066,22 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     let receiptStop: Promise<void> | undefined;
     let releaseStop: (() => void) | undefined;
     let stopDeadline: AbortSignal | undefined;
+    const trackStop = (conversationId: number) => {
+      if (!trackRun || releaseStop) return;
+      const key = String(conversationId);
+      const done = new Promise<void>((resolve) => { releaseStop = resolve; });
+      if (ordinarySend) stopDeadline = AbortSignal.timeout(STOP_SETTLE_MS);
+      const pending = { done, deadline: stopDeadline };
+      stoppingThreads.set(key, pending);
+      const clearStop = () => {
+        if (stoppingThreads.get(key) === pending) stoppingThreads.delete(key);
+      };
+      void done.then(() => {
+        if (stopDeadline && !stopDeadline.aborted && backendStopPromise)
+          stopDeadline.addEventListener("abort", clearStop, { once: true });
+        else clearStop();
+      });
+    };
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
       const stop = stopDeadline
@@ -2094,24 +2114,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         return;
       }
       userAborted = true;
-      if (stopKey) {
-        const done = new Promise<void>((resolve) => {
-          releaseStop = resolve;
-        });
-        if (agentFollowup) stopDeadline = AbortSignal.timeout(STOP_SETTLE_MS);
-        const pending = { done, deadline: stopDeadline };
-        stoppingThreads.set(stopKey, pending);
-        const clearStop = () => {
-          if (stoppingThreads.get(stopKey) === pending)
-            stoppingThreads.delete(stopKey);
-        };
-        void done.then(() => {
-          if (stopDeadline && !stopDeadline.aborted && backendRunId)
-            stopDeadline.addEventListener("abort", clearStop, { once: true });
-          else clearStop();
-        });
-      }
       if (backendConversationId !== null) {
+        trackStop(backendConversationId);
         custom?.onGenerationStopped?.(backendConversationId);
       }
       if (
@@ -2166,6 +2170,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         return;
       reportedConversationId = numericId;
       backendConversationId = numericId;
+      // A first Workbench send may be stopped before its server ID arrives.
+      if (userAborted) trackStop(numericId);
       const confirmDraft = () => {
         if (preferenceScope && draftSnapshot) acknowledgeModelDrafts(preferenceScope, draftSnapshot);
       };
