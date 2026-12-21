@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: AIDP-TRIPLES-EDGES-D2-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: AIDP-TRIPLES-EDGES-D2-001
+acceptance_bindings:
+  AC-01: [test_ordinary_edges_protocol]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Self-contained consumer protocol test. An in-memory HTTP transport handles serialized
+  requests without shared services or data. The client context closes on failure and
+  pytest restores the patched client factory and tenant resolver.

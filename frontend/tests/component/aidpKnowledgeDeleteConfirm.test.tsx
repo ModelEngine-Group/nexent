@@ -1,5 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { createInstance } from "i18next";
 import userEvent from "@testing-library/user-event";
 import { App as AntdApp } from "antd";
@@ -22,27 +22,35 @@ vi.mock("@/ext_components/aidp/shared/hooks/useAidpKnowledgeCache", () => ({
     fetchKnowledgeBase: vi.fn(async () => ({ kds_name: "示例知识库" })),
   }),
 }));
-vi.mock("@/ext_components/aidp/pages/knowledge-list/hooks/useAidpKnowledgeList", () => ({
-  useDeleteAidpKnowledgeBase: () => ({ mutateAsync: vi.fn(async () => undefined) }),
-}));
+vi.mock(
+  "@/ext_components/aidp/pages/knowledge-list/hooks/useAidpKnowledgeList",
+  () => ({
+    useDeleteAidpKnowledgeBase: () => ({
+      mutateAsync: vi.fn(async () => undefined),
+    }),
+  })
+);
 vi.mock("@/hooks/useErrorHandler", () => ({
   useErrorHandler: () => ({ handleError: vi.fn() }),
 }));
-vi.mock("@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeFilesPage", () => ({
-  // Stand-in exposing the delete callback so the confirm dialog can be
-  // triggered without rendering the whole files page.
-  default: ({
-    knowledgeBase,
-    onDelete,
-  }: {
-    knowledgeBase: { kds_id: string; kds_name: string };
-    onDelete: (target: { kds_id: string; kds_name: string }) => void;
-  }) => (
-    <button type="button" onClick={() => onDelete(knowledgeBase)}>
-      trigger-delete
-    </button>
-  ),
-}));
+vi.mock(
+  "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeFilesPage",
+  () => ({
+    // Stand-in exposing the delete callback so the confirm dialog can be
+    // triggered without rendering the whole files page.
+    default: ({
+      knowledgeBase,
+      onDelete,
+    }: {
+      knowledgeBase: { kds_id: string; kds_name: string };
+      onDelete: (target: { kds_id: string; kds_name: string }) => void;
+    }) => (
+      <button type="button" onClick={() => onDelete(knowledgeBase)}>
+        trigger-delete
+      </button>
+    ),
+  })
+);
 
 async function mountPage() {
   const i18n = createInstance();
@@ -70,9 +78,10 @@ describe("AIDP knowledge base detail delete confirmation", () => {
     const trigger = await screen.findByText("trigger-delete");
     await userEvent.click(trigger);
 
-    expect(
-      await screen.findByText('删除知识库“示例知识库”？')
-    ).toBeVisible();
+    const dialog = await screen.findByRole("dialog", {
+      name: "删除知识库“示例知识库”？",
+    });
+    await waitFor(() => expect(dialog).toBeVisible());
     expect(screen.getByText("删除后无法恢复。")).toBeVisible();
     expect(document.querySelector(".ant-modal")).not.toBeNull();
     // No unreplaced placeholder may leak into the dialog.

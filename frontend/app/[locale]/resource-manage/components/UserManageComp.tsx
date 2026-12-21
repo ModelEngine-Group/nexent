@@ -375,7 +375,10 @@ export function TenantList({
         try {
           await onTenantsRefetch();
         } catch (refreshError) {
-          console.error("Failed to refresh tenant list after update:", refreshError);
+          console.error(
+            "Failed to refresh tenant list after update:",
+            refreshError
+          );
           message.warning(t("tenantResources.tenants.refreshFailed"));
         }
         message.success(t("tenantResources.tenants.updated"));
@@ -397,7 +400,10 @@ export function TenantList({
         try {
           await onTenantsRefetch();
         } catch (refreshError) {
-          console.error("Failed to refresh tenant list after create:", refreshError);
+          console.error(
+            "Failed to refresh tenant list after create:",
+            refreshError
+          );
           message.warning(t("tenantResources.tenants.refreshFailed"));
         }
         onSelect(newTenant.tenant_id);
@@ -1125,7 +1131,8 @@ export default function UserManageComp() {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { user } = useAuthorizationContext();
-  const { isSpeedMode, enableAidpKnowledge, enableInvitation } = useDeployment();
+  const { isSpeedMode, enableAidpKnowledge, enableInvitation } =
+    useDeployment();
   const params = useParams();
   const locale = (params as { locale?: string })?.locale || "en";
 
@@ -1279,6 +1286,26 @@ export default function UserManageComp() {
 
   return (
     <div className="flex flex-col gap-6 w-full h-full px-4 py-8 sm:px-6 sm:py-10 xl:px-16">
+      {/* Rendered inside the tree: a module-level <style> element is never
+          mounted, so these rules must live inside the returned JSX. */}
+      <style>{`
+  /* antd 6 renamed the pane element: every tab panel is now an
+     .ant-tabs-content child of .ant-tabs-body (there is no .ant-tabs-tabpane),
+     and neither .ant-tabs-body nor the panes carry a height by default.
+     .ant-tabs-body is stretched by the classNames={{ body: "h-full" }} prop;
+     these rules complete the height chain so each pane fills and clips the
+     tab body and the h-full/min-h-0 scroll containers inside the resource
+     tabs scroll internally instead of overflowing the tab area. */
+  .tenant-resource-tabs .ant-tabs-content {
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+  .tenant-resource-tabs .ant-tabs-nav {
+    flex-shrink: 0;
+  }
+`}</style>
       {/* Page header: grouped header without dividing line */}
       <div className="flex justify-between w-full ">
         <div className="flex items-center gap-3">
@@ -1566,11 +1593,3 @@ export default function UserManageComp() {
     </div>
   );
 }
-
-<style>{`
-  .tenant-resource-tabs .ant-tabs-content {
-    width: 100%;
-    max-width: 100%;
-    overflow: hidden;
-  }
-`}</style>;

@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Literal, Optional
-
-from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from enum import Enum
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
+
+from nexent.core.ext_components.aidp.metadata_filter import (
+    AIDP_FILTER_CONDITIONS_MAX,
+    AidpMetadataCondition,
+    AidpMetadataFilterMatch,
+)
+from pydantic import BaseModel, Field, field_validator, model_validator
+
 
 if TYPE_CHECKING:
     from contracts.tool import ToolParamsRequest
@@ -63,38 +69,20 @@ class ClassifiedIngestionException:
 
 
 KnowledgeScopeMode = Literal["inherit", "override", "disabled"]
-AidpMetadataFilterOperator = Literal["contains", "is", "starts_with", "ends_with"]
-AIDP_FILTER_VALUE_MAX_LENGTH = 256
-
-
-class AidpFileNameCondition(BaseModel):
-    """One conversation-scoped file-name condition for AIDP retrieval."""
-
-    operator: AidpMetadataFilterOperator = "contains"
-    value: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True,
-            min_length=1,
-            max_length=AIDP_FILTER_VALUE_MAX_LENGTH,
-        ),
-    ]
-
-
-AIDP_FILTER_CONDITIONS_MAX = 20
-AidpMetadataFilterMatch = Literal["all", "any"]
 
 
 class AidpMetadataFilterRequest(BaseModel):
     """Conversation-scoped advanced filter inside the effective AIDP range.
 
-    The UI exposes one or more file-name conditions with a single match policy
+    The UI exposes file-name and ontology conditions with a single match policy
     (all/any).
     """
 
+    model_config = {"extra": "forbid"}
+
     enabled: bool = False
     match: AidpMetadataFilterMatch = "all"
-    conditions: List[AidpFileNameCondition] = Field(
+    conditions: List[AidpMetadataCondition] = Field(
         default_factory=list, max_length=AIDP_FILTER_CONDITIONS_MAX
     )
 
@@ -103,7 +91,7 @@ class AidpMetadataFilterRequest(BaseModel):
         unique = []
         seen = set()
         for condition in self.conditions:
-            key = (condition.operator, condition.value)
+            key = condition.model_dump_json()
             if key in seen:
                 continue
             seen.add(key)
@@ -111,7 +99,7 @@ class AidpMetadataFilterRequest(BaseModel):
         if self.enabled:
             if not unique:
                 raise ValueError(
-                    "enabled AIDP metadata filter requires a file-name condition"
+                    "enabled AIDP metadata filter requires a condition"
                 )
             self.conditions = unique
         else:
