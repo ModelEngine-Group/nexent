@@ -30,6 +30,7 @@ def _report(ids, ref, passed=True):
 def _online(monkeypatch):
     from management.services.evolution import online_validation as validation
 
+    monkeypatch.setattr(validation.guards, "review_rules", AsyncMock(return_value=(None, None)))
     task = NS(kind="online", created_by="u", task_id=8, agent_id=7, base_version=2, status="QUEUED",
               consumed_runs=0, selected_candidate_id=None, snapshot={})
     attempt = NS(attempt_id=9, decision=None, run_count=0)

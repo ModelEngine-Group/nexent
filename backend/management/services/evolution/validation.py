@@ -70,7 +70,8 @@ async def freeze_validation(session, task, attempt, body, user, tenant):
         issue = case_issue(case, settings["evaluators"], private=bool(pending), require_answer=True)
         if issue:
             fail(issue)
-    needed = 2 * len(cases) + len(expand_cases(cases, targets))
+    factor = 2 if (attempt.decision or {}).get("component") == "skill_content" else 1
+    needed = 2 * len(cases) + factor * len(expand_cases(cases, targets))
     if task.max_agent_runs and task.consumed_runs + needed > task.max_agent_runs:
         fail("budget_exhausted")
     try:

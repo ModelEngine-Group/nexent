@@ -134,6 +134,11 @@ async def test_diagnosis_archive(monkeypatch, fragmented):
             if len(seen) == 1:
                 return {"inspect": ["E2"]}
             assert set(facts["inspected"]) == {"E2"} and "500" in facts["inspected"]["E2"]["output"]
+            if fragmented and len(seen) == 2:
+                return {"status": "findings", "findings": []}
+            if fragmented:
+                assert facts["repair"] == "inconsistent_conclusion"
+                assert facts["final_answer_required"]
             return {"status": "findings", "findings": [
                 dict(evidence=["E2"], counterevidence=["E3"], phenomenon="error", cause="upstream",
                      alternative="transient", impact="recovered", expected="response", verification="compare results"),
@@ -142,7 +147,7 @@ async def test_diagnosis_archive(monkeypatch, fragmented):
         monkeypatch.setattr(trace_agent, "_ask", provider)
         record = dict(source={"conversation_id": 1}, segments=[dict(complete=True)], nodes=nodes)
         result = await trace_agent.analyze_trace(record, "ops", "tenant", "", "auto")
-        assert result["model_calls"] == len(seen) == 2
+        assert result["model_calls"] == len(seen) == (3 if fragmented else 2)
         assert result["statistics"]["tool_calls"] == 2
         assert result["findings"][0]["evidence"][0]["node_id"] == "first"
         assert result["findings"][0]["counterevidence"][0]["node_id"] == "retry"

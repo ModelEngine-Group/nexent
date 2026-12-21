@@ -66,6 +66,7 @@ def attempt_view(a, candidate, can_edit):
     if can_edit:
         fields.extend(
             [
+                "rule_warning",
                 "issue_id",
                 "hypothesis_id",
                 "gaps",

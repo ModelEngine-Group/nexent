@@ -208,7 +208,6 @@ def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, rea
         or context.get("input_budget")
         or context.get("hard_input_budget_tokens")
     )
-    run_estimate = n * (1 + 2 * request.max_rounds)
     if not trace and request.max_agent_runs is not None and request.max_agent_runs < 2 * n + 1:
         reasons.append("budget_insufficient")
     requested = set(request.components or UNAVAILABLE)
@@ -232,6 +231,7 @@ def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, rea
         resolved = []
     elif not resolved:
         reasons.append("no_available_component")
+    run_estimate = n * (1 + (3 if "skill_content" in resolved else 2) * request.max_rounds)
     snapshot = {
         **args,
         **execution,

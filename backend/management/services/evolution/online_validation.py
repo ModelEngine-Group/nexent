@@ -13,7 +13,7 @@ from management.db.agent.version import search_version_by_version_no
 from management.db.conversation.repository import get_conversation
 from management.db.evolution.repository import history, is_cancelled, locked, touch, utcnow
 from management.db.skill.repository import get_skill_by_id
-from management.services.evolution import decisions, material
+from management.services.evolution import decisions, guards, material
 from management.services.evolution.access import authorized
 from management.services.evolution.context import conflict, fail, load_evaluation, require_edit
 from management.services.evolution.execution import execute_phase, freeze_execution, is_runtime_mismatch
@@ -217,6 +217,7 @@ async def validate_online(task_id, candidate_id, prepared: dict, user, tenant):
         attempt, candidate = _find(session, task, candidate_id)
         attempt_id = attempt.attempt_id
         validation = dict(candidate.validation)
+        objective = getattr(task, "objective", None)
         touch(task, user, status="RUNNING")
         touch(attempt, user, phase="VALIDATING", target_ids=targets, start_time=utcnow())
     validation.update({k: snapshot[k] for k in (
@@ -285,6 +286,18 @@ async def validate_online(task_id, candidate_id, prepared: dict, user, tenant):
                             decision = decisions.decide_full(baseline, baseline, full, proof, prepared["request_digest"])
                             accepted, reason = decision["accepted"], decision["reason"]
                             result = "ACCEPTED" if accepted else "REJECTED"
+        if accepted and edit["component"] == "skill_content":
+            repeated = await run("STABILITY_EVAL", case_ids=targets, **options)
+            validation["stability"] = _summary(repeated, baseline)
+            unstable = guards.unstable_cases(target, repeated, targets)
+            if unstable:
+                accepted, result, reason = False, "REJECTED", "unstable_target"
+                validation["unstable_ids"] = unstable
+        if accepted:
+            blocked, warning = await guards.review_rules(edit, dict(snapshot, objective=objective), user, tenant)
+            if blocked:
+                accepted, result, reason = False, "REJECTED", blocked
+                validation["rule_warning"] = warning
         evidence = material.put(tenant, "online_validation", {"snapshot": snapshot, "reports": reports})
     except Exception as exc:
         logger.warning("Evolution validation for task %s failed at %s (%s)", task_id, phase, type(exc).__name__)
@@ -292,6 +305,8 @@ async def validate_online(task_id, candidate_id, prepared: dict, user, tenant):
         accepted = False
         result = "INCONCLUSIVE"
         reason = "runtime_mismatch" if is_runtime_mismatch(exc) else "execution_failed"
+        if str(exc) == "rule_review_failed":
+            reason = "rule_review_failed"
         if phase == "GROUPING":
             phase, reason = "VALIDATING", "grouping_failed"
         count += getattr(exc, "agent_runs", 0)
@@ -305,7 +320,8 @@ async def validate_online(task_id, candidate_id, prepared: dict, user, tenant):
         validation.update(reason=reason)
         touch(attempt, user, phase=phase, target_ids=targets, result=result, report_refs={k: v["report_ref"] for k, v in reports.items()},
               run_count=count, end_time=utcnow(),
-              decision={**(attempt.decision or {}), "reason": reason, "evidence_ref": evidence})
+              decision={**(attempt.decision or {}), "reason": reason, "evidence_ref": evidence,
+                        "rule_warning": validation.get("rule_warning")})
         touch(candidate, user, status="DRAFT" if failed or missing else "VALIDATED" if accepted else "REJECTED",
               validation=validation)
         touch(task, user, status="FAILED" if failed else "COMPLETED", consumed_runs=task.consumed_runs + count,

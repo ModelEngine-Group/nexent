@@ -48,7 +48,7 @@ async def test_invalid_reference_or_further_read_fails_closed(monkeypatch, answe
     monkeypatch.setattr(agent, "_ask", ask)
     with pytest.raises(ValueError):
         await agent.analyze_trace(trace(), "u", "t", "", "auto")
-    assert ask.await_count <= 2
+    assert ask.await_count <= (3 if "inspect" in answer else 2)
 
 
 @pytest.mark.asyncio
@@ -124,7 +124,34 @@ def test_passed_case_without_shared_set_uses_actual_score(monkeypatch):
 @pytest.mark.asyncio
 async def test_invalid_model_reference_still_counts_usage(monkeypatch):
     monkeypatch.setattr(service, "_load", AsyncMock(return_value=trace()))
-    monkeypatch.setattr(agent, "_ask", AsyncMock(side_effect=[{"inspect": ["E1"]}, finding("E2")]))
+    monkeypatch.setattr(agent, "_ask", AsyncMock(side_effect=[{"inspect": ["E1"]}, finding("E2"), finding("E3")]))
     report = await service.analyze(service.Analysis(sources=[SOURCE]), "u", "t")
-    assert report["model_calls"] == 2 and report["counts"]["failed"] == 1
+    assert report["model_calls"] == 3 and report["counts"]["failed"] == 1
+    assert report["items"][0]["missing"] == ["unknown_evidence"]
     assert not report["groups"]
+
+
+@pytest.mark.asyncio
+async def test_repair_keeps_inspection_and_history_but_discards_invalid_findings(monkeypatch):
+    record = trace()
+    record["prior_turns"] = [{"question": "7 units 80 each", "answer": "noted"}]
+    invalid = finding("E999")
+    invalid["findings"].insert(0, finding()["findings"][0])
+    ask = AsyncMock(side_effect=[{"inspect": ["E1"]}, invalid, finding()])
+    monkeypatch.setattr(agent, "_ask", ask)
+    result = await agent.analyze_trace(record, "u", "t", "order", "deep")
+    assert result["model_calls"] == 3 and len(result["findings"]) == 1
+    assert ask.call_args.args[2]["prior_turns"] == record["prior_turns"]
+    assert ask.call_args.args[2]["inspected"] == ask.await_args_list[1].args[2]["inspected"]
+    assert "E999" not in str(ask.call_args.args[2])
+
+
+@pytest.mark.asyncio
+async def test_invalid_conclusion_retry_is_bounded_and_retains_statistics(monkeypatch):
+    ask = AsyncMock(return_value=dict(status="findings", findings=[]))
+    monkeypatch.setattr(agent, "_ask", ask)
+    monkeypatch.setattr(service, "_load", AsyncMock(return_value=trace()))
+    item, = (await service.analyze(service.Analysis(sources=[SOURCE]), "u", "t"))["items"]
+    assert ask.await_count == item["model_calls"] == 2
+    assert item["status"] == "failed" and item["missing"] == ["inconsistent_conclusion"]
+    assert item["statistics"]["tool_calls"] == 1 and not item["findings"]

@@ -7,7 +7,7 @@ import logging
 from infrastructure.rdb.client import get_db_session
 from management.db.evolution import repository as db
 from management.db.evolution.models import EvolutionAttempt, EvolutionCandidate, EvolutionTask
-from management.services.evolution import material
+from management.services.evolution import guards, material
 from management.services.evolution.context import conflict, fail, resolve
 from management.services.evolution.decisions import apply_edit, decide_full, scores, screen
 from management.services.evolution.preflight import digest, expand_cases
@@ -16,8 +16,8 @@ from management.services.evolution.scoring import process_summary
 logger = logging.getLogger(__name__)
 
 
-def budget(snapshot, target_ids):
-    return len(snapshot["cases"]) + len(expand_cases(snapshot["cases"], target_ids))
+def budget(snapshot, target_ids, *, repeat=False):
+    return len(snapshot["cases"]) + (2 if repeat else 1) * len(expand_cases(snapshot["cases"], target_ids))
 
 
 def choose_parent(rows, parent_id):
@@ -468,11 +468,14 @@ class Experiment:
             if not ids:
                 raise ValueError("missing_targets")
             prior = (a.decision or {}).get("screen_ref")
-            needed = len(self.snapshot["cases"]) if prior else budget(self.snapshot, ids)
+            delta = material.read(self.tenant, c.delta_ref)
+            repeat = delta["component"] == "skill_content"
+            needed = budget(self.snapshot, ids, repeat=repeat)
+            if prior:
+                needed -= len(expand_cases(self.snapshot["cases"], ids))
             if task.max_agent_runs and task.consumed_runs + needed > task.max_agent_runs:
                 raise ValueError("budget_exhausted")
             changes = material.read(self.tenant, c.cumulative_diff_ref)
-            delta = material.read(self.tenant, c.delta_ref)
             if digest(changes) != c.content_digest:
                 raise ValueError("candidate_changed")
             identity = dict(
@@ -500,6 +503,13 @@ class Experiment:
         validation["target"] = summarize(parent, target)
         comparison = dict(proof=proof, target=target)
         result_ref = None
+        if outcome is None and repeat:
+            repeated = await self.execute("STABILITY_EVAL", case_ids=ids, **kwargs)
+            comparison["stability"] = repeated
+            validation["stability"] = summarize(parent, repeated)
+            unstable = guards.unstable_cases(target, repeated, ids)
+            if unstable:
+                outcome = dict(accepted=False, reason="unstable_target", failed_case_ids=unstable)
         if outcome is None:
             with self.lock() as (session, task):
                 a, c = self.current(session, task)
@@ -521,6 +531,11 @@ class Experiment:
             validation["evidence"] = [
                 dict(case_id=r["case_id"], execution_id=r["receipt"]["execution_id"]) for r in full["cases"]
             ]
+        if outcome["accepted"]:
+            reason, warning = await guards.review_rules(delta, self.snapshot, self.user, self.tenant)
+            if reason:
+                outcome.update(accepted=False, reason=reason)
+                validation["rule_warning"] = warning
         comparison.update(decision=outcome)
         ref = material.put(self.tenant, "comparison", comparison)
         with self.lock() as (session, task):
@@ -528,6 +543,7 @@ class Experiment:
             decision = dict(
                 a.decision,
                 reason=outcome["reason"],
+                rule_warning=validation.get("rule_warning"),
                 comparison_ref=ref,
                 result_ref=result_ref,
                 failed_case_ids=outcome["failed_case_ids"],

@@ -479,6 +479,14 @@ function TaskDetail({
         </Card>
         {!!(validation || c?.reason || a?.report_evaluation_id) && (
           <Card title={e("effect")} size="small">
+            {validation?.rule_warning && (
+              <Alert
+                type="warning"
+                showIcon
+                title={e("ruleReview")}
+                description={validation.rule_warning}
+              />
+            )}
             <Verification
               validation={validation}
               candidateStatus={c?.status ?? t.candidate_status}
@@ -634,6 +642,15 @@ function TaskDetail({
           return (
             <li key={r.attempt_id} className="flex items-center gap-3 pr-4">
               <div className="min-w-0 flex-1">
+                {r.rule_warning &&
+                  r.rule_warning !== validation?.rule_warning && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title={e("ruleReview")}
+                      description={r.rule_warning}
+                    />
+                  )}
                 {historicalId || gaps || r.planner || r.generator ? (
                   <Collapse
                     ghost

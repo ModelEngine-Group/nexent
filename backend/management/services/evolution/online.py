@@ -182,6 +182,24 @@ async def _run(task_id, reply, user, tenant):
             return
 
 
+def retry_source(session, task, user, tenant):
+    source = task.snapshot["source"]
+    current = admitted_feedback(session, source, user, tenant)
+    if not current:
+        # Distinguish a changed/deleted reply from an invalid consent epoch.
+        from infrastructure.rdb.conversation_record import ConversationRecord
+
+        conversation = session.get(ConversationRecord, source["conversation_id"])
+        if (not conversation or not conversation.online_evolution_enabled
+                or conversation.online_evolution_epoch != task.source_epoch):
+            conflict("epoch_changed")
+        resolve_source(session, source, user, tenant, [])
+        conflict("source_changed")
+    if current["epoch"] != task.source_epoch:
+        conflict("epoch_changed")
+    return current["source"]
+
+
 async def handle(task_id: int, action: str, user: str, tenant: str, *, include_script=False) -> None:
     with db.locked(task_id, tenant) as (session, task):
         authorized(task, user)
@@ -210,6 +228,9 @@ async def handle(task_id: int, action: str, user: str, tenant: str, *, include_s
                 task.suggestion = {**task.suggestion, "include_script": include_script}
         else:
             options = {"owner_only": True} if snapshot.get("request_id") else {"automatic": automatic}
-            reply = load_reply_trace(snapshot["source"], snapshot["requested_by"], tenant, **options)
+            source = retry_source(session, task, user, tenant) if automatic else snapshot["source"]
+            reply = load_reply_trace(source, snapshot["requested_by"], tenant, **options)
+            if automatic:
+                task.snapshot = {**snapshot, "source": source}
         db.touch(task, user, status="QUEUED", stop_reason=None)
     runner.dispatch(_run, task_id, user, tenant, None if confirmation else reply)

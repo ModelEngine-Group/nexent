@@ -13,7 +13,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.reply_trace import ReplySource, StrictBody
 from management.services.conversation.reply_trace import load_execution, load_reply_trace
-from management.services.evolution.trace_agent import analyze_trace
+from management.services.evolution.trace_agent import INVALID_CONCLUSIONS, analyze_trace
 from nexent.core.concurrency import run_blocking
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,14 @@ class Analysis(StrictBody):
         return self
 
 
+def _prior_context(record):
+    from infrastructure.rdb.client import get_db_session
+    from management.db.conversation.trace_source import previous_turns
+
+    with get_db_session() as session:
+        return previous_turns(session, record)
+
+
 def authorize_history(snapshot, user, tenant):
     """Recheck the original sources without rereading archive bodies or invoking a model."""
     from contracts.constants import environment
@@ -80,9 +88,15 @@ def authorize_history(snapshot, user, tenant):
             if "source_unavailable" in item["missing"] and not item.get("segments"):
                 continue
             if isinstance(source, Execution):
-                resolve_execution(session, source.model_dump(mode="json"), tenant)
+                record = resolve_execution(session, source.model_dump(mode="json"), tenant)
             else:
-                resolve_source(session, source.model_dump(), user, tenant, roles)
+                record = resolve_source(session, source.model_dump(), user, tenant, roles)
+            if item.get("context_digest"):
+                from management.db.conversation.trace_source import previous_turns
+                from management.services.evolution.preflight import digest
+
+                if digest(previous_turns(session, record)) != item["context_digest"]:
+                    raise AppException(ErrorCode.AGENT_EVOLUTION_CONFLICT, details={"reason": "source_changed"})
 
 
 async def _load(source, user, tenant):
@@ -145,6 +159,13 @@ async def analyze(body, user, tenant):
                 raise AppException(ErrorCode.AGENT_EVOLUTION_INVALID, details={"reason": "single_execution_required"})
             item["segments"] = record["segments"]
             item["title"] = record.get("conversation_title") or record.get("agent_name")
+            if record.get("run_id"):
+                from management.services.evolution.preflight import digest
+
+                turns = await run_blocking("prior-turns", _prior_context, record, lane="control-io", owner="management")
+                if turns:
+                    record["prior_turns"] = turns
+                    item["context_digest"] = digest(turns)
             item.update(await analyze_trace(record, user, tenant, body.objective.strip(), body.mode, usage=item))
         except AppException:
             if len(body.sources) == 1:
@@ -153,6 +174,7 @@ async def analyze(body, user, tenant):
         except Exception as exc:
             # Never expose a provider response or one source's private context to another item.
             logger.warning("trace investigation failed: %s", type(exc).__name__)
-            item["missing"] = ["analysis_failed"]
+            reason = str(exc) if isinstance(exc, ValueError) and str(exc) in INVALID_CONCLUSIONS else "analysis_failed"
+            item["missing"] = [reason]
         items.append(item)
     return _report(items)

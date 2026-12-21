@@ -327,6 +327,12 @@ export function DiagnosisResults({
                   "execution_steps",
                   "incomplete_capture",
                   "analysis_failed",
+                  "invalid_conclusion",
+                  "inconsistent_conclusion",
+                  "invalid_inspection",
+                  "unknown_configuration",
+                  "unknown_evidence",
+                  "missing_evidence_required",
                   "source_unavailable",
                 ].includes(m)
                   ? label(m)

@@ -31,6 +31,11 @@ feedback from original requirements. Examine successful recovery, paging, parame
 rechecks. Incomplete or truncated results cannot establish repetition. For external failures identify
 the responsible party. Do not propose edits in free text. Only after inspection, if a recorded configuration
 caused a problem, optionally add "configuration":"E1","suggestion":"change and why" to that finding.
+Earlier turns, if provided, are authorized conversation context only, never proof of model input or
+steps in this execution. Use them to check follow-up requirements, quantities and calculations.
+Only E IDs in steps are valid for evidence, counterevidence and configuration. Describe missing
+content in missing, never as invented step IDs. If findings is nonempty use status findings even
+with missing details. Otherwise return an empty findings array. Never inspect again on a final request.
 Never assume that a name implies use. If material is missing, state what is needed."""
 
 
@@ -151,6 +156,10 @@ async def analyze_trace(record, user, tenant, objective, mode, *, usage=None, on
             "agent_version_no", "skill_name", "same_target", "parameters_changed", "result_changed", "truncated", "duration_ms",
         ) if n.get(k) is not None} for key, n in ledger.items()},
     }
+    if record.get("prior_turns"):
+        facts["prior_turns"] = record["prior_turns"]
+    if usage is not None:
+        usage["statistics"] = statistics
     if online:
         facts.update(online=True, requested_action=record.get("action"))
     ids = {(n["trajectory_id"], n["node_id"]): key for key, n in ledger.items()}
@@ -164,14 +173,38 @@ async def analyze_trace(record, user, tenant, objective, mode, *, usage=None, on
             usage["model_calls"] = report["model_calls"]
         return await _ask(user, tenant, payload)
 
-    answer = await ask(facts)
+    payload = facts
     inspected = {}
-    if isinstance(answer, dict) and "inspect" in answer:
-        keys = answer["inspect"]
-        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k in ledger for k in keys):
-            raise ValueError("invalid_inspection")
-        inspected = {k: _inspect(ledger[k], agents, mode) for k in keys}
-        answer = await ask(dict(facts, inspected=inspected, final_answer_required=True))
+    repaired = False
+    while True:
+        try:
+            answer = await ask(payload)
+            if isinstance(answer, dict) and "inspect" in answer:
+                keys = answer["inspect"]
+                if (payload.get("final_answer_required") or not isinstance(keys, list) or not keys
+                        or not all(isinstance(k, str) and k in ledger for k in keys)):
+                    raise ValueError("invalid_inspection")
+                inspected = {k: _inspect(ledger[k], agents, mode) for k in dict.fromkeys(keys)}
+                payload = dict(facts, inspected=inspected, final_answer_required=True)
+                continue
+            return _conclude(answer, report, ledger, inspected, record, online, complete)
+        except ValueError as exc:
+            reason = str(exc) if str(exc) in INVALID_CONCLUSIONS else "invalid_conclusion"
+            if repaired:
+                raise ValueError(reason) from exc
+            repaired = True
+            payload = dict(payload, final_answer_required=True, repair=reason)
+
+
+INVALID_CONCLUSIONS = {
+    "invalid_inspection", "unknown_configuration", "unknown_evidence",
+    "missing_evidence_required", "inconsistent_conclusion", "invalid_conclusion",
+}
+
+
+def _conclude(answer, report, ledger, inspected, record, online, complete):
+    # Do not retain partial findings when a later citation invalidates the response.
+    report = dict(report, findings=[], missing=list(report["missing"]))
     conclusion = Conclusion.model_validate(answer)
     if bool(conclusion.findings) != (conclusion.status == "findings"):
         raise ValueError("inconsistent_conclusion")

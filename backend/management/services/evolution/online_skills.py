@@ -203,6 +203,11 @@ async def propose(reply):
         delta = await generate_body(reply, target, model)
         if not delta:
             return None, None, "no_experience"
+        from management.services.evolution.guards import review_rules
+
+        reason, warning = await review_rules(delta, {"objective": objective or reply.get("comment")}, user, tenant)
+        if reason:
+            return dict(offline, summary=warning or offline["summary"]), None, reason
         verdict = await _judge(
             reply, model,
             'Return {"supported":true,"summary":"step and correction"} only if a concrete user correction or '

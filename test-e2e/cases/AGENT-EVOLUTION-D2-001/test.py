@@ -145,6 +145,9 @@ def proposal_manager(monkeypatch):
 
 @pytest.fixture
 def runtime(monkeypatch, proposal_manager):
+    from management.services.evolution import trace_agent
+
+    monkeypatch.setattr(trace_agent, "ask_json", AsyncMock(return_value={"unsupported": [], "conflicts": []}))
     state = Runtime()
     original = deepcopy(state.agent)
     with context_database(monkeypatch) as engine:
@@ -196,7 +199,8 @@ def test_evolution_contract_budget_freeze_retry(runtime):
     r = runtime
     first = r.preview(max_agent_runs=5)
     assert first["can_start"] and first["core"] == "smolagents"
-    assert first["baseline_runs"] == 2 and first["min_agent_runs"] == 5 and first["run_estimate"] == 10
+    assert first["baseline_runs"] == 2 and first["min_agent_runs"] == 5 and first["run_estimate"] == 14
+    assert r.preview(scope_mode="custom", components=["prompt"])["run_estimate"] == 10
     assert first["token_budget"] == 4096 * first["run_estimate"] and first["token_budget_basis"] == "max_input_tokens_per_run"
     r.preview(max_rounds=0, expected=422)
     r.preview(path="unsupported", expected=422)

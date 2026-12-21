@@ -243,6 +243,11 @@ async def test_evolution_algorithm_parent(monkeypatch, tmp_path):
     from management.db.evolution.models import EvolutionTask
     from management.services.evolution import runner, mutations, material
 
+    from unittest.mock import AsyncMock
+
+    from management.services.evolution import trace_agent
+
+    monkeypatch.setattr(trace_agent, "ask_json", AsyncMock(return_value={"unsupported": [], "conflicts": []}))
     def answer(request):
         messages = json.dumps(request["messages"])
         slot = 1 if "PROTECT" in messages else 0

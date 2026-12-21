@@ -150,6 +150,30 @@ def resolve_execution(session, source, tenant_id):
     if row.status in {"expired", "not_captured"}:
         raise _missing()
     return {
-        "source": source, "conversation_title": title, "tenant_id": tenant_id, "user_id": row.created_by, "agent_id": row.agent_id,
+        "source": source, "run_id": row.source_run_id, "conversation_title": title, "tenant_id": tenant_id, "user_id": row.created_by, "agent_id": row.agent_id,
         "agent_version_no": row.agent_version_no, "executions": [str(row.trajectory_id)],
     }
+
+
+def previous_turns(session, record):
+    """Anchor solely on the authorized run. Standalone captures have no implied history."""
+    from infrastructure.rdb.conversation_history import read_historical_context_in_session
+    from nexent.monitor.local_content import local_content_value
+
+    if not record.get("run_id"):
+        return []
+    m = ConversationMessage
+    cid, owner = record["source"]["conversation_id"], record["user_id"]
+    user_message = session.scalar(select(m.source_user_message_id).where(
+        m.conversation_id == cid, m.source_run_id == record["run_id"], m.created_by == owner,
+        m.message_role == "assistant", m.message_source == "CHAT", m.status == "completed", m.delete_flag == "N",
+    ))
+    if not user_message:
+        return []
+    history = read_historical_context_in_session(session, cid, user_message, owner)
+    turns = (history or {}).get("conversation_turns", [])
+    return [
+        {key: local_content_value(turn[field], redact_json_strings=True)[:800]
+         for key, field in (("question", "user_message"), ("answer", "assistant_final_answer"))}
+        for turn in turns[-6:] if turn["assistant_message_id"] > 0
+    ]

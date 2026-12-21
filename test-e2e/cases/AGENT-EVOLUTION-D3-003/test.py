@@ -81,6 +81,8 @@ def _seed(monkeypatch, tmp_path):
 
 def _model(mode):
     def respond(request):
+        if "Audit the change" in str(request["messages"][0]):
+            return json.dumps(dict(unsupported=[], conflicts=[])), []
         text = json.dumps(request["messages"], ensure_ascii=False)
         if "CONTROL" in text:
             return "OK", []
@@ -140,6 +142,11 @@ async def test_evolution_skill_effects(monkeypatch, tmp_path):
             assert guide["content_digest"] == digest(ORIGINAL if edit is DESCRIPTION else CONTENT["after"])
             assert guide["description_digest"] == digest(REVISED if edit is DESCRIPTION else SUMMARY)
             assert guide["name"] in str(state.requests[-1]["messages"])
+        from unittest.mock import AsyncMock
+
+        from management.services.evolution import trace_agent
+
+        monkeypatch.setattr(trace_agent, "ask_json", AsyncMock(return_value={"unsupported": [], "conflicts": []}))
         with object_store():
             await _cumulative(state)
         assert source.read_bytes() == original
@@ -230,6 +237,8 @@ async def test_evolution_skill_correction(monkeypatch, tmp_path):
             assert await online_skills.generate_body(reply, target, binding) is None, patch
 
         def correction(request):
+            if "Audit the change" in str(request["messages"][0]):
+                return json.dumps(dict(unsupported=[], conflicts=[])), []
             if "Investigate the user request" in str(request["messages"]):
                 return json.dumps(_diagnosis()), []
             if "supported" in str(request["messages"][0]) and "standalone" in str(request["messages"][0]):
@@ -305,6 +314,8 @@ def _candidate(tid):
 
 def _monthly(mode):
     def respond(request):
+        if "Audit the change" in str(request["messages"][0]):
+            return json.dumps(dict(unsupported=[], conflicts=[])), []
         text = json.dumps(request["messages"], ensure_ascii=False)
         if "CONTROL" in text:
             return ("Regression" if mode == "regress" and "net-month" in text else "OK"), []
@@ -397,6 +408,8 @@ async def _review(tid, jobs, state, *, groups=None):
     await run(*args)
     candidate = views.get_candidate(cid, USER, TENANT)
     assert candidate["status"] == "VALIDATED", candidate
+    if not groups:
+        assert candidate["validation"]["stability"]["passed"] == 1
     report = candidate["validation"]["joint" if groups else "full"]
     assert report["passed"] == report["total"] and not report["regressions"]
     calls = len(state.requests)
@@ -480,6 +493,7 @@ async def _cumulative(state):
         runner.finish(task, USER, "rounds")
     detail = views.get_task(tid, USER, TENANT)
     first, last = [a for a in detail["attempts"] if a.get("candidate_id")]
+    assert candidate["validation"]["stability"]["passed"] == 1
     assert last["parent_id"] == first["candidate_id"] and detail["display_candidate_id"] == previous
     assert not views.get_candidate(first["candidate_id"], USER, TENANT)["actions"]
     assert all(change["binding_id"] == 8 for change in candidate["cumulative_diff"])

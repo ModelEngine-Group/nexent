@@ -208,6 +208,7 @@ export interface Change {
   origin?: EvolutionAttempt;
 }
 export interface EvolutionAttempt {
+  rule_warning?: string | null;
   attempt_id: number;
   attempt_no: number;
   parent_id?: number | null;
@@ -271,6 +272,8 @@ export interface ExecutionEvidence {
   }[];
 }
 export interface Validation extends StageSummary, Partial<EvaluationParams> {
+  rule_warning?: string;
+  stability?: StageSummary;
   baseline?: StageSummary;
   from_baseline?: StageSummary;
   case_changes?: {
