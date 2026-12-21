@@ -5754,6 +5754,7 @@
   "evolution.diagnosis.result": "Result",
   "evolution.diagnosis.reply": "Replies",
   "evolution.diagnosis.evaluation": "Evaluation cases",
+  "evolution.diagnosis.advancedFilters": "Advanced filters",
   "evolution.diagnosis.reset": "Reset",
   "evolution.diagnosis.noMatch": "No matching reports",
   "evolution.diagnosis.original": "Original record and evidence",

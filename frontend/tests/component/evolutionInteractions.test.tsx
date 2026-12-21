@@ -1831,6 +1831,51 @@ it("uses a private draft for unlinked cases, without putting reference labels in
   expect(readable(report.items[0].answer)).toBe("30");
 });
 
+it("keeps diagnosis filters active while collapsed and resets the search and filters together", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  mount(
+    <DiagnosisProvider scope="owner">
+      <Diagnosis />
+    </DiagnosisProvider>
+  );
+  const toggle = await screen.findByRole("button", {
+    name: "diagnosis.advancedFilters",
+  });
+  const search = screen.getByLabelText("diagnosis.search");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByLabelText("diagnosis.agentFilter")).toBeNull();
+  expect(screen.queryByText("diagnosis.reset")).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  fireEvent.change(screen.getByLabelText("diagnosis.agentFilter"), {
+    target: { value: "Gate" },
+  });
+  fireEvent.click(toggle);
+  fireEvent.change(search, { target: { value: "fee" } });
+  await waitFor(() =>
+    expect(api.diagnosisHistory).toHaveBeenLastCalledWith(
+      1,
+      expect.anything(),
+      { agent: "Gate", keyword: "fee" }
+    )
+  );
+  expect(toggle).toHaveTextContent("(1)");
+  expect(screen.queryByLabelText("diagnosis.agentFilter")).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByLabelText("diagnosis.agentFilter")).toHaveValue("Gate");
+  fireEvent.click(button("diagnosis.reset"));
+  expect(search).toHaveValue("");
+  expect(screen.getByLabelText("diagnosis.agentFilter")).toHaveValue("");
+  expect(toggle).not.toHaveTextContent("(1)");
+  await waitFor(() =>
+    expect(api.diagnosisHistory).toHaveBeenLastCalledWith(
+      1,
+      expect.anything(),
+      {}
+    )
+  );
+});
+
 it("opens recent history, keeps page and scroll, groups duplicate problems and separates versions", async () => {
   api.canAccessRoute.mockReturnValue(true);
   api.diagnosisHistory.mockImplementation(async (page: number) => ({

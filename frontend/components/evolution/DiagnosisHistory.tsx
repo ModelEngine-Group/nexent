@@ -15,6 +15,7 @@ import {
   Tag,
   Typography,
 } from "antd";
+import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import dayjs, { type Dayjs } from "dayjs";
 import {
   useEvolutionAccess,
@@ -41,6 +42,13 @@ export function DiagnosisHistory({
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState({ keyword: "", agent: "" });
   const [filters, setFilters] = useState<DiagnosisFilters>({});
+  const [expanded, setExpanded] = useState(false);
+  const activeCount = [
+    filters.since,
+    search.agent.trim(),
+    filters.source,
+    filters.result,
+  ].filter(Boolean).length;
   function change(patch: DiagnosisFilters) {
     setPage(1);
     setFilters((old) => ({ ...old, ...patch }));
@@ -80,84 +88,109 @@ export function DiagnosisHistory({
     keys.map((key) => ({ value: key, label: label(key) }));
   return (
     <aside className="flex min-h-0 min-w-0 flex-col gap-3 border-[var(--color-border)] md:border-e md:pe-4">
-      <Flex align="center" justify="space-between">
+      <Flex align="center" justify="space-between" wrap>
         <strong>
           {label("history")}
           {data && " (" + data.total + ")"}
         </strong>
         <Button
-          type="text"
+          type="link"
           size="small"
-          onClick={() => {
-            setSearch({ keyword: "", agent: "" });
-            setFilters({});
-            setPage(1);
-          }}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
         >
-          {label("reset")}
+          {label("advancedFilters")}
+          {activeCount > 0 && " (" + activeCount + ")"}
+          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </Button>
       </Flex>
       <Input
         allowClear
+        prefix={
+          <Search
+            size={14}
+            aria-hidden
+            className="text-[var(--color-text-secondary)]"
+          />
+        }
         aria-label={label("search")}
         placeholder={label("search")}
         maxLength={200}
         value={search.keyword}
         onChange={(ev) => setSearch({ ...search, keyword: ev.target.value })}
       />
-      <DatePicker.RangePicker
-        className="w-full"
-        value={
-          filters.since && filters.until
-            ? [dayjs(filters.since), dayjs(filters.until).subtract(1, "day")]
-            : null
-        }
-        presets={presets.map(([key, n]) => ({
-          label: label(key),
-          value: () =>
-            range(
-              dayjs().subtract(n, "day"),
-              key === "yesterday" ? dayjs().subtract(1, "day") : dayjs()
-            ),
-        }))}
-        onChange={(r) =>
-          change({
-            since: r?.[0]?.startOf("day").toISOString(),
-            until: r?.[1]?.startOf("day").add(1, "day").toISOString(),
-          })
-        }
-      />
-      <Input
-        allowClear
-        aria-label={label("agentFilter")}
-        placeholder={label("agentFilter")}
-        value={search.agent}
-        maxLength={100}
-        onChange={(ev) => setSearch({ ...search, agent: ev.target.value })}
-      />
-      <div className="grid grid-cols-2 gap-2">
-        <Select
-          allowClear
-          aria-label={label("source")}
-          placeholder={label("source")}
-          options={options(["reply", "execution", "evaluation"])}
-          value={filters.source}
-          onChange={(source) => change({ source })}
-        />
-        <Select
-          allowClear
-          aria-label={label("result")}
-          placeholder={label("result")}
-          options={options([
-            "findings",
-            "no_findings",
-            "insufficient_evidence",
-            "failed",
-          ])}
-          value={filters.result}
-          onChange={(result) => change({ result })}
-        />
-      </div>
+      {expanded && (
+        <div className="flex flex-col gap-2">
+          <DatePicker.RangePicker
+            className="w-full"
+            value={
+              filters.since && filters.until
+                ? [
+                    dayjs(filters.since),
+                    dayjs(filters.until).subtract(1, "day"),
+                  ]
+                : null
+            }
+            presets={presets.map(([key, n]) => ({
+              label: label(key),
+              value: () =>
+                range(
+                  dayjs().subtract(n, "day"),
+                  key === "yesterday" ? dayjs().subtract(1, "day") : dayjs()
+                ),
+            }))}
+            onChange={(r) =>
+              change({
+                since: r?.[0]?.startOf("day").toISOString(),
+                until: r?.[1]?.startOf("day").add(1, "day").toISOString(),
+              })
+            }
+          />
+          <Input
+            allowClear
+            aria-label={label("agentFilter")}
+            placeholder={label("agentFilter")}
+            value={search.agent}
+            maxLength={100}
+            onChange={(ev) => setSearch({ ...search, agent: ev.target.value })}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <Select
+              allowClear
+              aria-label={label("source")}
+              placeholder={label("source")}
+              options={options(["reply", "execution", "evaluation"])}
+              value={filters.source}
+              onChange={(source) => change({ source })}
+            />
+            <Select
+              allowClear
+              aria-label={label("result")}
+              placeholder={label("result")}
+              options={options([
+                "findings",
+                "no_findings",
+                "insufficient_evidence",
+                "failed",
+              ])}
+              value={filters.result}
+              onChange={(result) => change({ result })}
+            />
+          </div>
+          <Button
+            type="text"
+            className="self-end"
+            size="small"
+            onClick={() => {
+              setSearch({ keyword: "", agent: "" });
+              setFilters({});
+              setPage(1);
+            }}
+          >
+            {label("reset")}
+          </Button>
+        </div>
+      )}
       <div
         key={JSON.stringify([filters, page])}
         className="min-h-0 flex-1 overflow-y-auto max-md:max-h-60"

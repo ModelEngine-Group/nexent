@@ -5682,6 +5682,7 @@
   "evolution.diagnosis.result": "诊断结果",
   "evolution.diagnosis.reply": "会话回复",
   "evolution.diagnosis.evaluation": "评测题",
+  "evolution.diagnosis.advancedFilters": "高级筛选",
   "evolution.diagnosis.reset": "重置",
   "evolution.diagnosis.noMatch": "没有匹配的诊断记录",
   "evolution.diagnosis.original": "查看原始记录与依据",

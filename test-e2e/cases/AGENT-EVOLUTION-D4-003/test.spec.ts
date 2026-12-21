@@ -202,6 +202,16 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByText(/总耗时.*500/).first()).toBeVisible();
   });
   await contract.step(contract.expectedIds("steps")[2],async()=>{
+    const advanced = page.getByRole("button", { name: /高级筛选/ });
+    const agent = page.getByPlaceholder("搜索智能体名称");
+    await expect(advanced).toHaveAttribute("aria-expanded", "false");
+    await expect(agent).not.toBeVisible();
+    await advanced.click();
+    await expect(agent).toBeVisible();
+    await agent.fill("Audit0");
+    await advanced.click();
+    await expect(advanced).toContainText("1");
+    await expect(agent).not.toBeVisible();
     await page.getByPlaceholder("搜索原始问题、标题或原因").fill("免邮");
     await page.getByRole("button",{name:/免邮门槛/}).click();
     await expect(page.getByRole("link",{name:/验证通过/})).toHaveAttribute("href",/evolution\/46$/);
@@ -222,6 +232,8 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
   await contract.assertion(contract.expectedIds("assertions")[0], async () => {
     expect(writes).toEqual(["/api/attribution/analyze"]);
     await expect(page.getByPlaceholder("搜索原始问题、标题或原因")).toHaveValue("免邮");
+    await page.getByRole("button", { name: /高级筛选/ }).click();
+    await expect(page.getByPlaceholder("搜索智能体名称")).toHaveValue("Audit0");
   });
   await contract.assertion(contract.expectedIds("assertions")[1], async () => {
     expect(previews[0]).toMatchObject({agent_id:42,agent_version_no:7,diagnosis:{history_id:1,finding_ids:["1.1"]},trace_sources:[sources[0]],issues:[expect.objectContaining({cause:issue.cause,evidence:[{trajectory_id:sources[0].trajectory_id,node_id:"lookup",span_id:"span",trace_id:"trace"}]})]});
