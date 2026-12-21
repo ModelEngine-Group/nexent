@@ -253,18 +253,24 @@ class ExecutionRepository:
         """Fill empty display references only for unique historical business turns."""
         if not receipts:
             return 0
-        # The archived source ID identifies the question. The history key identifies its
-        # answer slot. Any sibling, even a soft-deleted retry, makes that slot ambiguous.
+        # Either the archived user ID or the committed projection receipt pins one side
+        # of the chat turn. Reject any ambiguous slot, including soft-deleted retries.
         candidates = """
             SELECT b.trajectory_id, q.message_id AS question_id, m.message_id AS answer_id
-            FROM jsonb_to_recordset(CAST(:receipts AS jsonb)) AS r(tid uuid, turn_no integer, question_id integer)
+            FROM jsonb_to_recordset(CAST(:receipts AS jsonb))
+                 AS r(tid uuid, turn_no integer, question_id integer, run_id text)
             JOIN nexent.trajectory_execution_t b ON b.trajectory_id=r.tid AND b.turn_no=r.turn_no
-            JOIN nexent.conversation_message_t q
-              ON q.message_id=r.question_id AND q.conversation_id=b.conversation_id AND q.created_by=b.created_by
+            LEFT JOIN nexent.conversation_projection_receipt_t p
+              ON p.run_id=r.run_id AND p.tenant_id=:tenant AND p.created_by=:owner AND p.delete_flag='N'
             JOIN nexent.conversation_message_t m
-              ON m.conversation_id=q.conversation_id AND m.created_by=q.created_by
+              ON m.conversation_id=b.conversation_id AND m.created_by=b.created_by
+             AND (r.run_id IS NULL OR m.message_id=p.message_id)
+            JOIN nexent.conversation_message_t q
+              ON q.conversation_id=b.conversation_id AND q.created_by=b.created_by
+             AND (r.question_id IS NULL OR q.message_id=r.question_id)
              AND q.message_index >= 0 AND (q.message_index & 1)=0 AND m.message_index=q.message_index+1
-            WHERE b.conversation_id=:cid AND b.created_by=:owner AND b.delete_flag='N'
+            WHERE (r.question_id IS NULL) <> (r.run_id IS NULL)
+              AND b.conversation_id=:cid AND b.created_by=:owner AND b.delete_flag='N'
               AND b.source_run_id IS NULL AND b.legacy_tenant_id IS NULL
               AND b.legacy_user_message_id IS NULL AND b.legacy_assistant_message_id IS NULL
               AND b.status IN ('success','error','partial','cancelled')

@@ -2,12 +2,13 @@
 """Reconcile durable manifests with the small PG execution projection."""
 
 from contracts.constants import environment as config
+
 from infrastructure.trace.trajectory_io import TrajectoryCorrupt
 from infrastructure.trace.trajectory_reader import JSONReader
 from infrastructure.trace.trajectory_store import parse_time
 
 from .archive import Archive
-from .legacy_feedback import backfill_identity
+from .legacy_feedback import RunEvidence, backfill_identity
 from .nodes import build_nodes
 from .primitives import Budget, QueryError, finite_number
 
@@ -107,6 +108,7 @@ class Projector:
         self.repository.expire(identity, expired)
         budget = Budget(seconds=30, max_bytes=config.TRAJECTORY_SUMMARY_MAX_BYTES)
         samples = []
+        verified = {}
         for run in runs:
             check()
             key = (
@@ -116,8 +118,14 @@ class Projector:
                 run.get("publication_no"),
                 self.archive.available(run),
             )
-            if self._versions.get(key) is not None:
+            if run.get("source_message_id") is None:
+                key = (*key, identity, run.get("turn_id"))
+            cached = self._versions.get(key)
+            if cached is not None:
+                if isinstance(cached, str):
+                    verified[run["trajectory_id"]] = (run["confirmed_sha256"], cached)
                 continue
+            evidence = RunEvidence(identity, run)
             nodes, root = (), None
             corrupt, complete = False, True
             if self.archive.available(run) in {"available", "partial"}:
@@ -136,10 +144,11 @@ class Projector:
                         confirmed,
                     ):
                         budget.check(size=confirmed["confirmed_bytes"])
+                        requests = JSONReader(fd, confirmed["confirmed_bytes"], check=budget.check).requests()
+                        if run.get("source_message_id") is None:
+                            requests = evidence.observe(requests)
                         nodes, root, coverage = build_nodes(
-                            JSONReader(
-                                fd, confirmed["confirmed_bytes"], check=budget.check
-                            ).requests(),
+                            requests,
                             conversation_id=identity.conversation_id,
                             complete=confirmed["capture_state"] == "ready",
                             check=budget.check,
@@ -190,13 +199,16 @@ class Projector:
                 elif not complete and values["status"] in {"success", "error", "cancelled"}:
                     values["status"] = "partial"
                 self.repository.sync(identity, values)
-            self._versions.put(key, True, 512)
+            run_id = evidence.run_id if not corrupt and values["status"] in {"success", "partial"} else None
+            if run_id:
+                verified[run["trajectory_id"]] = (run["confirmed_sha256"], run_id)
+            self._versions.put(key, run_id or True, 512)
         # The periodic full scan also covers archives projected before reply links existed.
         # An unchanged manifest needs no extra database work until the bounded cache expires.
-        if trajectory_id is None and any(run.get("source_message_id") for run in runs):
+        if trajectory_id is None and (verified or any(run.get("source_message_id") for run in runs)):
             key = ("legacy-links", identity, meta.get("revision"))
             if self._versions.get(key) is None:
                 check()
-                backfill_identity(self.store, self.repository, identity, apply=True)
+                backfill_identity(self.store, self.repository, identity, apply=True, verified=verified)
                 self._versions.put(key, True, 512)
         return samples

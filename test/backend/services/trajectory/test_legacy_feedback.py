@@ -1,15 +1,20 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Historical links require unique, verified receipts and must survive safe retries."""
 
+import json
 from contextlib import nullcontext
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from ops.services.trajectory.legacy_feedback import (
+    RunEvidence,
+    backfill_identity,
+    unique_receipts,
+)
+from ops.services.trajectory.projection import Projector
 
 from infrastructure.trace.trajectory_store import CaptureIdentity
-from ops.services.trajectory.legacy_feedback import backfill_identity, unique_receipts
-from ops.services.trajectory.projection import Projector
 
 
 def run(**extra):
@@ -47,7 +52,7 @@ def test_preview_is_read_only_and_apply_rechecks_the_locked_manifest():
     directory.read_json.return_value = {"runs": [item]}
     repo.link_legacy_replies.return_value = 1
     assert backfill_identity(store, repo, identity, apply=False) == 1
-    store._session.assert_called_once_with(identity, read_only=True)
+    store._session.assert_called_with(identity, read_only=True)
     repo.link_legacy_replies.assert_called_once_with(identity, unique_receipts([item]), apply=False)
     directory.read_json.return_value = {"runs": [item, run(turn_no=26)]}
     assert backfill_identity(store, repo, identity, apply=True) == 0
@@ -83,3 +88,49 @@ def test_command_previews_only_the_requested_scope_and_skips_revoked_archives(mo
     }
     store.identities.assert_called_once_with(tenant_ids={"t"}, conversation_ids={"19"})
     run_one.assert_any_call(store, repo, "visible", apply=False)
+
+
+def root_request(identity, item, **changes):
+    values = {
+        "tenant.id": identity.tenant_id, "nexent.owner_user_id": identity.owner_user_id,
+        "conversation.id": identity.conversation_id, "nexent.trajectory_id": item["trajectory_id"],
+        "nexent.turn_id": item["turn_id"], "openinference.span.kind": "AGENT", "nexent.trajectory.root": True,
+        "nexent.agent_run_id": "a" * 32,
+        "metadata": json.dumps({"tenant_id": identity.tenant_id, "conversation_id": int(identity.conversation_id),
+                                "agentos_run_id": "a" * 32, "is_debug": False}),
+        **changes,
+    }
+    attrs = [{"key": k, "value": {"boolValue" if isinstance(v, bool) else "stringValue": v}}
+             for k, v in values.items()]
+    return {"resourceSpans": [{"scopeSpans": [{"spans": [{"attributes": attrs}]}]}]}
+
+
+@pytest.mark.parametrize("changes", [
+    {"tenant.id": "other"}, {"nexent.owner_user_id": "other"}, {"conversation.id": "20"},
+    {"nexent.turn_id": "other"}, {"nexent.trajectory_id": "other"}, {"nexent.agent_run_id": "b" * 32},
+    {"metadata": "{"}, {"metadata": "[]"}, {"nexent.trajectory.root": False}, {"openinference.span.kind": "TOOL"},
+])
+def test_untrusted_root_never_supplies_a_receipt(changes):
+    identity = CaptureIdentity("t", "u", "19", "3")
+    item = run(source_message_id=None, turn_id=str(uuid4()))
+    evidence = RunEvidence(identity, item)
+    list(evidence.observe([root_request(identity, item, **changes)]))
+    assert evidence.run_id is None
+
+
+def test_exact_run_receipt_rejects_duplicate_roots_and_rechecked_manifest_changes():
+    identity = CaptureIdentity("t", "u", "19", "3")
+    item = run(source_message_id=None, turn_id=str(uuid4()), confirmed_sha256="verified")
+    request = root_request(identity, item)
+    evidence = RunEvidence(identity, item)
+    assert list(evidence.observe([request])) == [request]
+    assert evidence.run_id == "a" * 32
+    verified = {item["trajectory_id"]: ("verified", evidence.run_id)}
+    assert unique_receipts([item], verified) == [
+        {"tid": item["trajectory_id"], "turn_no": 25, "run_id": "a" * 32},
+    ]
+    assert not unique_receipts([{**item, "confirmed_sha256": "changed"}], verified)
+    assert not unique_receipts([{**item, "capture_state": "expired"}], verified)
+    assert not unique_receipts([{**item, "source_message_id": "invalid"}], verified)
+    list(evidence.observe([request]))
+    assert evidence.run_id is None

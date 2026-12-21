@@ -22,6 +22,7 @@ from backend.http.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.evaluation_ownership import AgentEvaluation
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
@@ -38,6 +39,7 @@ from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.db.trajectory.queries import ExecutionCatalog
 from ops.services.trajectory.legacy_feedback import backfill_identity
 from ops.services.trajectory.primitives import ReferenceStore
+from ops.services.trajectory.projection import Projector
 from ops.services.trajectory.service import TrajectoryService
 
 CASE_ID = "AGENT-EVOLUTION-D2-002"
@@ -439,7 +441,26 @@ def test_evolution_reply_segment_filters_and_task_preview(http, monkeypatch):
         assert session.scalar(select(EvaluationSetCase)) is None and session.scalar(select(EvaluationSet)) is None
 
 
-def test_evolution_reply_legacy_feedback(http, monkeypatch, tmp_path):
+def _legacy_root(cid, tid, turn_id, run_id):
+    attrs = {
+        "tenant.id": TENANT, "nexent.owner_user_id": "owner", "conversation.id": str(cid),
+        "session.id": str(cid), "nexent.trace_id": str(cid), "nexent.trajectory_id": tid,
+        "nexent.turn_id": turn_id, "openinference.span.kind": "AGENT", "nexent.agent_run_id": run_id,
+        "nexent.record_id": "root", "nexent.availability.source_message_id": "not_captured",
+        "metadata": json.dumps({"agentos_run_id": run_id, "is_debug": False,
+                                "conversation_id": cid, "tenant_id": TENANT}),
+    }
+    span = {
+        "traceId": "a" * 32, "spanId": "b" * 16, "name": "root",
+        "startTimeUnixNano": "1000000000", "endTimeUnixNano": "2000000000",
+        "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attrs.items()]
+                      + [{"key": "nexent.trajectory.root", "value": {"boolValue": True}}],
+    }
+    return [{"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}]
+
+
+@pytest.mark.parametrize("run_only", [False, True])
+def test_evolution_reply_legacy_feedback(http, monkeypatch, tmp_path, run_only):
     migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_003_trajectory_reply_links.sql"
     with get_db_session() as session:
         # Restore the previous schema on this disposable database, then exercise migration replay.
@@ -450,13 +471,18 @@ def test_evolution_reply_legacy_feedback(http, monkeypatch, tmp_path):
     store = TrajectoryFileStore(tmp_path / "archive", authorize=lambda _: None)
     repository = ExecutionRepository()
     executions = {}
+    run_ids = {}
     with get_db_session() as session:
         for cid, mid in ((61, 920), (62, 930)):
             tid = str(uuid.uuid4())
             identity = CaptureIdentity(TENANT, "owner", str(cid), "42")
             executions[cid] = (identity, tid)
-            with store.start(identity, tid, str(uuid.uuid4()), core_type="jiuwen",
-                             source_message_id=str(mid), turn_no=25) as writer:
+            turn_id, run_ids[cid] = str(uuid.uuid4()), uuid.uuid4().hex
+            with store.start(identity, tid, turn_id, core_type="smolagents",
+                             source_message_id=None if run_only else str(mid), turn_no=25, started_at=http.start) as writer:
+                if run_only:
+                    writer.append(_legacy_root(cid, tid, turn_id, run_ids[cid]),
+                                  batch_id=str(uuid.uuid4()), expected_offset=0)
                 writer.finish("completed")
             for index, role in enumerate(("user", "assistant")):
                 session.add(ConversationMessage(
@@ -467,6 +493,26 @@ def test_evolution_reply_legacy_feedback(http, monkeypatch, tmp_path):
                 conversation_id=cid, created_by="owner", trajectory_id=tid, turn_no=25,
                 agent_id=42, agent_version_no=7, status="success", started_at=http.start,
             ))
+    if run_only:
+        # A verified root alone cannot identify an assistant message.
+        assert backfill_identity(store, repository, executions[61][0], apply=True) == 0
+        with get_db_session() as session:
+            for cid, mid in ((61, 921), (62, 931)):
+                session.add(ConversationProjectionReceipt(
+                    run_id=run_ids[cid], message_id=mid, tenant_id=TENANT, created_by="owner",
+                    unit_ids={}, payload_sha256="a" * 64,
+                ))
+        identity, tid = executions[61]
+        for field, invalid, correct in (("tenant_id", "other", TENANT), ("created_by", "other", "owner"),
+                                        ("delete_flag", "Y", "N")):
+            with get_db_session() as session:
+                setattr(session.get(ConversationProjectionReceipt, run_ids[61]), field, invalid)
+            assert backfill_identity(store, repository, identity, apply=True) == 0
+            with get_db_session() as session:
+                setattr(session.get(ConversationProjectionReceipt, run_ids[61]), field, correct)
+        assert repository.link_legacy_replies(
+            identity, [{"tid": tid, "turn_no": 25, "run_id": run_ids[62]}], apply=True,
+        ) == 0
     # A different conversation's question must not bind, even for the same owner.
     identity, tid = executions[62]
     assert repository.link_legacy_replies(identity, [{"tid": tid, "turn_no": 25, "question_id": 920}], apply=True) == 0
@@ -478,7 +524,13 @@ def test_evolution_reply_legacy_feedback(http, monkeypatch, tmp_path):
         assert backfill_identity(store, repository, identity, apply=False) == 1
         with get_db_session() as session:
             assert session.get(TrajectoryExecution, tid).legacy_assistant_message_id is None
-        assert backfill_identity(store, repository, identity, apply=True) == 1
+        if run_only and cid == 62:
+            # A publication can arrive before the scheduled scan. Reuse the verified cached root.
+            projector = Projector(store, repository)
+            projector.sync(identity, trajectory_id=tid)
+            projector.sync(identity)
+        else:
+            assert backfill_identity(store, repository, identity, apply=True) == 1
         assert backfill_identity(store, repository, identity, apply=True) == 0
         assert store.manifest(identity) == before
         with get_db_session() as session:
