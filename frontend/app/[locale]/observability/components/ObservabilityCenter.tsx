@@ -2,17 +2,15 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { useOptionalDiagnosis } from "@/hooks/evolution/diagnosis";
-import { ReplyFilters, useReplySelection } from "./ReplySelection";
+import { useReplySelection } from "./ReplySelection";
 import type { TraceSource } from "@/types/evolution";
 import Link from "next/link";
 import {
   DatePicker,
   Dropdown,
   Popover,
-  Tag,
   Tooltip,
   Button,
-  Input,
   Table,
   Pagination,
 } from "antd";
@@ -23,7 +21,6 @@ import {
   Clock3,
   Filter,
   RefreshCw,
-  Search,
   Trash2,
 } from "lucide-react";
 import dayjs from "dayjs";
@@ -49,6 +46,7 @@ import {
   resetFilters,
 } from "@/lib/trajectory";
 import { AgentVersion } from "./AgentVersion";
+import { TrajectoryFilterBar } from "./TrajectoryFilterBar";
 import { DirectoryFilter } from "./DirectoryFilter";
 import { TrajectorySummary } from "./TrajectorySummary";
 import { TrajectoryError } from "./TrajectoryFeedback";
@@ -107,7 +105,12 @@ export function ObservabilityCenter({ user }: { user: User }) {
   const [directoryLabels, setDirectoryLabels] = useState<
     Partial<Record<DirectoryField, string>>
   >(saved?.directoryLabels ?? {});
-  const [search, setSearch] = useState(saved?.search ?? "");
+  const [search, setSearch] = useState(
+    saved?.search ?? filters.conversation_id ?? ""
+  );
+  const [advancedOpen, setAdvancedOpen] = useState(
+    saved?.advancedOpen ?? false
+  );
   const [paging, setPaging] = useState(
     saved?.paging ?? { page: 1, page_size: 10 }
   );
@@ -177,6 +180,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
     chosen,
     search,
     directoryLabels,
+    advancedOpen,
     scrollTop: panel.current?.scrollTop ?? 0,
     scrollLeft:
       panel.current?.querySelector(".ant-table-content")?.scrollLeft ?? 0,
@@ -221,12 +225,34 @@ export function ObservabilityCenter({ user }: { user: User }) {
     // Cross-tenant IDs need the tenant returned by the authorized facet.
     if (option && field !== "tenant_id" && !filters.tenant_id)
       next = { ...next, tenant_id: option.tenant_id };
-    setSearch("");
+    setSearch(
+      field === "conversation_id" && option ? option.name || option.id : ""
+    );
     change(next);
     if (field === "tenant_id") {
       setCleaning(false);
       setScheduling(false);
     }
+  };
+  const submitConversation = (text: string) => {
+    const keyword = text.trim() || undefined;
+    setSearch(text);
+    if (
+      !filters.conversation_id &&
+      !filters.id_query &&
+      keyword === filters.conversation_query
+    )
+      return;
+    setDirectoryLabels((previous) => ({
+      ...previous,
+      conversation_id: undefined,
+    }));
+    change({
+      ...filters,
+      conversation_id: undefined,
+      id_query: undefined,
+      conversation_query: keyword,
+    });
   };
   const clear = () => {
     setSearch("");
@@ -559,154 +585,21 @@ export function ObservabilityCenter({ user }: { user: User }) {
           </Tooltip>
         </div>
       </header>
-      <section
-        className="trajectory-panel trajectory-filters"
-        data-role={isSuperAdmin ? "SU" : "OPS"}
-      >
-        {isSuperAdmin && (
-          <label>
-            <span>{t("trajectory.tenants")}</span>
-            <DirectoryFilter
-              facet="tenants"
-              filters={{}}
-              value={tenant}
-              onChange={(option) => directoryChange("tenant_id", option)}
-            />
-          </label>
-        )}
-        <label>
-          <span>{t("trajectory.users")}</span>
-          <DirectoryFilter
-            key={`users:${tenant || "all"}`}
-            facet="users"
-            filters={{ tenant_id: tenant }}
-            value={filters.target_user_id}
-            onChange={(option) => directoryChange("target_user_id", option)}
-          />
-        </label>
-        <label>
-          <span>{t("trajectory.agents")}</span>
-          <DirectoryFilter
-            key={`agents:${tenant}:${filters.target_user_id}`}
-            facet="agents"
-            filters={{
-              tenant_id: tenant,
-              target_user_id: filters.target_user_id,
-            }}
-            value={filters.agent_id}
-            onChange={(option) => directoryChange("agent_id", option)}
-          />
-        </label>
-        <label>
-          <span>{t("trajectory.conversations")}</span>
-          <DirectoryFilter
-            key={`conversations:${tenant}:${filters.target_user_id}:${filters.agent_id}`}
-            facet="conversations"
-            filters={{
-              tenant_id: tenant,
-              target_user_id: filters.target_user_id,
-              agent_id: filters.agent_id,
-            }}
-            value={filters.conversation_id}
-            onChange={(option) => directoryChange("conversation_id", option)}
-          />
-        </label>
-        <label className="trajectory-id-filter">
-          <span>{t("trajectory.idSearchLabel")}</span>
-          <Input
-            prefix={<Search size={14} />}
-            suffix={
-              <button
-                aria-label={t("trajectory.query")}
-                onClick={() => {
-                  change({ ...filters, id_query: search.trim() });
-                  records.refresh();
-                }}
-              >
-                <Search size={14} />
-              </button>
-            }
-            aria-label={t("trajectory.idSearch")}
-            placeholder={t("trajectory.idSearch")}
-            maxLength={200}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onPressEnter={() => {
-              change({ ...filters, id_query: search.trim() });
-              records.refresh();
-            }}
-          />
-        </label>
-        <ReplyFilters
-          value={filters}
-          versions={records.data?.agent_version_options ?? []}
-          change={change}
-        />
-        <Button onClick={clear}>{t("trajectory.clear")}</Button>
-      </section>
-      <div className="trajectory-active-filters">
-        {Object.entries(filters)
-          .filter(
-            ([key, value]) =>
-              !!value &&
-              ![
-                "agent_version_no",
-                "reply_status",
-                "opinion",
-                "has_comment",
-                "reply_started_from",
-                "reply_started_to",
-              ].includes(key) &&
-              !(!isSuperAdmin && key === "tenant_id")
-          )
-          .flatMap(([key, selected]) =>
-            (Array.isArray(selected) ? selected : [selected]).map((value) => (
-              <Tag
-                key={JSON.stringify([key, value])}
-                closable
-                onClose={() => {
-                  if (key === "status" || key === "model") {
-                    const remaining = filters[key]?.filter(
-                      (item) => item !== value
-                    );
-                    change({
-                      ...filters,
-                      [key]: remaining?.length ? remaining : undefined,
-                    });
-                    return;
-                  }
-                  if (
-                    [
-                      "tenant_id",
-                      "target_user_id",
-                      "agent_id",
-                      "conversation_id",
-                    ].includes(key)
-                  )
-                    directoryChange(key as DirectoryField);
-                  else {
-                    change({ ...filters, [key]: undefined });
-                    if (key === "id_query") setSearch("");
-                  }
-                }}
-              >
-                {t(`trajectory.filterLabels.${key}`)}:{" "}
-                {[
-                  "tenant_id",
-                  "target_user_id",
-                  "agent_id",
-                  "conversation_id",
-                ].includes(key)
-                  ? directoryLabels[key as DirectoryField] ||
-                    t("trajectory.unnamedOption")
-                  : key === "status"
-                    ? statusOptions.find((option) => option.value === value)
-                        ?.text
-                    : value}
-              </Tag>
-            ))
-          )}
-      </div>
+      <TrajectoryFilterBar
+        filters={filters}
+        isSuperAdmin={isSuperAdmin}
+        labels={directoryLabels}
+        versions={records.data?.agent_version_options ?? []}
+        statusOptions={statusOptions}
+        search={search}
+        onEdit={setSearch}
+        onSubmit={submitConversation}
+        open={advancedOpen}
+        onToggle={() => setAdvancedOpen((current) => !current)}
+        onDirectory={directoryChange}
+        onChange={change}
+        onClear={clear}
+      />
       <TrajectorySummary
         summary={records.data?.summary}
         pending={records.isPending}

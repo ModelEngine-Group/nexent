@@ -338,6 +338,14 @@ def records(
             "scanned_nodes": budget.used_nodes,
         },
     }
+    # Keep the existing summary scope independent of the new conversation search.
+    keyword = (filters.get("conversation_query") or "").strip().casefold()
+    if keyword:
+        result = [
+            row for row in result
+            if keyword in str(row["conversation_id"])
+            or keyword in (row.get("conversation_title") or "").casefold()
+        ]
     response = {
         "as_of": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "items": result

@@ -27,6 +27,7 @@ export interface TrajectoryFilters {
   agent_id?: string;
   conversation_id?: string;
   id_query?: string;
+  conversation_query?: string;
   model?: string[];
   status?: TrajectoryFilterStatus[];
   started_from?: string;
@@ -161,6 +162,7 @@ export interface ToolArgumentRejection {
 export interface TrajectoryListState {
   scope: string;
   filters: TrajectoryFilters;
+  advancedOpen?: boolean;
   expanded: string[];
   paging: { page: number; page_size: number };
   sorting: Pick<RecordsRequest, "sort_by" | "sort_order">;

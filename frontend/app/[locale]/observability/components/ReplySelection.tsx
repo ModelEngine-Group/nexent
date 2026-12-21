@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useId } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { useOptionalDiagnosis } from "@/hooks/evolution/diagnosis";
@@ -51,15 +51,26 @@ export function ReplyFilters({
   const e = useEvolutionText();
   const { message } = App.useApp();
   const { t } = useTranslation();
+  const rangeId = useId();
   const start = value.reply_started_from
     ? dayjs(value.reply_started_from)
     : null;
   const end = value.reply_started_to ? dayjs(value.reply_started_to) : null;
+  // RangePicker waits for both fields before onChange. A confirmed single bound is also a filter.
+  const draft = useRef<[Dayjs | null, Dayjs | null]>([start, end]);
+  const [reset, setReset] = useState(0);
   const setTime = (from: Dayjs | null, to: Dayjs | null) => {
     if (from && to && from.isAfter(to)) {
       message.warning(e("invalidReplyRange"));
+      draft.current = [start, end];
+      setReset((key) => key + 1);
       return;
     }
+    if (
+      from?.valueOf() === start?.valueOf() &&
+      to?.valueOf() === end?.valueOf()
+    )
+      return;
     change({
       ...value,
       reply_started_from: from?.toISOString(),
@@ -69,12 +80,13 @@ export function ReplyFilters({
   return (
     <>
       <label>
-        <span>{e("executionVersion")}</span>
+        <span className="sr-only">{e("executionVersion")}</span>
         <Select
           allowClear
           aria-label={e("executionVersion")}
           disabled={!value.agent_id}
-          placeholder={value.agent_id ? e("allVersions") : e("pickAgent")}
+          placeholder={e("executionVersion")}
+          title={!value.agent_id ? e("pickAgent") : undefined}
           value={value.agent_version_no}
           options={versions.map((v) => ({
             value: v,
@@ -86,11 +98,11 @@ export function ReplyFilters({
         />
       </label>
       <label>
-        <span>{e("replyStatus")}</span>
+        <span className="sr-only">{e("replyStatus")}</span>
         <Select
           allowClear
           aria-label={e("replyStatus")}
-          placeholder={e("allReplyStatuses")}
+          placeholder={e("replyStatus")}
           value={value.reply_status}
           options={["success", "error", "cancelled", "partial"].map(
             (status) => ({
@@ -102,7 +114,7 @@ export function ReplyFilters({
         />
       </label>
       <label>
-        <span>{e("opinion")}</span>
+        <span className="sr-only">{e("opinion")}</span>
         <Select
           allowClear
           aria-label={e("opinion")}
@@ -116,7 +128,7 @@ export function ReplyFilters({
         />
       </label>
       <label>
-        <span>{e("comment")}</span>
+        <span className="sr-only">{e("comment")}</span>
         <Select
           allowClear
           aria-label={e("comment")}
@@ -129,26 +141,37 @@ export function ReplyFilters({
           onChange={(has_comment) => change({ ...value, has_comment })}
         />
       </label>
-      <label>
-        <span>{e("replyFrom")}</span>
-        <DatePicker
-          aria-label={e("replyFrom")}
+      <div className="trajectory-reply-time">
+        <label className="sr-only" htmlFor={rangeId + "-start"}>
+          {e("replyFrom")}
+        </label>
+        <label className="sr-only" htmlFor={rangeId + "-end"}>
+          {e("replyTo")}
+        </label>
+        <DatePicker.RangePicker
+          key={reset}
+          id={{ start: rangeId + "-start", end: rangeId + "-end" }}
           showTime
-          value={start}
-          maxDate={end ?? undefined}
-          onChange={(date) => setTime(date, end)}
+          order={false}
+          allowEmpty={[true, true]}
+          placeholder={[e("replyFrom"), e("replyTo")]}
+          value={[start, end]}
+          onOpenChange={(open) => {
+            if (open) draft.current = [start, end];
+          }}
+          onCalendarChange={(dates) => {
+            draft.current = [dates[0] ?? null, dates[1] ?? null];
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing)
+              setTime(...draft.current);
+          }}
+          onOk={(dates) => setTime(dates[0] ?? null, dates[1] ?? null)}
+          onChange={(dates) => {
+            if (!dates) setTime(null, null);
+          }}
         />
-      </label>
-      <label>
-        <span>{e("replyTo")}</span>
-        <DatePicker
-          aria-label={e("replyTo")}
-          showTime
-          value={end}
-          minDate={start ?? undefined}
-          onChange={(date) => setTime(start, date)}
-        />
-      </label>
+      </div>
     </>
   );
 }

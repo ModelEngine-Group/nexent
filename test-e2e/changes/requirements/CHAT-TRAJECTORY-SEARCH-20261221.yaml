@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-SEARCH-20261221
+  requirement_id: CHAT-TRAJECTORY-SEARCH-20261221
+  change_type: requirement
+  title: 可观测中心统一会话搜索与折叠筛选
+  description: 按授权会话名称或 ID 查询并分页，按建议精确选择。保留表头筛选、全量统计和跨页操作。
+  feature_contract_changed: true
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-QUERY-D2-001]
+    modified: [AGENT-EVOLUTION-D2-002, CHAT-TRAJECTORY-DIAGNOSIS-D4-001, AGENT-EVOLUTION-D4-001, CHAT-TRAJECTORY-JOURNEY-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 既有测试只覆盖按编号提交、两个独立日期输入和独立会话下拉。
+    behaviors:
+    - 会话名称或编号按字面包含匹配，兼容原有编号查询及上限校验。
+    - 搜索建议与精确选择、条件级联、单边日期和隐藏条件标签均不改变原有授权。
+    test_selectors:
+    - test/backend/services/trajectory/test_contracts_and_cache.py
+    - test/backend/services/trajectory/test_conversation_view.py
+    - test/backend/services/trajectory/test_summary_projection.py
+    - frontend/tests/component/trajectoryComponents.test.tsx
+    - frontend/tests/component/trajectoryTimeFilter.test.tsx
+    - frontend/tests/component/trajectoryDisplay.test.tsx
+  notes: 可观测性负责。D2 使用隔离数据库验证真实查询，D4 使用独立上下文和受控接口验证交互，夹具自行清理。原综合旅程保留既有阻塞说明。

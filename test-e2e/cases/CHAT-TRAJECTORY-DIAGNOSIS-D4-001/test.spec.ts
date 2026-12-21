@@ -46,6 +46,12 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
         const url = new URL(request.url());
         const path = url.pathname;
         const ok = (data: unknown) => route.fulfill({ json: { data } });
+        if (path.endsWith("/trajectory/records") && url.searchParams.get("facet") === "conversations") {
+          return ok({items: [
+            { id: "61", name: "月报核对", tenant_id: "tenant" },
+            { id: "62", name: "月报明细", tenant_id: "tenant" },
+          ], next_cursor: null});
+        }
         if (path.endsWith("/user/current_user_info"))
           return ok({
             user: {
@@ -240,11 +246,44 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     },
   );
   await contract.step(contract.expectedIds("steps")[0], async () => {
+    await page.setViewportSize({width: 1440, height: 980});
     await page.goto("/zh/observability");
     await expect(button("展开记录")).toBeVisible();
     await expect(page.getByText(/命中.*条回复/)).toHaveCount(0);
     await expect(button("诊断归因")).toBeDisabled();
     await expect(button("转为评测用例")).toBeDisabled();
+    const bar = page.locator(".trajectory-filters");
+    const search = bar.getByRole("combobox", {name: "搜索会话名称或 ID"});
+    const latest = () => filters.at(-1)?.searchParams;
+    await expect(bar.getByRole("combobox")).toHaveCount(3);
+    await expect(button("清除筛选")).toHaveCount(0);
+    const tops = await bar.locator(".trajectory-filter-main > *").evaluateAll((els) =>
+      els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(4);
+    await page.setViewportSize({width: 390, height: 844});
+    await expect(search).toBeVisible();
+    expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.setViewportSize({width: 1440, height: 980});
+    await search.fill("月报");
+    await expect(page.getByText("ID 61", {exact:true})).toBeVisible();
+    await page.getByText("ID 62", {exact:true}).hover();
+    await search.press("Enter");
+    await expect.poll(() => latest()?.get("conversation_query")).toBe("月报");
+    expect(latest()?.has("conversation_id")).toBe(false);
+    await bar.locator(".ant-input-clear-icon").click();
+    await expect(search).toHaveValue("");
+    await expect.poll(() => latest()?.has("conversation_query")).toBe(false);
+    await search.fill("61");
+    await bar.locator(".trajectory-search-submit").click();
+    await expect.poll(() => latest()?.get("conversation_query")).toBe("61");
+    await search.click();
+    await page.getByText("ID 61", {exact:true}).click();
+    await expect.poll(() => latest()?.get("conversation_id")).toBe("61");
+    expect(latest()?.has("conversation_query")).toBe(false);
+    await button("清除筛选").click();
+    await expect(search).toHaveValue("");
+    await expect.poll(() => latest()?.has("conversation_id")).toBe(false);
+    await button("更多筛选").click();
     await toggle("失败");
     await expect(button("匹配 1 条")).toBeVisible();
     expect(filters.at(-1)?.searchParams.get("reply_status")).toBe("error");
@@ -253,6 +292,11 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await page.locator(".ant-pagination-item-2").click();
     await button("展开记录").click();
     await checkbox("独立执行 3").check();
+    const count = filters.length;
+    await page.getByRole("button", {name: /收起筛选/}).click();
+    await expect(bar.getByRole("combobox")).toHaveCount(3);
+    await expect(bar.locator(".ant-tag")).toContainText("失败");
+    expect(filters).toHaveLength(count);
     await expect(page.getByText(/已选 2 条/)).toBeVisible();
     await expect(button("转为评测用例")).toBeDisabled();
   });
@@ -282,6 +326,7 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await expect(checkbox("独立执行 3")).toBeChecked();
     await expect(page.getByText(/已选 2 条/)).toBeVisible();
     expect(filters.at(-1)?.searchParams.get("page")).toBe("2");
+    await page.getByRole("button", {name: /更多筛选/}).click();
     await toggle("成功");
     await expect(button("诊断归因")).toBeDisabled();
     await expect.poll(() => filters.at(-1)?.searchParams.get("page")).toBe("1");

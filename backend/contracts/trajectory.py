@@ -38,6 +38,7 @@ class RecordsQuery(BaseModel):
     started_from: str | None = None
     started_to: str | None = None
     id_query: str = Field("", max_length=200)
+    conversation_query: str | None = Field(None, max_length=200)
     include_replies: bool = False
     agent_version_no: int | None = Field(None, ge=0)
     reply_status: Literal["success", "error", "cancelled", "partial"] | None = None
@@ -80,6 +81,11 @@ class RecordsQuery(BaseModel):
             raise ValueError("Time must include a timezone")
         return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
+    @field_validator("conversation_query")
+    @classmethod
+    def normalize_conversation_query(cls, value):
+        return (value or "").strip() or None
+
     @field_validator("id_query")
     @classmethod
     def normalize_search(cls, value):
@@ -121,6 +127,7 @@ class RecordsQuery(BaseModel):
                 "started_from",
                 "started_to",
                 "id_query",
+                "conversation_query",
                 *(("include_replies", "agent_version_no", "reply_status", "opinion", "has_comment",
                    "reply_started_from", "reply_started_to") if self.include_replies else ()),
             },

@@ -30,6 +30,22 @@ def test_multiselect_uses_any_model_and_any_status_without_double_counting(servi
     assert records(service, ACTOR, {"model": ["mod", "other"]}, view=view)["total"] == 0
 
 
+@pytest.mark.parametrize("view", ["conversation", "execution"])
+def test_conversation_search_never_matches_child_span_ids(service, view):
+    row = service.catalog.resolve.return_value
+    row["conversation_title"] = "月报 Budget_10%"
+    expected = 1 if view == "conversation" else 3
+    for text in ("月报", "BUDget", "_10%", "1"):
+        assert records(service, ACTOR, {"conversation_query": text}, view=view)["total"] == expected
+    baseline = records(service, ACTOR, {}, view=view)["summary"]
+    for text in ("child-0", "missing", "x10%"):
+        result = records(service, ACTOR, {"conversation_query": text}, view=view)
+        assert result["total"] == 0
+        assert result["summary"] == baseline
+    row["conversation_title"] = None
+    assert records(service, ACTOR, {"conversation_query": "1"}, view=view)["total"] == expected
+
+
 def test_latest_cancelled_round_is_not_grouped_with_failed_rounds(service):
     meta = service.archive.manifest.return_value
     meta["runs"][-1]["business_status"] = "cancelled"

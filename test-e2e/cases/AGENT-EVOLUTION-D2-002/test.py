@@ -240,6 +240,30 @@ def _submit(http, case, *, actor="auditor", status=200, **options):
                     json={"cases": [case], **options})
 
 
+def test_evolution_reply_conversation_search(http):
+    with get_db_session() as session:
+        session.get(ConversationRecord, 61).conversation_title = "月报_10% Audit"
+        session.get(ConversationRecord, 62).conversation_title = "月报A100 Audit"
+        session.get(ConversationRecord, 63).conversation_title = "日结"
+    initial = _records(http)
+    pages = [_records(http, conversation_query=" 月报 ", page=i, page_size=1) for i in (1, 2)]
+    assert {page["items"][0]["conversation_id"] for page in pages} == {"61", "62"}
+    for page in pages:
+        assert page["total"] == 2 and page["matched_reply_count"] == 5
+        assert page["summary"] == initial["summary"]
+    assert _records(http, conversation_query="audit")["total"] == 2
+    assert _records(http, conversation_query="_10%")["matched_reply_count"] == 3
+    assert _records(http, conversation_query="6")["total"] == 3
+    assert _records(http, conversation_query="62")["matched_reply_count"] == 2
+    assert _records(http, conversation_query="月报", agent_id="43")["total"] == 0
+    assert _records(http, conversation_id="61", conversation_query="月报")["total"] == 1
+    assert _records(http, id_query="月报")["total"] == 0
+    assert _records(http, conversation_query="不存在")["total"] == 0
+    _request(http, "GET", "/trajectory/records", status=422, params={"conversation_query": "月" * 201})
+    _request(http, "GET", "/trajectory/records", actor="dev", status=403, params={"conversation_query": "月报"})
+    assert not http.archive_reads and not http.wakeups
+
+
 def test_evolution_reply_review_and_import(http):
     for mid, opinion, comment in [(833, "N", "mixed"), (835, "N", "missing"), (837, "Y", None),
                                   (839, "N", None), (841, "Y", "OK"), (843, "N", "mixed"), (845, "N", "mixed")]:

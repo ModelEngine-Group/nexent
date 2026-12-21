@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Select, Spin, Button } from "antd";
+import { AutoComplete, Input, Select, Spin, Button } from "antd";
+import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { trajectoryService } from "@/services/trajectoryService";
 import type {
@@ -11,7 +12,10 @@ import type {
   TrajectoryFilters,
 } from "@/types/trajectory";
 
-type DirectoryFilterProps = { filters: TrajectoryFilters } & (
+type DirectoryFilterProps = {
+  filters: TrajectoryFilters;
+  selectedLabel?: string;
+} & (
   | {
       facet: Exclude<TrajectoryFacet, "models">;
       value?: string;
@@ -24,17 +28,13 @@ type DirectoryFilterProps = { filters: TrajectoryFilters } & (
     }
 );
 
-export function DirectoryFilter({
-  facet,
-  filters,
-  value,
-  onChange,
-}: DirectoryFilterProps) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
+function useDirectoryPage(
+  facet: TrajectoryFacet,
+  filters: TrajectoryFilters,
+  search: string,
+  open: boolean
+) {
   const [keyword, setKeyword] = useState("");
-  const [recent, setRecent] = useState<DirectoryOption[]>([]);
   useEffect(() => {
     const timer = setTimeout(() => setKeyword(search.trim()), 300);
     return () => clearTimeout(timer);
@@ -52,6 +52,26 @@ export function DirectoryFilter({
     refetchOnReconnect: false,
     maxPages: 10,
   });
+  return { query, keyword, setKeyword };
+}
+
+export function DirectoryFilter({
+  facet,
+  filters,
+  value,
+  onChange,
+  selectedLabel,
+}: DirectoryFilterProps) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [recent, setRecent] = useState<DirectoryOption[]>([]);
+  const { query, keyword, setKeyword } = useDirectoryPage(
+    facet,
+    filters,
+    search,
+    open
+  );
   const options = useMemo(() => {
     const items = [
       ...(!keyword ? recent : []),
@@ -104,7 +124,7 @@ export function DirectoryFilter({
                   : value,
                 label: selected
                   ? displayName(selected)
-                  : t("trajectory.unnamedOption"),
+                  : selectedLabel || t("trajectory.unnamedOption"),
               }
             : undefined
       }
@@ -191,5 +211,125 @@ export function DirectoryFilter({
       }}
       loading={loading && open}
     />
+  );
+}
+
+export function ConversationSearch({
+  filters,
+  value,
+  onEdit,
+  onSubmit,
+  onChoose,
+}: {
+  filters: TrajectoryFilters;
+  value: string;
+  onEdit: (text: string) => void;
+  onSubmit: (text: string) => void;
+  onChoose: (option: DirectoryOption) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const { tenant_id, target_user_id, agent_id } = filters;
+  const { query, keyword } = useDirectoryPage(
+    "conversations",
+    { tenant_id, target_user_id, agent_id },
+    value,
+    open
+  );
+  const pending = value.trim() !== keyword;
+  const items = pending
+    ? []
+    : (query.data?.pages.flatMap((page) => page.items) ?? []);
+  const submit = (text: string) => {
+    setOpen(false);
+    onSubmit(text);
+  };
+  const options = items.map((item) => ({
+    value: JSON.stringify([item.tenant_id, item.id]),
+    item,
+    label: (
+      <div className="flex items-center gap-3 py-1">
+        <span className="min-w-0 flex-1 truncate">
+          {item.name || t("trajectory.unnamedOption")}
+        </span>
+        {!tenant_id && (
+          <span className="max-w-[30%] truncate text-xs text-[var(--color-text-secondary)]">
+            {item.tenant_name || item.tenant_id}
+          </span>
+        )}
+        <span className="shrink-0 text-xs tabular-nums text-[var(--color-text-secondary)]">
+          ID {item.id}
+        </span>
+      </div>
+    ),
+  }));
+  return (
+    <AutoComplete
+      className="trajectory-conversation-search"
+      aria-label={t("trajectory.conversationSearch")}
+      value={value}
+      open={open}
+      onOpenChange={setOpen}
+      defaultActiveFirstOption={false}
+      showSearch={{ filterOption: false }}
+      options={options}
+      notFoundContent={
+        pending || query.isFetching ? (
+          <Spin size="small" />
+        ) : query.isError ? (
+          <Button
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void query.refetch()}
+          >
+            {t("trajectory.retry")}
+          </Button>
+        ) : (
+          t("trajectory.noOptions")
+        )
+      }
+      onChange={(text) => onEdit(text ?? "")}
+      onSelect={(_, option) => {
+        setOpen(false);
+        onChoose(option.item);
+      }}
+      onPopupScroll={(event) => {
+        const target = event.currentTarget;
+        if (
+          target.scrollTop + target.clientHeight >= target.scrollHeight - 24 &&
+          query.hasNextPage &&
+          !query.isFetching
+        )
+          void query.fetchNextPage();
+      }}
+    >
+      <Input
+        placeholder={t("trajectory.conversationSearch")}
+        onKeyDownCapture={(event) => {
+          // Enter searches all matches even when the pointer highlights a suggestion.
+          if (event.key !== "Enter") return;
+          event.stopPropagation();
+          if (event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          submit(value);
+        }}
+        maxLength={200}
+        allowClear
+        onClear={() => submit("")}
+        prefix={
+          <button
+            type="button"
+            className="trajectory-search-submit"
+            aria-label={t("trajectory.query")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.stopPropagation();
+              submit(value);
+            }}
+          >
+            <Search size={15} />
+          </button>
+        }
+      />
+    </AutoComplete>
   );
 }

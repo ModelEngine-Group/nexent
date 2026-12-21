@@ -747,6 +747,14 @@ describe("admin list display", () => {
       expect(
         view.container.querySelector(".trajectory-filters")
       ).toHaveAttribute("data-role", layoutRole);
+      await userEvent.click(
+        screen.getByRole("button", { name: "trajectory.moreFilters" })
+      );
+      if (layoutRole === "SU") {
+        expect(
+          screen.getByRole("combobox", { name: "trajectory.tenants" })
+        ).toBeVisible();
+      }
       if (layoutRole === "OPS") {
         expect(screen.queryByText("示例租户")).not.toBeInTheDocument();
         expect(tenant).not.toHaveBeenCalled();
@@ -785,10 +793,26 @@ describe("admin list display", () => {
       { wrapper }
     );
     expect(
-      await screen.findByRole("button", { name: "Root Agent" })
+      await screen.findByRole(
+        "button",
+        { name: "Root Agent" },
+        { timeout: 5000 }
+      )
     ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "trajectory.clear" })
+    ).toBeNull();
+    await userEvent.type(
+      screen.getByRole("combobox", { name: "trajectory.conversationSearch" }),
+      "42{enter}"
+    );
     await userEvent.click(
       screen.getByRole("button", { name: "trajectory.clear" })
+    );
+    await waitFor(() =>
+      expect(
+        api.records.mock.calls.at(-1)?.[0].conversation_query
+      ).toBeUndefined()
     );
     expect(api.records.mock.calls.at(-1)?.[0].tenant_id).toBe("tenant");
     expect(screen.queryByText("Tenant")).not.toBeInTheDocument();
@@ -804,13 +828,17 @@ describe("trajectory page refresh", () => {
       />,
       { wrapper }
     );
-    await screen.findByRole("button", { name: "Root Agent" });
+    await screen.findByRole(
+      "button",
+      { name: "Root Agent" },
+      { timeout: 5000 }
+    );
     await userEvent.type(
-      screen.getByRole("textbox", { name: "trajectory.idSearch" }),
+      screen.getByRole("combobox", { name: "trajectory.conversationSearch" }),
       " 42 {enter}"
     );
     await waitFor(() =>
-      expect(api.records.mock.calls.at(-1)?.[0].id_query).toBe("42")
+      expect(api.records.mock.calls.at(-1)?.[0].conversation_query).toBe("42")
     );
     fireEvent.click(screen.getAllByText("trajectory.cumulativeDuration")[0]);
     await waitFor(() =>
@@ -827,7 +855,7 @@ describe("trajectory page refresh", () => {
     await waitFor(() =>
       expect(api.records.mock.calls.at(-1)?.[0]).toMatchObject({
         tenant_id: "tenant",
-        id_query: "42",
+        conversation_query: "42",
         sort_by: "duration_ms",
         sort_order: "asc",
         page: 2,
@@ -846,14 +874,14 @@ describe("trajectory page refresh", () => {
     ).toBeVisible();
     expect(api.records.mock.calls.at(-1)?.[0]).toMatchObject({
       tenant_id: "tenant",
-      id_query: "42",
+      conversation_query: "42",
       sort_by: "duration_ms",
       sort_order: "asc",
       page: 1,
     });
     expect(api.records.mock.calls.at(-1)?.[0]).not.toHaveProperty("query_id");
     expect(
-      screen.getByRole("textbox", { name: "trajectory.idSearch" })
+      screen.getByRole("combobox", { name: "trajectory.conversationSearch" })
     ).toHaveValue(" 42 ");
     expect(
       view.container.querySelector(".trajectory-summary")
