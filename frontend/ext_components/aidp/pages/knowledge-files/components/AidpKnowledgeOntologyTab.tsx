@@ -14,6 +14,7 @@ import {
   Skeleton,
   Table,
   Tag,
+  Typography,
   type TableColumnsType,
 } from "antd";
 import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
@@ -21,6 +22,7 @@ import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
 import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
@@ -41,6 +43,13 @@ interface AidpKnowledgeOntologyTabProps {
   bindingName?: string | null;
   bindingLoading: boolean;
 }
+
+const textColumn = {
+  ellipsis: { showTitle: false },
+  render: (value?: string) => (
+    <AidpOverflowText>{value || "—"}</AidpOverflowText>
+  ),
+};
 
 type ReadonlyView = "metadata" | "entities" | "rules";
 
@@ -100,7 +109,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       dataIndex: "field_name",
       key: "field_name",
       width: 220,
-      render: (value: string) => value,
+      ...textColumn,
     },
     {
       title: t("aidpKnowledge.ontologyMetadataFieldType"),
@@ -117,23 +126,23 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       title: t("aidpKnowledge.ontologyEntityColumnDisplayName"),
       key: "name",
       width: 160,
-      ellipsis: true,
-      render: (_value, record) => record.display_name || record.api_name,
+      dataIndex: "display_name",
+      ...textColumn,
+      render: (value: string, record) =>
+        textColumn.render(value || record.api_name),
     },
     {
       title: t("aidpKnowledge.ontologyEntityApiName"),
       dataIndex: "api_name",
       key: "api_name",
       width: 160,
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...textColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...textColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityParent"),
@@ -166,13 +175,13 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       title: t("aidpKnowledge.ontologyRulesName"),
       dataIndex: "name",
       key: "name",
+      ...textColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...textColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesEnabled"),
@@ -197,6 +206,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     },
   ];
 
+  const description = domainQuery.data?.description || "—";
   const keyword = search.toLowerCase();
   const metadataRows = (metadataQuery.data?.value ?? []).filter((field) =>
     field.field_name.toLowerCase().includes(keyword)
@@ -314,13 +324,18 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         <div className={styles.overviewText}>
           <div className={styles.titleRow}>
             <h2 className={styles.title}>
-              {t("aidpKnowledge.ontologyKbHeaderPrefix")}
-              {bindingName || domainQuery.data?.name || domainId}
+              <AidpOverflowText focusable>
+                {t("aidpKnowledge.ontologyKbHeaderPrefix") +
+                  (bindingName || domainQuery.data?.name || domainId)}
+              </AidpOverflowText>
             </h2>
           </div>
-          <p className={styles.description}>
-            {domainQuery.data?.description || "—"}
-          </p>
+          <Typography.Paragraph
+            className={styles.description}
+            ellipsis={{ rows: 2, tooltip: description }}
+          >
+            {description}
+          </Typography.Paragraph>
         </div>
       </section>
 

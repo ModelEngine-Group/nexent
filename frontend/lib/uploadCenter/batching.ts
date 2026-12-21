@@ -3,6 +3,7 @@
 import type {
   UploadBatchRecord,
   UploadCapabilities,
+  UploadCenterSnapshot,
   UploadFileRecord,
 } from "@/types/uploadCenter";
 
@@ -96,16 +97,37 @@ export interface UploadCenterSummary {
   totalBytes: number;
   processedBytes: number;
   processingFileIds: Set<string>;
-  etaMinutes: number | null;
+  etaSeconds: number | null;
+  overdueMinutes: number | null;
   percent: number;
   hasActiveFolder: boolean;
   canClose: boolean;
 }
 
+const INITIAL_SAMPLE_MS = 3000;
+const SERVER_WAIT_GRACE_MS = 60_000;
+
+/** Only one request sends at a time. Weight samples by browser send time. */
+const queueSpeed = (
+  sent: UploadCenterSnapshot["sent"],
+  batch: UploadBatchRecord | undefined,
+  now: number
+) => {
+  let bytes = sent?.bytes ?? 0;
+  let durationMs = sent?.durationMs ?? 0;
+  if (batch?.status === "uploading" && batch.startedAt !== undefined) {
+    const elapsed = now - batch.startedAt;
+    if (elapsed >= INITIAL_SAMPLE_MS && batch.loadedBytes > 0) {
+      bytes += batch.loadedBytes;
+      durationMs += elapsed;
+    }
+  }
+  return durationMs > 0 ? (bytes * 1000) / durationMs : 0;
+};
+
 export const summarizeUploadFiles = (
-  files: Record<string, UploadFileRecord>,
-  fileOrder: string[],
-  batches: Record<string, UploadBatchRecord>
+  { files, fileOrder, batches, sent }: UploadCenterSnapshot,
+  now = performance.now()
 ): UploadCenterSummary => {
   const summary: UploadCenterSummary = {
     total: 0,
@@ -120,7 +142,8 @@ export const summarizeUploadFiles = (
     totalBytes: 0,
     processedBytes: 0,
     processingFileIds: new Set(),
-    etaMinutes: null,
+    etaSeconds: null,
+    overdueMinutes: null,
     percent: 0,
     hasActiveFolder: false,
     canClose: false,
@@ -148,20 +171,47 @@ export const summarizeUploadFiles = (
     }
   }
 
-  let bytesPerSecond = 0;
-  for (const batch of Object.values(batches)) {
-    if (batch.status === "processing") {
-      summary.processedBytes += batch.totalBytes;
-      for (const id of batch.fileIds) summary.processingFileIds.add(id);
-    } else if (batch.status === "uploading") {
-      summary.processedBytes += batch.loadedBytes;
-      bytesPerSecond += batch.bytesPerSecond ?? 0;
-    }
-  }
+  const requests = Object.values(batches);
+  const speed = queueSpeed(
+    sent,
+    requests.find((batch) => batch.status === "uploading"),
+    now
+  );
+  let remainingBytes = 0;
+  for (const batch of requests) {
+    if (
+      batch.status !== "pending" &&
+      batch.status !== "uploading" &&
+      batch.status !== "processing"
+    )
+      continue;
 
-  const remainingBytes = summary.totalBytes - summary.processedBytes;
-  if (bytesPerSecond > 0 && remainingBytes > 0) {
-    summary.etaMinutes = Math.ceil(remainingBytes / bytesPerSecond / 60);
+    // Count two transfers for forwarded files but keep the ring weighted by file size.
+    const { totalBytes, loadedBytes, serverForwardsFiles } = batch;
+    let forwarded = 0;
+    if (batch.status === "processing") {
+      for (const id of batch.fileIds) summary.processingFileIds.add(id);
+      if (
+        serverForwardsFiles &&
+        batch.processingStartedAt !== undefined &&
+        speed > 0
+      ) {
+        const waitedMs = Math.max(0, now - batch.processingStartedAt);
+        const expectedMs = (totalBytes * 1000) / speed;
+        forwarded = Math.min(totalBytes, (waitedMs * speed) / 1000);
+        if (waitedMs >= expectedMs + SERVER_WAIT_GRACE_MS) {
+          summary.overdueMinutes = Math.floor(waitedMs / 60_000);
+        }
+      }
+    }
+    remainingBytes += totalBytes - loadedBytes;
+    if (serverForwardsFiles) remainingBytes += totalBytes - forwarded;
+    summary.processedBytes += serverForwardsFiles
+      ? (loadedBytes + forwarded) / 2
+      : loadedBytes;
+  }
+  if (speed > 0 && summary.queued + summary.uploading > 0) {
+    summary.etaSeconds = remainingBytes / speed;
   }
 
   summary.active = summary.queued + summary.uploading;

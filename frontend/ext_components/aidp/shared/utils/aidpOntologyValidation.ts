@@ -18,7 +18,7 @@ export const RULE_LIMIT = 100;
 export const RULE_NAME_MAX_BYTES = 128;
 export const RULE_DESCRIPTION_MAX_BYTES = 512;
 const NAME_FORBIDDEN_CHARS = "%*\\[{]}|'\"<>?";
-const RULE_DESCRIPTION_FORBIDDEN_CHARS = "\x60" + NAME_FORBIDDEN_CHARS;
+const RULE_FORBIDDEN_CHARS = "\x60" + NAME_FORBIDDEN_CHARS;
 const RESERVED_FIELDS = new Set([
   "document_name",
   "original_file_name",
@@ -99,58 +99,39 @@ export const validateEntityDescription = (
   return null;
 };
 
-const nameError = (
-  name: string,
-  field: boolean,
+const forbiddenChars = (text: string, forbidden: string) =>
+  [
+    ...new Set(Array.from(text).filter((char) => forbidden.includes(char))),
+  ].join(" ");
+
+const ruleTextError = (
+  text: string,
+  max: number,
   t: TFunction
 ): string | null => {
-  const chars = [
-    ...new Set(
-      Array.from(name).filter((char) => NAME_FORBIDDEN_CHARS.includes(char))
-    ),
-  ].join(" ");
-  const invalidLength =
-    !name ||
-    (field
-      ? utf8ByteLength(name) > METADATA_FIELD_NAME_MAX_BYTES
-      : utf8ByteLength(name) > RULE_NAME_MAX_BYTES);
-  if (invalidLength) {
-    const limit = field
-      ? t("aidpKnowledge.validation.fieldName")
-      : t("aidpKnowledge.validation.ruleName");
+  const current = utf8ByteLength(text);
+  const chars = forbiddenChars(text, RULE_FORBIDDEN_CHARS);
+  if (current > max) {
     return chars
-      ? t("aidpKnowledge.validation.nameAndChars", { limit, chars })
-      : limit;
+      ? t("aidpKnowledge.validation.ruleLengthAndChars", {
+          max,
+          current,
+          chars,
+        })
+      : t("aidpKnowledge.validation.ruleLength", { max, current });
   }
   return chars ? t("aidpKnowledge.validation.forbidden", { chars }) : null;
 };
 
-export const validateRuleName = (value: string, t: TFunction) =>
-  nameError(value.trim(), false, t);
-
-export const validateRuleDescription = (
-  value: string,
-  t: TFunction
-): string | null => {
-  const description = value.trim();
-  if (
-    Array.from(description).some((char) =>
-      RULE_DESCRIPTION_FORBIDDEN_CHARS.includes(char)
-    )
-  ) {
-    return t("aidpKnowledge.ontologyRuleDescriptionInvalidChars", {
-      chars: RULE_DESCRIPTION_FORBIDDEN_CHARS.split("").join(" "),
-    });
-  }
-  const bytes = utf8ByteLength(description);
-  if (bytes > RULE_DESCRIPTION_MAX_BYTES) {
-    return t("aidpKnowledge.ontologyRuleDescriptionTooLongBytes", {
-      max: RULE_DESCRIPTION_MAX_BYTES,
-      current: bytes,
-    });
-  }
-  return null;
+export const validateRuleName = (value: string, t: TFunction) => {
+  const name = value.trim();
+  return name
+    ? ruleTextError(name, RULE_NAME_MAX_BYTES, t)
+    : t("aidpKnowledge.ontologyRuleNameRequired");
 };
+
+export const validateRuleDescription = (value: string, t: TFunction) =>
+  ruleTextError(value.trim(), RULE_DESCRIPTION_MAX_BYTES, t);
 
 export const validateFieldName = (
   value: string,
@@ -158,8 +139,14 @@ export const validateFieldName = (
   otherNames: readonly string[]
 ): string | null => {
   const name = value.trim();
-  const error = nameError(name, true, t);
-  if (error) return error;
+  const chars = forbiddenChars(name, NAME_FORBIDDEN_CHARS);
+  if (!name || utf8ByteLength(name) > METADATA_FIELD_NAME_MAX_BYTES) {
+    const limit = t("aidpKnowledge.validation.fieldName");
+    return chars
+      ? t("aidpKnowledge.validation.nameAndChars", { limit, chars })
+      : limit;
+  }
+  if (chars) return t("aidpKnowledge.validation.forbidden", { chars });
   if (RESERVED_FIELDS.has(name.toLowerCase()))
     return t("aidpKnowledge.validation.reserved");
   if (otherNames.includes(name))

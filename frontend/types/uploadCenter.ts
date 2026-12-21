@@ -17,6 +17,8 @@ export type UploadFileStatus =
   | "cancelled";
 
 export interface UploadCapabilities {
+  /** The server forwards each completed body before accepting the next batch. */
+  serverForwardsFiles?: boolean;
   supportsTargetFolder: boolean;
   supportsRelativePaths: boolean;
   maxFilesPerBatch: number;
@@ -127,8 +129,9 @@ export interface UploadBatchRecord {
   status: UploadBatchStatus;
   totalBytes: number;
   loadedBytes: number;
-  /** Average throughput while sending this request body, excluding response time. */
-  bytesPerSecond?: number;
+  serverForwardsFiles?: boolean;
+  startedAt?: number;
+  processingStartedAt?: number;
   /** Relative directory for adapters that create folders from upload paths. */
   directory?: string;
 }
@@ -143,6 +146,8 @@ export interface UploadJobRecord {
 }
 
 export interface UploadCenterSnapshot {
+  /** Completed browser sends in this active queue, excluding server wait time. */
+  sent?: { bytes: number; durationMs: number };
   files: Record<string, UploadFileRecord>;
   fileOrder: string[];
   jobs: Record<string, UploadJobRecord>;

@@ -65,11 +65,7 @@ export class UploadCenterStore {
   getSnapshot = (): UploadCenterSnapshot => this.snapshot;
 
   getSummary() {
-    return summarizeUploadFiles(
-      this.snapshot.files,
-      this.snapshot.fileOrder,
-      this.snapshot.batches
-    );
+    return summarizeUploadFiles(this.snapshot);
   }
 
   isActive(): boolean {
@@ -95,6 +91,7 @@ export class UploadCenterStore {
       id: this.makeId("upload-batch"),
       jobId,
       status: "pending",
+      serverForwardsFiles: transport.capabilities.serverForwardsFiles,
       loadedBytes: 0,
     }));
   }
@@ -187,6 +184,7 @@ export class UploadCenterStore {
       ],
       jobs,
       batches: batchMap,
+      sent: this.isActive() ? this.snapshot.sent : undefined,
       cancelling: this.snapshot.cancelling,
     };
     this.transports.set(jobId, input.transport);
@@ -255,6 +253,7 @@ export class UploadCenterStore {
       files,
       jobs,
       batches,
+      sent: this.isActive() ? this.snapshot.sent : undefined,
     };
     this.queue.push(...newBatchIds);
     this.notify();
@@ -389,6 +388,8 @@ export class UploadCenterStore {
   private async drain(): Promise<void> {
     if (this.draining) return;
     this.draining = true;
+    // XHR emits no upload progress while the server forwards the body.
+    const timer = setInterval(() => this.notify(), 1000);
     try {
       // AIDP creates missing ancestors non-idempotently. Finish each batch
       // before deciding which path segments the next request should create.
@@ -397,6 +398,7 @@ export class UploadCenterStore {
         if (batchId) await this.runBatch(batchId);
       }
     } finally {
+      clearInterval(timer);
       this.draining = false;
     }
   }
@@ -413,6 +415,7 @@ export class UploadCenterStore {
     this.controllers.set(batchId, controller);
     this.updateBatch(batchId, {
       status: "uploading",
+      startedAt: performance.now(),
       loadedBytes: 0,
     });
     this.updateFiles(batch.fileIds, { status: "uploading" });
@@ -428,19 +431,12 @@ export class UploadCenterStore {
       }));
 
     try {
-      const startedAt = performance.now();
       const result = await transport.uploadBatch(
         batchFiles,
         job.context,
         context,
         controller.signal,
-        (loaded, total) =>
-          this.updateBatchProgress(
-            batchId,
-            loaded,
-            total,
-            performance.now() - startedAt
-          )
+        (loaded, total) => this.updateBatchProgress(batchId, loaded, total)
       );
       this.applyBatchResult(batchId, result, mode);
     } catch (error) {
@@ -481,23 +477,34 @@ export class UploadCenterStore {
   private updateBatchProgress(
     batchId: string,
     loadedBytes: number,
-    totalBytes: number,
-    elapsedMs: number
+    totalBytes: number
   ): void {
     const batch = this.snapshot.batches[batchId];
     if (batch?.status !== "uploading") return;
     const total = totalBytes > 0 ? totalBytes : batch.totalBytes;
     const loaded = Math.min(total, Math.max(batch.loadedBytes, loadedBytes));
+    const now = performance.now();
+    const finished = loaded === total;
+    if (finished && loaded > 0 && batch.startedAt !== undefined) {
+      const { sent } = this.snapshot;
+      this.snapshot = {
+        ...this.snapshot,
+        sent: {
+          bytes: (sent?.bytes ?? 0) + loaded,
+          durationMs:
+            (sent?.durationMs ?? 0) + Math.max(1, now - batch.startedAt),
+        },
+      };
+    }
     this.updateBatch(batchId, {
-      status: loaded === total ? "processing" : "uploading",
+      status: finished ? "processing" : "uploading",
       loadedBytes: loaded,
       totalBytes: total,
-      bytesPerSecond: elapsedMs >= 3000 ? (loaded * 1000) / elapsedMs : 0,
+      processingStartedAt: finished ? now : undefined,
     });
     // Never throttle the transition to waiting for the server.
-    const now = Date.now();
     if (
-      loaded === total ||
+      finished ||
       now - this.lastProgressNotify >= PROGRESS_NOTIFY_INTERVAL_MS
     ) {
       this.lastProgressNotify = now;
