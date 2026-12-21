@@ -255,7 +255,7 @@ def test_invalid_business_batch_maps_to_400(mocker):
     )
     mocker.patch(
         "ops.api.system.configuration.save_system_configurations",
-        side_effect=ConfigurationValidationError("MAX_TENANT_COUNT must be positive"),
+        side_effect=ConfigurationValidationError("internal validation details"),
         create=True,
     )
 
@@ -266,7 +266,9 @@ def test_invalid_business_batch_maps_to_400(mocker):
     )
 
     assert response.status_code == 400
-    assert "MAX_TENANT_COUNT" in response.text
+    assert response.json()["detail"] == {
+        "code": "INVALID_CONFIGURATION", "message": "Invalid system configuration",
+    }
 
 
 def test_malformed_request_maps_to_422(mocker):
@@ -335,7 +337,9 @@ def test_unknown_recommendation_key_maps_to_400(mocker):
     )
 
     assert response.status_code == 400
-    assert response.json()["detail"]["code"] == "INVALID_CONFIGURATION_KEY"
+    assert response.json()["detail"] == {
+        "code": "INVALID_CONFIGURATION_KEY", "message": "Unknown configuration key",
+    }
 
 
 def test_authorizer_requires_explicit_route_permission(mocker):

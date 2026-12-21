@@ -64,6 +64,37 @@ client = TestClient(app)
 CHAT_URL = "/a2a/client/agents/7/chat"
 
 
+@pytest.mark.parametrize("connection_error", [True, False])
+def test_nacos_connection_does_not_disclose_exceptions(connection_error, caplog):
+    from management.services.a2a.nacos import NacosConnectionError
+
+    error = NacosConnectionError if connection_error else RuntimeError
+    with patch("management.services.a2a.nacos.NacosClient", side_effect=error("private-server-details")):
+        response = client.post("/a2a/client/nacos-configs/test-connection", json={"nacos_addr": "http://nacos"})
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "success"
+    assert response.json()["data"]["success"] is False
+    assert "private-server-details" not in response.text
+    assert "private-server-details" not in caplog.text
+
+
+@pytest.mark.parametrize("status", [200, 500])
+def test_nacos_connection_does_not_relay_upstream_errors(status):
+    upstream = MagicMock(status=status)
+    upstream.json = AsyncMock(return_value={"code": 1, "message": "private-server-details"})
+    upstream.text = AsyncMock(return_value="private-server-details")
+    session = MagicMock()
+    session.get.return_value.__aenter__.return_value = upstream
+    with patch("management.services.a2a.nacos.NacosClient._get_session", return_value=session):
+        response = client.post("/a2a/client/nacos-configs/test-connection", json={"nacos_addr": "http://nacos"})
+
+    assert response.status_code == 200
+    assert response.json()["data"]["success"] is False
+    session.get.assert_called_once()
+    assert "private-server-details" not in response.text
+
+
 @pytest.mark.parametrize("value", [True, False])
 def test_url_discovery_forwards_ssl_preference(value):
     target = "management.api.a2a.client.a2a_client_service.discover_from_url"

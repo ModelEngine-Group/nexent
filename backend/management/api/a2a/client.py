@@ -523,18 +523,19 @@ async def test_nacos_connection(
                 content={"status": "success", "data": {"success": result["success"], "message": result["message"]}},
             )
 
-    except NacosConnectionError as e:
-        logger.warning(f"Nacos connection test failed: {e}")
+    except NacosConnectionError:
+        logger.warning("Nacos connection test failed")
         return JSONResponse(
-            status_code=HTTPStatus.OK, content={"status": "success", "data": {"success": False, "message": str(e)}}
+            status_code=HTTPStatus.OK,
+            content={"status": "success", "data": {"success": False, "message": "Failed to connect to Nacos server"}},
         )
-    except Exception as e:
-        logger.error(f"Test Nacos connection failed: {e}", exc_info=True)
+    except Exception:
+        logger.error("Failed to test Nacos connection")
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
                 "status": "success",
-                "data": {"success": False, "message": f"Failed to test Nacos connection: {e}"},
+                "data": {"success": False, "message": "Failed to test Nacos connection"},
             },
         )
 

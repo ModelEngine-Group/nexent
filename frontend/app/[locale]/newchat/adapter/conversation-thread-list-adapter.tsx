@@ -744,7 +744,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         };
 
         const answerImageKeys = persistedAnswerImageKeys;
-        const persistedSources = Array.isArray(msg.search)
+        const persistedSources: unknown[] = Array.isArray(msg.search)
           ? msg.search.filter(
               (searchItem) =>
                 typeof searchItem === "object" && searchItem !== null
@@ -981,7 +981,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               )) {
                 const imageKey = `${picture.toolSign}${picture.citeIndex}`;
                 if (restoredImageKeys.has(imageKey)) continue;
-                const metadata = persistedImageSources
+                const metadata = persistedSources
                   .map(toToolSearchItem)
                   .find(
                     (source) =>

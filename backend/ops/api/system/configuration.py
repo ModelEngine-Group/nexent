@@ -110,8 +110,8 @@ async def patch_configurations(
         )
     except HTTPException as error:
         return _authorization_error(error)
-    except ConfigurationValidationError as error:
-        return _error(HTTPStatus.BAD_REQUEST, "INVALID_CONFIGURATION", str(error))
+    except ConfigurationValidationError:
+        return _error(HTTPStatus.BAD_REQUEST, "INVALID_CONFIGURATION", "Invalid system configuration")
     except Exception:  # noqa: BLE001 - return a safe dependency error
         logger.error("System configuration save failed")
         return _error(
@@ -132,8 +132,8 @@ def recommend_configuration(
         DEFAULT_CATALOG.definition(request.key)
     except HTTPException as error:
         return _authorization_error(error)
-    except ConfigurationValidationError as error:
-        return _error(HTTPStatus.BAD_REQUEST, "INVALID_CONFIGURATION_KEY", str(error))
+    except ConfigurationValidationError:
+        return _error(HTTPStatus.BAD_REQUEST, "INVALID_CONFIGURATION_KEY", "Unknown configuration key")
     return _error(
         HTTPStatus.BAD_REQUEST,
         "RECOMMENDATION_UNAVAILABLE",

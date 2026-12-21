@@ -556,7 +556,7 @@ class NacosClient:
                     else:
                         return {
                             "success": False,
-                            "message": f"Nacos API error: {data.get('message', 'unknown')}"
+                            "message": "Nacos API error"
                         }
                 elif response.status == 403:
                     return {
@@ -564,17 +564,16 @@ class NacosClient:
                         "message": "Authentication failed. Please check username and password."
                     }
                 else:
-                    text = await response.text()
                     return {
                         "success": False,
-                        "message": f"Nacos server returned status {response.status}: {text}"
+                        "message": f"Nacos server returned status {response.status}"
                     }
 
-        except aiohttp.ClientError as e:
-            logger.error(f"Failed to connect to Nacos at {self.nacos_addr}: {e}")
+        except aiohttp.ClientError:
+            logger.warning("Nacos connectivity check failed")
             return {
                 "success": False,
-                "message": f"Failed to connect to Nacos server: {e}"
+                "message": "Failed to connect to Nacos server"
             }
 
     async def _get_access_token(self, session: aiohttp.ClientSession) -> Optional[str]:
