@@ -633,7 +633,7 @@ async def test_create_index_documents_success(vdb_core_mock, auth_data):
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.services.knowledge_base.common.get_knowledge_record", return_value={"is_multimodal": "N"}), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
-            patch("management.services.model.resolver.get_embedding_model_by_id", return_value=MagicMock()):
+            patch("nexent.core.model_service.adapters.factory.build_adapter_fresh", return_value=MagicMock()):
 
         index_name = "test_index"
         documents = [{"id": 1, "text": "test doc"}]
@@ -691,7 +691,7 @@ async def test_create_index_documents_uses_multimodal_embedding(vdb_core_mock, a
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.services.knowledge_base.common.get_knowledge_record", return_value={"is_multimodal": "Y"}), \
-            patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding, \
+            patch("nexent.core.model_service.adapters.factory.build_adapter_fresh") as mock_get_embedding, \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index:
 
         mock_get_embedding.return_value = MagicMock()
@@ -722,7 +722,7 @@ async def test_create_index_documents_exception(vdb_core_mock, auth_data):
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.services.knowledge_base.common.get_knowledge_record", return_value={"is_multimodal": "N"}), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
-            patch("management.services.model.resolver.get_embedding_model_by_id", return_value=MagicMock()):
+            patch("nexent.core.model_service.adapters.factory.build_adapter_fresh", return_value=MagicMock()):
 
         index_name = "test_index"
         documents = [{"id": 1, "text": "test doc"}]
@@ -769,7 +769,7 @@ async def test_create_index_documents_embedding_model_exception(vdb_core_mock, a
     Test indexing documents with embedding model exception.
     Verifies that the endpoint returns an appropriate error response when embedding model fails.
     """
-    # Setup mocks - need knowledge record with model_id to trigger get_embedding_model_by_id call
+    # Setup mocks - need knowledge record with model_id to trigger build_adapter_fresh call
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.services.knowledge_base.common.get_knowledge_record") as mock_get_record, \
@@ -807,7 +807,7 @@ async def test_create_index_documents_validation_exception(vdb_core_mock, auth_d
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.services.knowledge_base.common.get_knowledge_record", return_value={"is_multimodal": "N"}), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
-            patch("management.services.model.resolver.get_embedding_model_by_id", return_value=MagicMock()):
+            patch("nexent.core.model_service.adapters.factory.build_adapter_fresh", return_value=MagicMock()):
 
         index_name = "test_index"
         documents = [{"id": 1, "text": "test doc"}]
@@ -2234,7 +2234,7 @@ async def test_create_index_documents_delegates_saved_model_preparation_to_stand
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
             patch("management.services.knowledge_base.common.get_knowledge_record") as mock_get_knowledge_record, \
-            patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding:
+            patch("nexent.core.model_service.adapters.factory.build_adapter_fresh") as mock_get_embedding:
 
         index_name = "test_index"
         documents = [{"id": 1, "text": "test doc"}]
@@ -2286,7 +2286,7 @@ async def test_create_index_documents_delegates_unbound_model_validation(vdb_cor
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
             patch("management.services.knowledge_base.common.get_knowledge_record") as mock_get_knowledge_record, \
-            patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding:
+            patch("nexent.core.model_service.adapters.factory.build_adapter_fresh") as mock_get_embedding:
 
         index_name = "test_index"
         documents = [{"id": 1, "text": "test doc"}]
@@ -2322,14 +2322,14 @@ async def test_create_index_documents_delegates_unbound_model_validation(vdb_cor
 async def test_create_index_documents_delegates_missing_resource_validation(vdb_core_mock, auth_data):
     """
     Test that create_index_documents handles case when knowledge record is not found.
-    Verifies that get_embedding_model_by_id is not called when knowledge_record is None.
+    Verifies that build_adapter_fresh is not called when knowledge_record is None.
     """
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
             patch("management.services.knowledge_base.common.get_knowledge_record", return_value=None), \
-            patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding:
+            patch("nexent.core.model_service.adapters.factory.build_adapter_fresh") as mock_get_embedding:
 
         index_name = "test_index"
         documents = [{"id": 1, "text": "test doc"}]
@@ -2361,7 +2361,7 @@ async def test_create_index_documents_with_empty_string_model_name(vdb_core_mock
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
             patch("management.services.knowledge_base.common.get_knowledge_record") as mock_get_knowledge_record, \
-            patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding:
+            patch("nexent.core.model_service.adapters.factory.build_adapter_fresh") as mock_get_embedding:
 
         index_name = "test_index"
         documents = [{"id": 1, "text": "test doc"}]
@@ -2749,7 +2749,7 @@ async def test_create_index_documents_skips_personal_quota_for_shared_kb(
         "management.services.knowledge_base.common.get_knowledge_record",
         return_value={"ingroup_permission": "PUBLIC"},
     ), patch(
-        "management.services.model.resolver.get_embedding_model_by_id",
+        "nexent.core.model_service.adapters.factory.build_adapter_fresh",
         return_value=MagicMock(),
     ), patch(
         "management.api.knowledge_base.vectordatabase.index_documents"

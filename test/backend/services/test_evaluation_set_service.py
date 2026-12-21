@@ -229,9 +229,6 @@ _db_pkg.knowledge_db = _knowledge_db_mock
 # ── utils package + sub-module stubs referenced by evaluation_set_service ──
 _utils_pkg = _register_package("utils")
 
-_utils_llm_mock = MagicMock()
-sys.modules["management.services.model.invocation"] = _utils_llm_mock
-_utils_pkg.llm_utils = _utils_llm_mock
 
 _utils_prompt_mock = MagicMock()
 sys.modules["nexent.core.agents.prompt.selection"] = _utils_prompt_mock
@@ -241,7 +238,6 @@ _utils_pkg.prompt_template_utils = _utils_prompt_mock
 sys.modules["management.services.evaluation.spreadsheet"] = MagicMock()
 _kb_service_stub = MagicMock()
 _kb_service_stub.get_vector_db_core = MagicMock()
-_kb_service_stub.get_embedding_model_by_index_name = MagicMock()
 sys.modules["management.services.knowledge_base.service"] = _kb_service_stub
 sys.modules["management.services.agent.profile"] = MagicMock()
 

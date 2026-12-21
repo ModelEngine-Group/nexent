@@ -47,6 +47,51 @@ def knowledge_tool(mocker):
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("granted", [True, False])
+async def test_prepare_only_binds_readable_indices_in_configured_order(
+    mocker, knowledge_tool, metadata_client, granted,
+):
+    from management.services.agent.preparation import knowledge_search
+
+    knowledge_tool.params["index_names"] = ["second", "denied", "first"]
+    rows = [
+        {"index_name": name, "knowledge_name": name.title(), "knowledge_id": i,
+         "tenant_id": "tenant", "embedding_model_id": 99 if name == "denied" else 12}
+        for i, name in enumerate(["first", "second", "denied"], 1)
+    ]
+    mocker.patch.object(knowledge_search, "read_knowledge_search_records", return_value=rows)
+    mocker.patch.object(knowledge_search, "resolve_knowledge_base_permissions",
+                        return_value={"first": "READ", "second": "READ"} if granted else {})
+    assert await knowledge_search.prepare_knowledge_search(knowledge_tool, "user", "tenant", None)
+    binding = knowledge_tool.metadata["prepared_knowledge_search"]
+    expected = ["second", "first"] if granted else []
+    assert knowledge_tool.metadata["allowed_index_names"] == expected
+    assert [entry["index_name"] for entry in binding["allowed"]] == expected
+    assert list(binding["embedding_models"]) == expected
+    assert binding["display_name_to_index"]["Second"] == "second"
+    if granted:
+        metadata_client.get_model.assert_awaited_once_with(12, "user", "tenant")
+    else:
+        metadata_client.get_model.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_missing_embedding_fails_before_catalog_lookup(mocker, knowledge_tool, metadata_client):
+    from contracts.errors.exceptions import ValidationError
+    from management.services.agent.preparation import knowledge_search
+
+    mocker.patch.object(knowledge_search, "read_knowledge_search_records", return_value=[
+        {"index_name": "kb-authorized", "knowledge_name": "KB", "knowledge_id": 7,
+         "tenant_id": "tenant", "embedding_model_id": None},
+    ])
+    mocker.patch.object(knowledge_search, "resolve_knowledge_base_permissions",
+                        return_value={"kb-authorized": "READ"})
+    with pytest.raises(ValidationError, match="No embedding model"):
+        await knowledge_search.prepare_knowledge_search(knowledge_tool, "user", "tenant", None)
+    metadata_client.get_model.assert_not_awaited()
+
+
 @pytest.mark.parametrize("shared", [False, True])
 def test_materialized_tool_keeps_live_resource_namespace(mocker, shared):
     from types import SimpleNamespace
@@ -253,8 +298,8 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
     mocker.patch.object(tools, "discover_langchain_tools", return_value=[])
     mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[definition] if mode in (None, "native") else [])
     mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "root"})
-    legacy_vector = mocker.patch.object(tools, "get_vector_db_core")
-    legacy_embedding = mocker.patch.object(tools, "get_embedding_model_by_index_name")
+    legacy_vector = mocker.patch("infrastructure.vdb.client.create_elasticsearch_core")
+    legacy_embedding = mocker.patch("nexent.core.model_service.adapters.factory.build_adapter_fresh")
     mocker.patch.object(knowledge_search, "read_knowledge_search_records", return_value=[{
         "knowledge_id": 7, "index_name": "kb-one", "knowledge_name": "One", "tenant_id": "tenant-a",
         "created_by": "user-a", "embedding_model_id": 12,

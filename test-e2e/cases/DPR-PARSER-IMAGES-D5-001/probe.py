@@ -214,7 +214,7 @@ else:
                "infrastructure.rdb.model_metadata", "runtime.knowledge_base.content", "runtime.knowledge_base.jobs"]
 
 if role == "management":
-    modules.extend(["management.services.tool.text_validation", "management.services.file.image_content",
+    modules.extend(["management.services.tool.analysis_validation", "management.services.file.image_content",
                     "web.server.image_sources", "management.services.tool.knowledge_validation",
                     "management.services.tool.discovery", "management.services.agent.preparation.knowledge_search",
                     "management.services.knowledge_base.content_authorization", "management.services.knowledge_base.content",

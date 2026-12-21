@@ -56,7 +56,7 @@ async def test_knowledge_trial_accepts_only_query_inputs_and_releases_scope(mock
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["success", "unsupported", "timeout"])
+@pytest.mark.parametrize("mode", ["success", "unsupported", "timeout", "analyze_image", "analyze_audio", "analyze_video"])
 async def test_tool_router_scope_deadline_and_allowed_binding(mocker, caplog, mode):
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-tool-test")
     manager = MagicMock()
@@ -84,8 +84,9 @@ async def test_tool_router_scope_deadline_and_allowed_binding(mocker, caplog, mo
             transport=httpx.ASGITransport(app), **kwargs
         ),
     )
-    if mode == "success":
-        assert (await api.invoke_tool(payload(), "user-a", "tenant-a")).result == [
+    if mode not in {"unsupported", "timeout"}:
+        trial = payload() if mode == "success" else payload(mode)
+        assert (await api.invoke_tool(trial, "user-a", "tenant-a")).result == [
             "analysis"
         ]
     else:
@@ -94,7 +95,7 @@ async def test_tool_router_scope_deadline_and_allowed_binding(mocker, caplog, mo
         with pytest.raises(RuntimeUpstreamError) as error:
             await api.invoke_tool(
                 payload(
-                    "analyze_image" if mode == "unsupported" else "analyze_text_file"
+                    "unknown_tool" if mode == "unsupported" else "analyze_text_file"
                 ),
                 "user-a",
                 "tenant-a",
@@ -108,34 +109,38 @@ async def test_tool_router_scope_deadline_and_allowed_binding(mocker, caplog, mo
 
 
 @pytest.mark.asyncio
-async def test_management_compiles_trial_and_uses_agentos_only(mocker):
+@pytest.mark.parametrize("name, slot", [
+    ("analyze_text_file", "llm"), ("analyze_image", "vlm"),
+    ("analyze_audio", "vlm4"), ("analyze_video", "vlm3"),
+])
+async def test_management_compiles_trial_and_uses_agentos_only(mocker, name, slot):
     from contracts.agent.tool import ToolValidateRequest
     from tools.snapshot import analysis as agent_preparation_analysis
-    from management.services.tool import text_validation
+    from management.services.tool import analysis_validation, validation
 
     lookup = mocker.patch.object(
         agent_preparation_analysis, "get_model_by_model_id",
-        return_value={"model_id": 9, "model_type": "llm", "update_time": "v1"},
+        return_value={"model_id": 9, "model_type": slot, "update_time": "v1"},
     )
     client = SimpleNamespace(
         invoke_tool=AsyncMock(return_value=AgentToolResult(result=["analysis"]))
     )
-    mocker.patch.object(text_validation, "AgentOSClient", return_value=client)
+    mocker.patch.object(analysis_validation, "AgentOSClient", return_value=client)
 
     async def blocking(name, action, *args, **kwargs):
         return action(*args)
 
-    mocker.patch.object(text_validation, "run_blocking", side_effect=blocking)
+    mocker.patch.object(analysis_validation, "run_blocking", side_effect=blocking)
     request = ToolValidateRequest(
-        name="analyze_text_file", source="local", params={"selected_model_id": 9},
+        name=name, source="local", params={"selected_model_id": 9},
         inputs={"query": "hello"},
     )
-    assert await text_validation.validate_text_tool(request, "tenant-a", "user-a") == [
-        "analysis"
-    ]
+    local = mocker.patch.object(validation, "_validate_local_tool")
+    assert await validation.validate_tool_impl(request, "tenant-a", "user-a") == ["analysis"]
+    local.assert_not_called()
     actual, user_id, tenant_id = client.invoke_tool.call_args.args
     lookup.assert_called_once_with(9, "tenant-a")
-    assert (actual.tool.tool_id, actual.tool.version) == ("analyze_text_file", "1")
+    assert (actual.tool.tool_id, actual.tool.version) == (name, "1")
     assert actual.tool.parameters["model"] == {"model_id": 9, "revision": "v1"}
     assert actual.inputs == request.inputs
     assert len(actual.run_id) == 32 and (user_id, tenant_id) == ("user-a", "tenant-a")
@@ -147,31 +152,34 @@ async def test_management_compiles_trial_and_uses_agentos_only(mocker):
 )
 async def test_trial_rejects_missing_identity_before_compilation(mocker, tenant, user):
     from contracts.errors.exceptions import ToolExecutionException
-    from management.services.tool import text_validation
+    from management.services.tool import analysis_validation
 
-    compiler = mocker.patch.object(text_validation, "_binding")
+    compiler = mocker.patch.object(analysis_validation, "_binding")
     with pytest.raises(ToolExecutionException):
-        await text_validation.validate_text_tool(SimpleNamespace(), tenant, user)
+        await analysis_validation.validate_analysis_tool(SimpleNamespace(), tenant, user)
     compiler.assert_not_called()
 
 
-def test_runtime_owns_tool_monitoring_and_cancellation_scope(mocker):
+@pytest.mark.parametrize("name, key", [
+    ("analyze_text_file", "llm_model"), ("analyze_image", "vlm_model"),
+])
+def test_runtime_owns_tool_monitoring_and_cancellation_scope(mocker, name, key):
     from nexent.core.concurrency import RunCancellationScope
 
     from agentos.identity import ServicePrincipal
 
     actor, scope = ServicePrincipal("user-a", "tenant-a"), RunCancellationScope()
     config = SimpleNamespace(
-        metadata={"llm_model": SimpleNamespace(display_name="long-model")}
+        metadata={key: SimpleNamespace(display_name="long-model")}
     )
     materialize = mocker.patch.object(
-        tools, "materialize_analysis_tools", return_value={"analyze_text_file": config}
+        tools, "materialize_analysis_tools", return_value={name: config}
     )
     tool = SimpleNamespace(forward=MagicMock(return_value=["analysis"]))
     mocker.patch.object(tools.ToolResources, "create_local_tool", return_value=tool)
     monitor = mocker.patch.object(tools, "set_monitoring_context")
     operation = mocker.patch.object(tools, "set_monitoring_operation")
-    request = payload()
+    request = payload(name)
     assert tools.execute_tool(request, actor, scope).result == ["analysis"]
     materialize.assert_called_once_with(
         [request.tool], actor, run_id=request.run_id, cancellation_scope=scope

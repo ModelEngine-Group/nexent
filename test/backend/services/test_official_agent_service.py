@@ -929,7 +929,6 @@ async def test_create_knowledge_bases_creates_and_indexes(seed_text_writer):
         "id": "42-abc"
     })
     fake_vdb.ElasticSearchService.index_documents = MagicMock()
-    fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock(return_value=MagicMock())
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
@@ -937,7 +936,6 @@ async def test_create_knowledge_bases_creates_and_indexes(seed_text_writer):
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
     fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
-    fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
     fake_group_db.query_groups_by_tenant = MagicMock(return_value={"groups": []})
 
@@ -984,7 +982,6 @@ async def test_create_knowledge_bases_reuses_existing():
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
-    fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock()
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
@@ -992,7 +989,6 @@ async def test_create_knowledge_bases_reuses_existing():
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
     fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
-    fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
     fake_group_db.query_groups_by_tenant = MagicMock(return_value={"groups": []})
 
@@ -1053,7 +1049,6 @@ async def test_create_knowledge_bases_can_create_unique_copy(
     fake_vdb.ElasticSearchService.create_knowledge_base = AsyncMock(return_value={
         "id": "43-def"
     })
-    fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock(return_value=MagicMock())
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
@@ -1061,7 +1056,6 @@ async def test_create_knowledge_bases_can_create_unique_copy(
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
     fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
-    fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
     fake_group_db.query_groups_by_tenant = MagicMock(return_value={"groups": []})
 
@@ -1415,7 +1409,6 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     fake_vdb.ElasticSearchService.create_knowledge_base = AsyncMock(return_value={
         "id": "42-abc"
     })
-    fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock()
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
@@ -1423,7 +1416,6 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
     fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
-    fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
     fake_group_db.query_groups_by_tenant = MagicMock(return_value={"groups": []})
     fake_file_svc = types.ModuleType("management.services.file.service")

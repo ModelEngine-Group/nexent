@@ -72,7 +72,7 @@ def test_role_parser_images(record_property):
         "runtime.knowledge_base.tools.search_tool": "backend/runtime/knowledge_base/tools/search_tool.py",
         "runtime.agentos.routers.tools": "backend/runtime/agentos/routers/tools.py",
         "nexent.core.tools.analyze_text_file_tool": "sdk/nexent/core/tools/analyze_text_file_tool.py",
-        "management.services.tool.text_validation": "backend/management/services/tool/text_validation.py",
+        "management.services.tool.analysis_validation": "backend/management/services/tool/analysis_validation.py",
         "management.services.file.image_content": "backend/management/services/file/image_content.py",
         "web.server.image_sources": "web/server/image_sources.py",
         "nexent.multi_modal.image_codec": "sdk/nexent/multi_modal/image_codec.py",

@@ -7,7 +7,7 @@ import json
 
 import pytest
 from contracts.errors.exceptions import ModelOutletValidationError
-from management.services.model.adapter import restore_model_snapshot
+from nexent.core.model_service.adapters.factory import restore_model_snapshot
 from management.services.model.legacy_snapshot import model_source_fingerprint, restore_legacy_outlet_snapshot
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 

@@ -48,7 +48,6 @@ test/backend/
 │   └── ...
 ├── utils/                 # 工具函数测试
 │   ├── test_langchain_utils.py
-│   ├── test_llm_utils.py
 │   └── test_prompt_template_utils.py
 └── test_*.py              # 根级集成类测试（LLM 集成、运行时服务等）
 ```

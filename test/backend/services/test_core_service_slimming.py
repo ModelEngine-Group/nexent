@@ -242,27 +242,6 @@ def model_resolver(monkeypatch):
     return load_source(monkeypatch, "backend/management/services/model/resolver.py", "management.services.model.resolver")
 
 
-@pytest.mark.parametrize("kind,slot", [("embedding", "embedding"), ("multi_embedding", "multiEmbedding")])
-def test_ac006_embedding_adapter_contract(model_resolver, monkeypatch, kind, slot):
-    record = {"model_id": 7, "model_name": "model", "model_type": kind, "model_factory": "vendor"}
-    calls = []
-    monkeypatch.setattr(model_resolver, "get_model_by_model_id", lambda *args: calls.append(args) or record)
-    adapter, model_id = model_resolver.get_embedding_model_by_id("tenant", 7)
-    config, modality, selected_slot, adapter_tenant = adapter
-    assert model_id == 7
-    assert calls == [(7, "tenant")]
-    assert (modality, selected_slot, adapter_tenant) == (kind, slot, None)
-    assert config["model_factory"] == "vendor"
-    assert config["max_tokens"] == 1024
-    assert config["ssl_verify"] is True
-
-
-@pytest.mark.parametrize("record", [None, {}, {"model_type": "llm"}])
-def test_ac006_missing_or_wrong_embedding_model(model_resolver, monkeypatch, record):
-    monkeypatch.setattr(model_resolver, "get_model_by_model_id", lambda *args: record)
-    assert model_resolver.get_embedding_model_by_id("tenant", 7) == (None, None)
-
-
 def test_ac006_catalog_failure_and_capability_single_lookup(model_resolver, monkeypatch):
     calls = []
     monkeypatch.setattr(model_resolver, "get_model_by_model_id", lambda *args: calls.append(args) or {
@@ -282,7 +261,6 @@ def test_ac006_catalog_failure_and_capability_single_lookup(model_resolver, monk
 
     monkeypatch.setattr(model_resolver, "get_model_by_model_id", fail)
     assert model_resolver.get_model_descriptor(8, "tenant").is_multimodal is False
-    assert model_resolver.get_embedding_model_by_id("tenant", 8) == (None, None)
 
 
 @pytest.fixture

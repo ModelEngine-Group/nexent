@@ -24,28 +24,13 @@ from tools.snapshot.portable import (
     compile_portable_tool_records,
 )
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
-from management.db.knowledge_base.repository import (
-    get_knowledge_name_map_by_index_names,
-)
 from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
-from management.services.file.service import validate_urls_access
-from management.services.knowledge_base.service import (
-    ElasticSearchService,
-    get_embedding_model_by_index_name,
-    get_vector_db_core,
-)
-from management.services.model.adapter import get_vlm_adapter
-from management.services.model.resolver import get_rerank_model
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.concurrency import run_blocking
 
 from nexent.core.agents.orchestration.builtin_tools import PLAN_TOOL_NAMES, build_plan_tool_configs
-from agentos.identity import ServicePrincipal
 from tools.local.aidp_images import create_ind_aidp_image_url_builder
-from tools.local.execution import (
-    LOCAL_RERANK_TOOL_CLASSES,
-)
-from infrastructure.object_storage.analysis_files import AnalysisFileStorage
+from tools.local.execution import LOCAL_RERANK_TOOL_CLASSES
 from infrastructure.object_storage.client import minio_client
 from tools.local.aidp import (
     restrict_aidp_access,
@@ -293,122 +278,14 @@ async def create_tool_config_list(
                     tool_config.metadata = langchain_tool
                     break
 
-        # Extract document_paths for KnowledgeBaseSearchTool (internal access control, not in DB schema)
-        document_paths = None
-        if override_params and "document_paths" in override_params:
-            document_paths = override_params.get("document_paths")
-        # Also check using the tool name as key
-        if not document_paths:
-            kb_overrides = agent_tool_overrides.get("knowledge_base_search")
-            if kb_overrides and "document_paths" in kb_overrides:
-                document_paths = kb_overrides.get("document_paths")
-
-        analysis_kind = EvaluationAnalysisTool.for_class_name(tool_config.class_name)
-        if analysis_kind is EvaluationAnalysisTool.TEXT:
-            from tools.snapshot.analysis import (
-                prepare_analysis_tool,
-            )
-
-            if prepare_analysis_tool(tool_config, tenant_id):
-                tool_config_list.append(tool_config)
-                continue
-            raise ValidationError("Unsupported text analysis configuration")
-
-        # special logic for search tools that may use reranking models
-        if tool_config.class_name == "KnowledgeBaseSearchTool":
-            rerank = tool_config.params.get("rerank", False)
-            rerank_model_name = tool_config.params.get("rerank_model_name", "")
-            rerank_model = None
-            if rerank and rerank_model_name:
-                rerank_model = get_rerank_model(
-                    tenant_id=tenant_id, model_name=rerank_model_name
-                )
-
-            # Build display_name to index_name mapping for LLM parameter conversion
-            # Also build reverse mapping (index_name -> display_name) for knowledge_base_summary
-            configured_index_names = tool_config.params.get("index_names") or []
-            tool_config.params["index_names"] = configured_index_names
-
-            # Enforce knowledge-base-level read permission for the chatting user.
-            # Agent-level permission controls "who can use this agent", but each knowledge
-            # base has its own "who can read" permission (group_ids + ingroup_permission).
-            # Keep the complete configured scope in params so the SDK can distinguish
-            # configured-but-denied indices from unconfigured ones.
-            allowed_index_names = configured_index_names
-            if configured_index_names:
-                allowed_index_names = ElasticSearchService.filter_accessible_indices(
-                    configured_index_names,
-                    user_id=user_id,
-                    tenant_id=tenant_id,
-                )
-
-            display_name_to_index_map = {}
-            index_name_to_display_map = {}
-            if configured_index_names:
-                knowledge_name_map = get_knowledge_name_map_by_index_names(
-                    configured_index_names,
-                    tenant_id=tenant_id,
-                )
-                # Reverse the mapping: display_name (knowledge_name) -> index_name
-                for idx_name, kb_name in knowledge_name_map.items():
-                    display_name_to_index_map[kb_name] = idx_name
-                    index_name_to_display_map[idx_name] = kb_name
-
-            tool_config.metadata = {
-                "vdb_core": get_vector_db_core(),
-                "embedding_model": None,
-                "rerank_model": rerank_model,
-                "display_name_to_index_map": display_name_to_index_map,
-                "index_name_to_display_map": index_name_to_display_map,
-                # Internal access control: restrict results to specific document paths (path_or_urls)
-                "document_paths": document_paths,
-                # Defense-in-depth whitelist: forward() will reject any index not in this list,
-                # even if the LLM fabricates an unauthorized index name.
-                "allowed_index_names": list(allowed_index_names),
-            }
-
-            if not allowed_index_names:
-                # Keep the tool so the SDK can report which configured indices lack read access.
-                logger.warning(
-                    "Keeping knowledge_base_search tool for agent '%s' with no accessible "
-                    "knowledge bases for user '%s' after permission filtering. "
-                    "Tool will return a permission-denial message at search time.",
-                    agent_name or agent_id,
-                    user_id,
-                )
-                # Append the tool and skip embedding model lookup (no index to lookup from)
-                tool_config_list.append(tool_config)
-                continue
-
-            embedding_model, _, _ = get_embedding_model_by_index_name(
-                tenant_id,
-                allowed_index_names[0],
-            )
-            if not embedding_model:
-                raise ValidationError(
-                    f"No embedding model found for index '{allowed_index_names[0]}'. "
-                    f"Please configure an embedding model for this knowledge base."
-                )
-            tool_config.metadata["embedding_model"] = embedding_model
-        elif tool_config.class_name in LOCAL_RERANK_TOOL_CLASSES:
-            rerank = tool_config.params.get("rerank", False)
-            rerank_model_name = tool_config.params.get("rerank_model_name", "")
-            rerank_model = None
-            if rerank and rerank_model_name:
-                rerank_model = get_rerank_model(
-                    tenant_id=tenant_id, model_name=rerank_model_name
-                )
-
-            tool_config.metadata = {
-                "rerank_model": rerank_model,
-            }
-        elif analysis_kind is not None:
-            selected_model_id = param_dict.get("selected_model_id")
-            tool_config.metadata = {
-                "vlm_model": get_vlm_adapter(tenant_id, selected_model_id, slot=analysis_kind.slot),
-                "storage_client": AnalysisFileStorage(ServicePrincipal(user_id, tenant_id), role="management"),
-                "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
-            }
+        # Export needs only persisted parameters. Runtime materializes model-backed
+        # tools from the portable bindings compiled above for actual runs.
+        if (
+            tool_config.class_name in LOCAL_RERANK_TOOL_CLASSES
+            or tool_config.class_name == "KnowledgeBaseSearchTool"
+            or EvaluationAnalysisTool.for_class_name(tool_config.class_name) is not None
+        ):
+            tool_config.metadata = {}
         elif tool_config.class_name in ["DownloadFromS3Tool", "UploadToS3Tool"]:
             tool_config.metadata = {
                 "minio_client": minio_client,

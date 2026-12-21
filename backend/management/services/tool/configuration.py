@@ -30,14 +30,7 @@ from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from web.client import create_httpx_client
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.file.service import validate_urls_access
-from management.services.knowledge_base.service import (
-    get_embedding_model_by_index_name,
-    get_vector_db_core,
-)
 from tools.snapshot.mcp import get_tenant_local_mcp_server
-from management.services.model.adapter import get_vlm_adapter
-from management.services.model.resolver import get_rerank_model
 from tools.local.catalog import (
     get_local_tools_classes,
     get_local_tools_description_zh,
@@ -52,7 +45,6 @@ from mcpadapt.smolagents_adapter import _sanitize_function_name
 from nexent.core.concurrency import run_blocking
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_NAMES
 from nexent.core.ext_components.aidp.retrieval_config import prepare_config
-from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
 

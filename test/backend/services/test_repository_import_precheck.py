@@ -91,7 +91,6 @@ _consts_model.ToolSourceEnum = _ToolSourceEnum
 install_business_contract_stubs(_consts_model)
 
 # Keep model availability real while isolating adapter construction and config.
-sys.modules.setdefault("management.services.model.adapter", MagicMock())
 sys.modules.setdefault("management.services.configuration.tenant.settings", MagicMock())
 
 from management.services.repository import precheck as precheck_service

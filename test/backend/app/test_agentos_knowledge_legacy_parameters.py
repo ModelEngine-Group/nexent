@@ -58,8 +58,8 @@ async def test_portable_compiler_does_not_initialize_legacy_clients_for_valid_sd
     }
     mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[definition])
     mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "root"})
-    vector = mocker.patch.object(tools, "get_vector_db_core", side_effect=AssertionError("legacy vector client"))
-    embedding = mocker.patch.object(tools, "get_embedding_model_by_index_name", side_effect=AssertionError("legacy model"))
+    vector = mocker.patch("infrastructure.vdb.client.create_elasticsearch_core")
+    embedding = mocker.patch("nexent.core.model_service.adapters.factory.build_adapter_fresh")
     mocker.patch.object(knowledge_search, "read_knowledge_search_records", return_value=[])
     mocker.patch.object(knowledge_search, "resolve_knowledge_base_permissions", return_value={})
     compiled = await tools.create_tool_config_list(

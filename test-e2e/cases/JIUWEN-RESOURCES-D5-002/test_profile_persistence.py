@@ -54,7 +54,7 @@ def test_trusted_outlet_postgres_lifecycle(monkeypatch):
         from management.db.models import ModelRecord
         from infrastructure.rdb.model_records import create_model_record, get_model_by_model_id
         from infrastructure.rdb.outlets import create_resolved_model_record, update_resolved_model_record
-        from management.services.model.adapter import restore_model_snapshot
+        from nexent.core.model_service.adapters.factory import restore_model_snapshot
         from management.services.model.outlet.legacy import create_legacy_llm_outlet, update_legacy_llm_outlet
         from management.services.model.outlet.migration import migrate_legacy_outlets, build_legacy_outlet_snapshot
         from management.services.model.legacy_snapshot import model_source_fingerprint

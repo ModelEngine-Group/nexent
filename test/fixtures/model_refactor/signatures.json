@@ -269,48 +269,6 @@
       "returns": null
     },
     {
-      "path": "backend/management/services/model/adapter.py",
-      "name": "get_llm_adapter_from_config",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='cfg', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())), arg(arg='tenant_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='modality', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='construct_extras', annotation=Name(id='Any', ctx=Load())), defaults=[Constant(value=None), Constant(value='llm')])",
-      "returns": null
-    },
-    {
-      "path": "backend/management/services/model/adapter.py",
-      "name": "get_vlm_adapter_from_config",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='cfg', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())), arg(arg='tenant_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='slot', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='construct_extras', annotation=Name(id='Any', ctx=Load())), defaults=[Constant(value=None), Constant(value='vlm')])",
-      "returns": null
-    },
-    {
-      "path": "backend/management/services/model/adapter.py",
-      "name": "get_vlm_adapter",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='model_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='slot', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None), Constant(value='vlm')])",
-      "returns": null
-    },
-    {
-      "path": "backend/management/services/model/adapter.py",
-      "name": "get_llm_adapter",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='model_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())), arg(arg='modality', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None), Constant(value='llm')])",
-      "returns": null
-    },
-    {
-      "path": "backend/management/services/model/adapter.py",
-      "name": "get_embedding_adapter_from_config",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='cfg', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())), arg(arg='tenant_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='modality', annotation=Name(id='str', ctx=Load())), arg(arg='slot', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='construct_extras', annotation=Name(id='Any', ctx=Load())), defaults=[Constant(value=None), Constant(value='embedding'), Constant(value='embedding')])",
-      "returns": null
-    },
-    {
-      "path": "backend/management/services/model/adapter.py",
-      "name": "get_rerank_adapter_from_config",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='cfg', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())), arg(arg='tenant_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='construct_extras', annotation=Name(id='Any', ctx=Load())), defaults=[Constant(value=None)])",
-      "returns": null
-    },
-    {
       "path": "backend/management/services/model/resolver.py",
       "name": "resolve_model_record",
       "async": false,
@@ -332,27 +290,6 @@
       "returns": "Name(id='ModelDescriptor', ctx=Load())"
     },
     {
-      "path": "backend/management/services/model/resolver.py",
-      "name": "create_embedding_model",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='model', annotation=Name(id='dict', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
-      "returns": "Name(id='Any', ctx=Load())"
-    },
-    {
-      "path": "backend/management/services/model/resolver.py",
-      "name": "get_embedding_model_by_id",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='model_id', annotation=Name(id='int', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
-      "returns": "Subscript(value=Name(id='tuple', ctx=Load()), slice=Tuple(elts=[Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='Any', ctx=Load()), ctx=Load()), Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())], ctx=Load()), ctx=Load())"
-    },
-    {
-      "path": "backend/management/services/model/resolver.py",
-      "name": "get_rerank_model",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='model_name', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
-      "returns": null
-    },
-    {
       "path": "backend/contracts/model/names.py",
       "name": "split_repo_name",
       "async": false,
@@ -372,13 +309,6 @@
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_list', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())"
-    },
-    {
-      "path": "backend/management/services/model/invocation.py",
-      "name": "call_llm_for_system_prompt",
-      "async": false,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='model_id', annotation=Name(id='int', ctx=Load())), arg(arg='user_prompt', annotation=Name(id='str', ctx=Load())), arg(arg='system_prompt', annotation=Name(id='str', ctx=Load())), arg(arg='callback', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='Callable', ctx=Load()), slice=Tuple(elts=[List(elts=[Name(id='str', ctx=Load())], ctx=Load()), Constant(value=None)], ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='tenant_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None), Constant(value=None)])",
-      "returns": "Name(id='str', ctx=Load())"
     },
     {
       "path": "backend/management/services/model/reasoning.py",

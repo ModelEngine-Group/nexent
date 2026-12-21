@@ -27,10 +27,7 @@ from management.db.mcp.remote import (
     get_mcp_custom_headers_by_name_and_url,
     get_mcp_server_by_name_and_tenant,
 )
-from management.services.file.service import validate_urls_access
 from tools.snapshot.mcp import get_tenant_local_mcp_server
-from management.services.model.adapter import get_vlm_adapter
-from management.services.model.resolver import get_rerank_model
 from management.services.tool.common import (
     logger,
 )
@@ -42,11 +39,8 @@ from nexent.core.ext_components.aidp.constants import (
     INDEPENDENT_AIDP_SEARCH_TOOL_NAME,
 )
 from nexent.core.ext_components.aidp.retrieval_config import validate_config
-from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
-from agentos.identity import ServicePrincipal
-from infrastructure.object_storage.analysis_files import AnalysisFileStorage
 
 
 async def _call_mcp_tool(
@@ -266,9 +260,9 @@ def _validate_local_tool(
             rerank_model = None
 
             if rerank and rerank_model_name:
-                rerank_model = get_rerank_model(
-                    tenant_id=tenant_id, model_name=rerank_model_name
-                )
+                from management.services.model.runtime_api import resolve_tool_reranker
+
+                rerank_model = resolve_tool_reranker(tenant_id, user_id, rerank_model_name)
 
             params = {
                 **instantiation_params,
@@ -342,39 +336,8 @@ def _validate_local_tool(
                 filtered_params["api_key"] = AIDP_API_KEY
                 filtered_params["tenant_id"] = AIDP_TENANT_ID
             tool_instance = tool_class(**filtered_params)
-        elif tool_name in {"analyze_image", "analyze_audio", "analyze_video"}:
-            if not tenant_id or not user_id:
-                raise ToolExecutionException(
-                    f"Tenant ID and User ID are required for {tool_name} validation"
-                )
-            selected_model_id = instantiation_params.get("selected_model_id")
-            slot = EvaluationAnalysisTool(tool_name).slot
-            understanding_model = get_vlm_adapter(
-                tenant_id, selected_model_id, slot=slot
-            )
-            model_display_name = getattr(understanding_model, "display_name", None)
-            set_monitoring_context(tenant_id=tenant_id)
-            set_monitoring_operation("tool_validation", display_name=model_display_name)
-            params = {
-                **instantiation_params,
-                "vlm_model": understanding_model,
-                "storage_client": AnalysisFileStorage(ServicePrincipal(user_id, tenant_id), role="management"),
-                "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
-            }
-            tool_instance = tool_class(**params)
         else:
             tool_instance = tool_class(**instantiation_params)
-
-        # # Only pass declared runtime inputs to forward() to avoid unexpected kwargs.
-        # declared_inputs = getattr(tool_class, "inputs", {}) or {}
-        # allowed_input_names = (
-        #     set(declared_inputs.keys()) if isinstance(declared_inputs, dict) else set()
-        # )
-        # filtered_runtime_inputs = (
-        #     {k: v for k, v in runtime_inputs.items() if k in allowed_input_names}
-        #     if allowed_input_names
-        #     else runtime_inputs
-        # )
 
         result = tool_instance.forward(**(inputs or {}))
         return result
@@ -469,9 +432,9 @@ async def validate_tool_impl(
                     validate_knowledge_tool,
                 )
                 return await validate_knowledge_tool(request, tenant_id, user_id)
-            if tool_name == "analyze_text_file":
-                from management.services.tool.text_validation import validate_text_tool
-                return await validate_text_tool(request, tenant_id, user_id)
+            if tool_name in {kind.value for kind in EvaluationAnalysisTool}:
+                from management.services.tool.analysis_validation import validate_analysis_tool
+                return await validate_analysis_tool(request, tenant_id, user_id)
             if tool_name == "deepseek_search":
                 return await run_blocking(
                     "validate-local-tool", _validate_local_tool,

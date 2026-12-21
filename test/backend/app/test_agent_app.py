@@ -34,7 +34,6 @@ from agentos.identity import ServicePrincipal
 # Load the Runtime dependencies before the local SDK stubs.
 import nexent.core.agents.prompt.selection
 import runtime.agentos.lifecycle.ephemeral
-import management.services.model.adapter
 from management.api.northbound import routes as northbound
 from management.api.agent.creator.routes import nl2agent_run_api, require_agent_create_permission, router as agent_creator_router
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context

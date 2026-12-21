@@ -42,7 +42,7 @@ async def test_local_tool_compiles_and_rebinds_without_sending_connection_fields
         {**stored_tool, "params": params, "description_zh": "检索"},
     ])
     mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "agent"})
-    legacy = mocker.patch.object(tools, "get_rerank_model")
+    legacy = mocker.patch("nexent.core.model_service.adapters.factory.build_adapter_fresh")
     tool, = await tools.create_tool_config_list(
         7, "tenant-a", "user-a", version_no=3, portable_evaluation=True,
         tool_params={"agents": {"agent": {"tools": {"dify_search": requested}}}} if requested else None,

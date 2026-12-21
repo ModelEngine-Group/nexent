@@ -289,8 +289,7 @@ services_health_mod.embedding_dimension_check = _embedding_dimension_check
 services_health_mod._infer_model_factory = _infer_model_factory
 services_health_mod._normalize_embedding_url = _normalize_embedding_url
 services_health_mod._embedding_url_candidates = _embedding_url_candidates
-sys.modules["management.services.model.adapter"] = mock.MagicMock()
-sys.modules["nexent.core.model_service.adapters.factory"] = sys.modules["management.services.model.adapter"]
+sys.modules["nexent.core.model_service.adapters.factory"] = mock.MagicMock()
 
 # Stub parent utils package and memory helpers used by service imports. Some
 # test modules replace `utils` with a plain mock during collection, so keep this

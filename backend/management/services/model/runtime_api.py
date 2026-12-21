@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Submit chat and embedding requests to Runtime through the signed AgentOS API."""
+"""Submit chat, embedding and rerank requests to Runtime through the signed AgentOS API."""
 
 import asyncio
 import math
@@ -11,6 +11,7 @@ from agentos.protocol import (
     ChatMessage,
     ChatOptions,
     EmbeddingInvocation,
+    RerankInvocation,
 )
 from contracts.constants import environment
 from contracts.model.selection import model_record_revision
@@ -120,6 +121,34 @@ async def embed_query(
 def embed_query_in_worker(*, model_id: int, query: str, user_id: str, tenant_id: str) -> list[float]:
     """Obtain one query vector from an existing synchronous evaluation worker."""
     return asyncio.run(embed_query(model_id=model_id, query=query, user_id=user_id, tenant_id=tenant_id))
+
+
+class ToolReranker:
+    """Synchronous search-tool interface used in the validation worker."""
+
+    def __init__(self, record, user_id, tenant_id):
+        self.model_id = record["model_id"]
+        self.revision = model_record_revision(record)
+        self.user_id = user_id
+        self.tenant_id = tenant_id
+
+    def rerank(self, query, documents, top_n=None):
+        payload = RerankInvocation(
+            model_id=self.model_id, expected_revision=self.revision,
+            input={"query": query, "documents": documents}, options={"top_n": top_n},
+        )
+        return asyncio.run(_model_client().invoke_model(payload, self.user_id, self.tenant_id)).output
+
+
+def resolve_tool_reranker(tenant_id, user_id, model_name):
+    from infrastructure.rdb.model_bindings import find_named_rerank_record, get_bound_model
+
+    if not tenant_id or not user_id:
+        raise ValueError("Tenant and user are required for reranking")
+    record = find_named_rerank_record(tenant_id, model_name) or get_bound_model(tenant_id, "rerank")
+    if not record or record.get("model_type") != "rerank":
+        return None
+    return ToolReranker(record, user_id, tenant_id)
 
 
 class ResourceEmbeddings:

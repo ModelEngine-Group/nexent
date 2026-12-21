@@ -519,7 +519,6 @@ tenant_settings_mock.tenant_config_manager = MagicMock()
 tenant_settings_mock.tenant_config_manager.get_model_config = MagicMock()
 sys.modules["management.services.configuration.tenant.settings"] = tenant_settings_mock
 sys.modules["nexent.core.agents.prompt.selection"] = MagicMock()
-sys.modules["management.services.model.invocation"] = MagicMock()
 sys.modules["web.server.monitoring.bootstrap"] = MagicMock()
 
 # =============================================================================

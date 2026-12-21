@@ -405,8 +405,6 @@ services_modules = {
     },
     'vectordatabase_service': {
         'get_embedding_model': MagicMock(),
-        'get_embedding_model_by_index_name': MagicMock(),
-        'get_rerank_model': MagicMock(),
         'get_vector_db_core': MagicMock(),
         'ElasticSearchService': MagicMock(),
     },
@@ -419,8 +417,6 @@ services_modules = {
         'get_video_understanding_model': MagicMock(),
     },
     'model_gateway_service': {
-        'get_llm_adapter': MagicMock(),
-        'get_vlm_adapter': MagicMock(),
     },
 }
 for service_name, attrs in services_modules.items():
@@ -445,8 +441,6 @@ services_modules = {
     },
     'vectordatabase_service': {
         'get_embedding_model': MagicMock(),
-        'get_embedding_model_by_index_name': MagicMock(),
-        'get_rerank_model': MagicMock(),
         'get_vector_db_core': MagicMock(),
         'ElasticSearchService': MagicMock(),
     },
@@ -459,8 +453,6 @@ services_modules = {
         'get_video_understanding_model': MagicMock(),
     },
     'model_gateway_service': {
-        'get_llm_adapter': MagicMock(),
-        'get_vlm_adapter': MagicMock(),
     },
 }
 for service_name, attrs in services_modules.items():
@@ -476,7 +468,6 @@ for service_name, attrs in services_modules.items():
     setattr(sys.modules['services'], service_name, service_module)
 
 model_resolver_module = types.ModuleType("management.services.model.resolver")
-model_resolver_module.get_rerank_model = MagicMock()
 sys.modules["management.services.model.resolver"] = model_resolver_module
 
 # Load actual backend modules so that patch targets resolve correctly
@@ -487,10 +478,6 @@ backend_database_client_module = importlib.import_module(
     'infrastructure.rdb.client')
 sys.modules['infrastructure.rdb.client'] = backend_database_client_module
 # Tool configuration owns the gateway collaborator, not its model-service internals.
-gateway_stub = types.ModuleType('management.services.model.adapter')
-gateway_stub.get_llm_adapter = MagicMock()
-gateway_stub.get_vlm_adapter = MagicMock()
-sys.modules[gateway_stub.__name__] = gateway_stub
 backend_services_module = importlib.import_module(
     'management.services.tool.configuration')
 # Ensure services package can resolve tool_configuration_service for patching
@@ -622,7 +609,6 @@ def _default_system_configuration(monkeypatch):
 
     monkeypatch.setattr(discovery, "get_config_snapshot", lambda: system_config_snapshot())
     monkeypatch.setattr(validation, "get_config_snapshot", lambda: system_config_snapshot())
-patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name', MagicMock()).start()
 
 # Import consts after patching dependencies
 from contracts.agent.tool import ToolInfo, ToolSourceEnum, ToolInstanceInfoRequest, ToolValidateRequest
@@ -2918,134 +2904,8 @@ class TestLoadLastToolConfigImpl:
             await validate_tool_impl(request, "tenant1")
 
 
-class TestValidateLocalToolAnalyzeImage:
-    """Test cases for _validate_local_tool with analyze_image tool."""
-
-    @patch_import_context('management.services.tool.configuration.minio_client')
-    @patch_import_context('management.services.tool.configuration.get_vlm_adapter')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_analyze_image_success(self, mock_signature, mock_get_class, mock_get_vlm_model, mock_minio_client):
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "analyze image result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-        mock_get_vlm_model.return_value = "mock_vlm_model"
-
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "analyze_image",
-            {"image": "bytes"},
-            {"prompt": "describe"},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "analyze image result"
-        mock_get_vlm_model.assert_called_once_with("tenant1", None, slot="vlm")
-        mock_tool_class.assert_called_once()
-        call_kwargs = mock_tool_class.call_args.kwargs
-        assert 'vlm_model' in call_kwargs
-        assert 'storage_client' in call_kwargs
-        assert 'validate_url_access' in call_kwargs
-        assert callable(call_kwargs['validate_url_access'])
-        mock_tool_instance.forward.assert_called_once_with(image="bytes")
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_image_missing_tenant(self, mock_get_class):
-        mock_get_class.return_value = Mock()
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Tenant ID and User ID are required for analyze_image validation"):
-            _validate_local_tool(
-                "analyze_image",
-                {"image": "bytes"},
-                {"prompt": "describe"},
-                None,
-                "user1"
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_image_missing_user(self, mock_get_class):
-        mock_get_class.return_value = Mock()
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Tenant ID and User ID are required for analyze_image validation"):
-            _validate_local_tool(
-                "analyze_image",
-                {"image": "bytes"},
-                {"prompt": "describe"},
-                "tenant1",
-                None
-            )
 
 
-class TestValidateLocalToolAnalyzeAudioVideo:
-    """Test cases for _validate_local_tool with analyze_audio/analyze_video tools."""
-
-    @pytest.mark.parametrize("tool_name", ["analyze_audio", "analyze_video"])
-    @patch_import_context('management.services.tool.configuration.minio_client')
-    @patch_import_context('management.services.tool.configuration.get_vlm_adapter')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_analyze_audio_video_success(
-            self, mock_signature, mock_get_class, mock_get_video_model, mock_minio_client, tool_name):
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = f"{tool_name} result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-        mock_get_video_model.return_value = "mock_video_model"
-
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            tool_name,
-            {"media": "bytes"},
-            {"prompt": "describe"},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == f"{tool_name} result"
-        expected_slot = "vlm4" if tool_name == "analyze_audio" else "vlm3"
-        mock_get_video_model.assert_called_once_with("tenant1", None, slot=expected_slot)
-        call_kwargs = mock_tool_class.call_args.kwargs
-        assert call_kwargs["vlm_model"] == "mock_video_model"
-        assert "storage_client" in call_kwargs
-        assert callable(call_kwargs["validate_url_access"])
-        mock_tool_instance.forward.assert_called_once_with(media="bytes")
-
-    @pytest.mark.parametrize("tool_name", ["analyze_audio", "analyze_video"])
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_audio_video_missing_tenant(self, mock_get_class, tool_name):
-        mock_get_class.return_value = Mock()
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match=f"Tenant ID and User ID are required for {tool_name} validation"):
-            _validate_local_tool(
-                tool_name,
-                {"media": "bytes"},
-                {"prompt": "describe"},
-                None,
-                "user1"
-            )
 
 
 class TestValidateLocalToolDatamateSearchTool:
@@ -4712,37 +4572,6 @@ class TestRefreshOpenapiServicesInMcp:
         mock_logger.warning.assert_called_once()
 
 
-class TestValidateLocalToolMonitoring:
-    """Verify _validate_local_tool sets monitoring context and operation for VLM and LLM branches."""
-
-    @patch_import_context('management.services.tool.configuration.set_monitoring_operation')
-    @patch_import_context('management.services.tool.configuration.set_monitoring_context')
-    @patch_import_context('management.services.tool.configuration.minio_client')
-    @patch_import_context('management.services.tool.configuration.get_vlm_adapter')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_analyze_image_sets_monitoring_context(
-            self, mock_signature, mock_get_class, mock_get_vlm_model,
-            mock_minio_client, mock_ctx, mock_op):
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "ok"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-        mock_vlm = Mock(display_name="VLM-Model")
-        mock_get_vlm_model.return_value = mock_vlm
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-        _validate_local_tool(
-            "analyze_image", {"image": "bytes"}, {"prompt": "p"},
-            "tenant1", "user1")
-
-        mock_ctx.assert_called_once_with(tenant_id="tenant1")
-        mock_op.assert_called_once_with(
-            "tool_validation", display_name="VLM-Model")
 
 
 
@@ -4979,12 +4808,10 @@ def test_search_aidp_tool_config_only_returns_visible_selected_ids(
 class TestValidateLocalToolAidpSearch:
     """Coverage for lines 879-901: AIDP search tool credential injection in _validate_local_tool."""
 
-    @patch_import_context("management.services.tool.configuration.set_monitoring_operation")
-    @patch_import_context("management.services.tool.configuration.set_monitoring_context")
     @patch_import_context("management.services.tool.configuration._get_tool_class_by_name")
     @patch_import_context("management.services.tool.configuration.inspect.signature")
     @patch_import_context("management.services.tool.configuration.AIDP_SERVER_URL", "")
-    def test_aidp_search_missing_server_url(self, mock_sig, mock_get_class, mock_ctx, mock_op):
+    def test_aidp_search_missing_server_url(self, mock_sig, mock_get_class):
         """Empty AIDP_SERVER_URL must raise ToolExecutionException."""
         mock_tool_class = Mock()
         mock_get_class.return_value = mock_tool_class
@@ -4994,13 +4821,11 @@ class TestValidateLocalToolAidpSearch:
         with pytest.raises(ToolExecutionException, match="AIDP_SERVER_URL"):
             _validate_local_tool("aidp_search", {"q": "test"}, {}, "tid", "uid")
 
-    @patch_import_context("management.services.tool.configuration.set_monitoring_operation")
-    @patch_import_context("management.services.tool.configuration.set_monitoring_context")
     @patch_import_context("management.services.tool.configuration._get_tool_class_by_name")
     @patch_import_context("management.services.tool.configuration.inspect.signature")
     @patch_import_context("management.services.tool.configuration.AIDP_SERVER_URL", "https://aidp.example.com")
     @patch_import_context("management.services.tool.configuration.AIDP_API_KEY", "")
-    def test_aidp_search_missing_api_key(self, mock_sig, mock_get_class, mock_ctx, mock_op):
+    def test_aidp_search_missing_api_key(self, mock_sig, mock_get_class):
         """Empty AIDP_API_KEY must raise ToolExecutionException."""
         mock_tool_class = Mock()
         mock_get_class.return_value = mock_tool_class
@@ -5011,15 +4836,13 @@ class TestValidateLocalToolAidpSearch:
             _validate_local_tool("aidp_search", {"q": "test"}, {}, "tid", "uid")
 
     @patch_import_context("management.services.tool.configuration._resolve_aidp_snapshot")
-    @patch_import_context("management.services.tool.configuration.set_monitoring_operation")
-    @patch_import_context("management.services.tool.configuration.set_monitoring_context")
     @patch_import_context("management.services.tool.configuration._get_tool_class_by_name")
     @patch_import_context("management.services.tool.configuration.inspect.signature")
     @patch_import_context("management.services.tool.configuration.AIDP_SERVER_URL", "https://aidp.example.com")
     @patch_import_context("management.services.tool.configuration.AIDP_API_KEY", "secret-key")
     @patch_import_context("management.services.tool.configuration.AIDP_TENANT_ID", "aidp-tenant")
     def test_aidp_search_valid_credentials(
-        self, mock_sig, mock_get_class, mock_ctx, mock_op, mock_snapshot
+        self, mock_sig, mock_get_class, mock_snapshot
     ):
         """With valid credentials, the tool class is instantiated with injected AIDP params."""
         mock_tool_class = Mock()
@@ -5044,8 +4867,6 @@ class TestValidateLocalToolAidpSearch:
 class TestValidateLocalToolIndependentAidpSearch:
     """Independent AIDP validation keeps connector credentials isolated."""
 
-    @patch_import_context("management.services.tool.configuration.set_monitoring_operation")
-    @patch_import_context("management.services.tool.configuration.set_monitoring_context")
     @patch_import_context("management.services.tool.configuration._get_tool_class_by_name")
     @patch_import_context("management.services.tool.configuration.inspect.signature")
     @patch_import_context(
@@ -5057,7 +4878,7 @@ class TestValidateLocalToolIndependentAidpSearch:
         "platform-secret",
     )
     def test_legacy_index_names_is_normalized_without_replacing_credentials(
-        self, mock_sig, mock_get_class, mock_ctx, mock_op
+        self, mock_sig, mock_get_class
     ):
         mock_tool_class = Mock()
         mock_tool_instance = Mock()

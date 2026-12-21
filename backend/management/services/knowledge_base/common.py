@@ -22,9 +22,6 @@ from contracts.knowledge.scope import VectorDatabaseType
 from agentos.knowledge.projection import PUBLIC_CHUNK_FIELDS
 from infrastructure.vdb.client import create_datamate_core, create_elasticsearch_core
 from management.db.knowledge_base.repository import get_knowledge_record
-from management.services.model.resolver import (
-    get_embedding_model_by_id,
-)
 from nexent.vector_database.base import VectorDatabaseCore
 from management.services.knowledge_base.providers.configuration import datamate_configuration_url
 
@@ -39,98 +36,6 @@ class KnowledgeBaseNeedsModelConfigError(Exception):
             or f"Knowledge base '{index_name}' needs an embedding model to be configured"
         )
         super().__init__(self.message)
-
-
-def get_embedding_model_by_index_name(
-    tenant_id: str, index_name: str
-) -> tuple[Optional[Any], Optional[int], dict]:
-    """
-    Get the embedding model for a knowledge base by its index_name.
-
-    Args:
-        tenant_id: Tenant ID
-        index_name: The index name of the knowledge base
-
-    Returns:
-        Tuple of (embedding model instance or None, model_id or None, metadata dict)
-        metadata contains: {
-            "status": str,           # "ok" | "needs_config" | "error"
-            "needs_update": bool,    # Whether the database needs to be updated
-            "update_info": dict,     # Fields to update if needs_update is True
-            "message": str           # Status message
-        }
-
-    Design principles:
-        - Force explicit configuration: model_id must be explicitly set by user
-        - No auto-fix: never automatically use tenant default model
-        - Clear error guidance: return needs_config status for user action
-    """
-    try:
-        knowledge_record = get_knowledge_record(
-            {
-                "index_name": index_name,
-                "tenant_id": tenant_id,
-                "include_asset_owner_assets": True,
-            }
-        )
-
-        if not knowledge_record:
-            return (
-                None,
-                None,
-                {
-                    "status": "error",
-                    "needs_update": False,
-                    "message": f"Knowledge base '{index_name}' not found",
-                },
-            )
-
-        model_id = knowledge_record.get("embedding_model_id")
-
-        # Case 1: model_id exists and is valid, use it
-        if model_id:
-            model, _ = get_embedding_model_by_id(tenant_id, model_id)
-            if model:
-                return (
-                    model,
-                    model_id,
-                    {
-                        "status": "ok",
-                        "needs_update": False,
-                        "message": "Embedding model found",
-                    },
-                )
-            # Model ID exists but model not found - fall through to error
-            logger.warning(
-                f"Model ID {model_id} specified for index '{index_name}' but model not found"
-            )
-
-        # Case 2: model_id does not exist or is invalid
-        # Design principle: Force explicit configuration, no auto-fix
-        # Return needs_config to guide user to select a model
-        embedding_model_name = knowledge_record.get("embedding_model_name")
-        if embedding_model_name:
-            # Has model_name but no valid model_id (legacy data)
-            logger.warning(
-                f"Index '{index_name}' has embedding_model_name but no valid model_id, needs explicit configuration"
-            )
-        else:
-            # No model configured at all
-            logger.error(f"Index '{index_name}' has no embedding model configured")
-
-        return (
-            None,
-            None,
-            {
-                "status": "needs_config",
-                "needs_update": False,
-                "message": f"No embedding model configured for knowledge base '{index_name}'. Please select a model.",
-            },
-        )
-
-    except Exception as e:
-        logger.warning(f"Failed to get embedding model for index {index_name}: {e}")
-        return None, None, {"status": "error", "needs_update": False, "message": str(e)}
 
 
 ALLOWED_CHUNK_FIELDS = PUBLIC_CHUNK_FIELDS

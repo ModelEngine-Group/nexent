@@ -1,70 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Backend auxiliary prompt flow over the actual saved-outlet gateway and HTTP sender."""
-
-import importlib.util
-import sys
-from pathlib import Path
-from types import ModuleType
+"""Long-text preparation and saved-outlet HTTP behavior."""
 
 import pytest
-from contracts.errors.exceptions import AppException
-from nexent.core.gateway.modality.llm.openai import OpenAILLMAdapter
-from nexent.core.gateway.model_context import LLMContext
 from nexent.core.model_service.profiles.outlet_storage import (
     encode_resolved_model_profile,
 )
 from nexent.core.model_service.registry import model_service_references
-
-
-@pytest.mark.parametrize("scenario,expected", [("stream", "中间正文"), ("auth", ""), ("visible_disconnect", "partial")])
-def test_auxiliary_prompt_uses_saved_outlet_http_without_outer_retry(peer, request, monkeypatch, scenario, expected):
-    main = request.module
-    _, _, profile, _, journal, _ = main.setup(peer, scenario)
-    row = encode_resolved_model_profile(profile, registered_references=model_service_references())
-    gateway = OpenAILLMAdapter(LLMContext(
-        model_name=profile.identity.request_model_id, base_url=profile.connection.base_url,
-        api_key="dummy-loopback", modality="llm", factory="openai",
-        tenant_id=profile.identity.tenant_id, resolved_profile=profile,
-    ))
-
-    def read(model_id, tenant_id):
-        assert model_id == 42 and tenant_id == profile.identity.tenant_id
-        return row
-
-    def resolve(record, tenant_id, **kwargs):
-        assert record is row and tenant_id == profile.identity.tenant_id
-        assert "temperature" not in kwargs and "top_p" not in kwargs
-        return gateway
-
-    for name, values in {
-        "consts.const": {"MESSAGE_ROLE": {"SYSTEM": "system", "USER": "user"},
-                         "THINK_START_PATTERN": "<think>", "THINK_END_PATTERN": "</think>"},
-        "infrastructure.rdb.model_records": {"get_model_by_model_id": read},
-        "management.services.model.adapter": {"get_llm_adapter_from_config": resolve},
-    }.items():
-        module = ModuleType(name)
-        module.__dict__.update(values)
-        monkeypatch.setitem(sys.modules, name, module)
-    path = Path(__file__).resolve().parents[3] / "backend/management/services/model/invocation.py"
-    spec = importlib.util.spec_from_file_location("_prompt_flow_d3", path)
-    prompt = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(prompt)
-    callbacks = []
-    if scenario == "stream":
-        assert prompt.call_llm_for_system_prompt(42, "hello", "system", callbacks.append,
-                                               profile.identity.tenant_id) == expected
-    else:
-        with pytest.raises(AppException):
-            prompt.call_llm_for_system_prompt(42, "hello", "system", callbacks.append, profile.identity.tenant_id)
-    assert (callbacks[-1] if callbacks else "") == expected
-    actual = main.records(journal, scenario=scenario)
-    assert len(actual) == 1
-    assert actual[0]["body"]["messages"] == [
-        {"role": "system", "content": "system"}, {"role": "user", "content": "hello"},
-    ]
-    assert actual[0]["body"]["enable_thinking"] is False
-    assert gateway._model.last_attempt_number == 1
 
 
 def test_long_text_preparation_uses_saved_outlet_real_http(peer, request, monkeypatch):

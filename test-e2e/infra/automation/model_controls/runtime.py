@@ -115,7 +115,7 @@ class RuntimeFixture:
 
     def set_outlet_defaults(self, label, values):
         from infrastructure.rdb.model_record import ModelRecord
-        from management.services.model.adapter import restore_model_snapshot
+        from nexent.core.model_service.adapters.factory import restore_model_snapshot
         from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
         from nexent.core.model_service.registry import model_service_references
         with self.storage["sessions"]() as session:

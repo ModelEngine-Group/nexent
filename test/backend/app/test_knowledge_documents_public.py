@@ -40,7 +40,7 @@ def public(mocker):
 
     index = mocker.patch.object(module, 'index_documents', new=AsyncMock(side_effect=append))
     native = mocker.patch.object(module, 'get_vector_db_core', side_effect=AssertionError('Native VDB constructed'))
-    model = mocker.patch('management.services.model.resolver.get_embedding_model_by_id', side_effect=AssertionError('SDK model constructed'))
+    model = mocker.patch('nexent.core.model_service.adapters.factory.build_adapter_fresh', side_effect=AssertionError('SDK model constructed'))
     yield SimpleNamespace(**locals())
     client.close()
 

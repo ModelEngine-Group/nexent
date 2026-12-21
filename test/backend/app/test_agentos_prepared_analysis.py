@@ -40,10 +40,9 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
     mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[raw])
     mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "agent"})
     lookup = mocker.patch.object(analysis, "get_model_by_model_id", return_value=model)
-    from management.services.model import adapter
 
-    legacy_text = mocker.patch.object(adapter, "get_llm_adapter")
-    legacy_media = mocker.patch.object(tools, "get_vlm_adapter")
+    legacy_text = mocker.patch("nexent.core.model_service.adapters.factory.build_adapter_fresh")
+    legacy_media = mocker.patch("nexent.core.model_service.adapters.factory.get_adapter_from_config")
     tool, = await tools.create_tool_config_list(7, "tenant-a", "user-a", portable_evaluation=True)
     lookup.assert_called_once_with(9, "tenant-a")
     legacy_text.assert_not_called()

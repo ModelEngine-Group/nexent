@@ -12,7 +12,7 @@ from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest
 from management.services.model.runtime_options import compile_model_runtime_profile
-from management.services.model.adapter import restore_model_snapshot
+from nexent.core.model_service.adapters.factory import restore_model_snapshot
 from test.backend.services.model_profile_helpers import legacy_record, canonical_record
 
 

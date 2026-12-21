@@ -185,10 +185,9 @@ def test_management_model_consumers_do_not_load_provider_adapters():
 
     services = Path(__file__).resolve().parents[3] / "backend/management/services"
     forbidden = (
-        "management.services.model.adapter", "management.services.model.invocation",
         "nexent.core.model_service.adapters.factory", "runtime.model",
     )
-    for domain in ("evaluation", "conversation", "knowledge_base/summary", "model/runtime_api.py",
+    for domain in ("agent/preparation", "tool", "model/resolver.py", "evaluation", "conversation", "knowledge_base/summary", "model/runtime_api.py",
                    "agent/nl2agent/resource_flow.py", "agent/nl2agent/knowledge_recommendations.py"):
         root = services / domain
         for source in [root] if root.is_file() else root.rglob("*.py"):
@@ -198,3 +197,33 @@ def test_management_model_consumers_do_not_load_provider_adapters():
                     for alias in node.names:
                         name = f"{module}.{alias.name}" if module else alias.name
                         assert not name.removeprefix("backend.").startswith(forbidden), (source, name)
+
+
+@pytest.mark.parametrize("name, named", [("dify_search", True), ("datamate_search", False)])
+def test_validation_reranker_uses_versioned_agentos_call(mocker, name, named):
+    from management.services.tool import validation
+    from infrastructure.rdb import model_bindings
+
+    record = {"model_id": 7, "model_type": "rerank", "update_time": "v1", "api_key": "private"}
+    lookup = mocker.patch.object(model_bindings, "find_named_rerank_record", return_value=record if named else None)
+    default = mocker.patch.object(model_bindings, "get_bound_model", return_value=record)
+    result = [{"index": 1, "relevance_score": 0.9}]
+    api = mocker.patch.object(client, "_model_client").return_value
+    api.invoke_model = AsyncMock(return_value=SimpleNamespace(output=result))
+
+    class SearchTool:
+        def __init__(self, rerank, rerank_model_name, rerank_model):
+            self.model = rerank_model
+
+        def forward(self, query):
+            return self.model.rerank(query, ["a", "b"], 1)
+
+    mocker.patch.object(validation, "_get_tool_class_by_name", return_value=SearchTool)
+    params = {"rerank": True, "rerank_model_name": "repo/name"}
+    assert validation._validate_local_tool(name, {"query": "q"}, params, TENANT, USER) == result
+    lookup.assert_called_once_with(TENANT, "repo/name")
+    assert default.call_count == int(not named)
+    payload, user, tenant = api.invoke_model.await_args.args
+    assert (user, tenant, payload.operation, payload.model_id, payload.expected_revision) == (USER, TENANT, "rerank", 7, "v1")
+    assert payload.input.documents == ["a", "b"] and payload.options.top_n == 1
+    assert "private" not in payload.model_dump_json()

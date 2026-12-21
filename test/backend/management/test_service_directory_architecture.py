@@ -324,12 +324,10 @@ MIGRATED_MODULES = {
     'model/catalog.py',
     'model/reasoning.py',
     'model/registry.py',
-    'model/adapter.py',
     'model/runtime_api.py',
     'model/capacity.py',
     'model/commands.py',
     'model/creator_snapshot.py',
-    'model/invocation.py',
     'model/legacy_snapshot.py',
     'model/management.py',
     'model/metadata.py',
@@ -392,7 +390,7 @@ MIGRATED_MODULES = {
     'tool/discovery.py',
     'tool/knowledge_validation.py',
     'tool/langchain.py',
-    'tool/text_validation.py',
+    'tool/analysis_validation.py',
     'tool/validation.py',
 }
 

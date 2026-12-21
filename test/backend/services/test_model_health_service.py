@@ -44,7 +44,7 @@ _MOCKED_MODULE_NAMES = (
     "nexent.monitor",
     "services",
     "nexent.core.models.voice",
-    "management.services.model.adapter",
+    "nexent.core.model_service.adapters.factory",
     "nexent.core.model_service.adapters.factory",
 )
 _MISSING_MODULE = object()
@@ -111,13 +111,7 @@ sys.modules['nexent.core.models.rerank_model'] = rerank_module
 # Mock services packages
 sys.modules['services'] = MockModule()
 sys.modules['nexent.core.models.voice'] = MockModule()
-# model_health_service imports build_adapter_fresh
-# from the real management.services.model.adapter since the gateway bridge landed;
-# the blanket ``services`` mock above shadows it, so expose a mock submodule
-# (tests that exercise the VLM/LLM paths patch the name on model_health_service
-# directly, so the mock's attribute values are never used).
-sys.modules['management.services.model.adapter'] = MockModule()
-sys.modules['nexent.core.model_service.adapters.factory'] = sys.modules['management.services.model.adapter']
+sys.modules['nexent.core.model_service.adapters.factory'] = MockModule()
 
 # Define the ModelConnectStatusEnum for testing
 

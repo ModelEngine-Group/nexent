@@ -48,17 +48,12 @@ def execute_tool(payload, actor, scope):
     if _knowledge_binding(payload.tool):
         config = materialize_knowledge_search([payload.tool], actor)[payload.tool.tool_id]
     else:
-        kind, _ = EvaluationAnalysisTool.binding_identity(payload.tool.tool_id)
-        if kind is not EvaluationAnalysisTool.TEXT:
-            raise ValueError("Unsupported tool invocation")
         config = materialize_analysis_tools(
             [payload.tool], actor, run_id=payload.run_id, cancellation_scope=scope
         )[payload.tool.tool_id]
     set_monitoring_context(tenant_id=actor.tenant_id)
-    set_monitoring_operation(
-        "tool_validation",
-        display_name=getattr(config.metadata.get("llm_model"), "display_name", None),
-    )
+    model = config.metadata.get("llm_model") or config.metadata.get("vlm_model")
+    set_monitoring_operation("tool_validation", display_name=getattr(model, "display_name", None))
     observer = MessageObserver(lang=payload.language)
     resources = ToolResources()
     resources.observer = observer
@@ -81,8 +76,11 @@ def create_tool_router(manager=runtime_thread_manager):
                 if payload.tool.version != "2" or payload.tool.credential_ref is not None:
                     raise ValueError("Unsupported knowledge binding")
                 KnowledgeToolInput.model_validate(payload.inputs)
-            elif EvaluationAnalysisTool.binding_identity(payload.tool.tool_id)[0] is not EvaluationAnalysisTool.TEXT:
-                raise ValueError("Unsupported tool invocation")
+            else:
+                # Allow only canonical analysis tools for standalone validation.
+                EvaluationAnalysisTool(payload.tool.tool_id)
+                if payload.tool.version != "1" or payload.tool.credential_ref is not None:
+                    raise ValueError("Unsupported analysis binding")
         except (ValidationError, ValueError):
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
 

@@ -48,7 +48,6 @@ test/backend/
 │   └── ...
 ├── utils/                 # Utility function tests
 │   ├── test_langchain_utils.py
-│   ├── test_llm_utils.py
 │   └── test_prompt_template_utils.py
 └── test_*.py              # Root-level integration-style tests (LLM integration, runtime services, etc.)
 ```

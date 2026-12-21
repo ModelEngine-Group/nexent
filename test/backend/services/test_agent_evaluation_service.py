@@ -428,10 +428,6 @@ _utils_eval_run_module.refresh_evaluation_case_reason = MagicMock()
 sys.modules["utils.evaluation_run"] = _utils_eval_run_module
 _utils_pkg.evaluation_run = _utils_eval_run_module
 
-_utils_llm_module = MagicMock()
-_utils_llm_module.call_llm_for_system_prompt = MagicMock()
-sys.modules["management.services.model.invocation"] = _utils_llm_module
-_utils_pkg.llm_utils = _utils_llm_module
 
 # management.services.agent.profile is imported lazily inside _generate_test_queries.
 # Declare fetch_agent_profile so set_import_attribute can patch it later.
@@ -1546,9 +1542,8 @@ class TestGenerateFriendlyErrorMessage:
     def test_returns_llm_response_when_openai_succeeds(
         self, service_module, monkeypatch
     ):
-        """When call_llm_for_system_prompt returns content, return it."""
+        """Return the friendly message from the Runtime worker."""
 
-        # The service calls call_llm_for_system_prompt (not openai directly).
         # Mock it to return a non-empty string so the helper returns it.
         bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='Friendly error from LLM'))
         bind_import_attribute(service_module, 'load_prompt', MagicMock(return_value={'USER_PROMPT': 'test', 'SYSTEM_PROMPT': 'test'}))

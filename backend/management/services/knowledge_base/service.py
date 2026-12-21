@@ -18,7 +18,6 @@ from management.services.knowledge_base.common import (
     ALLOWED_CHUNK_FIELDS,
     KnowledgeBaseNeedsModelConfigError,
     _rethrow_or_plain,
-    get_embedding_model_by_index_name,
     get_vector_db_core,
     logger,
 )
@@ -30,7 +29,6 @@ from nexent.vector_database.base import VectorDatabaseCore
 __all__ = (
     "ALLOWED_CHUNK_FIELDS",
     "KnowledgeBaseNeedsModelConfigError",
-    "get_embedding_model_by_index_name",
     "get_vector_db_core",
     "_rethrow_or_plain",
     "logger",
