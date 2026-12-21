@@ -12,6 +12,7 @@ change:
     - Check named usage against the active tenant directory, including search, pagination, covered zero, and missing data.
     - Check compaction publication scope, retry after a storage error, cancellation, and owned-resource cleanup.
     - Exercise the companion Management repository lookup and SDK execution timing and model call paths.
+    - Synchronize Docker MCP log cancellation with stream closure to verify it discards a late chunk.
     reason: The existing tests cover exact percentile arithmetic, origin attribution, and compaction handoff. The
       additional tests cover isolated route handling, read policy, and worker lifecycle branches.
     test_selectors:
@@ -23,6 +24,7 @@ change:
     - test/backend/ops/test_monitoring_writer.py
     - test/backend/runtime/test_compaction_monitoring.py
     - test/backend/database/test_user_identity_db.py
+    - test/backend/management/test_mcp_container_log_cancellation.py
     - test/sdk/monitor/test_run_timing.py
     - test/sdk/core/models/test_openai_long_context_model.py
   affected_features:
