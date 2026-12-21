@@ -25,6 +25,7 @@ class SandboxRunState:
         self._writer = None
         self._generation = None
         self._pending = {}
+        self.last_append = None
 
     def pin_generation(self, generation):
         with self._lock:

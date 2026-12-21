@@ -151,6 +151,34 @@ def test_active_stream_bounds_leave_execution_unknown_without_replay(process, mo
     ws.close.assert_called_once()
 
 
+def test_isolated_launcher_does_not_use_environment_wrapper(process):
+    adapter, _, ws, stream = process
+    dispatch, scope = Mock(), Mock()
+    argv = ['/usr/local/bin/python3', '-I', '-S', '-B', '/usr/local/libexec/nexent/launcher.py', '{}']
+    result = adapter.run(argv, cwd='/', env={}, timeout_seconds=2, launcher=dispatch, cancellation_scope=scope)
+    assert stream.call_args.kwargs['command'] == ['/usr/bin/timeout', '--signal=TERM', '--kill-after=2', '2.0', *argv]
+    dispatch.start.assert_called_once_with()
+    dispatch.finish.assert_called_once_with(7)
+    scope.register_closer.call_args.args[0]()
+    ws.write_stdin.assert_called_once_with(b"0")
+    scope.unregister_closer.assert_called_once_with(scope.register_closer.return_value)
+    assert (result.stdout, result.stderr) == (b'out', b'error')
+
+
+@pytest.mark.parametrize('in_loop', [True, False])
+def test_launcher_response_limit_includes_trailing_stderr(process, in_loop):
+    adapter, _, ws, stream = process
+    dispatch = Mock()
+    ws.is_open.return_value = in_loop
+    ws.read_stderr.return_value = b'x' * (512 * 1024)
+    argv = ['/usr/local/bin/python3', '-I', '-S', '-B', '/usr/local/libexec/nexent/launcher.py', '{}']
+    with pytest.raises(RuntimeError, match='bounded'):
+        adapter.run(argv, cwd='/', env={}, timeout_seconds=2, launcher=dispatch)
+    dispatch.finish.assert_not_called()
+    stream.assert_called_once()
+    ws.close.assert_called_once()
+
+
 _SKILL = ['/usr/local/bin/python3', '-I', '-S', '-B', '/usr/local/libexec/nexent/task_guard.py',
           '/mnt/nexent/workdir/user/' + 'a' * 32, '5', 'python', 'task.py']
 
@@ -208,6 +236,73 @@ def test_lost_skill_checks_only_its_session_and_never_replays(process, proof):
         probe = stream.call_args.kwargs['command']
         assert 'task.py' not in str(probe)
         assert probe[-2:] == ['31', '42']
+
+
+def test_invalid_isolated_request_never_dispatches(process):
+    adapter, _, _, stream = process
+    dispatch = Mock()
+    with pytest.raises(ValueError):
+        adapter.run(['python', '-c', 'pass'], cwd='/', env={}, timeout_seconds=2, launcher=dispatch)
+    dispatch.start.assert_not_called()
+    stream.assert_not_called()
+
+
+def test_mutation_handshake_never_blocks_waiting_for_stderr(process):
+    adapter, _, ws, stream = process
+    dispatch = Mock()
+    channel = dispatch.channel
+    channel.receive.return_value = b""
+    ws.read_stderr.return_value = b""
+    ws.read_stdout.return_value = b"READY\n"
+    argv = ['/usr/local/bin/python3', '-I', '-S', '-B', '/usr/local/libexec/nexent/launcher.py', '{}']
+    adapter.run(argv, cwd='/', env={}, timeout_seconds=2, launcher=dispatch, mutation=channel)
+    assert stream.call_args.kwargs["stdin"] is True
+    ws.read_stdout.assert_called_once_with(timeout=0)
+    ws.read_stderr.assert_called_once_with(timeout=0)
+    channel.send_body.assert_called_once_with(ws.write_stdin)
+    channel.receive.assert_called_once_with(b"READY\n", ws.write_stdin)
+
+
+def test_lost_launcher_keeps_runtime_process_holder_for_reconciliation(process):
+    adapter, _, ws, _ = process
+    dispatch = Mock()
+    lifetime = adapter.run_lifecycle = Mock()
+    ws.returncode = None
+    argv = ['/usr/local/bin/python3', '-I', '-S', '-B', '/usr/local/libexec/nexent/launcher.py', '{}']
+    with pytest.raises(RuntimeError, match='definitive exit'):
+        adapter.run(argv, cwd='/', env={}, timeout_seconds=2, launcher=dispatch)
+    dispatch.defer_process_finish.assert_called_once_with(lifetime, lifetime.begin.return_value)
+    lifetime.unknown.assert_called_once_with(lifetime.begin.return_value)
+    lifetime.finish.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [130, None])
+def test_cancelled_native_read_drains_one_stop_before_reporting_exit(process, status):
+    from concurrent.futures import CancelledError
+
+    from nexent.core.agents.sandbox.commands import LAUNCHER
+    from nexent.core.concurrency import RunCancellationScope
+
+    adapter, _, ws, stream = process
+    scope, dispatch = RunCancellationScope(), Mock()
+    ws.is_open.side_effect = [True, True, False]
+    ws.update.side_effect = lambda **kwargs: scope.cancel()
+    ws.returncode = status
+
+    def check():
+        if scope.cancelled:
+            raise CancelledError
+
+    adapter.check_cancelled = check
+    with pytest.raises(CancelledError if status else RuntimeError):
+        adapter.run([*LAUNCHER, "{}"], cwd="/", env={}, timeout_seconds=5, launcher=dispatch,
+                    cancellation_scope=scope)
+    ws.write_stdin.assert_called_once_with(b"0")
+    assert stream.call_count == 1 and stream.call_args.kwargs["stdin"] is True
+    if status:
+        dispatch.finish.assert_called_once_with(status)
+    else:
+        dispatch.finish.assert_not_called()
 
 
 @pytest.mark.parametrize("case", ["stopped", "running", "expired", "timeout", "lost"])

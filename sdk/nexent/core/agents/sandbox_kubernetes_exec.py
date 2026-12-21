@@ -115,7 +115,8 @@ class KubernetesProcessAdapter:
             return False
 
     def run(self, argv: Sequence[str], *, cwd: str, env: Mapping[str, str],
-            timeout_seconds: float, stop_on_cancel=False) -> ScriptProcessResult:
+            timeout_seconds: float, launcher=None, cancellation_scope=None, mutation=None,
+            stop_on_cancel=False) -> ScriptProcessResult:
         if (not argv or isinstance(argv, str) or any(not isinstance(v, str) or '\0' in v for v in argv)
                 or not argv[0] or not PurePosixPath(cwd).is_absolute() or '\0' in cwd
                 or not isinstance(timeout_seconds, (int, float)) or isinstance(timeout_seconds, bool)
@@ -123,14 +124,26 @@ class KubernetesProcessAdapter:
                 or any(not isinstance(k, str) or not k or '=' in k or '\0' in k
                        or not isinstance(v, str) or '\0' in v for k, v in env.items())):
             raise ValueError('Invalid sandbox process parameters')
+        if stop_on_cancel and (launcher is not None or cancellation_scope is not None):
+            raise ValueError("Task control requires exclusive stdin")
+        if mutation is not None and (launcher is None or getattr(launcher, "channel", None) is not mutation):
+            raise ValueError('Unbound mutation channel')
         self.check_cancelled()
         tracked = stop_on_cancel and self.run_lifecycle is not None and tuple(argv[:5]) == _GUARD
         if tracked:
             argv = [*argv[:7], '--confirm-session', *_GUARD[:4], '-c', _SKILL_EXEC, *argv[7:]]
         timeout = ['--signal=TERM', '--kill-after=2', str(float(timeout_seconds))]
-        payload = json.dumps({'argv': list(argv), 'cwd': cwd, 'env': dict(env)}, separators=(',', ':'))
-        command = ['timeout', *timeout, 'python', '-c', _EXEC, payload]
-        limit = 16 * 1024 * 1024
+        if launcher is not None:
+            from nexent.core.agents.sandbox.commands import LAUNCHER, RESPONSE_LIMIT
+
+            if cwd != '/' or env or tuple(argv[:-1]) != LAUNCHER:
+                raise ValueError('Invalid isolated launcher')
+            command = ['/usr/bin/timeout', *timeout, *argv]
+            limit = RESPONSE_LIMIT
+        else:
+            payload = json.dumps({'argv': list(argv), 'cwd': cwd, 'env': dict(env)}, separators=(',', ':'))
+            command = ['timeout', *timeout, 'python', '-c', _EXEC, payload]
+            limit = 16 * 1024 * 1024
         # Closing the exec socket does not promise process-tree termination. GNU
         # timeout bounds the remote command independently of a disconnected caller.
         deadline = time.monotonic() + timeout_seconds + 5
@@ -144,14 +157,15 @@ class KubernetesProcessAdapter:
                 pin = {'generation': self.generation, 'service_uid': service['metadata']['uid'],
                        'certificate': self.gateway.tls_client.ca_file.read_text(encoding='ascii')}
             holder = self.run_lifecycle.begin('process') if self.run_lifecycle is not None else None
-            ws, attempted, exited = None, False, False
+            ws, token, attempted, exited = None, None, False, False
             stdout, stderr = bytearray(), bytearray()
             reference = None
             header = bytearray()
 
             def drain():
                 nonlocal reference
-                # Only update() may wait. A Skill awaiting confirmation may have no stderr.
+                # Only update() may wait. A launcher waiting for the decision
+                # on stdin normally produces no stderr at all.
                 out, err = ws.read_stdout(timeout=0), ws.read_stderr(timeout=0)
                 if tracked and reference is None:
                     line, sep, out = out.partition(b'\n')
@@ -167,30 +181,39 @@ class KubernetesProcessAdapter:
                             ws.write_stdin(b'1')
                         else:
                             raise RuntimeError('Invalid shared Skill identity')
+                if mutation is not None:
+                    out = mutation.receive(out, ws.write_stdin)
                 if len(stdout) + len(stderr) + len(out) + len(err) > limit:
                     raise RuntimeError('Sandbox exec output exceeds the bounded control response')
                 stdout.extend(out)
                 stderr.extend(err)
 
             try:
+                if launcher is not None:
+                    launcher.start()
                 # The request may commit remotely even if opening its stream fails.
                 attempted = True
                 self.execution_pending = stop_on_cancel
                 ws = stream(api.connect_get_namespaced_pod_exec, self.backend.resource_name(self.owner),
                             self.owner.namespace, container='sandbox', command=command,
-                            stderr=True, stdout=True, stdin=stop_on_cancel, tty=False, binary=True,
+                            stderr=True, stdout=True, stdin=launcher is not None or stop_on_cancel, tty=False, binary=True,
                             _preload_content=False, _request_timeout=min(10, timeout_seconds + 5))
+                if mutation is not None:
+                    mutation.send_body(ws.write_stdin)
+                elif cancellation_scope is not None:
+                    token = cancellation_scope.register_closer(lambda: ws.write_stdin(b"0"))
                 cancelled = None
                 while ws.is_open():
-                    if cancelled is None:
+                    if mutation is None and cancelled is None:
                         try:
                             self.check_cancelled()
                         except BaseException as exc:
-                            if not stop_on_cancel:
+                            if not stop_on_cancel and launcher is None:
                                 raise
                             # Keep draining until the original exec confirms exit.
                             cancelled = exc
-                            ws.write_stdin(b"0")
+                            if token is None:
+                                ws.write_stdin(b"0")
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError('Sandbox exec transport deadline exceeded; effects may be incomplete')
@@ -201,13 +224,18 @@ class KubernetesProcessAdapter:
                 if type(exit_code) is not int or not 0 <= exit_code <= 255:
                     raise RuntimeError('Sandbox exec closed without a definitive exit status')
                 exited = True
+                if launcher is not None:
+                    launcher.finish(exit_code)
                 self.execution_pending = False
+
                 self._assert_generation(api)
                 if cancelled is not None:
                     raise cancelled
                 return ScriptProcessResult(bytes(stdout), bytes(stderr), exit_code)
             finally:
                 try:
+                    if token is not None:
+                        cancellation_scope.unregister_closer(token)
                     if ws is not None:
                         ws.close()
                 finally:
@@ -216,4 +244,6 @@ class KubernetesProcessAdapter:
                             self.execution_pending = False
                             self.run_lifecycle.finish(holder)
                         else:
+                            if launcher is not None:
+                                launcher.defer_process_finish(self.run_lifecycle, holder)
                             self.run_lifecycle.unknown(holder)

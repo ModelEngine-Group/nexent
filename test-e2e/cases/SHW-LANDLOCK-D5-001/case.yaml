@@ -1,0 +1,56 @@
+schema_version: '1.0'
+stage: D5
+module: RUNTIME-SANDBOX
+case:
+  case_id: SHW-LANDLOCK-D5-001
+  feature_id: SHW-001
+  business_rule_ids: [SHW-R02, SHW-R04]
+  title: Verify non-root sandbox read and write grants on a real runc mount
+  type: SECURITY
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify SH-T02 with a mounted synthetic pair of runs on each local sandbox image.
+  preconditions:
+    - Linux Docker engine with runc, Landlock ABI 3 or newer and local v2.9.1 lightweight and full images.
+  test_data:
+    profile: Isolated real containers without networking or deployed services
+    files: Synthetic input and output files, a foreign run, links, FIFO and a replaceable directory
+  steps:
+    - order: 1
+      action: Apply the launcher layer, run the fixed native programs and check that the selected child cannot read a foreign file or start an unselected executable.
+      expected: Non-root UID, protected program, confirmed exit, bounded output and separate diagnostics.
+    - order: 2
+      action: Compare direct access before and after installing the actual read and write rules. Verify inherited descriptors, creation, truncation, append, deletion and cross-run moves.
+      expected: The other run is accessible before restriction and denied afterwards. No protected file changes or retained unrelated descriptors.
+    - order: 3
+      action: Exercise symlinks, hard links, a FIFO, a replaced directory and privileged invocation. Check protected data and release owned resources.
+      expected: All unsafe requests fail closed. Neither run is modified by a rejected read. Cleanup succeeds.
+  expected_results:
+    - Both image layers support authorized read operations and reject privileged invocation.
+    - Actual kernel restrictions deny unauthorized access and the launcher rejects unsafe file objects.
+  forbidden_side_effects:
+    - No unrelated resources touched or owned containers, volumes or image tags left behind.
+    - No foreign data in launcher output or mutation of the protected files.
+  risk_type: SECURITY
+  risk: A same-UID sandbox process reads across runs or changes data during a read.
+  condition: [Two synthetic workspaces with the same execution UID on an isolated Docker volume.]
+  metrics: [Landlock ABI, execution UID, denied operation count, exit statuses]
+  thresholds: [Zero unauthorized reads and writes, zero leaked fixture resources]
+  recovery_expectations: [Fail closed and release only uniquely named fixture resources.]
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+    timeout_seconds: 300
+  acceptance:
+    - id: AC-01
+      description: Protected image entry, authorized operation and cleanup.
+      steps: [1, 3]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Real kernel enforcement and descriptor-safe denial under runc.
+      steps: [2, 3]
+      expected_results: [2]
+      forbidden_side_effects: [2]
