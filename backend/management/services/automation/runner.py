@@ -10,8 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.monitoring_usage import PreparedTokenOrigin
-from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
+from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun, PreparedTokenOrigin
 from contracts.automation import AutomationRunStatus
 from contracts.automation_ingress import AutomationPreparedSource
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS

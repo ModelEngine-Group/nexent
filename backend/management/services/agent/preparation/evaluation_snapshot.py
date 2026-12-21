@@ -9,9 +9,9 @@ from uuid import uuid4
 
 from contracts.conversation import format_annotations_for_llm
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.monitoring_usage import PreparedTokenOrigin
 from contracts.agentos import (
     AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun,
+    PreparedTokenOrigin,
 )
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (

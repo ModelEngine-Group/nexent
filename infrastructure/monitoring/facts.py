@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from contracts.monitoring_usage import UsageOrigin
+from contracts.identity import UsageOrigin
 from infrastructure.monitoring.contracts import MAX_LONG, Fact, McpServerType, Outcome
 
 

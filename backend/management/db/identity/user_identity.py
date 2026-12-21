@@ -5,35 +5,9 @@ from typing import Dict, Iterable, Optional
 
 from sqlalchemy import select
 
+from infrastructure.rdb.account_access import get_cas_identities as get_cas_identities
 from infrastructure.rdb.client import get_db_session
 from management.db.agent.models import AgentInfo, AgentRepository
-from management.db.identity.models import UserOAuthAccount, UserTenant
-
-
-def get_cas_identities(user_ids: Iterable[str]) -> Dict[str, Dict[str, str]]:
-    """Return active CAS names and canonical emails in one bounded query."""
-    ids = sorted({value for value in user_ids if isinstance(value, str) and value})
-    if not ids:
-        return {}
-    statement = (
-        select(UserOAuthAccount.user_id, UserOAuthAccount.provider_username, UserTenant.user_email)
-        .join(UserTenant, UserTenant.user_id == UserOAuthAccount.user_id)
-        .where(
-            UserOAuthAccount.user_id.in_(ids),
-            UserOAuthAccount.provider == "cas",
-            UserOAuthAccount.delete_flag == "N",
-            UserTenant.delete_flag == "N",
-        )
-        .order_by(UserOAuthAccount.oauth_account_id.asc())
-    )
-    with get_db_session() as session:
-        rows = session.execute(statement).all()
-        identities = {}
-        for user_id, username, email in rows:
-            name = (username or "").strip()
-            if name and user_id not in identities:
-                identities[user_id] = {"cas_username": name, "email": (email or "").strip()}
-        return identities
 
 
 def get_repository_agent_identity_ids(repository_ids: Iterable[int]) -> Dict[int, Dict[str, Optional[str]]]:

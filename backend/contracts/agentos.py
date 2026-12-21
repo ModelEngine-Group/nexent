@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
 
 from contracts.model import WorkbenchGenerationConfig
-from contracts.monitoring_usage import PreparedTokenOrigin
+from contracts.identity import UsageOrigin
 from contracts.runtime_metadata import validate_runtime_metadata
 
 NAMESPACE = "/internal/agentos/"
@@ -726,6 +726,12 @@ class PreparedConversationHistory(RunSpecModel):
     conversation_turns: list[PreparedHistoryTurn] = Field(default_factory=list)
     display_previous_summary: Literal[True] | None = None
     pending_history_summary_message_id: PositiveInt | None = None
+
+
+class PreparedTokenOrigin(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source: UsageOrigin
+    source_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PreparedConversationScope(AgentRunReference):

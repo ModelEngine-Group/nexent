@@ -7,6 +7,7 @@ from unittest.mock import Mock
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
 from sqlalchemy.orm import Session, registry
 
+from infrastructure.rdb import account_access
 from management.db.identity import user_identity as identity_db
 
 
@@ -39,8 +40,8 @@ def test_active_cas_bindings_only_and_no_writes(monkeypatch):
     account_model = type("Account", (), {})
     mapper_registry.map_imperatively(user_model, users)
     mapper_registry.map_imperatively(account_model, accounts)
-    monkeypatch.setattr(identity_db, "UserTenant", user_model)
-    monkeypatch.setattr(identity_db, "UserOAuthAccount", account_model)
+    monkeypatch.setattr(account_access, "UserTenant", user_model)
+    monkeypatch.setattr(account_access, "UserOAuthAccount", account_model)
     statements = []
     with Session(engine) as session:
         original_execute = session.execute
@@ -56,8 +57,8 @@ def test_active_cas_bindings_only_and_no_writes(monkeypatch):
         def db_session():
             yield session
 
-        monkeypatch.setattr(identity_db, "get_db_session", db_session)
-        result = identity_db.get_cas_identities(["a", "a", "b", "blank", "local", "removed", "deleted", None])
+        monkeypatch.setattr(account_access, "get_db_session", db_session)
+        result = account_access.get_cas_identities(["a", "a", "b", "blank", "local", "removed", "deleted", None])
     assert result == {
         "a": {"cas_username": "同名", "email": "a@test"},
         "b": {"cas_username": "同名", "email": "b@test"},
@@ -68,8 +69,8 @@ def test_active_cas_bindings_only_and_no_writes(monkeypatch):
 
 def test_empty_identity_ids_skip_database(monkeypatch):
     session = Mock()
-    monkeypatch.setattr(identity_db, "get_db_session", session)
-    assert identity_db.get_cas_identities([None, "", 42]) == {}
+    monkeypatch.setattr(account_access, "get_db_session", session)
+    assert account_access.get_cas_identities([None, "", 42]) == {}
     session.assert_not_called()
 
 

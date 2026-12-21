@@ -7,7 +7,6 @@ from sqlalchemy import (
     Integer,
     Sequence,
     String,
-    UniqueConstraint,
 )
 
 
@@ -18,6 +17,7 @@ from infrastructure.rdb.account_record import (
     RolePermission as RolePermission,
     TenantGroupUser as TenantGroupUser,
     UserAccount as UserAccount,
+    UserOAuthAccount as UserOAuthAccount,
     UserTenant as UserTenant,
     TenantGroupInfo as TenantGroupInfo,
 )
@@ -102,35 +102,6 @@ class UserTokenInfo(TableBase):
     access_key = Column(String(100), nullable=False, doc="Access Key (AK)")
     user_id = Column(String(100), nullable=False,
                      doc="User ID who owns this token")
-
-
-class UserOAuthAccount(TableBase):
-    __tablename__ = "user_oauth_account_t"
-    __table_args__ = (
-        UniqueConstraint("provider", "provider_user_id",
-                         name="uq_oauth_provider_user"),
-        {"schema": SCHEMA},
-    )
-
-    oauth_account_id = Column(
-        Integer,
-        Sequence("user_oauth_account_t_oauth_account_id_seq", schema=SCHEMA),
-        primary_key=True,
-        nullable=False,
-        doc="OAuth account ID, primary key",
-    )
-    user_id = Column(String(100), nullable=False, doc="Platform user UUID")
-    provider = Column(
-        String(30), nullable=False, doc="OAuth provider name: github, wechat, gde, link_app"
-    )
-    provider_user_id = Column(
-        String(200), nullable=False, doc="User ID from the OAuth provider"
-    )
-    provider_email = Column(
-        String(255), doc="Email address from the OAuth provider")
-    provider_username = Column(
-        String(200), doc="Display name from the OAuth provider")
-    tenant_id = Column(String(100), doc="Tenant ID at time of linking")
 
 
 class UserCasSession(TableBase):

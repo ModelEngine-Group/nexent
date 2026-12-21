@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
+from contracts.agentos import AgentRunReference, AgentStop, BackgroundRun, PreparedTokenOrigin, TrackedBackgroundResult
 from infrastructure.agentos_identity import ServicePrincipal
 from management.db.conversation.prepared_turn import SavedUserTurn
 from management.services.agent import background, runtime_client
@@ -68,7 +68,11 @@ def dispatch(mocker):
 
 
 @pytest.mark.asyncio
-async def test_background_pins_source_configuration_and_projection_before_agent_run(dispatch):
+@pytest.mark.parametrize("task_id", [None, 73])
+async def test_background_pins_source_configuration_and_projection_before_agent_run(dispatch, task_id):
+    if task_id is not None:
+        dispatch.record["task_id"] = task_id
+
     async def start(snapshot, user, tenant):
         assert snapshot is dispatch.compile.return_value and (user, tenant) == ("actor", "tenant")
         assert dispatch.writes == [{"projection_message_index": 9, "projection_memory_agent_id": 2}]
@@ -82,6 +86,7 @@ async def test_background_pins_source_configuration_and_projection_before_agent_
     assert (reference, user, tenant) == (REFERENCE, "actor", "tenant")
     assert dispatch.compile.await_args.kwargs == {
         "current_user_message_id": 23, "automation_execution": True,
+        "token_origin": PreparedTokenOrigin(source="scheduled_task", source_id=str(task_id) if task_id else None),
     }
     dispatch.source.assert_called_once_with(42, "actor", "tenant", 23, "hello", None)
     dispatch.lookup.assert_called_once_with(REFERENCE.run_id, "tenant", "actor", conversation_id=42)

@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringCo
 from contracts.roles import normalize_roles
 
 
+UsageOrigin = Literal["interactive", "scheduled_task", "api_key", "system", "unknown"]
+
+
 # User authentication related request models
 class UserSignUpRequest(BaseModel):
     """User registration request model"""

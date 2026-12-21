@@ -5,9 +5,9 @@ from collections import defaultdict
 
 from sqlalchemy import select
 
+from infrastructure.rdb.account_access import get_cas_identities
 from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from infrastructure.rdb.client import get_db_session
-from management.services.permission.identity.display import get_cas_identities
 from ops.monitoring.query import days_inclusive, token_usage_snapshot
 from ops.monitoring.token_usage import summarize_usage_values
 

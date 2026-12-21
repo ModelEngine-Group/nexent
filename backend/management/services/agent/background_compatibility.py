@@ -2,8 +2,7 @@
 """Own standard execution for old background callers without an automation source."""
 
 from contracts.agent import AgentRequest
-from contracts.monitoring_usage import PreparedTokenOrigin
-from contracts.agentos import AgentRunReference, TrackedBackgroundResult
+from contracts.agentos import AgentRunReference, PreparedTokenOrigin, TrackedBackgroundResult
 from contracts.conversation import MessageSource
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.exceptions import (
