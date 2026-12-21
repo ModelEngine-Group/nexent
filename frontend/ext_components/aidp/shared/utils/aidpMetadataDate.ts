@@ -1,13 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import dayjs, { type Dayjs } from "dayjs";
-
 import utc from "dayjs/plugin/utc";
 
 dayjs.extend(utc);
 
 export const METADATA_DATE_FORMAT = "YYYY-MM-DD HH:mm:ss";
-const AIDP_OFFSET_MINUTES = 8 * 60;
+const AIDP_OFFSET_HOURS = 8;
 export const metadataDatePickerProps = {
   format: METADATA_DATE_FORMAT,
   showTime: { defaultOpenValue: dayjs().startOf("day") },
@@ -41,9 +40,11 @@ export function parseAidpMetadataDate(value: unknown): Dayjs | null {
     !validMetadataDate(value)
   )
     return null;
+  // The picker works with calendar components. Keep them in UTC mode so
+  // browser time zones and daylight saving cannot shift the displayed wall time.
   return typeof value === "number"
-    ? dayjs.utc(value * 1000).utcOffset(AIDP_OFFSET_MINUTES)
-    : dayjs.utc(value.trim()).utcOffset(AIDP_OFFSET_MINUTES, true);
+    ? dayjs.utc(value * 1000).add(AIDP_OFFSET_HOURS, "hour")
+    : dayjs.utc(value.trim());
 }
 
 export const formatAidpMetadataDate = (value: unknown): string =>
@@ -53,7 +54,7 @@ export const formatAidpMetadataDate = (value: unknown): string =>
 export const metadataDateSeconds = (date: Dayjs): number =>
   dayjs
     .utc(date.format(METADATA_DATE_FORMAT))
-    .utcOffset(AIDP_OFFSET_MINUTES, true)
+    .subtract(AIDP_OFFSET_HOURS, "hour")
     .unix();
 
 /** Format a metadata value according to its ontology field type. */

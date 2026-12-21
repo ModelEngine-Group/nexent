@@ -109,13 +109,13 @@ export function isValidFilterCondition(condition: AidpFilterCondition) {
   )
     return false;
   if (type === "number") return !numericInputError(value, "metadata");
-  if (type === "date")
+  if (type === "date") {
+    const date = parseAidpMetadataDate(value);
     return (
-      !!parseAidpMetadataDate(value) &&
-      (value.length === 10 || value.length === METADATA_DATE_FORMAT.length) &&
-      !value.includes("/") &&
-      !value.includes("T")
+      date?.format("YYYY-MM-DD") === value ||
+      date?.format(METADATA_DATE_FORMAT) === value
     );
+  }
   return !exceedsFilterLength(condition, value);
 }
 

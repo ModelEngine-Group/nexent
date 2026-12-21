@@ -77,8 +77,17 @@ function parseMetadataDraft(
   t: TFunction
 ): AidpMetadataRow[] | string {
   let parsed: unknown;
+  // Compare against the numeric token before JSON.parse rounds it to a double.
+  const numberSources = new Map<string, string>();
   try {
-    parsed = JSON.parse(jsonDraft);
+    parsed = JSON.parse(
+      jsonDraft,
+      (key, value, context?: { source?: string }) => {
+        if (typeof value === "number" && context?.source)
+          numberSources.set(key, context.source);
+        return value;
+      }
+    );
   } catch {
     return t("aidpKnowledge.chunkMetadataJsonInvalid");
   }
@@ -107,7 +116,10 @@ function parseMetadataDraft(
       if (field.field_type === "number") {
         if (typeof raw !== "number" || !Number.isFinite(raw))
           return t("aidpKnowledge.chunkMetadataInvalidNumber", { field: key });
-        const error = numericInputError(String(raw), "metadata");
+        const error = numericInputError(
+          numberSources.get(key) ?? String(raw),
+          "metadata"
+        );
         if (error) return t(error);
       }
     }

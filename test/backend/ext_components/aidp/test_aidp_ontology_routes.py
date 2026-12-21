@@ -699,9 +699,9 @@ def test_metadata_json_keeps_number_values_and_strings():
             adapter.validate_python({"year": invalid})
 
 
-@pytest.mark.parametrize("field_type", [ontology_validation.MetadataFieldName, ontology_validation.MetadataKey])
+@pytest.mark.parametrize("field_type", ["MetadataFieldName", "MetadataKey"])
 def test_metadata_field_limit_is_inclusive_utf8_bytes(field_type):
-    adapter = TypeAdapter(field_type)
+    adapter = TypeAdapter(getattr(ontology_validation, field_type))
     for name in ("a" * 64, "中" * 21 + "a"):
         assert adapter.validate_python(name) == name
         with pytest.raises(ValidationError):
