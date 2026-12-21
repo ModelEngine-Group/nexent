@@ -25,6 +25,7 @@ change:
       - Reject unprovable Docker offline attachments before granting both environment and kernel leases.
       - Refuse mismatched recovered owners without deleting an owner whose leases may still be active.
       - Recover online SYSTEM containers with ordinary proxy settings and reject mismatched network modes.
+      - Allow cluster DNS for online and offline SYSTEM Pods while excluding restricted Pods.
       - Require explicit Kubernetes confirmation and render the same controls before starting Runtime.
     reason: Traditional UT checks Docker Engine metadata and Helm output. Live data plane and cross-owner proof remain pending under T3, T5 and T10.
   no_case_change_reason: Existing formal runtime scenarios remain regression cases. This increment does not claim network traffic or proxy acceptance.

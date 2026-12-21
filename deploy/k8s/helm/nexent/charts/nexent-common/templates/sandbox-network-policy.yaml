@@ -27,17 +27,20 @@ spec:
         - protocol: TCP
           port: 5014
 ---
-# Policies are additive. Only offline Pods retain the legacy cluster DNS exception.
+# Select DNS Pods explicitly because some CNIs exclude Pod traffic from ipBlock.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: nexent-sandbox-offline-dns
+  name: nexent-sandbox-cluster-dns
   namespace: {{ .Values.global.namespace }}
 spec:
   podSelector:
     matchLabels:
       nexent.ai/sandbox: system
-      nexent.ai/network: offline
+    matchExpressions:
+      - key: nexent.ai/network
+        operator: In
+        values: [offline, online]
   policyTypes: [Egress]
   egress:
     - to:

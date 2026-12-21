@@ -95,7 +95,7 @@ def test_kubernetes_default_requires_verification_and_renders_policy_without_run
     assert result.returncode == 0, result.stderr
     policies = [item for item in yaml.safe_load_all(result.stdout) if item]
     assert {item['metadata']['name'] for item in policies} == {
-        'nexent-sandbox-control', 'nexent-sandbox-online', 'nexent-sandbox-restricted', 'nexent-sandbox-offline-dns',
+        'nexent-sandbox-control', 'nexent-sandbox-online', 'nexent-sandbox-restricted', 'nexent-sandbox-cluster-dns',
     }
     assert all(item['kind'] == 'NetworkPolicy' for item in policies)
 
@@ -135,8 +135,10 @@ def test_restricted_pods_have_no_dns_or_unrestricted_egress_in_combined_policies
         rules = []
         for spec in policies:
             selector = spec['podSelector']
-            assert not selector.get('matchExpressions')
-            if selector.get('matchLabels', {}).items() <= labels.items():
+            expressions = selector.get('matchExpressions', [])
+            assert all(expr['operator'] == 'In' for expr in expressions)
+            if (selector.get('matchLabels', {}).items() <= labels.items()
+                    and all(labels.get(expr['key']) in expr['values'] for expr in expressions)):
                 rules.extend(spec.get('egress', []))
         return rules
 
@@ -145,9 +147,15 @@ def test_restricted_pods_have_no_dns_or_unrestricted_egress_in_combined_policies
         {'to': runtime, 'ports': [{'protocol': 'TCP', 'port': port}]} for port in (5014, 19091)
     ]
     assert any('ipBlock' in peer for rule in egress('online') for peer in rule['to'])
-    assert any(rule['to'][0].get('podSelector', {}).get('matchLabels') == {'k8s-app': 'kube-dns'}
-               and {(p['protocol'], p['port']) for p in rule['ports']} == {('UDP', 53), ('TCP', 53)}
-               for rule in egress('offline'))
+    dns = {
+        'to': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'kube-system'}},
+                'podSelector': {'matchLabels': {'k8s-app': 'kube-dns'}}}],
+        'ports': [{'protocol': protocol, 'port': 53} for protocol in ('UDP', 'TCP')],
+    }
+    assert dns in egress('online')
+    assert dns in egress('offline')
+    assert not any('ipBlock' in peer for rule in egress('offline') for peer in rule['to'])
+    assert dns not in egress('unknown')
 
 
 def test_kubernetes_controller_uses_root_only_projected_token():
