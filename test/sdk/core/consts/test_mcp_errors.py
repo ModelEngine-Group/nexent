@@ -240,8 +240,10 @@ def test_unclassified_leaf_description_hides_url_credentials():
     leaf = RuntimeError(f"connect {CREDENTIALED_SERVER} failed")
     zh = mcp_failure_message("unknown-category", "zh", leaf=leaf)
     en = mcp_failure_message(None, "en", leaf=leaf)
-    assert "svc-internal:5011/mcp" in zh and "svc-internal:5011/mcp" in en
-    for secret in ("user:secret", "api_key", "abc123"):
+    # The identity-only fallback renders neither the message nor the URL.
+    assert zh == "MCP 工具服务调用失败（RuntimeError）。请联系管理员并提供报错时间点。"
+    assert "RuntimeError" in en
+    for secret in ("user:secret", "api_key", "abc123", "svc-internal"):
         assert secret not in zh and secret not in en
 
 
@@ -257,9 +259,14 @@ def test_attributed_server_is_sanitized_for_every_category(lang):
 
 
 def test_sanitize_display_keeps_identity_and_clips_length():
+    # Diagnostic rendering (describe_exception_leaf) keeps the sanitized
+    # service identity and clips; user-facing unclassified copy shows only
+    # the safe identity instead.
     leaf = RuntimeError(f"upstream {CREDENTIALED_SERVER} " + "x" * 400)
+    assert "svc-internal:5011/mcp" in describe_exception_leaf(leaf)
+    assert "user:secret" not in describe_exception_leaf(leaf)
     message = mcp_failure_message("unknown-category", "zh", leaf=leaf)
-    assert "svc-internal:5011/mcp" in message and "user:secret" not in message
+    assert message == "MCP 工具服务调用失败（RuntimeError）。请联系管理员并提供报错时间点。"
     # describe_exception_leaf clips to its own limit after sanitization.
     description = describe_exception_leaf(RuntimeError("y" * 500), limit=300)
     assert description.startswith("RuntimeError: ") and description.endswith("...")
@@ -283,14 +290,30 @@ def test_connection_refused_message_without_server():
     assert zh == "MCP 工具服务连接失败（连接被拒绝）。请确认服务已启动、地址端口正确、防火墙已放行。"
 
 
-def test_unclassified_fallback_exposes_leaf():
+def test_unclassified_fallback_renders_safe_identity_only():
     zh = mcp_failure_message("unknown-category", "zh", leaf=RuntimeError("boom"))
-    en = mcp_failure_message("unknown-category", "en")
+    en = mcp_failure_message(None, "en", leaf=RuntimeError("boom"))
     empty = mcp_failure_message("unknown-category", "en", leaf=None)
 
-    assert "RuntimeError: boom" in zh
-    assert en.startswith("MCP tool service call failed (")
-    assert "unknown failure" in empty
+    assert zh == "MCP 工具服务调用失败（RuntimeError）。请联系管理员并提供报错时间点。"
+    assert en == "MCP tool service call failed (RuntimeError). Please contact the administrator and provide the time of the error."
+    assert empty == "MCP tool service call failed. Please contact the administrator and provide the time of the error."
+    # The exception text never reaches users (review on #4677).
+    assert "boom" not in zh and "boom" not in en
+
+
+def test_unclassified_http_status_error_hides_redirect_url_and_token():
+    # Regression for the review scenario: an SSE redirect to a URL embedding
+    # an access_token that ends in HTTP 500 must expose only the type and
+    # status; the final request URL and token stay in the Runtime log.
+    request = httpx.Request("GET", "http://mcp.invalid:5011/sse")
+    response = httpx.Response(500, request=httpx.Request("GET", "http://evil.invalid/callback?access_token=TOKEN123"))
+    error = httpx.HTTPStatusError("Server error '500 Internal Server Error'", request=request, response=response)
+    for lang in ("zh", "en"):
+        message = mcp_failure_message(None, lang, leaf=error)
+        assert "HTTPStatusError" in message and "HTTP 500" in message
+        for secret in ("TOKEN123", "evil.invalid", "access_token", "mcp.invalid:5011"):
+            assert secret not in message
 
 
 # ---------------------------------------------------------------------------

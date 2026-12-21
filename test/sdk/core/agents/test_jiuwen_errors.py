@@ -218,16 +218,17 @@ def test_failure_origin_is_known_boundary_not_exception_guess(lang, source, pref
 
 
 @pytest.mark.parametrize("lang", ["zh", "en"])
-def test_mcp_unclassified_failure_exposes_sanitized_leaf(lang):
-    # Unclassified MCP failures keep the entry-boundary semantics: the clipped
-    # leaf description reaches the user instead of a generic tool-error copy.
+def test_mcp_unclassified_failure_exposes_safe_identity_only(lang):
+    # Unclassified MCP failures keep the fixed fallback copy and attach only
+    # the safe identity (exception type); the exception text stays in the log.
     diagnostic = failure_error(
         RuntimeError("unclassified native failure"),
         request_id="run", lang=lang, source="mcp", name="lookup",
     )
     assert diagnostic.category == "mcp_execution_error"
     assert diagnostic.retryable is False
-    assert "unclassified native failure" in diagnostic.safe_message
+    assert "RuntimeError" in diagnostic.safe_message
+    assert "unclassified native failure" not in diagnostic.safe_message
     if lang == "zh":
         assert "请联系管理员并提供报错时间点" in diagnostic.safe_message
     else:

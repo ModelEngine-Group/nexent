@@ -306,8 +306,27 @@ def _sanitize_display(text: object, limit: int = 200) -> str:
     return _clip_detail(_URL_TOKEN.sub(lambda match: _sanitize_url(match.group(0)), str(text)), limit)
 
 
+def safe_exception_identity(leaf: BaseException) -> str:
+    """Safe debugging identity for an unclassified failure: the exception type
+    plus the HTTP status when one is extractable. The exception message is
+    never rendered — it may embed redirect URLs, tokens or provider payloads,
+    so diagnosis relies on the Runtime log which carries the full tree.
+    """
+    identity = type(leaf).__name__
+    for current in _iter_exception_chain(leaf):
+        status = getattr(getattr(current, "response", None), "status_code", None)
+        if isinstance(status, int):
+            return f"{identity}, HTTP {status}"
+    return identity
+
+
 def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
-    """One-line ``Type: message`` description used when no category matches."""
+    """One-line ``Type: message`` description for logs and diagnostics.
+
+    Not for user-facing MCP failure messages: unclassified failures render
+    :func:`_safe_leaf_identity` instead, so no exception text reaches users.
+    URLs are still sanitized as defense in depth for diagnostic sinks.
+    """
     return f"{type(leaf).__name__}: {_sanitize_display(leaf, limit)}"
 
 
@@ -393,12 +412,13 @@ def mcp_failure_message(
 ) -> str:
     """Return the localized friendly message for a classified MCP failure.
 
-    ``category`` is the classifier result, or None for an unclassified failure;
-    both then fall back to the sanitized leaf description. ``server`` is an
-    optional attributed server URL, sanitized to its service identity before
-    any branch renders it. ``leaf`` feeds the unclassified fallback and the
-    ``tool_error``/``tool_not_found`` attribution so the user still sees who
-    failed; attribution is sanitized and never reads the protocol payload.
+    ``category`` is the classifier result; unclassified failures (None or an
+    unknown code) render the fixed fallback plus the safe leaf identity —
+    exception type and HTTP status, never the exception text. ``server`` is
+    an optional attributed server URL, sanitized to its service identity
+    before any branch renders it. ``leaf`` feeds the ``tool_error``/
+    ``tool_not_found`` attribution so the user still sees who failed;
+    attribution is sanitized and never reads the protocol payload.
     """
     zh = lang == "zh"
     if server:
@@ -453,7 +473,15 @@ def mcp_failure_message(
     message = _MCP_FAILURE_MESSAGES.get(category, {}).get("zh" if zh else "en")
     if message is not None:
         return message
-    leaf_text = describe_exception_leaf(leaf) if leaf is not None else "unknown failure"
+    # Unclassified failure: keep the fixed copy and attach only the safe
+    # identity (exception type, HTTP status). The leaf message may embed
+    # redirect URLs, tokens or provider payloads and never reaches users;
+    # the Runtime log keeps the full tree for diagnosis.
+    identity = safe_exception_identity(leaf) if leaf is not None else None
+    if identity:
+        if zh:
+            return f"MCP 工具服务调用失败（{identity}）。请联系管理员并提供报错时间点。"
+        return f"MCP tool service call failed ({identity}). Please contact the administrator and provide the time of the error."
     if zh:
-        return f"MCP 工具服务调用失败（{leaf_text}）。请联系管理员并提供报错时间点。"
-    return f"MCP tool service call failed ({leaf_text}). Please contact the administrator and provide the time of the error."
+        return "MCP 工具服务调用失败。请联系管理员并提供报错时间点。"
+    return "MCP tool service call failed. Please contact the administrator and provide the time of the error."
