@@ -252,6 +252,11 @@ upgrade_begin() {
     kubectl get deployments -n nexent -o 'custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.containers[*].image' > "$config/images.txt" || return 1
   fi
   [ -s "$config/images.txt" ] || return 1
+  if [ "$target" = docker ] && [ -f "$source/deploy/docker/.env.generated" ]; then
+    cp -p "$source/deploy/docker/.env.generated" "$config/" || return 1
+  fi
+  deployment_run_visible python3 -B "$SCRIPT_DIR/deploy/common/rollback.py" capture \
+    "$target" "$NEXENT_UPGRADE_DIR" "$source" "${UPGRADE_DATA_DIR:-}" || return 1
   UPGRADE_CONFIG_SAVED=true
 }
 
@@ -304,6 +309,7 @@ upgrade_backup() {
     [ "$target" != docker ] || cd "$NEXENT_UPGRADE_COMPOSE_DIR" || exit 1
     NEXENT_BACKUP_ENV_FILE="$dir/config/.env" deployment_run_visible bash "$DEPLOY_ROOT/$target/backup.sh" "${args[@]}"
   ) || return 1
+  deployment_run_visible python3 -B "$DEPLOY_ROOT/common/rollback.py" complete "$target" "$dir" || return 1
   upgrade_stage 3 "Checking infrastructure and credentials." || return 1
 }
 

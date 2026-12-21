@@ -689,6 +689,7 @@ copy_deployment_bundle() {
     find "$OUTPUT_DIR" -name '.DS_Store' -type f -delete 2>/dev/null || true
   fi
 
+  find "$OUTPUT_DIR/deploy" -type d -name __pycache__ -prune -exec rm -rf {} +
   rm -f "$OUTPUT_DIR/deploy/env/.env" "$OUTPUT_DIR/deploy/env/.env.bak" "$OUTPUT_DIR/deploy/env/monitoring.env" "$OUTPUT_DIR/deploy/docker/.env.generated" "$OUTPUT_DIR/deploy/docker/deploy.options" "$OUTPUT_DIR/deploy/k8s/deploy.options"
   rm -f "$OUTPUT_DIR/deploy/k8s/helm/nexent/generated-values.yaml" "$OUTPUT_DIR/deploy/k8s/helm/nexent/generated-runtime-values.yaml" "$OUTPUT_DIR/deploy/k8s/helm/nexent/generated-secrets-values.yaml" "$OUTPUT_DIR/deploy/k8s/helm/nexent/generated-persistence-values.yaml"
   rm -f "$OUTPUT_DIR/deploy/k8s/helm/nexent-infrastructure/generated-values.yaml" "$OUTPUT_DIR/deploy/k8s/helm/nexent-infrastructure/generated-runtime-values.yaml" "$OUTPUT_DIR/deploy/k8s/helm/nexent-infrastructure/generated-secrets-values.yaml" "$OUTPUT_DIR/deploy/k8s/helm/nexent-infrastructure/generated-persistence-values.yaml"

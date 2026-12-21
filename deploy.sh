@@ -20,6 +20,7 @@ usage() {
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
     cat <<'USAGE'
 用法：
+  bash deploy.sh --rollback docker|k8s [--backup-dir POINT] [--reuse-from DIR] [--verify-script PATH]
   bash deploy.sh [--backup-dir PATH] [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] docker [Docker 部署选项]
   bash deploy.sh [--backup-dir PATH] [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] k8s [K8s 部署选项]
 
@@ -40,6 +41,8 @@ USAGE
     fi
     cat <<'USAGE'
 选项：
+  --rollback       默认从 ~/nexent-backups 查找当前实例最近的升级备份，直接覆盖，不另存新版数据。
+                   自定义位置需用 --backup-dir 指定包含 config/rollback.json 的具体升级目录。
   --backup-dir PATH  可选，升级备份目录默认为 ~/nexent-backups。首次安装不备份。
                    升级前请暂停写入。仅备份 PostgreSQL、技能和必要配置，其他存储原地保留。
   --verify-script PATH  使用可执行脚本验收升级，默认由运维手动验收。
@@ -60,6 +63,7 @@ USAGE
 
   cat <<'USAGE'
 Usage:
+  bash deploy.sh --rollback docker|k8s [--backup-dir POINT] [--reuse-from DIR] [--verify-script PATH]
   bash deploy.sh [--backup-dir PATH] [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] docker [docker deploy options]
   bash deploy.sh [--backup-dir PATH] [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] k8s [k8s deploy options]
 
@@ -80,6 +84,8 @@ USAGE
   fi
   cat <<'USAGE'
 Options:
+  --rollback       Restore this instance's latest upgrade in ~/nexent-backups without saving new data.
+                   For custom locations, pass the exact directory containing config/rollback.json to --backup-dir.
   --backup-dir PATH  Optional upgrade backup directory (default: ~/nexent-backups). Fresh installs skip backup.
                    Pause writes. Only PostgreSQL, Skills and selected configuration are backed up.
   --verify-script PATH  Executable acceptance check for upgrades (default: manual verification).
@@ -101,6 +107,13 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] || [ $# -eq 0 ]; then
   usage
   exit 0
 fi
+
+for argument in "$@"; do
+  if [ "$argument" = --rollback ]; then
+    export DEPLOYMENT_LANGUAGE
+    exec python3 -B "$SCRIPT_DIR/deploy/common/rollback.py" restore "$@"
+  fi
+done
 
 UPGRADE=false
 UPGRADE_BACKUP_DIR=""

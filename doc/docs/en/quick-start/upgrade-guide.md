@@ -2,7 +2,7 @@
 
 This guide applies to Nexent deployments managed with Docker Compose. Run the upgrade during an idle or low-traffic window whenever possible. Business writes must stop before the backup starts, but the containers do not need to be stopped.
 
-Keep the original deployment directory and its configuration, and record the image version. If you need to roll back, restore the pre-upgrade backup and redeploy from the old directory. See the [Docker Rollback Guide](./rollback-guide).
+Upgrade and rollback require Python 3.9+ and tar on the host. Keep the previous deployment directory, configuration and images. Run `bash deploy.sh --rollback docker` from the new release to restore the latest point for this instance in the default backup directory. For a custom backup location, pass the exact directory created by that upgrade to `--backup-dir` during rollback. See the [Docker Rollback Guide](./rollback-guide).
 
 > ⚠️ This selective backup assumes paused writes and compatible storage that remains available in place. It skips Elasticsearch, MinIO, Redis, logs, trajectories, monitoring, workspaces, plugins and legacy Supabase data. Before changing storage versions, paths or formats, create and verify separate recovery points for affected data.
 

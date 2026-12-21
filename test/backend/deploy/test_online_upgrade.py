@@ -18,6 +18,10 @@ def project(tmp_path):
     for name in ("deploy.sh", "VERSION", "deploy/common/common.sh", "deploy/common/upgrade.sh"):
         if (REPO / name).is_file():
             shutil.copy2(REPO / name, root / name)
+    # The recovery adapter has its own daemon and storage fixtures.
+    (root / "deploy/common/rollback.py").write_text(
+        "import sys\nassert sys.argv[1] in ('capture', 'complete')\n"
+    )
     (root / "deploy/env").mkdir()
     (root / "deploy/env/.env").write_text("ROOT_DIR=../data\n")
     (root / "deploy/env/.env.example").write_text("NEW_SETTING=enabled\n")
@@ -73,6 +77,20 @@ def test_invalid_upgrade_never_deploys_or_merges_env(project, extra):
     assert result.returncode != 0
     assert not trace.read_text()
     assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
+
+
+@pytest.mark.parametrize("stage", ["capture", "complete"])
+def test_recovery_failure_is_visible_and_logged_before_migration(project, stage):
+    root, _, trace = project
+    (root / "deploy/common/rollback.py").write_text(
+        f"import sys\nif sys.argv[1] == '{stage}': sys.exit('Recovery error: {stage} failed')\n"
+    )
+    result = invoke(project)
+    assert result.returncode != 0 and "application" not in trace.read_text()
+    log, = (root / "logs/deploy").glob("deploy-*.log")
+    error = f"Recovery error: {stage} failed"
+    assert error in result.stdout + result.stderr
+    assert error in log.read_text()
 
 
 def test_backup_failure_blocks_migration_and_retry_keeps_original(project, tmp_path):

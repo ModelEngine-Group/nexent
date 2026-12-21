@@ -41,7 +41,7 @@ feature:
   - rule_id: F-173-RULE-14
     description: Web 使用固定的内置 Nginx 配置，并从只读目录加载可选的站点转发片段。Compose 使用宿主机目录，Helm 使用同命名空间的 nexent-web-routes ConfigMap。自定义 location 使用站点相对路径及 Nginx 原生匹配顺序，可通过配置校验后重载。
   - rule_id: F-173-RULE-15
-    description: 源码和离线包均支持通过 --reuse-from DIR 复用其他目录的部署配置。Docker 仅使用 ROOT_DIR，按子目录挂载官方资源和运行工作区，不检查或迁移旧用户目录。Kubernetes 官方智能体写入工作区 PVC。公共部署入口根据运行资源自动区分安装和升级，异常或残留数据阻止误安装。停写后按原目录或 PVC 名选择性备份 PostgreSQL、技能和配置，保留原 Supabase 存储，跳过轨迹和无关卷。升级使用默认或指定目录备份，在原业务服务运行时完成账号迁移、SQL 和系统资源初始化。必要步骤失败禁止切换，成功后按需更新实例并验收。
+    description: 源码和离线包均支持通过 --reuse-from DIR 复用其他目录的部署配置。Docker 仅使用 ROOT_DIR，按子目录挂载官方资源和运行工作区，不检查或迁移旧用户目录。Kubernetes 官方智能体写入工作区 PVC。公共部署入口根据运行资源自动区分安装和升级，异常或残留数据阻止误安装。停写后按原目录或 PVC 名选择性备份 PostgreSQL、技能和配置，保留原 Supabase 存储，跳过轨迹和无关卷。升级使用默认或指定目录备份，在原业务服务运行时完成账号迁移、SQL 和系统资源初始化。必要步骤失败禁止切换，成功后按需更新实例并验收。显式 --rollback 默认从 ~/nexent-backups 按目录时间选择当前平台和实例最近的恢复点，自定义位置用 --backup-dir 指定具体升级目录。脚本校验旧部署和存储后停写覆盖选定数据，复用其他存储并恢复原服务，不另存新版数据。失败可重试，成功拒绝重复覆盖。
   required_test_stages: []
   source:
     notes: Migrated from V5 01_代码功能清单 without changing the functional description.

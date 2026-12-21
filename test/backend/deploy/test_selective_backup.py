@@ -11,7 +11,7 @@ import yaml
 from .test_workbench_publication import BASH, REPO, run_shell, shell_function
 
 
-@pytest.mark.parametrize("failure", ["", "stream", "incomplete", "wrong-mount"])
+@pytest.mark.parametrize("failure", ["", "stream", "incomplete", "wrong-mount", "wsl", "wsl-wrong-mount"])
 def test_docker_backup_uses_physical_stream_and_preserves_selected_layout(tmp_path, failure):
     root = tmp_path / "old data"
     workspace = tmp_path / "workspace"
@@ -35,7 +35,12 @@ case "$*" in
   info|image*|volume*) exit 0 ;;
   *Config.Image*) echo old-image ;;
   *State.Running*) echo true ;;
-  *Mounts*) if [ "$FAILURE" = wrong-mount ]; then echo /wrong; else echo "$ROOT_DIR/postgresql/data"; fi ;;
+  *Mounts*)
+    case "$FAILURE" in
+      wsl*) echo /run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/data ;;
+      wrong-mount) echo /wrong ;;
+      *) echo "$ROOT_DIR/postgresql/data" ;;
+    esac ;;
   *pg_basebackup*)
     tar -cf - -C "$PG" .
     [ "$FAILURE" != stream ] ;;
@@ -45,17 +50,29 @@ esac
 """)
     docker.chmod(0o755)
     archive = tmp_path / "archive"
+    script = REPO / "deploy/docker/backup.sh"
+    if failure.startswith("wsl"):
+        # Mirror the WSL mount tree without requiring a privileged host bind.
+        desktop = tmp_path / "wsl/docker-desktop-bind-mounts/Ubuntu"
+        desktop.mkdir(parents=True)
+        (desktop / "data").symlink_to(root / ("postgresql/data" if failure == "wsl" else "skills"),
+                                      target_is_directory=True)
+        local = tmp_path / "docker-scripts/backup.sh"
+        local.parent.mkdir()
+        (tmp_path / "common").symlink_to(REPO / "deploy/common", target_is_directory=True)
+        local.write_text(script.read_text().replace('mount="/mnt/wsl/', f'mount="{tmp_path}/wsl/'))
+        script = local
     result = subprocess.run(
-        [BASH, str(REPO / "deploy/docker/backup.sh"), "--backup-dir", str(archive)],
+        [BASH, str(script), "--backup-dir", str(archive)],
         env=dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", PG=str(pg),
                  NEXENT_BACKUP_ENV_FILE=str(env), FAILURE=failure),
         capture_output=True, text=True, timeout=15,
     )
     assert (root / "volumes/db/data/.sentinel").is_file()
-    if failure:
+    if failure not in ("", "wsl"):
         assert result.returncode != 0
         assert not [p for p in archive.glob("docker-*") if p.suffix != ".partial"]
-        assert ("mount" if failure == "wrong-mount" else "PostgreSQL") in result.stderr
+        assert ("mount" if failure.endswith("wrong-mount") else "PostgreSQL") in result.stderr
         return
     assert result.returncode == 0, result.stderr
     backup, = archive.glob("docker-*")

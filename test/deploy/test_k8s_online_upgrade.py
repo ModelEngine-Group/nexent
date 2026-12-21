@@ -12,6 +12,10 @@ from test_k8s_helm import PROJECT_ROOT, _deploy_command, _run, isolated_k8s_proj
 ])
 def test_upgrade_keeps_active_release_until_job_completes(isolated_k8s_project, fault):
     root, env, log = isolated_k8s_project
+    # The recovery adapter has its own daemon and storage fixtures.
+    (root / "deploy/common/rollback.py").write_text(
+        "import sys\nassert sys.argv[1] in ('capture', 'complete')\n"
+    )
     shutil.copy2(PROJECT_ROOT / "deploy.sh", root)
     env.update(HOME=str(root.parent), MOCK_APP_EXISTS="true", MOCK_INFRA_EXISTS="true", MOCK_CHART_RUNTIME_REPLICAS="1")
     if fault:
@@ -54,6 +58,10 @@ def test_upgrade_keeps_active_release_until_job_completes(isolated_k8s_project, 
 @pytest.mark.parametrize("offline", [False, True], ids=["source", "offline"])
 def test_reuse_backup_failure_releases_lock_and_preserves_the_source(isolated_k8s_project, offline):
     root, env, log = isolated_k8s_project
+    # The recovery adapter has its own daemon and storage fixtures.
+    (root / "deploy/common/rollback.py").write_text(
+        "import sys\nassert sys.argv[1] in ('capture', 'complete')\n"
+    )
     env.update(MOCK_APP_EXISTS="true", MOCK_INFRA_EXISTS="true")
     entry = root / "deploy.sh"
     script = (PROJECT_ROOT / "deploy.sh").read_text()

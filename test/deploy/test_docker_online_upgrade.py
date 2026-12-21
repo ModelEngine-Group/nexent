@@ -17,6 +17,10 @@ def test_docker_online_upgrade(tmp_path, fault):
     shutil.copytree(ROOT / "deploy", target / "deploy", ignore=shutil.ignore_patterns(
         ".env", "monitoring.env", "deploy.options", ".env.generated", "generated-*.yaml"
     ))
+    # The recovery adapter has its own daemon and storage fixtures.
+    (target / "deploy/common/rollback.py").write_text(
+        "import sys\nassert sys.argv[1] in ('capture', 'complete')\n"
+    )
     for item in ("VERSION", "deploy.sh"):
         shutil.copy2(ROOT / item, target)
     data = tmp_path / "data"

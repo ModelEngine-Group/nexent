@@ -162,6 +162,11 @@ validate_docker() {
   local mount
   mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Source}}{{end}}{{end}}' nexent-postgresql) ||
     fail "Cannot inspect PostgreSQL mount."
+  # Compare the WSL-visible bind by device and inode, even when Docker reports the VM path.
+  case "$mount" in
+    /run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/*)
+      mount="/mnt/wsl/${mount#/run/desktop/mnt/host/wsl/}" ;;
+  esac
   [ -n "$mount" ] && [ "$mount" -ef "$ROOT_DIR/postgresql/data" ] ||
     fail "PostgreSQL mount does not match ROOT_DIR/postgresql/data. Check the original deployment."
 }
