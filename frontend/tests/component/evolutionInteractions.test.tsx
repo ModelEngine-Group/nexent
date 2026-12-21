@@ -259,7 +259,7 @@ it.each([
   [9, "frozenPartial 4 9"],
   [null, "frozenCount 4"],
 ] as const)(
-  "uses the frozen denominator %s on the task and comparison",
+  "keeps frozen coverage %s in the drawer and warns only for uncovered cases on the task",
   async (total, label) => {
     api.task.mockResolvedValue({
       ...task,
@@ -270,7 +270,10 @@ it.each([
       },
     });
     mount(<TaskView id={5} />);
-    const group = await screen.findByRole("group", { name: "rangeLabel" });
+    await screen.findByText("test");
+    expect(screen.queryByRole("group", { name: "rangeLabel" })).toBeNull();
+    if (total === 9) expect(screen.getByText("frozenOutside 5")).toBeVisible();
+    else expect(screen.queryByText(/frozenOutside/)).toBeNull();
     const check = (container: HTMLElement) => {
       const scope = within(container);
       expect(scope.getByText(label)).toBeVisible();
@@ -278,7 +281,6 @@ it.each([
       if (total === 9) expect(scope.getByText("frozenOutside 5")).toBeVisible();
       else expect(scope.queryByText(/frozenOutside/)).toBeNull();
     };
-    check(group);
     fireEvent.click(button("artifacts"));
     check(
       await within(await screen.findByRole("dialog")).findByRole("group", {
@@ -352,7 +354,53 @@ it("keeps a single rejection warning on joint validation and still supports flat
   view.unmount();
   mount(<Verification validation={full} />);
   expect(screen.getByText("validation")).toBeVisible();
-  expect(screen.getByText("2 → 3 / 3")).toBeVisible();
+  expect(screen.getByText("2/3 → 3/3")).toBeVisible();
+  expect(screen.getByText("66.7% → 100%")).toBeVisible();
+});
+
+it("compares full results to the starting version and keeps screening separate", () => {
+  mount(
+    <Verification
+      overview
+      validation={{
+        ...validation,
+        from_baseline: {
+          ...full,
+          before_passed: 1,
+          improvements: [11, 12],
+          regressions: [],
+        },
+        target: {
+          total: 1,
+          before_passed: 0,
+          passed: 1,
+          report_evaluation_id: 81,
+        },
+      }}
+    />
+  );
+  const stages = screen.getAllByRole("group");
+  expect(within(stages[0]).getByText("full_eval")).toBeVisible();
+  expect(stages[0]).toHaveTextContent("33.3% → 100%");
+  expect(stages[0]).toHaveTextContent("1/3 → 3/3");
+  expect(stages[0]).toHaveTextContent("improvedCases2");
+  expect(stages[0]).toHaveTextContent("regressedCases0");
+  expect(within(stages[1]).getByText("target_eval")).toBeVisible();
+  expect(stages[1]).toHaveTextContent("0% → 100%");
+});
+
+it("does not infer a pass rate or comparison when data is incomplete", () => {
+  mount(
+    <Verification
+      validation={{
+        full: { total: 0, passed: 0, score: 0 },
+        target: { total: 3, passed: 1 },
+      }}
+    />
+  );
+  expect(screen.getByText("33.3%")).toBeVisible();
+  expect(screen.queryByText(/→|NaN|Infinity|^0%$/)).toBeNull();
+  expect(screen.getByText("0")).toBeVisible();
 });
 
 it("keeps a warning alongside a successful validation when there is no rejection", () => {
@@ -2224,9 +2272,9 @@ it("shows localized rules for a legacy English diagnosis in Chinese without chan
       /Group the invoice amounts|The old skill|Separate currencies|destination/
     )
   ).toBeNull();
-  const change = screen.getByText("content");
-  expect(screen.queryByText("after")).toBeNull();
-  fireEvent.click(change);
+  expect(
+    screen.getByText("content").closest("[aria-expanded]")
+  ).toHaveAttribute("aria-expanded", "true");
   expect(await screen.findByText("before")).toBeVisible();
   expect(screen.getByText("after").parentElement).toHaveTextContent(
     "按币种分别汇总"

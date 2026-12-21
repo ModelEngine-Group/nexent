@@ -701,7 +701,14 @@ sys.stdout.buffer.write(output.getvalue())`,
     else await expect(warning).toBeHidden();
   };
   const expectCoverage = async (partial: boolean, comparing = false) => {
-    const host = comparing ? page.getByRole("dialog") : page;
+    if (!comparing) {
+      await expect(page.getByRole("group", { name: "评测范围", exact: true })).toHaveCount(0);
+      await expect(page.getByText("未覆盖 1 条", { exact: true })).toHaveCount(partial ? 1 : 0);
+      await expect(page.getByText(partial ? "0% → 100%" : "50% → 100%", { exact: true })).toBeVisible();
+      await expect(page.getByText(partial ? "0/1 → 1/1" : "1/2 → 2/2", { exact: true })).toBeVisible();
+      return;
+    }
+    const host = page.getByRole("dialog");
     const group = host.getByRole("group", { name: "评测范围", exact: true });
     await expect(group).toContainText(
       partial ? "部分用例（1/2 条）" : "全部用例（2 条）",
@@ -709,11 +716,9 @@ sys.stdout.buffer.write(output.getvalue())`,
     await expect(group).toContainText("重点优化 1 条");
     if (partial) await expect(group).toContainText("未覆盖 1 条");
     else await expect(group).not.toContainText("未覆盖");
-    if (comparing) {
-      await expect(
-        host.getByText(partial ? "0 → 1 / 1" : "1 → 2 / 2", { exact: true }),
-      ).toBeVisible();
-    }
+    await expect(
+      host.getByText(partial ? "0/1 → 1/1" : "1/2 → 2/2", { exact: true }),
+    ).toBeVisible();
   };
   const importThenStartFromCenter = async () => {
     await expect(btn("发起离线演进")).toHaveCount(0);
@@ -1137,10 +1142,13 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(page.getByText(/先核对币种|修改已授权对象|应用到哪里/)).toHaveCount(0);
         await expect(page.getByRole("link",{name:"去对话"})).toHaveAttribute("href", /newchat\?agent_id=12$/);
         const change = page.getByRole("button", {name:/工具说明.*查询流水/});
-        await expect(change).toHaveAttribute("aria-expanded","false");
-        await change.click();
+        await expect(page.getByText("当前线上版本", { exact: true })).toBeVisible();
+        await expect(page.getByText(/离线演进 ·/)).toHaveCount(0);
+        await expect(change).toHaveAttribute("aria-expanded","true");
         await expect(page.getByText("按分返回金额",{exact:true})).toBeVisible();
         await change.click();
+        await expect(change).toHaveAttribute("aria-expanded","false");
+        await expect(page.getByText("按分返回金额",{exact:true})).toBeHidden();
         await press("去审核");
         await expect(tool()).toBeVisible();
         await expect(btn("晋升 C2")).toBeVisible();

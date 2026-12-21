@@ -14,7 +14,6 @@ import type {
   Change,
   EvolutionAttempt,
   StepReference,
-  StageSummary,
 } from "@/types/evolution";
 import { artifactKey, changeKey } from "@/lib/evolution";
 import { CandidateActions } from "./CandidateActions";
@@ -24,6 +23,7 @@ import {
   Verification,
   ReleaseInfo,
   EvaluationScope,
+  passRate,
 } from "./Evidence";
 
 interface ArtifactProps {
@@ -32,13 +32,6 @@ interface ArtifactProps {
   resumeSet?: number;
   initialKey?: string;
   onClose: () => void;
-}
-
-function passRate(stage: StageSummary) {
-  const passed = stage.after_passed ?? stage.passed;
-  return stage.total && passed != null
-    ? Math.round((passed * 1000) / stage.total) / 10 + "%"
-    : "—";
 }
 
 function Basis({ origin }: { origin: EvolutionAttempt }) {

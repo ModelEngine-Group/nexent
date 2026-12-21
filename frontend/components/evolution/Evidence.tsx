@@ -246,12 +246,78 @@ function reasonLevel(reason: string) {
   return reason === "manual_validation" ? "info" : "warning";
 }
 
+export function passRate(
+  stage: StageSummary,
+  passed = stage.after_passed ?? stage.passed
+) {
+  return stage.total && passed != null
+    ? Math.round((passed * 1000) / stage.total) / 10 + "%"
+    : "—";
+}
+
+function StageMetrics({ stage }: { stage: StageSummary }) {
+  const e = useEvolutionText();
+  const {
+    total,
+    before_passed: before,
+    score,
+    improvements,
+    regressions,
+  } = stage;
+  const after = stage.after_passed ?? stage.passed;
+  const metric = (label: string, value: string | number, color?: string) => (
+    <div>
+      <div className="text-xs text-[var(--color-text-secondary)]">
+        {e(label)}
+      </div>
+      <strong className="tabular-nums" style={{ color }}>
+        {value}
+      </strong>
+    </div>
+  );
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1.5fr_1.3fr_1fr_1fr_1fr]">
+      {total != null && total > 0 && after != null && (
+        <>
+          {metric(
+            "passRate",
+            (before == null ? "" : passRate(stage, before) + " → ") +
+              passRate(stage)
+          )}
+          {metric(
+            "passedCases",
+            (before == null ? "" : before + "/" + total + " → ") +
+              after +
+              "/" +
+              total
+          )}
+        </>
+      )}
+      {improvements &&
+        metric(
+          "improvedCases",
+          improvements.length,
+          improvements.length ? "var(--color-success)" : undefined
+        )}
+      {regressions &&
+        metric(
+          "regressedCases",
+          regressions.length,
+          regressions.length ? "var(--color-error)" : undefined
+        )}
+      {score != null && metric("candidateMean", Number(score.toFixed(4)))}
+    </div>
+  );
+}
+
 export function Verification({
+  overview,
   validation: v,
   candidateStatus,
   reason,
   reportId,
 }: {
+  overview?: boolean;
   validation?: Validation;
   candidateStatus?: string;
   reason?: string;
@@ -260,8 +326,10 @@ export function Verification({
   const e = useEvolutionText();
   // A staged report repeats its final stage in the top-level summary.
   const stages: [string, StageSummary][] = [];
+  // Task results and per-case scores compare against the same starting version.
+  const cumulative = overview && v?.from_baseline;
+  if (v?.full) stages.push(["full_eval", cumulative || v.full]);
   if (v?.target) stages.push(["target_eval", v.target]);
-  if (v?.full) stages.push(["full_eval", v.full]);
   if (v?.joint) stages.push(["joint", v.joint]);
   if (
     !stages.length &&
@@ -275,31 +343,34 @@ export function Verification({
     reportId && !stages.some(([, s]) => s.report_evaluation_id === reportId);
   if (!stages.length && !v?.reason && !reason && !reportId) return null;
   const stage = (s: StageSummary, label: string) => (
-    <Flex key={label} wrap align="center" gap={8}>
-      <strong>{e(label)}</strong>
-      {s.total != null && (
-        <span>
-          {s.before_passed != null && s.before_passed + " → "}
-          {s.after_passed ?? s.passed ?? "—"} / {s.total}
-        </span>
-      )}
-      {s.score != null && (
-        <span>
-          {e("score")} {s.score}
-        </span>
-      )}
-      {s.improvements && (
-        <Tag color="success">
-          {e("improvements")} {s.improvements.length}
-        </Tag>
-      )}
-      {s.regressions && (
-        <Tag color={s.regressions.length ? "error" : "default"}>
-          {e("regressions")} {s.regressions.length}
-        </Tag>
-      )}
+    <Flex
+      key={label}
+      vertical
+      gap={10}
+      role="group"
+      aria-label={e(label)}
+      className="rounded-lg border border-[var(--color-border)] p-3"
+    >
+      <Flex justify="space-between" align="center" wrap gap={8}>
+        <Space wrap>
+          <strong>{e(label)}</strong>
+          {s.before_passed != null &&
+            (s.after_passed ?? s.passed) != null &&
+            !!s.total && (
+              <Typography.Text type="secondary" className="text-xs">
+                {e(
+                  label === "full_eval" && cumulative
+                    ? "baseline"
+                    : "comparisonVersion"
+                )}{" "}
+                → {e("candidate")}
+              </Typography.Text>
+            )}
+        </Space>
+        <Report id={s.report_evaluation_id} />
+      </Flex>
+      <StageMetrics stage={s} />
       {s.reason && !reasons.has(s.reason) && <span>{e(s.reason)}</span>}
-      <Report id={s.report_evaluation_id} />
       {s.process?.map((metric) => (
         <Flex
           key={metric.evaluator_id}
@@ -324,8 +395,6 @@ export function Verification({
           {e("missingGroups")} · {v.missing_groups.map((k) => e(k)).join(" / ")}
         </Typography.Text>
       )}
-      {stages.map(([key, value]) => stage(value, key))}
-      {extraReport && <Report id={reportId} />}
       {declined ? (
         <Alert
           type="info"
@@ -346,6 +415,8 @@ export function Verification({
             )
         )
       )}
+      {stages.map(([key, value]) => stage(value, key))}
+      {extraReport && <Report id={reportId} />}
     </Flex>
   );
 }

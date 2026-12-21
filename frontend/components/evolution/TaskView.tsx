@@ -30,7 +30,6 @@ import {
   artifactKey,
   changeKey,
   candidateStep,
-  taskSource,
   reviewRejected,
 } from "@/lib/evolution";
 import type {
@@ -48,7 +47,6 @@ import {
   Report,
   Verification,
   ReleaseInfo,
-  EvaluationScope,
 } from "./Evidence";
 import { StartTask } from "./StartTask";
 
@@ -266,6 +264,11 @@ function TaskDetail({
       ? t.attempts.find((a) => a.candidate_id === preferred)
       : undefined) ?? latest;
   const validation = c?.validation ?? t.validation_summary;
+  const scope = t.evaluation_scope;
+  const uncovered =
+    scope?.available_case_count != null
+      ? scope.available_case_count - scope.case_count
+      : 0;
   const stopInResults =
     t.stop_reason &&
     (t.stop_reason === validation?.reason || t.stop_reason === c?.reason);
@@ -310,36 +313,27 @@ function TaskDetail({
   return (
     <Flex vertical gap={16}>
       <Flex align="center" justify="space-between" wrap gap={12}>
-        <div>
-          <Space wrap>
-            <Typography.Title level={3} className="!m-0">
-              {t.title}
-            </Typography.Title>
-            <TaskBadge task={t} />
-          </Space>
-          <div className="mt-2 text-[var(--color-text-secondary)]">
-            {[
-              e(t.kind),
-              t.agent_name ||
-                (t.agent_id ? "#" + t.agent_id : e("workbench_mount")),
-              (t.base_version ?? t.agent_version_no) &&
-                "v" + (t.base_version ?? t.agent_version_no),
-              taskSource(t, e),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </div>
-        </div>
+        <Space wrap>
+          <Typography.Title level={3} className="!m-0">
+            {t.title}
+          </Typography.Title>
+          <TaskBadge task={t} />
+        </Space>
         <Space wrap>
           {!!chat && (
-            <Link
-              href={chat}
-              title={workbench ? e("openWorkbench") : e("chatLive")}
-              className="inline-flex items-center gap-1 text-[var(--color-brand)]"
-            >
-              <MessageSquare size={15} />
-              {e("goChat")}
-            </Link>
+            <Space>
+              {!workbench && (
+                <Typography.Text type="secondary">{e("live")}</Typography.Text>
+              )}
+              <Link
+                href={chat}
+                title={workbench ? e("openWorkbench") : e("chatLive")}
+                className="inline-flex h-9 items-center gap-2 rounded-base bg-[var(--color-brand)] px-4 font-medium !text-white hover:bg-[var(--color-brand-hover)]"
+              >
+                <MessageSquare size={17} />
+                {e("goChat")}
+              </Link>
+            </Space>
           )}
           <TaskButtons task={t} />
           {t.kind === "offline" &&
@@ -369,7 +363,6 @@ function TaskDetail({
           description={t.review_reason}
         />
       )}
-      <EvaluationScope scope={t.evaluation_scope} />
       {t.validation_missing?.map((k) => (
         <Alert key={k} type="info" title={e(k)} />
       ))}
@@ -472,6 +465,7 @@ function TaskDetail({
         {c?.cumulative_diff.length ? (
           <Collapse
             key={c.candidate_id}
+            defaultActiveKey={c.cumulative_diff.map(changeKey)}
             size="small"
             items={c.cumulative_diff.map((d) => ({
               key: changeKey(d),
@@ -516,7 +510,13 @@ function TaskDetail({
           </Typography.Text>
         )}
       </Card>
-      {!!(validation || c?.reason || a?.report_evaluation_id || release) && (
+      {!!(
+        validation ||
+        c?.reason ||
+        a?.report_evaluation_id ||
+        release ||
+        uncovered > 0
+      ) && (
         <Card title={e("effect")} size="small">
           <Flex vertical gap={8}>
             {validation?.rule_warning && (
@@ -527,7 +527,18 @@ function TaskDetail({
                 description={validation.rule_warning}
               />
             )}
+            {uncovered > 0 && (
+              <Flex wrap gap={6}>
+                <Tag color="warning">
+                  {e("frozenOutside", { count: uncovered })}
+                </Tag>
+                <Typography.Text type="secondary">
+                  {e("notCoveredHint")}
+                </Typography.Text>
+              </Flex>
+            )}
             <Verification
+              overview
               validation={validation}
               candidateStatus={c?.status ?? t.candidate_status}
               reason={c?.reason}
