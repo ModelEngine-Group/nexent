@@ -1251,6 +1251,164 @@ def test_execute_agent_evaluation_run_case_exception_marks_failed(service_module
     assert len(failed_updates) == 2
 
 
+def _terminal_error_event(content="模型服务连接中断，请稍后重试。", error_code="model_connection_error"):
+    """Observer error event the agent core emits when a run aborts."""
+    return {"type": "error", "content": content, "error_code": error_code, "retryable": False}
+
+
+def _make_session_case(case_id, turn_order, session_id="s1", query="q"):
+    return {**_make_exec_case(case_id, query=query), "session_id": session_id, "turn_order": turn_order}
+
+
+def test_execute_run_terminal_error_marks_case_failed(service_module):
+    """Regression: an aborted agent run (model failure) must be a FAILED case.
+
+    Before the fix the case was recorded COMPLETED with 0 points — looking
+    exactly like an agent that answered poorly.
+    """
+    cases = [_make_exec_case(1)]
+
+    async def _dead_model(**_):
+        return "", [_terminal_error_event()]
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _dead_model)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed) == 1
+    assert "模型服务连接中断" in (failed[0].kwargs.get("error_message") or "")
+    # Per-case failures keep the existing run-level semantics: run COMPLETED.
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == "COMPLETED"
+
+
+def test_execute_run_jiuwen_failed_terminal_marks_case_failed(service_module):
+    """Jiuwen core shape: a failed run_terminal event with an empty answer."""
+    cases = [_make_exec_case(1)]
+
+    async def _dead_model(**_):
+        return "", [
+            {
+                "type": "run_terminal", "status": "failed", "end_reason": "MODEL_SERVICE_UNAVAILABLE",
+                "error": {"category": "MODEL_SERVICE_UNAVAILABLE", "retryable": False, "safe_message": "模型服务暂时不可用，请稍后重试。"},
+            },
+        ]
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _dead_model)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed) == 1
+    assert "模型服务暂时不可用" in (failed[0].kwargs.get("error_message") or "")
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == "COMPLETED"
+
+
+def test_execute_run_terminal_error_skips_later_turns_in_session(service_module):
+    """Turn 2 must not run (and must not get empty-assistant history) after turn 1 fails."""
+    cases = [_make_session_case(1, 1), _make_session_case(2, 2)]
+    agent_calls = []
+
+    async def _dead_first_turn(**kwargs):
+        agent_calls.append(kwargs.get("history"))
+        if len(agent_calls) == 1:
+            return "", [_terminal_error_event()]
+        return "turn-2-answer", []
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _dead_first_turn)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    # Turn 2 was never sent to the agent.
+    assert len(agent_calls) == 1
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed) == 2
+    assert "模型服务连接中断" in (failed[0].kwargs.get("error_message") or "")
+    from management.services.evaluation.execution import _PRIOR_TURN_FAILED_REASON
+    assert failed[1].kwargs.get("error_message") == _PRIOR_TURN_FAILED_REASON
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == "COMPLETED"
+    assert final.kwargs.get("progress_done") == 2
+
+
+def test_execute_run_case_exception_skips_later_turns_in_session(service_module):
+    """A turn-level exception also stops the session instead of continuing."""
+    cases = [_make_session_case(1, 1), _make_session_case(2, 2)]
+    agent_calls = []
+
+    async def _flaky(**kwargs):
+        agent_calls.append(kwargs.get("history"))
+        raise RuntimeError("boom")
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _flaky)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    assert len(agent_calls) == 1
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed) == 2
+    from management.services.evaluation.execution import _PRIOR_TURN_FAILED_REASON
+    assert failed[1].kwargs.get("error_message") == _PRIOR_TURN_FAILED_REASON
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        pytest.param([], id="no-error-events"),
+        pytest.param(
+            [{"type": "error", "content": "MCP server timeout", "error_code": "mcp_timeout", "retryable": True}],
+            id="retryable-error-only",
+        ),
+    ],
+)
+def test_execute_run_empty_answer_without_terminal_error_keeps_completed(service_module, events):
+    """A legitimately empty answer (no terminal error event) keeps the legacy path."""
+    cases = [_make_exec_case(1)]
+
+    async def _empty_answer(**_):
+        return "", events
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _empty_answer)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert failed == []
+    completed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "COMPLETED"
+    ]
+    assert len(completed) == 1
+
+
 def test_execute_agent_evaluation_run_top_level_error_marks_run_failed(service_module):
     """An exception raised before the loop starts must transition the run FAILED."""
     _wire_full_db_module(service_module)
@@ -2006,6 +2164,90 @@ class TestEvaluateQuery:
         score_mock.assert_not_called()
 
 
+class TestExtractTerminalAgentError:
+    def test_returns_last_non_retryable_error_content(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [
+            {"type": "error", "content": "MCP server timeout", "error_code": "mcp_timeout", "retryable": True},
+            {"type": "model_output_thinking", "content": "partial"},
+            {"type": "error", "content": "模型服务连接中断，请稍后重试。", "error_code": "model_connection_error", "retryable": False},
+        ]
+        assert _extract_terminal_agent_error(events) == "模型服务连接中断，请稍后重试。"
+
+    def test_ignores_retryable_and_non_error_events(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [
+            {"type": "warning", "content": "recoverable"},
+            {"type": "error", "content": "MCP server timeout", "error_code": "mcp_timeout", "retryable": True},
+        ]
+        assert _extract_terminal_agent_error(events) is None
+
+    @pytest.mark.parametrize(
+        "events", [None, [], ["not-a-dict", 42]],
+        ids=["none", "empty", "non-dict-entries"],
+    )
+    def test_no_events_yields_none(self, service_module, events):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        assert _extract_terminal_agent_error(events) is None
+
+    def test_missing_retryable_treated_as_terminal(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "error", "content": "Error in interaction: boom"}]
+        assert _extract_terminal_agent_error(events) == "Error in interaction: boom"
+
+    def test_falls_back_to_error_code_when_content_empty(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "error", "content": "", "error_code": "model_timeout", "retryable": False}]
+        assert _extract_terminal_agent_error(events) == "Agent run error (model_timeout)"
+
+    def test_generic_message_without_code(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "error", "content": "", "retryable": False}]
+        assert _extract_terminal_agent_error(events) == "Agent run error"
+
+    def test_jiuwen_failed_run_terminal_returns_safe_message(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [
+            {"type": "step_observation", "content": "{}", "status": "failed"},
+            {
+                "type": "run_terminal", "status": "failed", "end_reason": "MODEL_SERVICE_UNAVAILABLE",
+                "error": {"category": "MODEL_SERVICE_UNAVAILABLE", "retryable": False, "safe_message": "模型服务暂时不可用，请稍后重试。"},
+            },
+        ]
+        assert _extract_terminal_agent_error(events) == "模型服务暂时不可用，请稍后重试。"
+
+    def test_jiuwen_completed_run_terminal_is_not_a_failure(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "run_terminal", "status": "completed", "end_reason": "runner_answer", "error": None}]
+        assert _extract_terminal_agent_error(events) is None
+
+    def test_jiuwen_failed_run_terminal_without_error_falls_back_to_end_reason(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "run_terminal", "status": "failed", "end_reason": "runner_empty_answer"}]
+        assert _extract_terminal_agent_error(events) == "Agent run failed (runner_empty_answer)"
+
+    def test_last_failure_signal_in_stream_order_wins(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [
+            {"type": "error", "content": "early smolagents failure", "retryable": False},
+            {
+                "type": "run_terminal", "status": "failed", "end_reason": "MODEL_TIMEOUT",
+                "error": {"category": "MODEL_TIMEOUT", "retryable": False, "safe_message": "模型请求超时，请稍后重试。"},
+            },
+        ]
+        assert _extract_terminal_agent_error(events) == "模型请求超时，请稍后重试。"
+
+
 class TestCasePassStatusHelpers:
     def test_runtime_upstream_detail_handles_bytes_and_strings(self, service_module):
         from contracts.errors.exceptions import RuntimeUpstreamError
@@ -2029,6 +2271,19 @@ class TestCasePassStatusHelpers:
             exc, "default msg", model_id=99, tenant_id="t1", user_id="u1"
         )
         assert message == 'Runtime call failed: HTTP 401: {"code":"TOKEN_EXPIRED"}'
+
+    def test_friendly_error_message_passes_agent_terminal_error_through(self, service_module):
+        """AgentRunTerminalError already carries a user-facing SDK message."""
+        from management.services.evaluation.execution import AgentRunTerminalError
+
+        worker = MagicMock(return_value="rephrased-by-judge")
+        bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', worker)
+        message = "The model service connection was interrupted"
+        result = service_module._generate_friendly_error_message(
+            AgentRunTerminalError(message), message, model_id=99, tenant_id="t1", user_id="u1"
+        )
+        assert result == message
+        worker.assert_not_called()
 
     def test_determine_case_pass_status(self, service_module):
         assert (
