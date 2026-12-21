@@ -2,6 +2,7 @@
 
 """Exercise task ownership through Runtime materialization without any command grants."""
 
+import os
 from unittest.mock import Mock
 
 import pytest
@@ -21,6 +22,33 @@ from infrastructure.workspace_paths import create_run_workspace
 RUN = "a" * 32
 
 
+@pytest.fixture
+def task_root(tmp_path, monkeypatch):
+    # Unprivileged CI can exercise run ownership but cannot provision root-owned bind mounts.
+    if os.name == "posix" and os.geteuid() != 0:
+        from runtime import sandbox_workspace
+
+        prepare = Mock()
+        monkeypatch.setattr(sandbox_workspace, "prepare_docker_task", prepare)
+        yield tmp_path
+        assert prepare.called
+    else:
+        yield tmp_path
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Docker bind ownership requires POSIX permissions")
+def test_docker_workspace_rejects_writable_ancestor(tmp_path):
+    from runtime.sandbox_workspace import prepare_docker_task
+
+    root = tmp_path / "unsafe"
+    root.mkdir()
+    root.chmod(0o777)
+    run = root / "user" / RUN
+    with pytest.raises(PermissionError, match="Unprotected Docker task workspace"):
+        prepare_docker_task(run, 1000)
+    assert not run.exists()
+
+
 def make_run(root, *, config, run_id=RUN):
     config.auto_sync_outputs = False
     return materialize_run(
@@ -31,14 +59,14 @@ def make_run(root, *, config, run_id=RUN):
     )
 
 
-def test_interrupted_ordinary_skill_retains_only_its_root_and_skips_publication(tmp_path):
+def test_interrupted_ordinary_skill_retains_only_its_root_and_skips_publication(task_root):
     from nexent.core.agents.resources.provider import AgentResources
     from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
 
     config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM, workspace_mode="bind",
                            container_workspace_root="/mnt/nexent/workdir", shell_policy=ShellPolicy.DISABLED)
-    info = make_run(tmp_path, config=config)
-    artifact = tmp_path / "user" / RUN / "outputs" / "partial"
+    info = make_run(task_root, config=config)
+    artifact = task_root / "user" / RUN / "outputs" / "partial"
     artifact.parent.mkdir(parents=True, exist_ok=True)
     artifact.write_bytes(b"unfinished")
     resources = AgentResources(info.observer, [], info.stop_event, sandbox_config=info.sandbox_config,
@@ -60,11 +88,11 @@ def test_interrupted_ordinary_skill_retains_only_its_root_and_skips_publication(
     assert info._retain_workspace and artifact.read_bytes() == b"unfinished"
 
 
-def test_ordinary_shared_task_owns_one_reservation_without_command_grant(tmp_path):
+def test_ordinary_shared_task_owns_one_reservation_without_command_grant(task_root):
     config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM, workspace_mode="bind",
                            container_workspace_root="/mnt/nexent/workdir", shell_policy=ShellPolicy.DISABLED)
-    parent = make_run(tmp_path, config=config)
-    other = make_run(tmp_path, config=config, run_id="b" * 32)
+    parent = make_run(task_root, config=config)
+    other = make_run(task_root, config=config, run_id="b" * 32)
     child = child_run_info(parent, parent.agent_config, RunCancellationScope())
     state = parent.sandbox_config.task_state
     assert child.sandbox_config.task_state is state and child.workspace_run_id is None
