@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 set -euo pipefail
 
-BACKUP_BASE=""
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../common/postgresql-backup.sh"
+BACKUP_BASE="${HOME:+$HOME/nexent-backups}"
 K8S_NAMESPACE="nexent"
 BACKUP_STARTED="false"
 BACKUP_COMPLETED="false"
@@ -38,12 +41,12 @@ fail() {
 
 print_usage() {
   cat <<'USAGE'
-Usage: bash deploy/k8s/backup.sh --backup-dir PATH [options]
+Usage: bash deploy/k8s/backup.sh [options]
 
-Check local space and copy Kubernetes PVC files before an upgrade.
+Back up PostgreSQL, Skills and project configuration under their original PVC names.
 
 Options:
-  --backup-dir PATH  Local directory that will contain the backup
+  --backup-dir PATH  Local backup directory (default: ~/nexent-backups)
   --namespace NAME   Kubernetes namespace (default: nexent)
   --help, -h         Show this help message
 
@@ -57,7 +60,7 @@ parse_args() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --backup-dir)
-        [ "$#" -ge 2 ] || fail "--backup-dir requires a path."
+        [[ -n "${2:-}" && "$2" != --* ]] || fail "--backup-dir requires a path."
         BACKUP_BASE="$2"
         shift 2
         ;;
@@ -86,7 +89,7 @@ parse_args() {
     esac
   done
 
-  [ -n "$BACKUP_BASE" ] || fail "--backup-dir is required."
+  [ -n "$BACKUP_BASE" ] || fail "Set HOME or provide a nonempty --backup-dir path."
   [ -n "$K8S_NAMESPACE" ] || fail "--namespace cannot be empty."
 }
 
@@ -147,7 +150,7 @@ validate_local_environment() {
   kubectl get namespace "$K8S_NAMESPACE" >/dev/null 2>&1 \
     || fail "Cannot access Kubernetes namespace: $K8S_NAMESPACE"
 
-  mkdir -p "$BACKUP_BASE" || fail "Cannot create backup directory: $BACKUP_BASE"
+  mkdir -p -m 700 -- "$BACKUP_BASE" || fail "Cannot create backup directory: $BACKUP_BASE"
   [ -d "$BACKUP_BASE" ] || fail "Backup path is not a directory: $BACKUP_BASE"
   [ -w "$BACKUP_BASE" ] || fail "Backup directory is not writable: $BACKUP_BASE"
   BACKUP_BASE="$(cd "$BACKUP_BASE" && pwd -P)"
@@ -162,117 +165,66 @@ validate_local_environment() {
   [ ! -e "$PARTIAL_BACKUP_DIR" ] || fail "Backup path already exists: $PARTIAL_BACKUP_DIR"
 }
 
-discover_pvcs() {
-  local pvc_output
-  local pvc_name
-  local pvc_phase
-
-  pvc_output="$(
-    kubectl get pvc -n "$K8S_NAMESPACE" \
-      -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\n"}{end}'
-  )" || fail "Cannot list PVCs in namespace: $K8S_NAMESPACE"
-
-  PVC_NAMES=()
-  while IFS=$'\t' read -r pvc_name pvc_phase; do
-    [ -n "$pvc_name" ] || continue
-    [ "$pvc_phase" = "Bound" ] || fail "PVC is not Bound: $pvc_name (status: ${pvc_phase:-unknown})"
-    PVC_NAMES+=("$pvc_name")
-  done <<< "$pvc_output"
-
-  [ "${#PVC_NAMES[@]}" -gt 0 ] || fail "No PVCs found in namespace: $K8S_NAMESPACE"
-  log_info "PVCs to back up: ${#PVC_NAMES[@]}"
-}
-
-find_pvc_source() {
-  local requested_pvc="$1"
-  local pod_output
-  local pod
-  local volume_output
-  local volume_name
-  local claim_name
-  local matched_volume
-  local container_output
-  local container
-  local mount_records
-  local record
-  local mounted_volume
-  local mount_path
-  local sub_path
-  local sub_path_expr
-  local mounts=()
-
-  pod_output="$(
-    kubectl get pods -n "$K8S_NAMESPACE" \
-      --field-selector=status.phase=Running \
-      -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
-  )" || fail "Cannot list running Pods in namespace: $K8S_NAMESPACE"
-
-  while IFS= read -r pod; do
-    [ -n "$pod" ] || continue
-    volume_output="$(
-      kubectl get pod "$pod" -n "$K8S_NAMESPACE" \
-        -o jsonpath='{range .spec.volumes[*]}{.name}{"\t"}{.persistentVolumeClaim.claimName}{"\n"}{end}'
-    )" || fail "Cannot inspect volumes for Pod: $pod"
-
-    matched_volume=""
-    while IFS=$'\t' read -r volume_name claim_name; do
-      if [ "$claim_name" = "$requested_pvc" ]; then
-        matched_volume="$volume_name"
-        break
-      fi
-    done <<< "$volume_output"
-    [ -n "$matched_volume" ] || continue
-
-    container_output="$(
-      kubectl get pod "$pod" -n "$K8S_NAMESPACE" \
-        -o jsonpath='{range .spec.containers[*]}{.name}{"\t"}{range .volumeMounts[*]}{.name}{"|"}{.mountPath}{"|"}{.subPath}{"|"}{.subPathExpr}{";"}{end}{"\n"}{end}'
-    )" || fail "Cannot inspect container mounts for Pod: $pod"
-
-    while IFS=$'\t' read -r container mount_records; do
-      [ -n "$container" ] || continue
-      mounts=()
-      IFS=';' read -r -a mounts <<< "${mount_records:-}"
-      for record in "${mounts[@]}"; do
-        [ -n "$record" ] || continue
-        IFS='|' read -r mounted_volume mount_path sub_path sub_path_expr <<< "$record"
-        if [ "$mounted_volume" = "$matched_volume" ] \
-          && [ -n "$mount_path" ] \
-          && [ -z "${sub_path:-}" ] \
-          && [ -z "${sub_path_expr:-}" ]; then
-          printf '%s\t%s\t%s\n' "$pod" "$container" "$mount_path"
-          return 0
-        fi
-      done
-    done <<< "$container_output"
-  done <<< "$pod_output"
-
-  return 1
+# Match the old release's actual mounts. Existing claims can have arbitrary
+# names, and project configuration moved from Web to Config across versions.
+register_source() {
+  local pod="$1" container="$2" path="$3" pvc="$4" index phase
+  [ -n "$pvc" ] || fail "Expected persistent storage at $pod:$path"
+  for ((index = 0; index < ${#PVC_NAMES[@]}; index++)); do
+    if [ "${SOURCE_PATHS[$index]}" = "$path" ]; then
+      [ "${PVC_NAMES[$index]}" = "$pvc" ] || fail "Conflicting PVCs for $path"
+      return 0
+    fi
+    [ "${PVC_NAMES[$index]}" != "$pvc" ] || fail "Shared PVC cannot be backed up selectively: $pvc"
+  done
+  phase=$(kubectl get pvc "$pvc" -n "$K8S_NAMESPACE" -o 'jsonpath={.status.phase}') ||
+    fail "Cannot inspect PVC: $pvc"
+  [ "$phase" = Bound ] || fail "PVC is not Bound: $pvc (status: ${phase:-unknown})"
+  PVC_NAMES+=("$pvc")
+  SOURCE_PODS+=("$pod")
+  SOURCE_CONTAINERS+=("$container")
+  SOURCE_PATHS+=("$path")
+  log_info "PVC $pvc: $pod/$container:$path"
 }
 
 discover_sources() {
-  local pvc
-  local source_record
-  local pod
-  local container
-  local mount_path
+  local pods pod app volumes containers container records record mount path sub_path expr pvc required
+  local -a mounts
+  pods=$(kubectl get pods -n "$K8S_NAMESPACE" --field-selector=status.phase=Running \
+    -l 'app in (nexent-postgresql,nexent-config,nexent-web)' \
+    -o 'jsonpath={range .items[*]}{.metadata.name}{"\t"}{.metadata.labels.app}{"\n"}{end}') ||
+    fail "Cannot list running Nexent Pods."
+  while IFS=$'\t' read -r pod app; do
+    [ -n "$pod" ] || continue
+    volumes=$(kubectl get pod "$pod" -n "$K8S_NAMESPACE" \
+      -o 'jsonpath={range .spec.volumes[*]}{.name}{"\t"}{.persistentVolumeClaim.claimName}{"\n"}{end}') ||
+      fail "Cannot inspect volumes for Pod: $pod"
+    containers=$(kubectl get pod "$pod" -n "$K8S_NAMESPACE" \
+      -o 'jsonpath={range .spec.containers[*]}{.name}{"\t"}{range .volumeMounts[*]}{.name}{"|"}{.mountPath}{"|"}{.subPath}{"|"}{.subPathExpr}{";"}{end}{"\n"}{end}') ||
+      fail "Cannot inspect mounts for Pod: $pod"
+    while IFS=$'\t' read -r container records; do
+      IFS=';' read -ra mounts <<< "$records"
+      for record in "${mounts[@]}"; do
+        IFS='|' read -r mount path sub_path expr <<< "$record"
+        path="${path%/}"
+        case "$app:$container:$path" in
+          nexent-postgresql:postgresql:/var/lib/postgresql/data|\
+          nexent-config:nexent-config:/mnt/nexent-data/skills|\
+          nexent-config:nexent-config:/mnt/nexent-data/project-config|\
+          nexent-web:nexent-web:/mnt/nexent-data/project-config) ;;
+          *) continue ;;
+        esac
+        pvc=$(awk -v name="$mount" '$1 == name {print $2}' <<< "$volumes")
+        [ -z "$sub_path$expr" ] || fail "No running container fully mounts PVC: $pvc (subPath)"
+        register_source "$pod" "$container" "$path" "$pvc"
+      done
+    done <<< "$containers"
+  done <<< "$pods"
 
-  SOURCE_PODS=()
-  SOURCE_CONTAINERS=()
-  SOURCE_PATHS=()
-
-  for pvc in "${PVC_NAMES[@]}"; do
-    if ! source_record="$(find_pvc_source "$pvc")"; then
-      fail "No running container fully mounts PVC: $pvc"
-    fi
-    IFS=$'\t' read -r pod container mount_path <<< "$source_record"
-    [ -n "$pod" ] && [ -n "$container" ] && [ -n "$mount_path" ] \
-      || fail "Cannot determine a complete mount for PVC: $pvc"
-
-    SOURCE_PODS+=("$pod")
-    SOURCE_CONTAINERS+=("$container")
-    SOURCE_PATHS+=("$mount_path")
-    log_info "PVC $pvc: $pod/$container:$mount_path"
+  for required in /var/lib/postgresql/data /mnt/nexent-data/skills /mnt/nexent-data/project-config; do
+    [[ " ${SOURCE_PATHS[*]:-} " == *" $required "* ]] || fail "Missing required Nexent PVC mount: $required"
   done
+  log_info "Only PostgreSQL, Skills and project configuration will be copied."
 }
 
 measure_remote_path_kib() {
@@ -501,6 +453,13 @@ copy_pvc() {
   local target_dir="$PARTIAL_BACKUP_DIR/$pvc"
   local local_size_kib
 
+  if [ "$source_path" = /var/lib/postgresql/data ]; then
+    log_info "Backing up PostgreSQL from PVC $pvc..."
+    backup_postgresql "$target_dir" kubectl exec -n "$K8S_NAMESPACE" "$pod" -c "$container" -- ||
+      fail "PostgreSQL physical backup failed for PVC: $pvc. Check replication access and WAL retention."
+    return 0
+  fi
+
   mkdir "$copy_dir" || fail "Cannot create copy directory for PVC: $pvc"
   log_info "Copying PVC $pvc from $pod/$container:$source_path"
 
@@ -537,13 +496,18 @@ copy_pvc() {
 copy_all_pvcs() {
   local index
 
-  mkdir "$PARTIAL_BACKUP_DIR" || fail "Cannot create partial backup directory: $PARTIAL_BACKUP_DIR"
+  mkdir -m 700 "$PARTIAL_BACKUP_DIR" || fail "Cannot create partial backup directory: $PARTIAL_BACKUP_DIR"
   BACKUP_STARTED="true"
 
   for ((index = 0; index < ${#PVC_NAMES[@]}; index++)); do
     copy_pvc "$index"
   done
 
+  if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    for ((index = 0; index < ${#PVC_NAMES[@]}; index++)); do
+      printf '%s\t%s\n' "${PVC_NAMES[$index]}" "${SOURCE_PATHS[$index]}"
+    done > "$NEXENT_UPGRADE_DIR/config/backup-paths.tsv"
+  fi
   mv "$PARTIAL_BACKUP_DIR" "$FINAL_BACKUP_DIR" \
     || fail "Cannot publish backup directory: $FINAL_BACKUP_DIR"
   BACKUP_COMPLETED="true"
@@ -557,7 +521,6 @@ main() {
   log_warn "Stop user actions, API requests, scheduled jobs, and all other business writes before backup."
   log_warn "Keep Pods running. This script does not detect writes or ask for confirmation."
 
-  discover_pvcs
   discover_sources
   measure_sources
   check_space

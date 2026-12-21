@@ -54,9 +54,13 @@ Docker 和 Kubernetes 共用 `deploy/env/.env`。部署脚本会保留已有值�
 bash deploy.sh docker
 ```
 
+同一命令自动识别首次安装和升级。空环境首次安装不备份。已有正常应用时，脚本默认复用已保存的选项，备份到执行命令的机器上的 `~/nexent-backups/`，再进行初始化和替换。可用 `--backup-dir /mnt/backup/nexent` 更改备份位置。升级前请先暂停业务写入并按[升级指南](./upgrade-guide.md)准备恢复点。遇到异常应用、未确认的遗留数据或查询失败时，脚本会中止。
+
+旧部署在其他目录时，可在新源码根目录执行 `bash deploy.sh docker --reuse-from /path/to/previous/nexent`。这会用旧配置覆盖当前目录的对应文件。
+
 安装开始时，终端会显示本次部署日志的路径。日志默认保存在仓库或离线包根目录的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。如果部署失败，打开终端提示的文件，查看镜像加载、拉取或 Compose 启动阶段的具体报错。安装器生成的 Elasticsearch API Key 保存在 `deploy/env/.env` 的 `ELASTICSEARCH_API_KEY` 中。
 
-执行此命令后，系统会通过 Bash TUI 选择部署参数。可使用方向键或 `j/k` 移动，空格切换多选项，回车确认，`b`/Backspace 返回上一步，`q` 退出。
+在线首次安装时，默认通过 Bash TUI 选择部署参数。可使用方向键或 `j/k` 移动，空格切换多选项，回车确认，`b`/Backspace 返回上一步，`q` 退出。
 
 **组件组合**
 
@@ -165,7 +169,7 @@ bash deploy.sh --load-images docker
 bash deploy.sh --load-images --config docker
 ```
 
-如果服务器上保留了此前已部署的离线包，可通过 `--reuse-from` 复用其中的环境配置和部署选项：
+如果服务器上保留了旧部署目录，可通过 `--reuse-from` 复用其中的环境配置和部署选项：
 
 ```bash
 bash deploy.sh \
@@ -174,7 +178,7 @@ bash deploy.sh \
   docker
 ```
 
-指定目录必须是已解压的旧部署包根目录，并包含 `deploy/env/.env`。该参数会导入旧 `.env`、保留其已有值，并立即追加当前包 `.env.example` 新增的变量。存在 `monitoring.env` 和 Docker `deploy.options` 时也会复用；Docker 派生配置由新版本脚本重新生成。`--reuse-from` 可与 `--config`、`--defaults` 或 `--push-images` 组合使用。
+指定目录必须是旧版源码仓库或解压后部署包的根目录，并包含 `deploy/env/.env`。该参数会导入旧 `.env`、保留其已有值，并立即追加当前包 `.env.example` 新增的变量。存在 `monitoring.env` 和 Docker `deploy.options` 时也会复用；Docker 派生配置由新版本脚本重新生成。`--reuse-from` 可与 `--config`、`--defaults` 或 `--push-images` 组合使用。
 
 如果需要先将镜像推送到目标环境可访问的内部仓库：
 
@@ -264,7 +268,9 @@ Docker 部署将数据库、对象存储和原始轨迹保存到宿主机目录�
 | MinIO | 宿主机目录 `${ROOT_DIR}/minio/data` |
 | 会话轨迹 | 宿主机目录 `${ROOT_DIR}/trajectory`，默认挂载到容器内的 `/mnt/nexent-data/trajectory`，供 Management、Runtime 和 Ops 共用 |
 | 服务日志 | 宿主机目录 `${ROOT_DIR}/logs` |
-| 智能体运行工作区 | Docker 命名卷 `nexent-agent-workspace`，通过 `NEXENT_SANDBOX_WORKSPACE_VOLUME` 指定 |
+| 官方技能压缩包 | `${ROOT_DIR}/official-skills-zip`，Config 只读挂载到 `/mnt/nexent/official-skills-zip` |
+| 官方智能体 | `${ROOT_DIR}/official-agents`，Config 读写挂载到 `/mnt/nexent/official-agents` |
+| 智能体运行工作区 | `${ROOT_DIR}/agent-workspace`，Runtime 挂载到 `/mnt/nexent/workdir`，与沙箱共享 |
 
 Nginx 将访问日志写入标准输出，将 `crit` 及以上错误写入标准错误。Compose 在宿主机的 `${ROOT_DIR}/logs/web/` 中保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出只写入 `nexent_web_crond.log`。各文件独立轮转，容器重建后仍保留日志、归档和轮转状态。
 
@@ -324,7 +330,7 @@ bash uninstall.sh docker delete-all
 
 ## 🔧 高级配置
 
-Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用容器。Runtime 通过独立工作区卷交换上传文件和生成文件，运行结束后将需要保留的产物同步到 MinIO。
+Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用容器。Runtime 通过共享工作目录交换上传文件和生成文件，运行结束后将需要保留的产物同步到 MinIO。
 
 常用配置位于 `deploy/env/.env`：
 
@@ -333,7 +339,7 @@ Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用�
 | `NEXENT_SANDBOX_DEFAULT_LEVEL` | `docker` | 隔离级别，可选 `local`、`docker`、`wasm` |
 | `NEXENT_SANDBOX_DEFAULT_SCOPE` | `system` | 容器生命周期，可选 `session` 或 `system` |
 | `NEXENT_SANDBOX_DOCKER_IMAGE` | `nexent/nexent-sandbox:latest` | Docker 沙箱镜像 |
-| `NEXENT_SANDBOX_WORKSPACE_VOLUME` | `nexent-agent-workspace` | Runtime 与沙箱共享的 Docker 卷 |
+| `NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE` | `${ROOT_DIR}/agent-workspace` | Compose 自动传入的宿主机路径 |
 | `NEXENT_SANDBOX_MEMORY_LIMIT_MB` | `2048` | 沙箱内存上限，单位为 MiB |
 | `NEXENT_SANDBOX_CPU_QUOTA` | `1.0` | 沙箱 CPU 配额 |
 | `NEXENT_SANDBOX_TIMEOUT_S` | `30` | 单步执行超时，单位为秒 |
@@ -605,7 +611,7 @@ bash deploy/deploy-official-agents.sh
 
 Docker 部署时，脚本会将选中的 Profile 复制到 `nexent-config` 容器的 `/mnt/nexent/official-agents/`，然后同步到官方智能体仓库。
 
-Kubernetes 环境执行：
+Kubernetes 部署使用本机和 Config Pod 中的 `tar`，通过 `kubectl exec` 将所选 Profile 直接写入工作区 PVC。
 
 ```bash
 bash deploy/deploy-official-agents.sh --kubernetes

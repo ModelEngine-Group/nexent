@@ -119,7 +119,7 @@ assert_contains "$DOCKER_DEPLOY_CONTENT" 'docker rm -f "$container_name"' "Docke
 
 ZH_ROOT_DEPLOY_HELP="$(DEPLOYMENT_LANG="" LANG="zh_CN.UTF-8" bash "$SCRIPT_DIR/../../deploy.sh" --help)"
 assert_contains "$ZH_ROOT_DEPLOY_HELP" "用法：" "root deploy help should follow Chinese locale"
-assert_contains "$ZH_ROOT_DEPLOY_HELP" "此根入口只转发到目标专用部署脚本。" "root deploy help should describe forwarding in Chinese"
+assert_contains "$ZH_ROOT_DEPLOY_HELP" "自动识别首次安装和已有应用升级。" "root deploy help should describe forwarding in Chinese"
 assert_contains "$ZH_ROOT_DEPLOY_HELP" "--defaults" "root deploy help should document defaults mode"
 
 ZH_UNINSTALL_HELP="$(DEPLOYMENT_LANG="" LANG="zh_CN.UTF-8" bash "$SCRIPT_DIR/../uninstall.sh" --help)"
@@ -640,6 +640,13 @@ for compose_file in "$DOCKER_COMPOSE_FILE" "$DOCKER_PROD_COMPOSE_FILE"; do
   assert_contains "$RUNTIME_COMPOSE_BLOCK" $'env_file:\n      - ../../env/.env\n      - ../../env/monitoring.env' "docker runtime service should load monitoring.env after root .env"
   assert_contains "$CONFIG_COMPOSE_BLOCK" '${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins' "docker config service should mount external memory provider plugins"
   assert_contains "$RUNTIME_COMPOSE_BLOCK" '${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins' "docker runtime service should mount external memory provider plugins"
+  assert_contains "$CONFIG_COMPOSE_BLOCK" '${ROOT_DIR}/official-skills-zip:/mnt/nexent/official-skills-zip:ro' "Config should read bundled Skills from ROOT_DIR"
+  assert_contains "$CONFIG_COMPOSE_BLOCK" '${ROOT_DIR}/official-agents:/mnt/nexent/official-agents' "Config should persist official Agents under ROOT_DIR"
+  assert_not_contains "$(cat "$compose_file")" 'NEXENT_USER_DIR' "legacy workspace settings should be ignored"
+  if grep -Eq ':/mnt/nexent(:|[[:space:]]|$)' "$compose_file"; then
+    echo "FAIL: Compose must mount only the required workspace subdirectories" >&2
+    exit 1
+  fi
   assert_contains "$RUNTIME_COMPOSE_BLOCK" '${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir' "docker runtime should bind its workspace under ROOT_DIR"
   assert_contains "$RUNTIME_COMPOSE_BLOCK" 'NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"' "docker runtime should pass the workspace host path to the sandbox"
   assert_not_contains "$(cat "$compose_file")" $'\nvolumes:' "docker compose should define workspace mounts on the runtime service"
@@ -680,6 +687,8 @@ assert_contains "$DOCKER_PREPARE_DATA_BLOCK" 'prepare_project_config_dir || retu
   [ ! -x "$ROOT_DIR/project-config/custom.json" ] || { echo "FAIL: branding files must retain their permissions"; exit 1; }
 )
 
+assert_not_contains "$(cat "$DOCKER_DEV_COMPOSE_FILE")" '${ROOT_DIR}:' "dev data-process must not mount the whole data root"
+assert_contains "$(cat "$DOCKER_DEV_COMPOSE_FILE")" '${ROOT_DIR}/logs:/mnt/nexent-data/logs' "dev data-process should share logs"
 assert_not_contains "$(cat "$DOCKER_DEV_COMPOSE_FILE")" "monitoring.env" "docker dev data-process compose should not receive monitoring.env"
 assert_contains "$(cat "$SCRIPT_DIR/../docker/compose/docker-compose-monitoring.yml")" 'LANGFUSE_OTLP_AUTH_HEADER: ${LANGFUSE_OTLP_AUTH_HEADER:-}' "docker monitoring compose should pass Langfuse OTLP auth header to the collector"
 assert_not_contains "$(cat "$SCRIPT_DIR/../docker/compose/docker-compose-monitoring.yml")" "LANGFUSE_OLTP_AUTH_HEADER" "docker monitoring compose should not pass the misspelled Langfuse auth header alias"
@@ -1352,7 +1361,9 @@ DOCKER_ACCOUNT_CALL='deployment_upgrade_local_accounts docker || exit 1'
 K8S_ACCOUNT_CALL='deployment_upgrade_local_accounts kubernetes "$NAMESPACE" || exit 1'
 assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" '  deploy_infrastructure ||' "$DOCKER_ACCOUNT_CALL"
 assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" "$DOCKER_ACCOUNT_CALL" '    deployment_https_prepare || exit 1'
-assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" "$DOCKER_ACCOUNT_CALL" '  deploy_core_services ||'
+assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" "$DOCKER_ACCOUNT_CALL" 'elif ! deploy_core_services; then'
+assert_call_before "$SCRIPT_DIR/../common/upgrade.sh" 'deployment_run_logged deployment_upgrade_local_accounts' '  "$bootstrap" ||'
+assert_call_before "$SCRIPT_DIR/../common/upgrade.sh" '  "$bootstrap" ||' '  "$activate" ||'
 assert_call_before "$SCRIPT_DIR/../k8s/deploy.sh" "$K8S_ACCOUNT_CALL" $'\n    render_runtime_secret_values\n'
 if grep -Fq 'deploy_application_release()' "$SCRIPT_DIR/../k8s/deploy.sh"; then
   assert_call_before "$SCRIPT_DIR/../k8s/deploy.sh" "$K8S_ACCOUNT_CALL" '    if ! deploy_application_release; then'

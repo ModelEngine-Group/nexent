@@ -1,0 +1,427 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Upgrade gates exercised without accessing an installed deployment."""
+
+import os
+import shutil
+import subprocess
+
+import pytest
+import yaml
+
+from .test_workbench_publication import REPO, run_shell, shell_function
+
+
+@pytest.fixture()
+def project(tmp_path):
+    root = tmp_path / "target"
+    (root / "deploy/common").mkdir(parents=True)
+    for name in ("deploy.sh", "VERSION", "deploy/common/common.sh", "deploy/common/upgrade.sh"):
+        if (REPO / name).is_file():
+            shutil.copy2(REPO / name, root / name)
+    (root / "deploy/env").mkdir()
+    (root / "deploy/env/.env").write_text("ROOT_DIR=../data\n")
+    (root / "deploy/env/.env.example").write_text("NEW_SETTING=enabled\n")
+    (root / "deploy/docker/compose").mkdir(parents=True)
+    (root / "deploy/docker/data").mkdir()
+    (tmp_path / "nexent").mkdir()
+    (root / "deploy/docker/deploy.options").write_text("original\n")
+    (root / "deploy/docker/backup.sh").write_text(
+        'echo backup >> "$TRACE"\n'
+        'test -r "$NEXENT_BACKUP_ENV_FILE" || exit 2\n'
+        'exit "${FAIL_BACKUP:-0}"\n'
+    )
+    (root / "deploy/deploy.sh").write_text(
+        'if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then echo install >> "$TRACE"; exit 0; fi\n'
+        'echo deploy >> "$TRACE"\n'
+        'source "$PWD/deploy/common/common.sh"\n'
+        'DEPLOY_ROOT="$PWD/deploy"; source "$PWD/deploy/common/upgrade.sh"\n'
+        'upgrade_backup docker || exit 1\n'
+        'echo application >> "$TRACE"\n'
+    )
+    fake = tmp_path / "docker"
+    fake.write_text(r'''#!/bin/bash
+case "$*" in
+  "ps -a --format "*) [ "${PS_ERROR:-}" != yes ] || exit 2; echo "${CONTAINERS-nexent-config nexent}" ;;
+  "volume ls "*) echo "${VOLUMES:-}" ;;
+  *State.Status*) echo "${CONFIG_STATE-running:healthy}" ;;
+  *Running*) echo true ;;
+  create*) [ "${BUSY:-}" != yes ] || { echo busy >> "$TRACE"; exit 1; }; echo lock-id ;;
+  rm*) if [ "${BUSY:-}" = yes ]; then echo removed >> "$TRACE"; fi ;;
+  *) echo old-image ;;
+esac
+''')
+    fake.chmod(0o755)
+    trace = tmp_path / "trace"
+    trace.touch()
+    env = dict(os.environ, HOME=str(tmp_path), PATH=f"{tmp_path}:{root}:{os.environ['PATH']}", TRACE=str(trace))
+    return root, env, trace
+
+
+def invoke(project, *args, target="docker"):
+    root, env, _ = project
+    return subprocess.run(["bash", "deploy.sh", target, *args], cwd=root,
+                          capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=15)
+
+
+@pytest.mark.parametrize("extra", [
+    ["--backup-dir"], ["--direct-upgrade"], ["--root-dir", "/new"],
+    ["--reuse-from"], ["--reuse-from", ""], ["--reuse-from", "--defaults"],
+])
+def test_invalid_upgrade_never_deploys_or_merges_env(project, extra):
+    root, _, trace = project
+    result = invoke(project, *extra)
+    assert result.returncode != 0
+    assert not trace.read_text()
+    assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
+
+
+def test_backup_failure_blocks_migration_and_retry_keeps_original(project, tmp_path):
+    root, env, trace = project
+    env["DEPLOYMENT_LANG"] = "zh"
+    folder = tmp_path / "backup space"
+    args = ["--backup-dir", str(folder)]
+    env["FAIL_BACKUP"] = "3"
+    failed = invoke(project, *args)
+    assert failed.returncode != 0 and "application" not in trace.read_text()
+    assert "backup" in trace.read_text()
+    first, = folder.glob("upgrade-*/config/.env")
+    assert first.read_text() == "ROOT_DIR=../data\n"
+    assert (root / "deploy/env/.env").read_text() == first.read_text()
+    assert (first.parent.parent / "progress.log").read_text().endswith("result=failed\n")
+    assert (first.parent / "deploy.options").read_text() == "original\n"
+    assert (first.parent / "images.txt").read_text().strip() == "old-image"
+    env["FAIL_BACKUP"] = "0"
+    success = invoke(project, *args)
+    assert success.returncode == 0, success.stderr
+    assert "备份期间写入可能导致数据不一致" in success.stderr
+    assert trace.read_text().splitlines() == ["deploy", "backup", "deploy", "backup", "application"]
+    assert first.read_text() == "ROOT_DIR=../data\n"
+    assert len(list(folder.glob("upgrade-*"))) == 2
+    assert any("pending-manual-verification" in file.read_text() for file in folder.glob("upgrade-*/progress.log"))
+
+
+def test_backup_inside_bind_mount_rejected_before_config_copy(project):
+    root, _, trace = project
+    archive = root / "deploy/docker/data/backup"
+    result = invoke(project, "--backup-dir", str(archive))
+    assert result.returncode != 0
+    assert not list(archive.glob("upgrade-*"))
+    assert not trace.read_text()
+
+
+def test_upgrade_help_does_not_require_a_running_application(project):
+    root, _, trace = project
+    (root / "deploy/env/.env").unlink()
+    result = invoke(project, "--help")
+    assert result.returncode == 0
+    assert "--backup-dir PATH" in result.stdout and "nexent-backups" in result.stdout
+    assert not trace.read_text()
+
+
+@pytest.mark.parametrize("offline", [False, True], ids=["source", "offline"])
+def test_reuse_preserves_original_relative_mount_and_package(project, tmp_path, offline):
+    root, _, trace = project
+    old = tmp_path / "previous release"
+    shutil.copytree(root, old)
+    original = (old / "deploy/env/.env").read_text()
+    entry = root / "deploy.sh"
+    if offline:
+        entry.write_text(entry.read_text().replace(
+            'DEPLOY_WRAPPER_DEFAULT_CONFIG_MODE=""', 'DEPLOY_WRAPPER_DEFAULT_CONFIG_MODE="defaults"'
+        ))
+    (root / "deploy/env/.env").unlink()
+    (root / "load-images.sh").write_text('echo load >> "$TRACE"\n')
+    folder = tmp_path / "archive"
+    image_args = ["--load-images"] if offline else []
+    result = invoke(project, "--backup-dir", str(folder), "--reuse-from", str(old), *image_args)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert trace.read_text().splitlines() == (["load"] if offline else []) + ["deploy", "backup", "application"]
+    assert (old / "deploy/env/.env").read_text() == original
+    assert str(old / "deploy/docker/data") in (root / "deploy/env/.env").read_text()
+    saved, = folder.glob("upgrade-*/config/.env")
+    assert saved.read_text() == original
+
+
+@pytest.mark.parametrize("failure", ["", "accounts", "bootstrap", "activate"])
+def test_common_upgrade_orders_writers_and_stops_at_failure(failure, tmp_path):
+    source = REPO / "deploy/common/upgrade.sh"
+    result = run_shell(f'source "{source}" || exit\n' + r'''
+deployment_log() { :; }
+deployment_run_logged() { "$@"; }
+deployment_upgrade_local_accounts() { echo accounts; [ "$FAIL" != accounts ]; }
+bootstrap() { echo bootstrap; [ "$FAIL" != bootstrap ]; }
+activate() { echo activate; [ "$FAIL" != activate ]; }
+upgrade_application docker bootstrap activate
+''', dict(os.environ, FAIL=failure, NEXENT_UPGRADE_DIR=str(tmp_path)))
+    expected = ["accounts", "bootstrap", "activate"]
+    assert result.stdout.splitlines() == (expected[:expected.index(failure) + 1] if failure else expected)
+    assert (result.returncode != 0) == bool(failure)
+
+
+def test_online_bootstrap_renders_only_private_inputs_and_job(tmp_path):
+    chart = REPO / "deploy/k8s/helm/nexent"
+    run_id = "c002868d-d3cf-4f72-a55e-f74c4c8aa705"
+    script = shell_function("k8s", "helm_application_chart") + "\n" + shell_function(
+        "k8s", "render_upgrade_job"
+    ) + r'''
+APPLICATION_RELEASE_NAME=nexent
+APPLICATION_CHART_DIR=$1
+NAMESPACE=nexent
+RUNTIME_REPLICAS=1
+K8S_WAIT_TIMEOUT_SECONDS=60
+ENABLE_OPENSSH=false
+GENERATED_VALUES=$2
+GENERATED_RUNTIME_VALUES=$2
+GENERATED_PERSISTENCE_VALUES=$2
+GENERATED_SECRETS_VALUES=$2
+render_upgrade_job "$3"
+'''
+    values = tmp_path / "values.yaml"
+    values.write_text("nexent-common:\n  secrets:\n    jwtSecret: fixture\n")
+    result = subprocess.run(
+        ["bash", "-c", script, "render", str(chart), str(values), run_id],
+        capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+    job, = [doc for doc in docs if doc["kind"] == "Job"]
+    assert len(docs) == 6
+    assert all(doc["kind"] in {"Job", "Secret", "ConfigMap"} for doc in docs)
+    names = {doc["metadata"]["name"] for doc in docs}
+    assert all(run_id in name for name in names)
+    pod = job["spec"]["template"]["spec"]
+    config = pod["containers"][0]
+    for source in config["envFrom"]:
+        assert next(iter(source.values()))["name"] in names
+    for env in config["env"]:
+        if "valueFrom" in env:
+            assert env["valueFrom"]["configMapKeyRef"]["name"] in names
+    assert next(vol["configMap"]["name"] for vol in pod["volumes"] if "configMap" in vol) in names
+    assert any(vol.get("persistentVolumeClaim", {}).get("claimName") == "nexent-workspace" for vol in pod["volumes"])
+    assert "system_initialize && python -m management.services.agent.system_release" in config["command"][-1]
+
+
+def test_existing_upgrade_lock_is_never_released_by_a_contender(project, tmp_path):
+    root, env, trace = project
+    env["BUSY"] = "yes"
+    folder = tmp_path / "backup"
+    result = invoke(project, "--backup-dir", str(folder))
+    assert result.returncode != 0
+    assert trace.read_text().splitlines() == ["busy"]
+    assert not list(folder.glob("upgrade-*"))
+    assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_fresh_install_skips_backup_even_with_saved_settings(project, tmp_path, configured):
+    root, env, trace = project
+    env["CONTAINERS"] = "unrelated another-project"
+    if not configured:
+        (root / "deploy/env/.env").unlink()
+    result = invoke(project)
+    assert result.returncode == 0, result.stderr
+    assert trace.read_text() == "install\n"
+    assert not (tmp_path / "nexent-backups").exists()
+
+
+def test_active_config_runs_upgrade_with_default_destination(project, tmp_path):
+    _, _, trace = project
+    result = invoke(project)
+    assert result.returncode == 0, result.stderr
+    assert trace.read_text().splitlines() == ["deploy", "backup", "application"]
+    snapshot, = (tmp_path / "nexent-backups").glob("upgrade-docker-*/config/.env")
+    assert snapshot.read_text() == "ROOT_DIR=../data\n"
+
+
+def test_missing_home_requires_explicit_destination(project):
+    _, env, trace = project
+    env.pop("HOME")
+    result = invoke(project)
+    assert result.returncode != 0 and not trace.read_text()
+    assert "--backup-dir" in result.stderr
+
+
+@pytest.mark.parametrize("state", [
+    {"CONTAINERS": "nexent-web nexent"},
+    {"CONTAINERS": "nexent-config another-project"},
+    {"CONTAINERS": "", "VOLUMES": "nexent_pgdata nexent"},
+    {"CONFIG_STATE": "exited:"}, {"CONFIG_STATE": "running:unhealthy"},
+    {"CONFIG_STATE": "running:starting"}, {"PS_ERROR": "yes"},
+])
+def test_uncertain_docker_state_blocks_before_loading_images(project, tmp_path, state):
+    root, env, trace = project
+    env.update(state)
+    (root / "load-images.sh").write_text('echo load >> "$TRACE"\n')
+    result = invoke(project, "--load-images")
+    assert result.returncode != 0
+    assert not trace.read_text()
+    assert not (tmp_path / "nexent-backups").exists()
+    assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
+
+
+@pytest.mark.parametrize("source", ["root", "explicit"])
+def test_files_without_containers_require_recovery(project, tmp_path, source):
+    root, env, trace = project
+    env["CONTAINERS"] = ""
+    data = {"root": root / "deploy/docker/data", "explicit": tmp_path / "other"}[source]
+    data.mkdir(exist_ok=True)
+    (data / ".retained").write_text("original")
+    args = ["--root-dir", str(data)] if source == "explicit" else []
+    result = invoke(project, *args)
+    assert result.returncode != 0 and not trace.read_text()
+    assert (data / ".retained").read_text() == "original"
+
+
+def test_fresh_install_checks_data_from_legacy_environment(project):
+    root, env, trace = project
+    env["CONTAINERS"] = ""
+    (root / "deploy/env/.env").unlink()
+    (root / "docker").mkdir()
+    (root / "docker/.env").write_text("ROOT_DIR=../data\n")
+    (root / "deploy/docker/data/.retained").touch()
+    result = invoke(project)
+    assert result.returncode != 0 and not trace.read_text()
+    assert not (root / "deploy/env/.env").exists()
+
+
+@pytest.mark.parametrize("retained", [True, False])
+def test_interactive_data_directory_is_checked_before_persisting(project, retained):
+    root, env, _ = project
+    data = root / "selected"
+    data.mkdir()
+    if retained:
+        (data / ".retained").touch()
+    env_file = root / "deploy/env/.env"
+    env_file.write_text("")
+    env.update(DEPLOY_ROOT=str(root / "deploy"), ROOT_ENV_FILE=str(env_file), DOCKER_DEPLOY_CALLER_DIR=str(root))
+    functions = ("is_windows_env", "resolve_docker_root_dir", "configure_root_dir_from_env", "update_env_var")
+    script = "\n".join(shell_function("docker", name) for name in functions)
+    # Supply the same input as an interactive terminal without a platform-specific PTY.
+    result = run_shell(script.replace("[ -t 0 ]", "true") + r'''
+persist_log_dir() { :; }
+prepare_log_dir_on_host() { :; }
+configure_root_dir_from_env <<< "selected"
+''', env)
+    assert (result.returncode == 0) == (not retained), result.stderr
+    assert ("ROOT_DIR=" in env_file.read_text()) == (not retained)
+
+
+@pytest.fixture()
+def cluster(project):
+    root, env, trace = project
+    for cmd, body in {
+        "helm": """
+[ "$1" = list ] || { echo mutation >> "$TRACE"; exit 1; }
+[ "${HELM_ERROR:-}" != yes ] || exit 2
+case "$*" in
+  *--deployed*) echo "${DEPLOYED:-}" ;;
+  *) echo "${INACTIVE:-}" ;;
+esac
+""",
+        "kubectl": """
+case "$*" in
+  "get deployment nexent-config "*) echo "${CONFIG:-}" ;;
+  "get deployments,pvc "*) echo "${RESOURCES:-}" ;;
+  "get pv "*) [ "${PV_ERROR:-}" != yes ] || exit 2; echo "${PV:-}" ;;
+  *) echo mutation >> "$TRACE"; exit 1 ;;
+esac
+""",
+    }.items():
+        (root / cmd).write_text("#!/bin/bash\n" + body)
+        (root / cmd).chmod(0o755)
+    return project
+
+
+@pytest.mark.parametrize("state", [
+    {"INACTIVE": "nexent"}, {"HELM_ERROR": "yes"}, {"PV_ERROR": "yes"},
+    {"RESOURCES": "PersistentVolumeClaim|nexent-workspace|nexent"},
+    {"RESOURCES": "Deployment|nexent-runtime|nexent"},
+    {"PV": "pvc-123|nexent|nexent-workspace|Released"},
+    {"PV": "nexent-workspace-pv|||Available"},
+    {"DEPLOYED": "nexent", "CONFIG": "nexent:nexent:1:0"},
+    {"DEPLOYED": "nexent", "CONFIG": "other:nexent:1:1"},
+    {"DEPLOYED": "nexent", "CONFIG": ""},
+])
+def test_k8s_incomplete_or_unreadable_state_never_mutates(cluster, state):
+    root, env, trace = cluster
+    env.update(state)
+    result = invoke(cluster, target="k8s")
+    assert result.returncode != 0
+    assert not trace.read_text()
+    assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
+
+
+@pytest.mark.parametrize("args", [[], ["--direct-upgrade"], ["--release-scope", "infrastructure"]])
+def test_clean_cluster_or_explicit_scope_uses_regular_platform_path(cluster, args):
+    _, env, trace = cluster
+    if args:
+        env["HELM_ERROR"] = "yes"
+    result = invoke(cluster, *args, target="k8s")
+    assert result.returncode == 0, result.stderr
+    assert trace.read_text() == "install\n"
+
+
+def test_repeated_docker_root_option_keeps_original_mount(project, tmp_path):
+    root, _, trace = project
+    data = root / "deploy/docker/data"
+    archive = tmp_path / "absolute backup"
+    result = invoke(project, "--root-dir", str(data), f"--backup-dir={archive}")
+    assert result.returncode == 0, result.stderr
+    assert trace.read_text().splitlines() == ["deploy", "backup", "application"]
+    assert len(list(archive.glob("upgrade-docker-*"))) == 1
+    assert not (tmp_path / "nexent-backups").exists()
+
+
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_legacy_user_directory_is_ignored(project, tmp_path, upgrade):
+    root, env, trace = project
+    legacy = tmp_path / "nexent"
+    marker = legacy / "workdir"
+    marker.write_text("keep")
+    if upgrade:
+        (root / "deploy/env/.env").write_text("ROOT_DIR=../data\nNEXENT_USER_DIR=../missing\n")
+    else:
+        env["CONTAINERS"] = ""
+    result = invoke(project)
+    assert result.returncode == 0, result.stderr
+    assert trace.read_text().splitlines() == (["deploy", "backup", "application"] if upgrade else ["install"])
+    assert marker.read_text() == "keep"
+    assert not (root / "deploy/docker/missing").exists()
+
+
+def test_application_can_be_installed_after_infrastructure(cluster):
+    _, env, trace = cluster
+    env.update(DEPLOYED="nexent-infrastructure",
+               RESOURCES="Deployment|nexent-postgresql|nexent-infrastructure\n"
+                         "PersistentVolumeClaim|nexent-postgresql|nexent-infrastructure",
+               PV="pvc-123|nexent|nexent-postgresql|Bound")
+    result = invoke(cluster, "--release-scope", "nexent", target="k8s")
+    assert result.returncode == 0, result.stderr
+    assert trace.read_text() == "install\n"
+
+
+@pytest.mark.parametrize("phase", ["Bound", "Released"])
+def test_explicit_external_storage_allows_only_attached_claims(cluster, phase):
+    _, env, trace = cluster
+    env.update(RESOURCES="PersistentVolumeClaim|prod-nexent-workspace|",
+               PV=f"pvc-123|nexent|prod-nexent-workspace|{phase}")
+    result = invoke(cluster, "--persistence-mode", "existing", "--existing-claim-prefix", "prod", target="k8s")
+    assert (result.returncode == 0) == (phase == "Bound"), result.stderr
+    assert trace.read_text() == ("install\n" if phase == "Bound" else "")
+
+
+@pytest.mark.parametrize("prefix,claim,allowed", [
+    ("", "nexent-workspace", True),
+    ("", "nexent-postgresql", True),
+    ("prod", "nexent-trajectory", True),
+    ("prod", "nexent-memory-plugins", True),
+    ("prod", "nexent-workspace", False),
+    ("prod", "prod-nexent-unexpected", False),
+])
+def test_existing_storage_honors_chart_claim_names(cluster, prefix, claim, allowed):
+    _, env, trace = cluster
+    env.update(RESOURCES=f"PersistentVolumeClaim|{claim}|", PV=f"pvc-123|nexent|{claim}|Bound")
+    options = ["--existing-claim-prefix", prefix] if prefix else []
+    result = invoke(cluster, "--persistence-mode", "existing", *options, target="k8s")
+    assert (result.returncode == 0) == allowed, result.stderr
+    assert trace.read_text() == ("install\n" if allowed else "")

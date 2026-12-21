@@ -9,7 +9,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: nexent-config
+  name: nexent-config{{ default "" .Values.global.upgradeSuffix }}
   namespace: {{ .Values.global.namespace }}
   annotations:
     "helm.sh/hook-weight": "-3"

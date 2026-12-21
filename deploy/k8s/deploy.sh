@@ -55,6 +55,9 @@ fi
 
 # shellcheck source=env.sh
 source "$SCRIPT_DIR/env.sh"
+if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    source "$DEPLOY_ROOT/common/upgrade.sh"
+fi
 
 # Global variables for deployment options
 IS_MAINLAND=""
@@ -163,6 +166,9 @@ while [[ $# -gt 0 ]]; do
       K8S_RUNTIME_REPLICAS_EXPLICIT="true"
       shift 2
       ;;
+    --backup-dir|--verify-script)
+      deployment_error "Run upgrades using the root deploy.sh entry point."
+      exit 1 ;;
     --direct-upgrade)
       DIRECT_UPGRADE="true"
       shift
@@ -818,6 +824,9 @@ require_runtime_deploy_lock() {
 require_previous_deployment_jobs_stopped() {
     # An older release may still have a maintenance Job writing shared data.
     local selector="app in (nexent-system-bootstrap,nexent-runtime-maintenance),app.kubernetes.io/instance=$APPLICATION_RELEASE_NAME"
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+        selector="app in (nexent-system-bootstrap,nexent-runtime-maintenance,nexent-sql-migrate),app.kubernetes.io/instance=$APPLICATION_RELEASE_NAME"
+    fi
     local jobs pods name complete failed phase
     jobs=$(kubectl get jobs -n "$NAMESPACE" -l "$selector" -o \
         'jsonpath={range .items[*]}{.metadata.name}{":"}{.status.conditions[?(@.type=="Complete")].status}{":"}{.status.conditions[?(@.type=="Failed")].status}{"\n"}{end}') || return 1
@@ -882,7 +891,11 @@ bootstrap_job_failed() {
     deployment_run_logged kubectl logs -n "$NAMESPACE" "job/$job" --all-containers=true \
         --request-timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" >&2 || true
     deployment_run_visible kubectl delete job "$job" -n "$NAMESPACE" --wait=true --timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" || true
-    deployment_error "Error: system Agent bootstrap failed. Business workloads remain paused."
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+        deployment_error "System Agent bootstrap failed. The existing application release was not replaced."
+    else
+        deployment_error "Error: system Agent bootstrap failed. Business workloads remain paused."
+    fi
     return 1
 }
 
@@ -987,6 +1000,54 @@ require_runtime_shared_storage() {
     done
 }
 
+# Render only per-run inputs. The live release, its Secrets and its mounted
+# SQL manifest remain unchanged until the Job has completed successfully.
+render_upgrade_job() {
+    local run_id="$1"
+    helm_application_chart false "$run_id" template \
+        --set-string "global.upgradeSuffix=-$run_id" \
+        --show-only charts/nexent-common/templates/configmap.yaml \
+        --show-only charts/nexent-common/templates/init-sql-configmap.yaml \
+        --show-only charts/nexent-common/templates/env-secrets.yaml \
+        --show-only charts/nexent-common/templates/secrets.yaml \
+        --show-only charts/nexent-config/templates/bootstrap-job.yaml
+}
+
+cleanup_upgrade_job() {
+    local manifest="$1" status="$2"
+    if ! kubectl delete -n "$NAMESPACE" -f "$manifest" --ignore-not-found --wait=true --timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" >/dev/null; then
+        deployment_error "Check remaining bootstrap resources, including Secrets, for $bootstrap_run_id."
+        status=1
+    fi
+    rm -f -- "$manifest"
+    exit "$status"
+}
+
+run_upgrade_job() {
+    (
+        local manifest
+        manifest=$(mktemp) || return 1
+        trap 'rm -f -- "$manifest"' EXIT
+        render_upgrade_job "$bootstrap_run_id" > "$manifest" || return 1
+        require_runtime_deploy_lock || return 1
+        # kubectl create may have created a subset of the uniquely named inputs.
+        trap 'cleanup_upgrade_job "$manifest" "$?"' EXIT
+        trap 'exit 1' HUP INT TERM
+        kubectl create -n "$NAMESPACE" -f "$manifest" || return 1
+        run_system_agent_bootstrap "$bootstrap_run_id" "$RUNTIME_REPLICAS" || return 1
+        require_runtime_deploy_lock || return 1
+    )
+}
+
+activate_upgrade_release() {
+    require_runtime_deploy_lock || return 1
+    recreate_legacy_nexent_secret_for_helm_management || return 1
+    deployment_run_visible helm_application_chart false "" upgrade || return 1
+    require_runtime_deploy_lock || return 1
+    wait_for_nexent_ready || return 1
+    require_runtime_deploy_lock || return 1
+}
+
 deploy_application_release() {
     (
         set -o pipefail
@@ -1011,6 +1072,19 @@ deploy_application_release() {
             if ! IFS= read -r bootstrap_run_id < /proc/sys/kernel/random/uuid; then
                 bootstrap_run_id=$(uuidgen | tr '[:upper:]' '[:lower:]') || return 1
             fi
+        fi
+        if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+            helm_application_chart false "" template >/dev/null || return 1
+            render_upgrade_job "$bootstrap_run_id" >/dev/null || return 1
+            start_runtime_deploy_lock || return 1
+            require_direct_upgrade_target || return 1
+            require_previous_deployment_jobs_stopped || return 1
+            if [ "$RUNTIME_REPLICAS" -gt 1 ]; then
+                require_runtime_shared_storage || return 1
+            fi
+            require_runtime_deploy_lock || return 1
+            upgrade_application kubernetes run_upgrade_job activate_upgrade_release || return 1
+            return 0
         fi
         validate_application_release "$bootstrap_run_id" || return 1
         if [ -n "$bootstrap_run_id" ]; then
@@ -1224,9 +1298,10 @@ helm_release_exists() {
 }
 
 require_direct_upgrade_target() {
-    local state owner owner_namespace replicas
+    local state owner owner_namespace replicas upgrade_flag=--direct-upgrade
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then upgrade_flag="An upgrade"; fi
     if ! helm_release_exists "$APPLICATION_RELEASE_NAME"; then
-        echo "Error: --direct-upgrade requires an existing '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment for initial setup." >&2
+        echo "Error: $upgrade_flag requires an existing '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment for initial setup." >&2
         return 1
     fi
 
@@ -1237,7 +1312,7 @@ require_direct_upgrade_target() {
             return 0
         fi
     fi
-    echo "Error: --direct-upgrade requires an active nexent-config Deployment owned by the '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment to complete bootstrap." >&2
+    echo "Error: $upgrade_flag requires an active nexent-config Deployment owned by the '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment to complete bootstrap." >&2
     return 1
 }
 
@@ -1615,9 +1690,18 @@ apply() {
         deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
         validate_official_skills_source || exit 1
     fi
-    persist_deploy_options
-
     reject_legacy_single_release || exit 1
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+        if ! release_scope_includes_nexent || ! deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+            deployment_error "Upgrading an existing deployment requires the application component and release."
+            exit 1
+        fi
+        require_direct_upgrade_target || exit 1
+        require_previous_deployment_jobs_stopped || exit 1
+        upgrade_backup k8s || exit 1
+    else
+        persist_deploy_options
+    fi
 
     if [ "$RELEASE_SCOPE" = "infrastructure" ] && [ "${DEPLOYMENT_REFRESH_ES_KEY:-false}" = "true" ]; then
         echo "Error: --refresh-es-key requires --release-scope all or --release-scope nexent."
@@ -1658,10 +1742,10 @@ apply() {
         echo "Checking for stale PersistentVolumes..."
     fi
     local stale_pvs=""
-    if [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_infrastructure; then
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_infrastructure; then
         stale_pvs="nexent-elasticsearch-pv nexent-postgresql-pv nexent-redis-pv nexent-minio-pv"
     fi
-    if [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_nexent; then
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_nexent; then
         stale_pvs="$stale_pvs nexent-workspace-pv nexent-skills-pv nexent-project-config-pv"
         if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
             stale_pvs="$stale_pvs nexent-ssh-keys-pv"
@@ -1675,7 +1759,9 @@ apply() {
         fi
     done
 
-    ensure_namespace
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+        ensure_namespace
+    fi
 
     # Step 5: Install or upgrade infrastructure and wait for all four dependencies.
     if release_scope_includes_infrastructure; then
@@ -1765,13 +1851,15 @@ apply() {
     fi
 
     # Complete historical import before replacing source Secrets or starting application SQL.
-    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
         deployment_log "Checking for historical accounts to migrate..."
         deployment_run_logged deployment_upgrade_local_accounts kubernetes "$NAMESPACE" || exit 1
     fi
 
     render_runtime_secret_values
-    recreate_legacy_nexent_secret_for_helm_management
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+        recreate_legacy_nexent_secret_for_helm_management
+    fi
 
     # Step 8: Deploy the application release using the selected upgrade flow.
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
@@ -1801,6 +1889,9 @@ apply() {
         fi
     fi
 
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+        upgrade_verify k8s || exit 1
+    fi
     # Save deployment options and prepare local helper images.
     persist_deploy_options
     pull_mcp_image

@@ -4,29 +4,37 @@
 
 升级前请保留原部署目录及其配置，并记录镜像版本。需要回滚时，先将备份恢复到对应的持久卷，再从旧部署目录重新部署。详见 [Kubernetes 回滚指南](./kubernetes-rollback-guide)。
 
-> ⚠️ 如果复制期间仍有业务写入，PostgreSQL、Elasticsearch、Redis 和 MinIO 等组件的数据可能不属于同一时间点，备份可能无法恢复。
+> ⚠️ 精简备份适用于已停写、存储格式兼容且原卷可复用的升级。不会复制 Elasticsearch、MinIO、Redis、日志、轨迹、监控、工作区、插件或旧 Supabase 数据。若要改变存储版本、路径或格式，请先单独备份受影响的数据并验证恢复能力。
 
 ## 1. 升级前检查和备份
 
-先进入当前正在使用的 Nexent 仓库根目录；离线部署则进入上一版已解压部署包的根目录。执行 `kubectl` 的本地机器是备份目标，必须能访问目标集群。默认 namespace 为 `nexent`，应按实际环境调整。
+确认当前 kubectl 上下文指向目标集群，命名空间为 `nexent`，已有独立的 `nexent` 和 `nexent-infrastructure` release，Config 正在运行。备份写到执行命令的管理机。初始化 Job 需要能与旧 Pod 同时挂载原 PVC。保留原部署包、镜像和 `deploy/env/.env`。先暂停用户写入、API 写入及定时任务，等待在途请求结束。保留原始存储及其挂载信息，确认旧部署包可以重新提供官方技能安装包。
 
-执行以下命令前必须停止用户操作、接口请求和定时任务等业务写入；Pod 保持运行，不需要缩容或停止。脚本不会检测业务写入状态，也不会要求输入确认：
+第 2 节的部署命令检测到已有正常应用后，会提示写入风险并直接执行文件备份，无需交互确认。脚本不会拦截请求或自动恢复写入。以下独立备份命令仅用于提前另存一份副本，可跳过。
 
 ```bash
-bash deploy/k8s/backup.sh \
-  --backup-dir /mnt/backup/nexent \
-  --namespace nexent
+bash deploy/k8s/backup.sh --namespace nexent
 ```
 
-脚本会发现指定 namespace 中的全部 PVC，并为每个 PVC 选择一个完整挂载该卷的运行中容器。所有 PVC 都必须为 `Bound`，并且必须存在不使用 `subPath` 的完整挂载点；否则脚本会在复制前输出 `[ERROR]` 并指出未满足条件的 PVC，避免静默漏备份。使用自定义 `existingClaim` 时，脚本按集群中的实际 PVC 名处理，不依赖默认组件名称。
+脚本按运行中 PostgreSQL、Config 和 Web 的实际挂载选择应用数据库、技能和项目配置卷，保留实际 PVC 名称。选中的 PVC 必须为 `Bound` 且完整挂载，不支持 `subPath`。无关 PVC 不参与检查。普通文件优先使用 `kubectl cp`，失败时尝试流式传输。容器不包含 tar 时，使用 Bash 和基础文件工具逐文件传输。保留原 Helm 配置、Secret 及 PVC/PV 绑定关系。
 
-脚本通过容器内 `du` 回显每个 PVC 的未压缩数据量和总量，并通过本地 `df` 回显备份目录的可用空间。出现 `[PASS] Pre-upgrade space check passed.` 表示本地空间充足，随后脚本直接开始复制；空间不足时会在复制前退出。数据不会压缩，因此空间检查按文件原始大小计算。
+脚本只估算选中项的空间需求，请为 WAL 和文件系统开销预留余量。数据库容器通过 `pg_basebackup` 在线生成物理副本，流式传回并用本地 `tar` 解包。需要本地复制连接权限、足够的 WAL 保留空间，且不支持额外表空间。数据库备份失败会阻止升级，不会退回直接复制运行中的数据目录。
 
-脚本优先使用 `kubectl cp` 将各 PVC 的文件复制到本地；如果该命令失败且目标容器包含 `tar`，则使用 `kubectl exec ... tar -cf -` 流式传输并立即在本地解包，不保留 tar 文件。MinIO 等精简镜像不包含 `tar` 时，脚本会使用容器内的 Bash 和基础 coreutils 枚举目录，并通过 `kubectl exec ... cat` 逐文件流式导出；该路径在文件很多时会更慢。脚本不使用 `sudo`，不创建临时 Pod，也不生成压缩包或 SHA-256 文件。
-
-每次运行在管理机的 `--backup-dir` 下生成一个 `k8s-时间戳/` 目录，其中每个子目录沿用实际 PVC 名称。看到 `[PASS] Backup complete: <path>` 表示指定 namespace 中的全部 PVC 已复制完成，整份保留 `<path>` 指向的目录供回滚使用。以 `.partial` 结尾的目录尚未复制完成。
+独立备份默认写入 `~/nexent-backups/k8s-时间戳/`。看到 `[PASS] Backup complete` 后保留整个目录。不要使用以 `.partial` 结尾的备份。
 
 ## 2. 执行升级
+
+脚本在 `nexent` 命名空间检查 Helm release 和 `nexent-config` Deployment。应用 release 已部署，且所属 Config 的预期副本数大于零并全部就绪时，进入升级。未发现应用时还要列出 Deployment、PVC 和集群 PV，检查是否有遗留资源。首次安装可复用独立部署的基础设施。使用预建卷时，显式指定 `--persistence-mode existing`，按需添加 `--existing-claim-prefix <前缀>`。空环境执行首次安装并跳过备份。仅有 `.env` 不会触发升级。即使版本相同，已有正常应用也会执行升级。应用异常、存在未确认的遗留资源或查询失败时，脚本会中止，请先核对环境。
+
+升级时，旧业务实例继续运行，直到初始化完成。独立 Job 使用本次专属的 ConfigMap 和 Secret，复用原 PVC。成功并清理临时资源后，脚本只升级一次应用 release。默认同时更新基础设施，可用 `--release-scope nexent` 仅检查已有基础设施。显式指定 `--direct-upgrade` 会跳过自动备份和系统初始化 Job，仅适用于已初始化且无需重新初始化的应用。基础设施更新和实例替换时可能短暂中断。
+
+1. 检查旧部署，记录原配置和镜像清单，准备目标配置和镜像。
+2. 提示写入风险，复制持久化文件并检查备份结果。
+3. 更新或检查基础设施，确认依赖就绪并准备凭据。
+4. 检查历史账号，必要时导入到应用 PostgreSQL，先于应用 SQL 执行。
+5. 同步官方 Skills 压缩包 → 导入环境配置（失败仅告警）→ 获取 SQL 锁并执行初始化 SQL、版本迁移及记录校验 → 加载系统配置 → 注册内置工具 → 补装并检查官方 Skills → 创建或复用 Workbench → 发布或核对已有版本。必要步骤失败时停止升级。
+6. 更新应用，等待就绪，按需初始化超级管理员。
+7. 如已指定验收脚本，执行通过后保存部署选项。默认直接保存选项并标记待人工验收。按第 3 节检查通过后，手工恢复写入。
 
 **已有集群要沿用原来的存储模式和卷。** 新版脚本在没有保存或显式指定存储模式时使用 `dynamic`，并在省略 `--storage-class` 时使用集群的默认 StorageClass。升级前核对 `deploy/k8s/deploy.options`、目标命名空间和已有 PVC。旧环境使用静态 hostPath 且没有保存存储模式时，在部署命令中补上 `--persistence-mode local`。使用预建 PVC 的环境应保留原来的 `existing` 设置和卷名。
 
@@ -39,10 +47,18 @@ Web 默认使用带 `Secure` 属性的登录 Cookie。从其他机器验证登�
 ```bash
 git branch --show-current
 git pull --ff-only
-bash deploy.sh k8s --defaults --version X.Y.Z
+bash deploy.sh k8s
 ```
 
-将 `X.Y.Z` 替换为目标镜像的实际版本标签。省略 `--version` 时，脚本读取当前部署目录中的 `VERSION`。`--defaults` 复用已保存的组件、端口、镜像源和存储选项，旧配置中的应用版本不会覆盖本次版本选择。详见 [Kubernetes 安装部署](./kubernetes-installation.md#在线部署)。
+升级默认复用已保存的部署选项，跳过交互界面。需要指定镜像版本或将备份写入其他磁盘时，可在上面的部署命令后追加 `--version X.Y.Z` 或 `--backup-dir /mnt/backup/nexent`。两项均可省略。独立备份也支持指定同一个备份父目录。省略 `--version` 时，脚本读取当前部署目录中的 `VERSION`。旧配置中的应用版本不会覆盖本次版本选择。详见 [Kubernetes 安装部署](./kubernetes-installation.md#在线部署)。
+
+如果新旧版本位于不同目录，请在新版本源码根目录执行以下命令来替代上面的部署命令。
+
+```bash
+bash deploy.sh k8s --reuse-from /path/to/previous/nexent
+```
+
+旧目录须包含 `deploy/env/.env`。脚本会用旧配置覆盖当前目录的 `.env`，并在旧目录中存在 `monitoring.env` 和当前平台的 `deploy.options` 时覆盖对应文件。旧目录中的配置保持不变。在线升级无需 `--load-images`。
 
 ### 2.2 离线升级
 
@@ -74,11 +90,17 @@ bash deploy.sh \
   k8s
 ```
 
-`/path/to/previous/nexent` 必须是上一版已解压部署包的实际根目录，且包含 `deploy/env/.env`。`--reuse-from` 会复用旧包的 `.env`、`monitoring.env` 和 Kubernetes 部署选项。ARM64 集群节点应使用对应的 `arm64` 包名。
+`/path/to/previous/nexent` 必须是旧版源码仓库或解压后部署包的根目录，且包含 `deploy/env/.env`。`--reuse-from` 会复用旧目录中的 `.env`、`monitoring.env` 和 Kubernetes 部署选项。ARM64 集群节点应使用对应的 `arm64` 包名。
 
 ## 3. 升级后检查
 
-常规应用升级会先暂停业务 Pod，由初始化 Job 执行数据库迁移并初始化系统智能体，成功后再启动业务服务。v2.9.0 的合并迁移文件为 `v2.9.0_merged_migrations.sql`。Config 启动时会核对迁移记录及校验和，已是目标版本时跳过重复执行。若初始化失败，业务保持暂停，可在终端提示的部署日志中查看 Job 输出。默认日志路径为部署目录下的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。
+检查终端打印的本次恢复目录，默认是 `~/nexent-backups/upgrade-k8s-*/`。其中 `config/` 保存原始配置和 `images.txt`，`k8s-*/` 保存持久化文件。`images.txt` 只记录镜像引用，旧版镜像需另行保留。备份包含密钥，请限制访问。`progress.log` 记录阶段和结果，详细日志见 `logs/deploy/`。
+
+可以追加 `--verify-script /absolute/path/check.sh`。脚本必须可信且可执行，接收一个参数 `k8s`，返回非零值会使升级失败。未提供时，结果为 `pending-manual-verification`。请使用已有账号验证登录、历史会话、附件、Workbench 和工具调用，确认后再恢复写入。
+
+**失败时保持停写。** 第 6 步之前失败不会主动替换旧业务实例，但数据库或共享文件可能已有修改。切换后失败也不会自动回滚。先核对已完成的迁移和备份，再决定重试或恢复。重试会创建新的备份目录，保留首次升级前的恢复点。
+
+升级锁 `nexent-upgrade-lock` 通常在退出时自动释放。若进程被强制终止，先确认没有升级、初始化或迁移仍在运行，再核查并清理`nexent` 命名空间中的同名 ConfigMap。
 
 在目标命名空间检查应用和存储。以下示例使用默认命名空间 `nexent`。
 

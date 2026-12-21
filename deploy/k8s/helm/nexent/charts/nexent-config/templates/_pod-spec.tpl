@@ -26,13 +26,13 @@ containers:
       - backend.http.config_service
     envFrom:
       - configMapRef:
-          name: nexent-config
+          name: nexent-config{{ default "" .Values.global.upgradeSuffix }}
       - secretRef:
-          name: nexent-env
+          name: nexent-env{{ default "" .Values.global.upgradeSuffix }}
       - secretRef:
-          name: nexent-monitoring-env
+          name: nexent-monitoring-env{{ default "" .Values.global.upgradeSuffix }}
       - secretRef:
-          name: nexent-secrets
+          name: nexent-secrets{{ default "" .Values.global.upgradeSuffix }}
     env:
       - name: GATEWAY_AUTH_ENABLED
         value: "true"

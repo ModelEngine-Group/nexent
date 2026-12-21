@@ -29,7 +29,7 @@ app: {{ include "nexent.fullname" . }}
 - name: TZ
   valueFrom:
     configMapKeyRef:
-      name: nexent-config
+      name: nexent-config{{ default "" .Values.global.upgradeSuffix }}
       key: TZ
 - name: IS_DEPLOYED_BY_KUBERNETES
   value: "true"
@@ -38,12 +38,12 @@ app: {{ include "nexent.fullname" . }}
 - name: NEXENT_MCP_DOCKER_IMAGE
   valueFrom:
     configMapKeyRef:
-      name: nexent-config
+      name: nexent-config{{ default "" .Values.global.upgradeSuffix }}
       key: NEXENT_MCP_DOCKER_IMAGE
 - name: NEXENT_SANDBOX_DOCKER_IMAGE
   valueFrom:
     configMapKeyRef:
-      name: nexent-config
+      name: nexent-config{{ default "" .Values.global.upgradeSuffix }}
       key: NEXENT_SANDBOX_DOCKER_IMAGE
 - name: NEXENT_SANDBOX_DEFAULT_LEVEL
   value: {{ ternary "local" $provider (eq (default "lightweight" .Values.global.sandboxMode) "disabled") | quote }}
@@ -66,7 +66,7 @@ app: {{ include "nexent.fullname" . }}
 {{- $fileNames := default dict .sqlFileNames -}}
 - name: nexent-sql-files
   configMap:
-    name: nexent-sql-files
+    name: nexent-sql-files{{ default "" .upgradeSuffix }}
     items:
       - key: init.sql
         path: init.sql

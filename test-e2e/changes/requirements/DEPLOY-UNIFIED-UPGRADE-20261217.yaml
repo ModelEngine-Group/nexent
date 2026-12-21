@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-UNIFIED-UPGRADE-20261217
+  change_type: requirement
+  requirement_id: DEPLOY-UNIFIED-UPGRADE-20261217
+  title: Docker 与 Kubernetes 统一在线升级
+  description: 两端自动识别安装与升级，升级完成停写备份、账号迁移和独立初始化后才更新业务服务，失败保持原实例。
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173, V5-DEP-06]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [DEPLOY-UPGRADE-D5-001]
+    modified: [DEP-06]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/deploy/test_docker_workspace.py
+    - test/backend/deploy/test_online_upgrade.py
+    - test/backend/deploy/test_selective_backup.py
+    - test/backend/services/test_auth_migration_cleanup.py
+    - test/backend/deploy/test_workbench_publication.py
+    behaviors:
+    - 验证单一数据根目录、忽略旧目录、卸载保留代码仓及官方智能体写入工作区 PVC 时的失败保护。
+    - 核对精简备份原目录布局、物理备份失败隔离和旧 Supabase 存储保留。
+    - 覆盖自动识别、异常和遗留数据拦截、默认与指定备份目录、原配置保留、失败退出及重试边界。
+    - 验证源码和离线包跨目录复用配置，保留源文件及 Docker 相对挂载指向，在线模式不自动加载镜像。
+    - 验证同一升级流程在两端等待迁移及发布，初始化失败不更新业务，不全局停服。
+    reason: 现有部署 UT 覆盖安装和直升顺序，需补充独立升级的失败隔离，另由 test/deploy/test_k8s_online_upgrade.py 补充跨目录升级备份失败场景，实际服务生命周期和恢复由 D5 验证。

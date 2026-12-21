@@ -111,7 +111,8 @@ services:
       - "5010:5010" # Config service port
     volumes:
       - ${ROOT_DIR}/project-config:/mnt/nexent-data/project-config
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
+      - ${ROOT_DIR}/official-skills-zip:/mnt/nexent/official-skills-zip:ro
+      - ${ROOT_DIR}/official-agents:/mnt/nexent/official-agents
       - ../../sql:/opt/nexent/sql:ro
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
@@ -120,6 +121,7 @@ services:
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for MCP container management
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       PROJECT_CONFIG_DIR: "/mnt/nexent-data/project-config"
       FILE_UPLOAD_SIZE_LIMIT: "${FILE_UPLOAD_SIZE_LIMIT:-10}"
       GATEWAY_AUTH_ENABLED: "true"
@@ -130,6 +132,7 @@ services:
       # Always use the container path. A developer's backend/.env may contain
       # a host-only Windows path, which is not valid inside this container.
       OFFICIAL_AGENTS_PATH: /mnt/nexent/official-agents
+      OFFICIAL_SKILLS_ZIP_PATH: /mnt/nexent/official-skills-zip
       skip_proxy: "true"
       UMASK: "0022"
     env_file:
@@ -158,7 +161,6 @@ services:
       - "5014:5014" # Runtime service port
     volumes:
       - ../../sql:/opt/nexent/sql:ro
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
@@ -167,6 +169,7 @@ services:
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for sandbox container management
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       GATEWAY_AUTH_ENABLED: "true"
       NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -201,11 +204,11 @@ services:
       - "5011:5011" # MCP service port
       - "5015:5015" # MCP management API port
     volumes:
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       GATEWAY_AUTH_ENABLED: "true"
       GATEWAY_SERVICE_URL: "http://nexent-gateway:5013"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -327,9 +330,9 @@ services:
       - "5012:5012"
       - "5555:5555" # Celery Flower port
     volumes:
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*proxy-vars, *es-vars, *minio-vars]
       NEXENT_SQL_STARTUP_MODE: "off"

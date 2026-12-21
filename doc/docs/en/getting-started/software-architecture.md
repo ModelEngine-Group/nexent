@@ -100,7 +100,7 @@ Distributed data storage architecture with multiple specialized databases:
   - Preview files and sandbox-generated artifacts
 - **Features**: S3-compatible API, large file handling
 
-The agent runtime also uses a separate workspace for the inputs and outputs of each run. Docker deployments share the workspace through the `nexent-agent-workspace` volume, while Kubernetes deployments use the `nexent-workspace` PVC. Artifacts that must be retained are synchronized to MinIO after a run, and the backend cleans up temporary working directories.
+The agent runtime also uses a separate workspace for the inputs and outputs of each run. Docker deployments share the workspace through the host directory `${ROOT_DIR}/agent-workspace`, while Kubernetes deployments use the `nexent-workspace` PVC. Artifacts that must be retained are synchronized to MinIO after a run, and the backend cleans up temporary working directories.
 
 ## 🔧 Core Service Architecture
 
@@ -223,7 +223,7 @@ Service Decomposition Strategy:
 ```
 Docker Compose Orchestration:
 ├── Application Services Containerization
-├── Sandbox images and independent workspace volumes
+├── Sandbox images and dedicated workspaces
 ├── Database Service Isolation
 ├── Network Layer Security (bridge network)
 ├── Volume Mounting for Data Persistence

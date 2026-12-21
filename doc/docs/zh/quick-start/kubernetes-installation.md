@@ -60,6 +60,10 @@ cd nexent
 bash deploy.sh k8s
 ```
 
+同一命令自动识别首次安装和升级。空环境首次安装不备份。已有正常应用时，脚本默认复用已保存的选项，备份到执行命令的机器上的 `~/nexent-backups/`，再进行初始化和替换。可用 `--backup-dir /mnt/backup/nexent` 更改备份位置。升级前请先暂停业务写入并按[升级指南](./kubernetes-upgrade-guide.md)准备恢复点。遇到异常应用、未确认的遗留数据或查询失败时，脚本会中止。首次安装检查存储时需要列出集群 PV 的权限。
+
+旧部署在其他目录时，可在新源码根目录执行 `bash deploy.sh k8s --reuse-from /path/to/previous/nexent`。这会用旧配置覆盖当前目录的对应文件。
+
 默认流程在 `nexent` 命名空间安装两个 Helm release。脚本先安装 `nexent-infrastructure`（Elasticsearch、PostgreSQL、Redis、MinIO），等待四个组件就绪并初始化 Elasticsearch API Key，再部署应用 release `nexent`。首次安装应用时，脚本运行初始化 Job，执行数据库迁移并初始化系统智能体，然后启动业务服务。部署账号需要能在该命名空间管理工作负载和 Job，并能通过 `kubectl exec` 访问 PostgreSQL 和 Elasticsearch Pod。按需选择以下一种部署范围。
 
 ```bash
@@ -70,7 +74,7 @@ bash deploy.sh k8s --release-scope nexent
 
 仅部署 `nexent` 时，脚本会先确认基础 release 存在且四个组件均已就绪；仅卸载基础 release 时，如果 `nexent` 仍存在则拒绝执行。检测到旧版单一 `nexent` release 仍管理基础组件时，脚本会直接报错；当前版本只支持全新双 release 部署，不执行自动迁移。
 
-执行此命令后，系统会通过 Bash TUI 选择配置选项。可使用方向键或 `j/k` 移动，空格切换多选项，回车确认，`b`/Backspace 返回上一步，`q` 退出。
+在线首次安装时，默认通过 Bash TUI 选择配置选项。可使用方向键或 `j/k` 移动，空格切换多选项，回车确认，`b`/Backspace 返回上一步，`q` 退出。
 
 **组件组合**
 
@@ -123,7 +127,7 @@ cd nexent
 bash deploy.sh --load-images k8s
 ```
 
-如果管理节点上保留了此前已部署的离线包，可通过 `--reuse-from` 复用其中的环境配置和 Kubernetes 部署选项：
+如果管理节点上保留了旧部署目录，可通过 `--reuse-from` 复用其中的环境配置和 Kubernetes 部署选项：
 
 ```bash
 bash deploy.sh \
@@ -132,7 +136,7 @@ bash deploy.sh \
   k8s
 ```
 
-指定目录必须是已解压的旧部署包根目录，并包含 `deploy/env/.env`。脚本会保留旧环境值，补充当前模板中的新变量，并复用已有的 `monitoring.env` 和 Kubernetes 部署选项。复用旧配置时，应在新包目录运行命令，核对终端显示的应用版本是否与包内镜像一致。`--reuse-from` 可与 `--config`、`--defaults` 或 `--push-images` 组合使用。
+指定目录必须是旧版源码仓库或解压后部署包的根目录，并包含 `deploy/env/.env`。脚本会保留旧环境值，补充当前模板中的新变量，并复用已有的 `monitoring.env` 和 Kubernetes 部署选项。复用旧配置时，应在新包目录运行命令，核对终端显示的应用版本是否与包内镜像一致。`--reuse-from` 可与 `--config`、`--defaults` 或 `--push-images` 组合使用。
 
 其他单节点集群和多节点集群应将镜像推送到集群可访问的内部仓库，或使用对应容器运行时的工具，将镜像导入所有可能运行 Nexent Pod 的节点：
 
@@ -280,13 +284,13 @@ kubectl -n nexent get deployment nexent-runtime
 | 工作区、技能、日志 | `nexent-workspace`、`nexent-skills`、`nexent-logs` |
 | 记忆插件、轨迹 | `nexent-memory-plugins`、`nexent-trajectory` |
 
-已有部署调整副本数时，沿用原存储配置，在没有运行中任务的维护窗口执行 `bash deploy.sh k8s --defaults --release-scope nexent --runtime-replicas 3`。常规部署会暂停原有业务 Pod，完成初始化后再按新配置启动。Runtime 使用 `Recreate` 更新策略，更新期间可能短暂不可用。要改回单副本，将数值设为 `1`。
+已有部署调整副本数时，沿用原存储配置，在没有运行中任务的维护窗口执行 `bash deploy.sh k8s --defaults --release-scope nexent --runtime-replicas 3`。常规升级期间原有业务 Pod 继续运行，初始化成功后才应用新配置。Runtime 使用 `Recreate` 更新策略，更新期间可能短暂不可用。要改回单副本，将数值设为 `1`。
 
-已初始化且正常运行的应用，如果本次仅调整副本数，可在同一命令中添加 `--direct-upgrade`。该方式跳过整体暂停和初始化 Job。首次安装、已暂停的应用、需要重新初始化系统智能体或包含不兼容数据库变更的升级，请使用常规部署流程。
+已初始化且正常运行的应用，如果本次仅调整副本数，可在同一命令中添加 `--direct-upgrade`。该方式跳过自动备份和系统初始化 Job。若应用已暂停，请先核查并恢复原部署。涉及不兼容的数据库变更时，请另行安排维护窗口。
 
 ### 部署多个 Web 副本
 
-在 Helm values 中将 `nexent-web.replicaCount` 设为所需数量，默认为 1。各副本运行相同镜像，使用相同协议和路径前缀。直接通过 Helm 调整副本数时，只要 Pod 模板未变，已有副本可继续服务。常规部署脚本会先暂停业务。
+在 Helm values 中将 `nexent-web.replicaCount` 设为所需数量，默认为 1。各副本运行相同镜像，使用相同协议和路径前缀。直接通过 Helm 调整副本数时，只要 Pod 模板未变，已有副本可继续服务。
 
 Web 使用 `Recreate` 更新 Pod 模板。请预留维护窗口，从旧 Pod 停止到新 Pod 就绪，Web 入口不可用，已有 SSE 和 WebSocket 连接会断开。每个副本的日志位置见[查看日志](#查看日志)。
 

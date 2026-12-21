@@ -36,6 +36,7 @@ docker() {
       return
     fi
     case "$format" in
+      *Mounts*) printf '%s' "${FAKE_SOURCE_STORAGE-bind}" ;;
       *State.Running*) printf '%s' "$FAKE_RUNNING" ;;
       *State.ExitCode*) printf '%s' "$FAKE_EXIT_CODE" ;;
       *nexent.account-migration*) printf '%s' "$name" ;;

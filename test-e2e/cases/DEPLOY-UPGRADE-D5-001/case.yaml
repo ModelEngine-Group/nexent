@@ -1,0 +1,62 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: DEPLOY-UPGRADE-D5-001
+  feature_id: F-173
+  requirement_ids: [DEPLOY-UNIFIED-UPGRADE-20261217]
+  business_rule_ids: [F-173-RULE-15]
+  title: 原业务进程运行时完成 Compose 与 Helm 升级准备、失败重试和恢复
+  type: DEPLOYMENT
+  priority: P0
+  status: manual
+  automation: manual
+  objective: 在独占环境按真实停写、备份及恢复流程验收两种升级。
+  preconditions:
+  - 独占测试 Docker 主机和 Kubernetes 集群，各有原部署和在线或离线目标版本，运维可暂停外部请求和自动任务。
+  test_data:
+    seed: 已有账号、历史会话、附件、工具和可调用的工作台。另备旧认证账号库及可恢复的数据库备份和 ES 快照。
+  steps:
+  - order: 1
+    action: 分别在空环境、已有配置的空环境、只有历史数据、应用异常、查询失败的环境执行 bash deploy.sh docker 或 bash deploy.sh k8s。正常部署后记录容器 ID、Pod UID、镜像和数据并停写。从源码和离线包分别追加 --reuse-from DIR 指向其他目录的旧部署，核对旧配置及目标配置、挂载和镜像加载记录。再次执行部署命令，分别验证默认路径、自定义 --backup-dir PATH、不可写目录和空间不足。
+    expected: 跨目录复用时原配置不变，目标配置补齐新变量，Docker 挂载仍指向原数据，在线入口不自动加载离线镜像。Docker 仅检查 ROOT_DIR 下的数据，忽略旧用户目录。仅空环境首次安装，配置文件不影响判断。异常或遗留数据时不改动部署。已有正常应用自动升级，无需交互确认即备份到 ~/nexent-backups 或自定义目录，原应用仍运行。只计量和备份 PostgreSQL、技能、项目配置及已有的 Docker nginx 目录，保留原路径和自定义 PVC 名，轨迹、监控、工作区、旧 Supabase 和无关 PVC 不复制。物理备份失败不执行迁移。
+  - order: 2
+    action: 在各自独立副本中依次模拟账号源不可达、无效 SQL、损坏的必需技能和工作台发布冲突。观察应用实例身份和迁移日志。
+    expected: 必要步骤失败退出非零，无全局停止、缩零或新版替换。临时资源释放，未报告可以恢复写入。
+  - order: 3
+    action: 修复后重新升级并重复执行。检查账号导入、应用 SQL、工具和技能、工作台发布顺序及管理员。通过两端的官方智能体脚本安装 Profile，检查挂载并重建 Config，运行沙箱文件工具。验证登录、历史会话、附件及新工具调用。
+    expected: 初始化前原实例持续运行，成功后按需更新，服务就绪，工作台不重复发布，原备份仍在。Docker 在 ROOT_DIR 下独立挂载 official-skills-zip（只读）、official-agents 和 agent-workspace。Kubernetes 的 Profile 保存在工作区 PVC。重建后官方智能体可见，运行文件可读写，两端均不创建或改写旧用户目录。
+  - order: 4
+    action: 在独立副本制造新版服务未就绪，按回滚指南停写并只恢复清单中的目录与旧配置，验证 PostgreSQL 可以启动且旧 Supabase 卷仍可挂载，验证旧版读写，回收自建测试环境。
+    expected: 验收失败不恢复流量，旧版恢复后原样本可读，清单外数据未被清空，清理完成。
+  acceptance:
+  - id: AC-01
+    description: 只备份选定数据并保留原路径、未选存储及旧认证卷，备份失败阻断迁移。
+    steps: [1, 4]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: 迁移及初始化先于服务切换，失败可重试。
+    steps: [2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 正常激活后验收，失败恢复原版本并清理测试资源。
+    steps: [3, 4]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  expected_results:
+  - 两端线上和离线升级均先备份再初始化，全部必要步骤成功后才替换实例。
+  - 失败重试与恢复不会覆盖原备份或破坏样本。
+  forbidden_side_effects:
+  - 禁止触及共享部署、日志输出凭据、预先停止业务或清理测试范围外的资源。
+  risk_type: DEPLOYMENT
+  risk: 旧进程提前退出或未完成初始化就切换造成数据损坏。
+  condition:
+  - 在停写窗口升级并进行故障注入及回滚验证。
+  metrics:
+  - 初始化结束前实例变更次数、故障退出码、备份及业务样本完整性。
+  thresholds:
+  - 提前替换次数为零，故障返回非零，全部样本通过。
+  recovery_expectations:
+  - 完成恢复核验后，仅回收测试专属容器、卷、命名空间和备份，并核对释放结果。

@@ -11,7 +11,6 @@ services:
 #    volumes:
 #      - ../../../:/opt/
 #      - /opt/backend/.venv/
-#      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
 #    environment:
 #      skip_proxy: "true"
 #      UMASK: 0022
@@ -45,8 +44,9 @@ services:
     volumes:
       - ../../../:/opt/:cached
       - /opt/backend/.venv/
-      - ${ROOT_DIR}:/mnt/nexent-data
+      - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       TZ: "${TZ:-Asia/Shanghai}"
       skip_proxy: "true"
       PATH: "/usr/local/bin:/usr/bin/:/opt/backend/.venv/bin:${PATH}"

@@ -54,9 +54,13 @@ Run the following command to start deployment:
 bash deploy.sh docker
 ```
 
+The same command detects fresh installations and upgrades. Fresh installations skip backup. For a healthy existing application, the wrapper reuses saved settings by default and backs up to `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. Pause writes and prepare recovery points as described in the [upgrade guide](./upgrade-guide.md) before upgrading. An unhealthy application, unexpected leftover data or a failed query stops the command.
+
+If your previous deployment is in another directory, run `bash deploy.sh docker --reuse-from /path/to/previous/nexent` from the new checkout. This replaces matching local configuration files with the previous settings.
+
 The installer prints the path to the deployment log when it starts. By default it writes to `logs/deploy/deploy-YYYYMMDD-HHMMSS.log` under the repository or offline package root. If deployment fails, open the file shown in the terminal to find the error from image loading, image pulls, or Compose startup. The installer saves the generated Elasticsearch API key in `deploy/env/.env` as `ELASTICSEARCH_API_KEY`.
 
-The Bash menu prompts you for deployment options. Use the arrow keys or `j/k` to move, Space to toggle selections, Enter to confirm, `b` or Backspace to go back, and `q` to quit.
+For a fresh online installation, the Bash menu prompts you for deployment options. Use the arrow keys or `j/k` to move, Space to toggle selections, Enter to confirm, `b` or Backspace to go back, and `q` to quit.
 
 **Deployment components**
 
@@ -166,7 +170,7 @@ The offline package skips the configuration menu by default. Its `manifest.yaml`
 bash deploy.sh --load-images --config docker
 ```
 
-If the host still has a previously deployed offline package, use `--reuse-from` to reuse its environment configuration and deployment options:
+If the host still has the previous deployment directory, use `--reuse-from` to reuse its environment configuration and deployment options:
 
 ```bash
 bash deploy.sh \
@@ -175,7 +179,7 @@ bash deploy.sh \
   docker
 ```
 
-The specified directory must be the root of an extracted previous package and contain `deploy/env/.env`. This option imports the old `.env`, preserves its values, and immediately appends variables newly introduced by the current package's `.env.example`. It also reuses `monitoring.env` and Docker `deploy.options` when present; the new scripts regenerate Docker-derived configuration. `--reuse-from` can be combined with `--config`, `--defaults`, or `--push-images`.
+The specified directory must be the root of the previous source checkout or extracted deployment package and contain `deploy/env/.env`. This option imports the old `.env`, preserves its values, and immediately appends variables newly introduced by the current package's `.env.example`. It also reuses `monitoring.env` and Docker `deploy.options` when present; the new scripts regenerate Docker-derived configuration. `--reuse-from` can be combined with `--config`, `--defaults`, or `--push-images`.
 
 To push the packaged images to an internal registry accessible from the target environment, run the following command.
 
@@ -264,7 +268,9 @@ Docker deployments store database files, objects, and raw traces in host directo
 | MinIO | Host directory `${ROOT_DIR}/minio/data` |
 | Conversation traces | Host directory `${ROOT_DIR}/trajectory`, mounted by default at `/mnt/nexent-data/trajectory` in Management, Runtime, and Ops |
 | Service logs | Host directory `${ROOT_DIR}/logs` |
-| Agent workspace | Docker named volume `nexent-agent-workspace`, configurable with `NEXENT_SANDBOX_WORKSPACE_VOLUME` |
+| Official Skill archives | `${ROOT_DIR}/official-skills-zip`, mounted read-only by Config at `/mnt/nexent/official-skills-zip` |
+| Official agents | `${ROOT_DIR}/official-agents`, mounted read-write by Config at `/mnt/nexent/official-agents` |
+| Agent workspace | `${ROOT_DIR}/agent-workspace`, mounted by Runtime at `/mnt/nexent/workdir` and shared with the sandbox |
 
 Nginx writes access logs to standard output and errors at `crit` or higher to standard error. Compose stores `nexent_web.log`, `nexent_web_error.log`, and `nexent_web_crond.log` under `${ROOT_DIR}/logs/web/` on the host. The crond log contains scheduler diagnostics and rotation task output and is available only in the file. Each file rotates independently. Container recreation preserves the files, archives, and rotation state.
 
@@ -324,7 +330,7 @@ For port forwarding when using a development container, see the [Dev Container G
 
 ## 🔧 Advanced Configuration
 
-The Docker deployment template uses a system-scoped sandbox by default, allowing Runtime to reuse containers across runs. The Runtime service exchanges uploaded and generated files through a dedicated workspace volume. Artifacts that must be retained are synchronized to MinIO after a run.
+The Docker deployment template uses a system-scoped sandbox by default, allowing Runtime to reuse containers across runs. The Runtime service exchanges uploaded and generated files through the shared workspace directory. Artifacts that must be retained are synchronized to MinIO after a run.
 
 Common settings are defined in `deploy/env/.env`:
 
@@ -333,7 +339,7 @@ Common settings are defined in `deploy/env/.env`:
 | `NEXENT_SANDBOX_DEFAULT_LEVEL` | `docker` | Isolation level: `local`, `docker`, or `wasm` |
 | `NEXENT_SANDBOX_DEFAULT_SCOPE` | `system` | Container lifecycle: `session` or `system` |
 | `NEXENT_SANDBOX_DOCKER_IMAGE` | `nexent/nexent-sandbox:latest` | Docker sandbox image |
-| `NEXENT_SANDBOX_WORKSPACE_VOLUME` | `nexent-agent-workspace` | Docker volume shared by the Runtime service and sandboxes |
+| `NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE` | `${ROOT_DIR}/agent-workspace` | Host path set by Compose |
 | `NEXENT_SANDBOX_MEMORY_LIMIT_MB` | `2048` | Sandbox memory limit in MiB |
 | `NEXENT_SANDBOX_CPU_QUOTA` | `1.0` | Sandbox CPU quota |
 | `NEXENT_SANDBOX_TIMEOUT_S` | `30` | Per-step execution timeout in seconds |
@@ -605,7 +611,7 @@ The script scans the actual first-level directories under `deploy/official-agent
 
 For Docker deployments, the selected profiles are copied to `/mnt/nexent/official-agents/` in the `nexent-config` container and then synchronized to the official agent repository.
 
-For Kubernetes deployments, run:
+Kubernetes deployments require `tar` on the local host and in the Config Pod. The script streams the selected profiles directly to the workspace PVC through `kubectl exec`.
 
 ```bash
 bash deploy/deploy-official-agents.sh --kubernetes

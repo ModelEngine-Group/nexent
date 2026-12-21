@@ -85,7 +85,13 @@ def test_runtime_fixed_replicas_render_with_the_same_shared_claims(chart_dirs, s
     config_volumes = deployments["nexent-config"]["template"]["spec"]["volumes"]
     claims = {volume["name"]: volume["persistentVolumeClaim"]["claimName"]
               for volume in runtime_volumes if "persistentVolumeClaim" in volume}
-    assert set(claims) == {"nexent-workspace", "nexent-skills", "nexent-logs", "nexent-memory-plugins", "nexent-trajectory"}
+    assert set(claims) == {
+        "nexent-workspace", "nexent-skills", "nexent-logs", "nexent-memory-plugins",
+        "nexent-trajectory", "nexent-ssh-keys",
+    }
+    assert next(volume for volume in runtime_volumes if volume["name"] == "nexent-ssh-keys")[
+        "persistentVolumeClaim"
+    ]["readOnly"]
     assert claims == {volume["name"]: volume["persistentVolumeClaim"]["claimName"]
                       for volume in config_volumes if volume["name"] in claims}
 
@@ -98,10 +104,19 @@ def test_invalid_runtime_target_is_rejected_even_while_paused(chart_dirs, replic
     assert "replicaCount" in rendered.stderr
 
 
+def test_multi_replica_default_storage_still_requests_shared_access(chart_dirs):
+    rendered = _template(chart_dirs["application"], "nexent", [*_application_dynamic_args(),
+        "--set", "nexent-runtime.replicaCount=2", "--set", "global.sharedStorage.storageClassName="])
+    assert rendered.returncode == 0, rendered.stderr
+    workspace, = [doc["spec"] for doc in _documents(rendered.stdout)
+                  if doc["kind"] == "PersistentVolumeClaim" and doc["metadata"]["name"] == "nexent-workspace"]
+    assert "storageClassName" not in workspace
+    assert workspace["accessModes"] == ["ReadWriteMany"]
+
+
 @pytest.mark.parametrize("overrides,error", [
     (["--set", "global.sharedStorage.mode=local"], "requires dynamic or existing shared RWX storage"),
-    (["--set", "global.sharedStorage.storageClassName="], "requires an explicit RWX StorageClass"),
-    (["--set", "global.sharedStorage.storageClassName=nexent-local"], "requires an explicit RWX StorageClass"),
+    (["--set", "global.sharedStorage.storageClassName=nexent-local"], "requires an RWX StorageClass"),
     (["--set", "global.sharedStorage.accessModes={ReadWriteOnce}"], "requires ReadWriteMany"),
 ])
 def test_runtime_chart_rejects_unqualified_multi_replica_configuration(chart_dirs, overrides, error):

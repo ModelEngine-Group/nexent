@@ -329,7 +329,6 @@ docker_compose_down_file() {
 
 remove_nexent_data_dirs() {
   local root_dir="${ROOT_DIR:-$HOME/nexent-data}"
-  local work_dir="$HOME/nexent"
   root_dir="${root_dir%/}"
 
   if [ -z "$root_dir" ] || [ "$root_dir" = "/" ]; then
@@ -352,7 +351,8 @@ remove_nexent_data_dirs() {
     "$root_dir/agent-workspace"
     "$root_dir/scripts"
     "$root_dir/skills"
-    "$work_dir"
+    "$root_dir/official-skills-zip"
+    "$root_dir/official-agents"
   )
 
   local dir

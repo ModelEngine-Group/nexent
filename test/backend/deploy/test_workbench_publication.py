@@ -275,7 +275,7 @@ stop_legacy_workbench_writers
         assert "run --rm --no-deps -T --entrypoint sh nexent-config" in result.stderr
         assert "__once_shared_system_agents_v1" in result.stderr
     assert [line for line in result.stdout.splitlines() if line.startswith("STOP:")] == (
-        ["STOP:stop --time 60 legacy-a legacy-b"] if stopped else []
+        ["STOP:stop -t 60 legacy-a legacy-b"] if stopped else []
     )
 
 

@@ -4,23 +4,37 @@
 
 升级前请保留原部署目录及其配置，并记录镜像版本。需要回滚时，先恢复升级前的备份，再从旧部署目录重新部署。详见 [Docker 回滚指南](./rollback-guide)。
 
-> ⚠️ 如果复制期间仍有业务写入，PostgreSQL、Elasticsearch、Redis 和 MinIO 等组件的数据可能不属于同一时间点，备份可能无法恢复。
+> ⚠️ 精简备份适用于已停写、存储格式兼容且原卷可复用的升级。不会复制 Elasticsearch、MinIO、Redis、日志、轨迹、监控、工作区、插件或旧 Supabase 数据。若要改变存储版本、路径或格式，请先单独备份受影响的数据并验证恢复能力。
 
 ## 1. 升级前检查和备份
 
-先进入当前正在使用的 Nexent 仓库根目录；离线部署则进入上一版已解压部署包的根目录。备份目录必须位于 `ROOT_DIR` 和 `NEXENT_USER_DIR` 之外。
+确认当前 Docker 上下文连接原主机，`nexent-config` 容器正在运行。备份目录必须位于 `ROOT_DIR` 之外。保留原部署包、镜像和 `deploy/env/.env`。先暂停用户写入、API 写入及定时任务，等待在途请求结束。保留原始存储及其挂载信息，确认旧部署包可以重新提供官方技能安装包。
 
-执行以下命令前必须停止用户操作、接口请求和定时任务等业务写入；容器保持运行，不需要执行 `docker stop` 或 `docker compose down`。脚本不会检测业务写入状态，也不会要求输入确认：
+第 2 节的部署命令检测到已有正常应用后，会提示写入风险并直接执行文件备份，无需交互确认。脚本不会拦截请求或自动恢复写入。以下独立备份命令仅用于提前另存一份副本，可跳过。
 
 ```bash
-bash deploy/docker/backup.sh --backup-dir /mnt/backup/nexent
+bash deploy/docker/backup.sh
 ```
 
-脚本会先回显 `ROOT_DIR`、`NEXENT_USER_DIR`、本次部署使用的 named volumes、未压缩数据总量以及备份目录可用空间。`NEXENT_USER_DIR` 未显式设置时使用部署默认值 `${HOME}/nexent`。出现 `[PASS] Pre-upgrade space check passed.` 表示空间充足，随后脚本直接开始复制；空间不足时会在复制前输出 `[ERROR]` 并退出。数据不会压缩，因此空间检查按文件原始大小计算。
+脚本核对数据库容器与 `ROOT_DIR/postgresql/data` 的挂载，保留 `ROOT_DIR` 原目录名及其下的 `postgresql/data/`、`skills/` 和已有的 `project-config/`、`nginx/`。官方资源、运行工作区和额外命名卷不在备份范围内。升级从新版部署包刷新官方技能，不读取或迁移旧的 `$HOME/nexent` 目录。需要的官方智能体可在升级后重新部署。迁移本地 Supabase 账号前会核实原数据库挂载，清理旧容器时保留数据。
 
-每次运行在 `--backup-dir` 下生成一个 `docker-时间戳/` 目录。其中包含 `ROOT_DIR`、`NEXENT_USER_DIR` 和检测到的 Docker 命名卷，子目录沿用各自的原名。脚本直接复制文件，不使用 `sudo`，也不生成压缩包或 SHA-256 文件。看到 `[PASS] Backup complete: <path>` 后，整份保留 `<path>` 指向的目录供回滚使用。以 `.partial` 结尾的目录尚未复制完成。
+脚本只估算选中项的空间需求，请为 WAL 和文件系统开销预留余量。数据库容器通过 `pg_basebackup` 在线生成物理副本，流式传回并用本地 `tar` 解包。需要本地复制连接权限、足够的 WAL 保留空间，且不支持额外表空间。数据库备份失败会阻止升级，不会退回直接复制运行中的数据目录。
+
+独立备份默认写入 `~/nexent-backups/docker-时间戳/`。看到 `[PASS] Backup complete` 后保留整个目录。不要使用以 `.partial` 结尾的备份。
 
 ## 2. 执行升级
+
+脚本检查 `nexent` Compose 项目的 `nexent-config` 容器。容器运行中且健康检查通过（或没有配置健康检查）时，进入升级。未发现应用时还会检查同项目的容器、命名卷和数据根目录。空环境执行首次安装并跳过备份。仅有 `.env` 不会触发升级。即使版本相同，已有正常应用也会执行升级。应用异常、存在未确认的遗留资源或查询失败时，脚本会中止，请先核对环境。
+
+升级时，旧业务实例继续运行，直到初始化完成。临时 Config 容器使用目标 Management 镜像。它成功退出后，Compose 才更新所选业务容器。升级前无需执行 `docker stop` 或 `docker compose down`。基础设施更新和实例替换时可能短暂中断。
+
+1. 检查旧部署，记录原配置和镜像清单，准备目标配置和镜像。
+2. 提示写入风险，复制持久化文件并检查备份结果。
+3. 更新或检查基础设施，确认依赖就绪并准备凭据。
+4. 检查历史账号，必要时导入到应用 PostgreSQL，先于应用 SQL 执行。
+5. 同步官方 Skills 压缩包 → 导入环境配置（失败仅告警）→ 获取 SQL 锁并执行初始化 SQL、版本迁移及记录校验 → 加载系统配置 → 注册内置工具 → 补装并检查官方 Skills → 创建或复用 Workbench → 发布或核对已有版本。必要步骤失败时停止升级。
+6. 更新应用，等待就绪，按需初始化超级管理员。
+7. 如已指定验收脚本，执行通过后保存部署选项。默认直接保存选项并标记待人工验收。按第 3 节检查通过后，手工恢复写入。
 
 Web 默认给登录 Cookie 加上 `Secure`。如果内网仍通过 HTTP 直连 Web，升级前在 `deploy/env/.env` 中设置 `NEXENT_AUTH_COOKIE_SECURE=false`，让浏览器能保存会话。通过 HTTPS 反向代理访问时保留默认值 `true`，即使代理和 Web 之间使用 HTTP。
 
@@ -31,10 +45,18 @@ Web 默认给登录 Cookie 加上 `Secure`。如果内网仍通过 HTTP 直连 W
 ```bash
 git branch --show-current
 git pull --ff-only
-bash deploy.sh docker --defaults --version X.Y.Z
+bash deploy.sh docker
 ```
 
-将 `X.Y.Z` 替换为目标镜像的实际版本标签。`--defaults` 会复用已保存的部署配置并跳过交互界面。升级前应确认 `deploy/docker/deploy.options` 中的组件、端口策略和镜像源与原环境一致。详见 [Docker 安装部署](./installation.md#在线部署)。
+升级默认复用已保存的部署选项，跳过交互界面。需要指定镜像版本或将备份写入其他磁盘时，可在上面的部署命令后追加 `--version X.Y.Z` 或 `--backup-dir /mnt/backup/nexent`。两项均可省略。独立备份也支持指定同一个备份父目录。升级前应确认 `deploy/docker/deploy.options` 中的组件、端口策略和镜像源与原环境一致。详见 [Docker 安装部署](./installation.md#在线部署)。
+
+如果新旧版本位于不同目录，请在新版本源码根目录执行以下命令来替代上面的部署命令。
+
+```bash
+bash deploy.sh docker --reuse-from /path/to/previous/nexent
+```
+
+旧目录须包含 `deploy/env/.env`。脚本会用旧配置覆盖当前目录的 `.env`，并在旧目录中存在 `monitoring.env` 和当前平台的 `deploy.options` 时覆盖对应文件。旧目录中的配置保持不变。在线升级无需 `--load-images`。
 
 ### 2.2 离线升级
 
@@ -50,13 +72,17 @@ bash deploy.sh \
   docker
 ```
 
-`/path/to/previous/nexent` 必须是上一版已解压部署包的实际根目录，且包含 `deploy/env/.env`。`--reuse-from` 会复用旧包的 `.env`、`monitoring.env` 和 Docker 部署选项，`--load-images` 会加载新包中的镜像。ARM64 服务器应使用对应的 `arm64` 包名。
+`/path/to/previous/nexent` 必须是旧版源码仓库或解压后部署包的根目录，且包含 `deploy/env/.env`。`--reuse-from` 会复用旧目录中的 `.env`、`monitoring.env` 和 Docker 部署选项，`--load-images` 会加载新包中的镜像。ARM64 服务器应使用对应的 `arm64` 包名。
 
 ## 3. 升级后检查
 
-部署脚本会在终端显示本次日志的路径，默认位于部署目录的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。镜像加载或数据库初始化失败时，打开本次日志查看详细输出。
+检查终端打印的本次恢复目录，默认是 `~/nexent-backups/upgrade-docker-*/`。其中 `config/` 保存原始配置和 `images.txt`，`docker-*/` 保存持久化文件。`images.txt` 只记录镜像引用，旧版镜像需另行保留。备份包含密钥，请限制访问。`progress.log` 记录阶段和结果，详细日志见 `logs/deploy/`。
 
-升级到 v2.9.0 时，部署脚本使用临时的 `nexent-config` 容器应用数据库迁移，随后启动业务服务。此版本将相关迁移合并在 `v2.9.0_merged_migrations.sql` 中。常驻的 `nexent-config` 启动时会核对迁移记录和 SQL 校验和，已是目标版本时会跳过重复执行。
+可以追加 `--verify-script /absolute/path/check.sh`。脚本必须可信且可执行，接收一个参数 `docker`，返回非零值会使升级失败。未提供时，结果为 `pending-manual-verification`。请使用已有账号验证登录、历史会话、附件、Workbench 和工具调用，确认后再恢复写入。
+
+**失败时保持停写。** 第 6 步之前失败不会主动替换旧业务实例，但数据库或共享文件可能已有修改。切换后失败也不会自动回滚。先核对已完成的迁移和备份，再决定重试或恢复。重试会创建新的备份目录，保留首次升级前的恢复点。
+
+升级锁 `nexent-upgrade-lock` 通常在退出时自动释放。若进程被强制终止，先确认没有升级、初始化或迁移仍在运行，再核查并清理同名的未启动 Docker 容器。
 
 查看 Nexent 及可选监控项目的容器健康状态。
 

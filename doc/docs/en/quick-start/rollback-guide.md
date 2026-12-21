@@ -8,23 +8,21 @@ Pause user requests and scheduled tasks, wait for work in progress to finish, an
 
 ## 2. Restore the backup to the original mounts
 
-**Each backup produces one timestamped directory.** With `--backup-dir /mnt/backup/nexent`, the script creates a `docker-<timestamp>/` directory under that path. The example below uses the directory and volume names from a typical deployment. Your backup uses the names from your original deployment.
+Automatic upgrades save files under `~/nexent-backups/upgrade-docker-*/docker-<timestamp>/` on the machine running the command. Keep the entire recovery directory with its original configuration, image inventory and progress log. Standalone backups create `docker-<timestamp>/` directly under `~/nexent-backups/`. Both commands accept `--backup-dir` to change the parent directory. The example below shows a standalone backup with `--backup-dir /mnt/backup/nexent`.
 
 ```text
 /mnt/backup/nexent/
 └── docker-20261126-010000/
-    ├── nexent-data/             ← Contents of the original ROOT_DIR
-    ├── nexent/                  ← Contents of the original NEXENT_USER_DIR
-    └── nexent-agent-workspace/  ← Contents of a Docker named volume
+    └── nexent-data/
+        ├── postgresql/data/
+        ├── skills/
+        ├── project-config/
+        └── nginx/
 ```
 
-**Keep or transfer the entire `docker-20261126-010000/` directory.** For rollback, use the directory identified by `[PASS] Backup complete` in the pre-upgrade backup log.
+**Restore only paths present in the completed backup.** For automatic upgrades, `config/backup-paths.tsv` maps each backup subdirectory to its original path. Work from a copy and retain the original. Match the old `ROOT_DIR` and replace only the backed-up Skills and configuration subdirectories. Never empty the data root or named volumes. Preserve `official-agents/` and `agent-workspace/`. Use the original release package to restore its official Skill archives. Reattach the original Supabase database directory and configuration volume for legacy authentication. Preserve hidden files, ownership and modes. Leave workspaces, ES, MinIO, Redis, logs, trajectories and monitoring data in place. Use separate recovery points for any storage upgraded independently.
 
-**You can move ordinary files back to their original directories.** Check the target paths against the old deployment's `ROOT_DIR` and `NEXENT_USER_DIR`. Keep each mount directory in place, clear its contents, and use `mv` to move the contents of the corresponding backup subdirectory into it. Include hidden files and preserve ownership and permissions. Use a working copy of the backup so the original remains available.
-
-For example, if the deployment user is `admin` and `ROOT_DIR=/home/admin/nexent-data`, move the contents of `nexent-data/skills/` from the working copy into the empty `/home/admin/nexent-data/skills/` directory. Move the contents of `nexent/` into the original `NEXENT_USER_DIR`, such as `/home/admin/nexent/`.
-
-The file move applies to ordinary files. Restore PostgreSQL from a verified database backup and Elasticsearch from a compatible snapshot. Both should represent the same point in time.
+**Stop PostgreSQL before restoring it.** For new physical backups, run the matching `pg_verifybackup` against the directory containing `backup_manifest`. Save the current data, then restore the complete backup into the empty original PGDATA location. Preserve the mount point and restore database ownership and permissions (normally 0700). Start and verify the same PostgreSQL major version. For older live file copies, use a separately verified database backup.
 
 ## 3. Redeploy from the old deployment directory
 

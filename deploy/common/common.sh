@@ -3110,13 +3110,13 @@ deployment_https_prepare() {
       return 0
       ;;
     self-signed)
-      local ssl_dir="${ROOT_DIR:-$HOME/nexent}/nginx/ssl"
+      local ssl_dir="${ROOT_DIR:-$HOME/nexent-data}/nginx/ssl"
       deployment_https_ensure_self_signed_cert "$ssl_dir" || return 1
       ;;
     custom)
       DEPLOYMENT_HTTPS_CERT_PATH="$(cd "$(dirname "$DEPLOYMENT_HTTPS_CERT_FILE")" && pwd)/$(basename "$DEPLOYMENT_HTTPS_CERT_FILE")"
       DEPLOYMENT_HTTPS_KEY_PATH="$(cd "$(dirname "$DEPLOYMENT_HTTPS_KEY_FILE")" && pwd)/$(basename "$DEPLOYMENT_HTTPS_KEY_FILE")"
-      deployment_https_materialize_custom_cert "${ROOT_DIR:-$HOME/nexent}/nginx/ssl" || return 1
+      deployment_https_materialize_custom_cert "${ROOT_DIR:-$HOME/nexent-data}/nginx/ssl" || return 1
       ;;
   esac
   if [ "$DEPLOYMENT_HTTPS_MODE" != "disabled" ]; then

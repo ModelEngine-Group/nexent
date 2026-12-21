@@ -95,7 +95,8 @@ services:
       start_period: 10s
     volumes:
       - ${ROOT_DIR}/project-config:/mnt/nexent-data/project-config
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
+      - ${ROOT_DIR}/official-skills-zip:/mnt/nexent/official-skills-zip:ro
+      - ${ROOT_DIR}/official-agents:/mnt/nexent/official-agents
       - ../../sql:/opt/nexent/sql:ro
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
@@ -104,7 +105,10 @@ services:
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for MCP container management
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       PROJECT_CONFIG_DIR: "/mnt/nexent-data/project-config"
+      OFFICIAL_AGENTS_PATH: /mnt/nexent/official-agents
+      OFFICIAL_SKILLS_ZIP_PATH: /mnt/nexent/official-skills-zip
       FILE_UPLOAD_SIZE_LIMIT: "${FILE_UPLOAD_SIZE_LIMIT:-10}"
       GATEWAY_AUTH_ENABLED: "true"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -137,7 +141,6 @@ services:
     restart: always
     volumes:
       - ../../sql:/opt/nexent/sql:ro
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
@@ -146,6 +149,7 @@ services:
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for sandbox container management
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       GATEWAY_AUTH_ENABLED: "true"
       NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -177,11 +181,11 @@ services:
     container_name: nexent-mcp
     restart: always
     volumes:
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       GATEWAY_AUTH_ENABLED: "true"
       GATEWAY_SERVICE_URL: "http://nexent-gateway:5013"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -301,9 +305,9 @@ services:
     restart: always
     privileged: true
     volumes:
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       TZ: "${TZ:-Asia/Shanghai}"
       <<: [*proxy-vars, *es-vars, *minio-vars]
       NEXENT_SQL_STARTUP_MODE: "off"

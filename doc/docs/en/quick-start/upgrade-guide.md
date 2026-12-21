@@ -4,23 +4,37 @@ This guide applies to Nexent deployments managed with Docker Compose. Run the up
 
 Keep the original deployment directory and its configuration, and record the image version. If you need to roll back, restore the pre-upgrade backup and redeploy from the old directory. See the [Docker Rollback Guide](./rollback-guide).
 
-> ⚠️ If business writes continue during the copy, data from PostgreSQL, Elasticsearch, Redis, MinIO, and other components may not represent the same point in time, and the backup may not be recoverable.
+> ⚠️ This selective backup assumes paused writes and compatible storage that remains available in place. It skips Elasticsearch, MinIO, Redis, logs, trajectories, monitoring, workspaces, plugins and legacy Supabase data. Before changing storage versions, paths or formats, create and verify separate recovery points for affected data.
 
 ## 1. Pre-upgrade Check and Backup
 
-Start in the root of the Nexent repository currently used for deployment. For an offline deployment, start in the root of the previously extracted deployment package. The backup directory must be outside both `ROOT_DIR` and `NEXENT_USER_DIR`.
+Check the Docker context and the running `nexent-config` container. Keep the backup destination outside `ROOT_DIR`. Retain the original release, images and `deploy/env/.env`. Pause user and API writes and scheduled jobs, then drain requests. Keep the original storage, mount information and release package with its official Skill archives.
 
-Before running the following command, you must stop writes from user operations, API requests, scheduled jobs, and similar sources. Keep the containers running; do not run `docker stop` or `docker compose down`. The script does not detect write activity or request confirmation input:
+When the commands in section 2 detect an existing application, they warn about concurrent writes and start the file backup without a confirmation prompt. You control traffic and resume writes manually. Run the following standalone command only if you also want a separate copy.
 
 ```bash
-bash deploy/docker/backup.sh --backup-dir /mnt/backup/nexent
+bash deploy/docker/backup.sh
 ```
 
-The script first prints `ROOT_DIR`, `NEXENT_USER_DIR`, the named volumes used by this deployment, the total uncompressed data size, and the available space under the backup directory. If `NEXENT_USER_DIR` is not explicitly set, the deployment default `${HOME}/nexent` is used. `[PASS] Pre-upgrade space check passed.` means the destination has enough space, after which copying starts immediately. If space is insufficient, the script prints `[ERROR]` and exits before copying. Files are not compressed, so the check uses their original size.
+The script checks the PostgreSQL mount against `ROOT_DIR/postgresql/data`. It keeps the original basename of `ROOT_DIR` and the relative paths `postgresql/data/`, `skills/` and, when present, `project-config/` and `nginx/`. The backup excludes official resources, the runtime workspace and other named volumes. The upgrade refreshes official Skills from the new release and leaves the old `$HOME/nexent` directory untouched. Redeploy any required official agent profiles after the upgrade. Local Supabase account migration checks persistent storage before removing the legacy containers and preserves their data.
 
-Each run creates one `docker-<timestamp>/` directory under `--backup-dir`. Its subdirectories use the original names of `ROOT_DIR`, `NEXENT_USER_DIR`, and the Docker named volumes the script finds. The script copies files directly without `sudo`, compression, or SHA-256 files. When it reports `[PASS] Backup complete: <path>`, keep the entire directory at `<path>` for rollback. A directory ending in `.partial` contains an unfinished copy.
+Space estimates cover selected data only. Allow extra space for WAL and filesystem overhead. The database container streams an online physical backup with `pg_basebackup` to local `tar`. This requires local replication access and enough WAL retention. Additional tablespaces are unsupported. Database backup failure stops the upgrade without falling back to live file copies.
+
+The standalone script writes to `~/nexent-backups/docker-<timestamp>/` by default. Keep the entire directory identified by `[PASS] Backup complete`. Never restore a `.partial` backup.
 
 ## 2. Perform the Upgrade
+
+The wrapper checks the `nexent-config` container in the `nexent` Compose project. It upgrades a running container if its health check passes or no health check is configured. With no application, it also checks the project containers, named volumes and data root. An empty environment starts a fresh installation without a backup. An `.env` file alone does not trigger an upgrade. A healthy deployment follows the upgrade path even at the same version. An unhealthy application, unexpected leftover resources or a failed query stops the command.
+
+During an upgrade, existing application instances continue running through bootstrap. A temporary Config container runs the target Management image. Compose updates the selected application containers only after this step succeeds. Leave the current containers running. Infrastructure updates and instance replacement can briefly interrupt service.
+
+1. Check the active installation, record its settings and image references, and prepare the target configuration and images.
+2. Warn about concurrent writes, copy persistent files and check the backup result.
+3. Check or update infrastructure, wait for dependencies, and prepare credentials.
+4. Check for historical accounts and import them into application PostgreSQL if needed, before application SQL.
+5. Synchronize official Skill archives → import environment settings (warning only on failure) → acquire the SQL lock, apply initialization and versioned migrations, and verify their records → load system configuration → register built-in tools → install missing official Skills and validate them → create or reuse Workbench → publish or verify its existing release. A required step failing blocks activation.
+6. Update the application, wait for readiness, and initialize the super administrator if needed.
+7. Run any configured acceptance script and save deployment options. By default, complete the manual checks in section 3 after the command exits, then resume writes yourself.
 
 Web marks authentication cookies `Secure` by default. If users still connect directly over HTTP on an isolated network, set `NEXENT_AUTH_COOKIE_SECURE=false` in `deploy/env/.env` before upgrading so browsers can store the session. Keep the default `true` for HTTPS reverse proxies, including those that forward requests to Web over HTTP.
 
@@ -31,10 +45,18 @@ In an environment that can reach GitHub and the required image registries, perfo
 ```bash
 git branch --show-current
 git pull --ff-only
-bash deploy.sh docker --defaults --version X.Y.Z
+bash deploy.sh docker
 ```
 
-Replace `X.Y.Z` with the target image tag. `--defaults` reuses the saved deployment configuration and skips the interactive interface. Before upgrading, verify that the components, port policy, and image source in `deploy/docker/deploy.options` match the current deployment. See [Docker Installation and Deployment](./installation.md#online-deployment).
+Upgrades reuse saved options and skip the interactive menu by default. To select a specific image tag or another backup disk, append `--version X.Y.Z` or `--backup-dir /mnt/backup/nexent` to the deployment command. Standalone backups accept the same backup directory option. Before upgrading, verify that the components, port policy, and image source in `deploy/docker/deploy.options` match the current deployment. See [Docker Installation and Deployment](./installation.md#online-deployment).
+
+If the two versions are in separate directories, run the following command from the new source checkout in place of the deployment command above.
+
+```bash
+bash deploy.sh docker --reuse-from /path/to/previous/nexent
+```
+
+The previous directory must contain `deploy/env/.env`. The script overwrites the local `.env` and imports `monitoring.env` and the selected platform’s `deploy.options` when present, replacing their local copies. The previous configuration stays unchanged. Online upgrades do not require `--load-images`.
 
 ### 2.2 Offline Upgrade
 
@@ -50,13 +72,17 @@ bash deploy.sh \
   docker
 ```
 
-`/path/to/previous/nexent` must be the actual root of the previously extracted deployment package and contain `deploy/env/.env`. `--reuse-from` reuses its `.env`, `monitoring.env`, and Docker deployment options, while `--load-images` loads images from the new package. Use the corresponding `arm64` package name on an ARM64 server.
+`/path/to/previous/nexent` must be the root of the previous source checkout or extracted deployment package and contain `deploy/env/.env`. `--reuse-from` reuses its `.env`, `monitoring.env`, and Docker deployment options, while `--load-images` loads images from the new package. Use the corresponding `arm64` package name on an ARM64 server.
 
 ## 3. Post-upgrade Checks
 
-The deployment script prints the path to the log for this run. By default it is `logs/deploy/deploy-YYYYMMDD-HHMMSS.log` under the deployment directory. If image loading or database initialization fails, check this log for the detailed output.
+In the recovery directory printed by the wrapper (default `~/nexent-backups/upgrade-docker-*/`), find the original configuration and `images.txt` under `config/`, and the persistent files under `docker-*/`. Keep the previous images separately. The inventory contains only image references. Restrict access because backups contain secrets. Check `progress.log` for the stage and result and `logs/deploy/` for details.
 
-When upgrading to v2.9.0, the script runs database migrations in a temporary `nexent-config` container before starting the application services. The migrations for this version are bundled in `v2.9.0_merged_migrations.sql`. At startup, the long-running `nexent-config` service checks the migration records and SQL checksums and skips migrations that are already current.
+Optionally add `--verify-script /absolute/path/check.sh`. Supply a trusted executable that accepts a single argument, `docker`. A nonzero exit fails the upgrade. Without a script the result is `pending-manual-verification`. Test an existing login, a historical conversation, an attachment, Workbench and a tool call before resuming writes.
+
+**Keep writes paused on failure.** Failures before step 6 leave the application instances in place. Database and shared file changes may already have committed. There is no automatic rollback after activation either. Review the migrations and backups before retrying or restoring. A retry creates a new backup directory. Retain the original recovery point.
+
+The wrapper releases `nexent-upgrade-lock` on exit. A forced termination can leave the lock behind as a stopped Docker container. Check that no upgrade, bootstrap or migration is still running before clearing a stale lock.
 
 Check the health of the containers in the Nexent and optional monitoring projects.
 

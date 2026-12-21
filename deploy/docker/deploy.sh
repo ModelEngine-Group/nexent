@@ -38,6 +38,10 @@ if [ -f "$VERSION_HELPER" ]; then
   source "$VERSION_HELPER"
 fi
 
+if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+  source "$DEPLOY_ROOT/common/upgrade.sh"
+fi
+
 MODE_CHOICE_SAVED=""
 VERSION_CHOICE_SAVED=""
 IS_MAINLAND_SAVED=""
@@ -50,7 +54,10 @@ DOCKER_DEPLOY_CALLER_DIR="$(pwd -P)"
 cd "$SCRIPT_DIR"
 
 deployment_start_log "$PROJECT_ROOT" "$@" || exit 1
-deployment_source_root_env "$PROJECT_ROOT" "$PROJECT_ROOT/docker" || exit 1
+case "${1:-}" in
+  --help|-h) ;;
+  *) deployment_source_root_env "$PROJECT_ROOT" "$PROJECT_ROOT/docker" || exit 1 ;;
+esac
 
 # Parse arg
 MODE_CHOICE=""
@@ -121,6 +128,9 @@ while [[ $# -gt 0 ]]; do
       fi
       exit 1
       ;;
+    --backup-dir|--verify-script)
+      deployment_error "Run upgrades using the root deploy.sh entry point."
+      exit 1 ;;
     --help|-h)
       print_docker_deploy_usage
       exit 0
@@ -486,32 +496,13 @@ persist_deploy_options() {
   } > "$DEPLOY_OPTIONS_FILE"
 }
 
-# Persist the LOG_DIR env var alongside ROOT_DIR.
-#
-# Containers running the backend service see ROOT_DIR mounted at
-# /mnt/nexent-data (see deploy/docker/compose/docker-compose.*.yml), so the
-# log directory inside the container must be /mnt/nexent-data/logs. Writing
-# logs there gives a stable path that survives container restarts and is
-# bind-mounted back to ${ROOT_DIR}/logs on the host.
-#
-# This always overrides any pre-existing LOG_DIR value for the Docker
-# deployment path: a previous value of "logs" (the local-dev default) or
-# any other host path would otherwise be written into the container's
-# ephemeral layer and silently lost on container recreate.
+# Keep the saved Docker configuration aligned with the container log mount.
 persist_log_dir() {
   local log_dir="/mnt/nexent-data/logs"
-  if grep -q "^LOG_DIR=" "$ROOT_ENV_FILE"; then
-    local current_value
-    current_value="$(grep -E '^LOG_DIR=' "$ROOT_ENV_FILE" | head -n1 | cut -d'=' -f2-)"
-    if [ "$current_value" = "$log_dir" ]; then
-      echo "   ✓ LOG_DIR already configured for Docker mount"
-      return 0
-    fi
-    echo "   ↻ LOG_DIR was \"$current_value\"; overriding to \"$log_dir\" for Docker mount"
-  else
-    echo "   + LOG_DIR missing; setting to \"$log_dir\""
+  if [ "$(deployment_get_env_var_file "$ROOT_ENV_FILE" LOG_DIR || true)" = "$log_dir" ]; then
+    return 0
   fi
-  update_env_var "LOG_DIR" "$log_dir"
+  deployment_update_env_var_file "$ROOT_ENV_FILE" LOG_DIR "$log_dir"
 }
 
 # Ensure the host-side log directory exists with the right ownership/permissions
@@ -976,7 +967,12 @@ create_dir_with_permission() {
       return 1
   fi
 
-  # Create the directory if it doesn't exist
+  # Reused storage must retain its original ownership and access modes.
+  if [ -n "${NEXENT_UPGRADE_DIR:-}" ] && [ -d "$dir_path" ]; then
+    return 0
+  fi
+
+  # Create the directory if it does not exist
   if [ ! -d "$dir_path" ]; then
       mkdir -p "$dir_path"
       if [ $? -ne 0 ]; then
@@ -1046,39 +1042,42 @@ prepare_directory_and_data() {
   create_dir_with_permission "$ROOT_DIR/redis" 775
   create_dir_with_permission "$ROOT_DIR/memory-provider-plugins" 775
   prepare_agent_workspace || return 1
+  create_dir_with_permission "$ROOT_DIR/official-agents" 775 || return 1
+  create_dir_with_permission "$ROOT_DIR/official-skills-zip" 775 || return 1
   prepare_project_config_dir || return 1
 
-  cp -rn "$DOCKER_ASSETS_DIR/volumes" "$ROOT_DIR"
-  chmod -R 775 "$ROOT_DIR/volumes"
-  echo "   📁 Directory $ROOT_DIR/volumes has been created and permissions set to 775."
-
+  # Never populate or chmod the retained Supabase cluster during upgrades.
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+    cp -rn "$DOCKER_ASSETS_DIR/volumes" "$ROOT_DIR"
+    chmod -R 775 "$ROOT_DIR/volumes"
+    echo "   📁 Directory $ROOT_DIR/volumes has been created and permissions set to 775."
+  fi
 
   # Copy maintenance scripts for container access
   cp -rn "$DOCKER_ASSETS_DIR/scripts" "$ROOT_DIR"
   chmod 644 "$ROOT_DIR/scripts/"*.py
   echo "   📁 update scripts copied to $ROOT_DIR"
 
-  # Create nexent user workspace directory
-  NEXENT_USER_DIR="$HOME/nexent"
-  create_dir_with_permission "$NEXENT_USER_DIR" 775
-  echo "   🖥️  Nexent user workspace: $NEXENT_USER_DIR"
-
-  # Refresh bundled official skills while preserving additional target files.
-  if [ -d "$DOCKER_ASSETS_DIR/official-skills-zip" ]; then
-    mkdir -p "$NEXENT_USER_DIR/official-skills-zip"
-    cp -rf "$DOCKER_ASSETS_DIR/official-skills-zip/." "$NEXENT_USER_DIR/official-skills-zip/"
-    chmod -R 775 "$NEXENT_USER_DIR/official-skills-zip"
-    echo "   📦 Official skills refreshed at $NEXENT_USER_DIR/official-skills-zip"
-  else
-    echo "   ⚠️ official-skills-zip directory not found, skipping skills copy"
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+    refresh_official_skills || return 1
   fi
-
-  # Export for docker-compose
-  export NEXENT_USER_DIR
 
   echo ""
   echo "--------------------------------"
   echo ""
+}
+
+refresh_official_skills() {
+  # Refresh bundled official skills while preserving additional target files.
+  if [ -d "$DOCKER_ASSETS_DIR/official-skills-zip" ]; then
+    mkdir -p "$ROOT_DIR/official-skills-zip" || return 1
+    cp -rf "$DOCKER_ASSETS_DIR/official-skills-zip/." "$ROOT_DIR/official-skills-zip/" || return 1
+    chmod -R 775 "$ROOT_DIR/official-skills-zip" || return 1
+    echo "   📦 Official skills refreshed at $ROOT_DIR/official-skills-zip"
+  else
+    [ -z "${NEXENT_UPGRADE_DIR:-}" ] || return 1
+    echo "   ⚠️ official-skills-zip directory not found, skipping skills copy"
+  fi
 }
 
 retire_legacy_northbound_container() {
@@ -1090,7 +1089,7 @@ retire_legacy_northbound_container() {
     return 1
   fi
   deployment_run_visible docker update --restart=no nexent-northbound || return 1
-  deployment_run_visible docker stop --time 30 nexent-northbound || return 1
+  deployment_run_visible docker stop -t 30 nexent-northbound || return 1
   deployment_run_visible docker rm nexent-northbound || return 1
 }
 
@@ -1186,7 +1185,7 @@ stop_legacy_workbench_writers() {
     *) echo "Error: unexpected shared Workbench migration state." >&2; return 1 ;;
   esac
   echo "Stopping legacy Config writers for the pending shared Workbench migration..."
-  if ! deployment_run_visible docker stop --time 60 "${writers[@]}"; then
+  if ! deployment_run_visible docker stop -t 60 "${writers[@]}"; then
     echo "Error: legacy Config writers could not be stopped; migration will not run." >&2
     return 1
   fi
@@ -1225,6 +1224,46 @@ migrate_legacy_index_gateway() {
   fi
 }
 
+docker_upgrade_ready() {
+  local service state
+  for service in "$@"; do
+    state=$(docker inspect --format '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}{{else}}stopped{{end}}' "$service") || return 1
+    case "$state" in healthy|running) ;; *) return 1 ;; esac
+    case "$service" in
+      nexent-postgresql) docker exec "$service" pg_isready -q || return 1 ;;
+      nexent-minio)
+        docker exec nexent-config curl --noproxy '*' -fsS --max-time 3 http://nexent-minio:9000/minio/health/ready || return 1 ;;
+      nexent-runtime)
+        docker exec "$service" curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:5014/health/ready || return 1 ;;
+      nexent-mcp)
+        docker exec "$service" python -c 'import socket; socket.create_connection(("127.0.0.1", 5011), 3).close()' || return 1 ;;
+    esac
+  done
+}
+
+wait_for_upgrade_containers() {
+  local deadline=$((SECONDS + 600))
+  until docker_upgrade_ready "$@" >/dev/null 2>&1; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      deployment_error "Timed out waiting for upgraded containers: $*"
+      return 1
+    fi
+    sleep 2
+  done
+}
+
+bootstrap_docker_upgrade() {
+  refresh_official_skills || return 1
+  publish_shared_workbench || return 1
+}
+
+activate_docker_upgrade() {
+  reconcile_sandbox_container || return 1
+  deploy_monitoring || return 1
+  stop_unselected_data_process_service || return 1
+  deploy_core_services || return 1
+}
+
 deploy_core_services() {
   # Function to deploy core services
   local core_services=()
@@ -1242,11 +1281,17 @@ deploy_core_services() {
     return 0
   fi
 
-  prepare_core_service_deployment "${core_services[@]}" || return 1
-  case " ${core_services[*]} " in
-    *" nexent-config "*) stop_legacy_workbench_writers || return 1 ;;
-  esac
-  publish_shared_workbench || return 1
+  if [ "${1:-}" = --preflight ]; then
+    prepare_core_service_deployment "${core_services[@]}" || return 1
+    return 0
+  fi
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+    prepare_core_service_deployment "${core_services[@]}" || return 1
+    case " ${core_services[*]} " in
+      *" nexent-config "*) stop_legacy_workbench_writers || return 1 ;;
+    esac
+    publish_shared_workbench || return 1
+  fi
 
   deployment_log "Starting core services: ${core_services[*]}"
   if [[ " ${core_services[*]} " == *" nexent-gateway "* ]]; then
@@ -1263,6 +1308,9 @@ deploy_core_services() {
   fi
   if [[ " ${core_services[*]} " == *" nexent-web "* ]]; then
     verify_web_activation || return 1
+  fi
+  if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    wait_for_upgrade_containers "${core_services[@]}" || return 1
   fi
 }
 
@@ -1396,6 +1444,11 @@ configure_root_dir_from_env() {
       local user_root_dir
       IFS= read -r -p "   📁 Enter ROOT_DIR path (default: $default_root_dir): " user_root_dir
       root_dir="${user_root_dir:-$default_root_dir}"
+      # A location entered here was unknown during the wrapper's initial checks.
+      if [ -n "$user_root_dir" ]; then
+        source "$DEPLOY_ROOT/common/upgrade.sh" || return 1
+        (cd -- "$root_dir_base" && upgrade_check_directory "$root_dir") || return 1
+      fi
     else
       root_dir="$default_root_dir"
     fi
@@ -1813,7 +1866,12 @@ main_deploy() {
     exit 1
   }
 
-  deployment_persist_local_config
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+    deployment_persist_local_config
+  elif ! deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+    deployment_error "Upgrading an existing deployment requires the application component."
+    exit 1
+  fi
 
   # Check only the ports published by the selected deployment configuration.
   check_deployment_ports
@@ -1826,6 +1884,17 @@ main_deploy() {
     fi
     exit 1
   }
+
+  if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    compgen -G "$DOCKER_ASSETS_DIR/official-skills-zip/*.zip" >/dev/null || {
+      deployment_error "Missing official Skills archives."
+      exit 1
+    }
+    # Compose also validates the Gateway JWT when checking the Config image.
+    generate_auth_keys || exit 1
+    deploy_core_services --preflight || exit 1
+    upgrade_backup docker || exit 1
+  fi
 
   # Set NEXENT_MCP_DOCKER_IMAGE in .env file
   if [ -n "${NEXENT_MCP_DOCKER_IMAGE:-}" ]; then
@@ -1873,16 +1942,18 @@ main_deploy() {
 
 
   # Generate JWT signing key
-  generate_auth_keys || {
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && ! generate_auth_keys; then
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
       echo "❌ JWT signing key 生成失败"
     else
       echo "❌ JWT signing key generation failed"
     fi
     exit 1
-  }
+  fi
 
-  reconcile_sandbox_container || exit 1
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+    reconcile_sandbox_container || exit 1
+  fi
 
   # Deploy infrastructure services
   deploy_infrastructure || {
@@ -1894,16 +1965,20 @@ main_deploy() {
     exit 1
   }
 
-  deploy_monitoring || {
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && ! deploy_monitoring; then
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
       echo "❌ 监控部署失败"
     else
       echo "❌ Monitoring deployment failed"
     fi
     exit 1
-  }
+  fi
 
-  stop_unselected_data_process_service
+  if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    wait_for_upgrade_containers nexent-postgresql nexent-redis nexent-elasticsearch nexent-minio || exit 1
+  else
+    stop_unselected_data_process_service
+  fi
 
   # Generate Elasticsearch API key
   deployment_log "Checking Elasticsearch and its API key..."
@@ -1959,7 +2034,7 @@ main_deploy() {
   fi
 
   # Complete historical import before application startup can create its marker table.
-  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
     deployment_log "Checking for historical accounts to migrate..."
     deployment_run_logged deployment_upgrade_local_accounts docker || exit 1
   fi
@@ -1987,15 +2062,20 @@ main_deploy() {
   migrate_legacy_index_gateway || exit 1
 
   # Start core services
-  deploy_core_services || {
+  if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    validate_elasticsearch_api_key "${ELASTICSEARCH_API_KEY:-}" || {
+      deployment_error "Elasticsearch API key verification failed."
+      exit 1
+    }
+    upgrade_application docker bootstrap_docker_upgrade activate_docker_upgrade || exit 1
+  elif ! deploy_core_services; then
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
       echo "❌ 核心服务部署失败"
     else
       echo "❌ Core services deployment failed"
     fi
     exit 1
-  }
-
+  fi
 
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
     echo "   ✅ 核心服务启动成功"
@@ -2020,6 +2100,9 @@ main_deploy() {
     }
   fi
 
+  if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    upgrade_verify docker || exit 1
+  fi
   persist_deploy_options
   deployment_persist_local_config
 

@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: nexent-sql-files
+  name: nexent-sql-files{{ default "" .Values.global.upgradeSuffix }}
   namespace: {{ .Values.global.namespace }}
   annotations:
     "helm.sh/hook-weight": "-3"

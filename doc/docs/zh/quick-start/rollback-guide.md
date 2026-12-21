@@ -8,23 +8,21 @@
 
 ## 2. 将备份恢复到原挂载位置
 
-**每次备份只生成一个带时间戳的目录。** 假设备份时指定了 `--backup-dir /mnt/backup/nexent`，脚本会在这个父目录下新建 `docker-时间戳/`。下面是一份备份的示例结构，实际子目录取决于旧部署使用的路径和卷。
+自动升级的文件备份默认位于执行命令机器上的 `~/nexent-backups/upgrade-docker-*/docker-时间戳/`。请完整保留外层恢复目录中的原配置、镜像清单和进度记录。单独运行备份脚本时，`docker-时间戳/` 直接位于 `~/nexent-backups/` 下。两种方式均可用 `--backup-dir` 更改父目录。下例为指定 `--backup-dir /mnt/backup/nexent` 的独立备份。
 
 ```text
 /mnt/backup/nexent/
 └── docker-20261126-010000/
-    ├── nexent-data/             ← 原 ROOT_DIR 的全部内容
-    ├── nexent/                  ← 原 NEXENT_USER_DIR 的全部内容
-    └── nexent-agent-workspace/  ← 一个 Docker 命名卷的内容
+    └── nexent-data/
+        ├── postgresql/data/
+        ├── skills/
+        ├── project-config/
+        └── nginx/
 ```
 
-**保存或搬运时，整份复制 `docker-20261126-010000/`。** 回滚时选用升级前日志中 `[PASS] Backup complete` 指向的那一份。、
+**仅恢复本次成功备份包含的目录。** 自动升级的 `config/backup-paths.tsv` 逐行列出备份子目录和原挂载路径。使用备份的工作副本，保留原件。按实际 `ROOT_DIR` 核对原路径，只替换备份中存在的技能和配置子目录。禁止清空整个 `ROOT_DIR` 或命名卷。保留 `official-agents/` 和 `agent-workspace/`，按回退版本的部署包恢复官方技能压缩包。为原 Supabase 重新挂载原数据库目录和配置卷。普通文件需保留隐藏文件、属主和权限。工作区、ES、MinIO、Redis、日志、轨迹和监控数据保留原地。如果单独变更了其他存储，使用对应的独立恢复点。
 
-**普通文件可直接移回原目录。** 按旧部署的 `ROOT_DIR` 和 `NEXENT_USER_DIR` 核对路径，保留挂载目录本身，清空目标目录的内容，再用 `mv` 把对应备份子目录里的内容（含隐藏文件）移进去，保留属主和权限。对备份的工作副本执行 `mv`，以便原始备份仍可使用。
-
-以部署用户 `admin` 为例，若 `ROOT_DIR=/home/admin/nexent-data`，备份副本中 `nexent-data/skills/` 的内容就移到已清空的 `/home/admin/nexent-data/skills/`。`nexent/` 的内容移到原 `NEXENT_USER_DIR`，例如 `/home/admin/nexent/`。
-
-上述移动方法适用于普通文件。PostgreSQL 使用经过验证的数据库备份，Elasticsearch 使用兼容的快照，两者应恢复到同一时间点。
+**恢复 PostgreSQL 前先停止数据库。** 对新的物理备份，使用匹配版本的 `pg_verifybackup` 核验包含 `backup_manifest` 的数据目录。保存当前数据后，把完整物理副本恢复到空的原 PGDATA 位置，保留挂载点，恢复数据库用户属主及目录权限（通常为 0700）。使用相同主版本启动并验证。旧版运行中直接复制的数据目录不能替代可验证的数据库备份。
 
 ## 3. 在旧部署目录执行部署命令
 

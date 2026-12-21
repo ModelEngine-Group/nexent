@@ -227,7 +227,7 @@ def test_multi_replica_storage_failures_never_activate_runtime(isolated_k8s_proj
     (["--runtime-replicas", "3.5"], "must be a positive integer"),
     (["--runtime-replicas", "2147483648"], "must be a positive integer"),
     (["--runtime-replicas", "3", "--persistence-mode", "local"], "not local hostPath"),
-    (["--runtime-replicas", "3", "--storage-class", ""], "explicit RWX --storage-class"),
+    (["--runtime-replicas", "3", "--storage-class", "nexent-local"], "require an RWX StorageClass"),
     (["--runtime-replicas"], "requires a replica count"),
 ])
 def test_invalid_replica_options_fail_before_cluster_interaction(isolated_k8s_project, args, error):

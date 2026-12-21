@@ -1,4 +1,5 @@
-{{- if default false .Values.global.businessPaused }}
+{{- $suffix := default "" .Values.global.upgradeSuffix -}}
+{{- if or .Values.global.businessPaused $suffix }}
 {{- $pod := include "nexent-config.podSpec" (dict "context" . "migrationMode" "migrate") | fromYaml -}}
 {{- $_ := set $pod "restartPolicy" "Never" -}}
 {{- $container := index $pod.containers 0 -}}
@@ -11,7 +12,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ printf "%s-system-bootstrap-%d" (.Release.Name | trunc 36) (int .Release.Revision) }}
+  name: {{ if $suffix }}nexent-system-bootstrap{{ $suffix }}{{ else }}{{ printf "%s-system-bootstrap-%d" (.Release.Name | trunc 36) (int .Release.Revision) }}{{ end }}
   namespace: {{ .Values.global.namespace }}
   labels:
     app: nexent-system-bootstrap

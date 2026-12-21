@@ -3,12 +3,14 @@
 """Unit coverage for Docker data root and agent workspace initialization."""
 
 import os
+import re
+import shutil
 import stat
 import subprocess
 
 import pytest
 
-from .test_workbench_publication import BASH, run_shell, shell_function
+from .test_workbench_publication import BASH, REPO, run_shell, shell_function
 
 
 @pytest.mark.parametrize(
@@ -184,7 +186,7 @@ def test_prepare_agent_workspace(tmp_path, state):
         workspace.write_text("existing-file", encoding="utf-8")
     original_root_mode = stat.S_IMODE(root.stat().st_mode)
 
-    functions = ("prepare_agent_workspace", "prepare_directory_and_data")
+    functions = ("prepare_agent_workspace", "refresh_official_skills", "prepare_directory_and_data")
     definitions = "\n".join(shell_function("docker", name) for name in functions)
     script = definitions + r'''
 ROOT_DIR="$1"
@@ -231,3 +233,92 @@ prepare_directory_and_data
         assert ("WORKSPACE_CHMOD" in result.stdout) == (state != "ready")
         if has_existing_data:
             assert stat.S_IMODE(data.stat().st_mode) == 0o600
+
+
+def test_official_resources_use_only_data_root(tmp_path):
+    root = tmp_path / "custom data"
+    assets = tmp_path / "assets"
+    for folder in ("scripts", "volumes", "official-skills-zip"):
+        (assets / folder).mkdir(parents=True)
+    (assets / "scripts/example.py").touch()
+    (assets / "init.sql").touch()
+    archive = assets / "official-skills-zip/bundled.zip"
+    archive.write_bytes(b"v1")
+    env = dict(os.environ, ROOT_DIR=str(root), HOME=str(tmp_path), SQL_DIR=str(assets),
+               DOCKER_ASSETS_DIR=str(assets), NEXENT_USER_DIR=str(tmp_path / "unused"), NEXENT_UPGRADE_DIR="")
+    functions = ("create_dir_with_permission", "prepare_agent_workspace", "refresh_official_skills",
+                 "prepare_directory_and_data")
+    script = "\n".join(shell_function("docker", name) for name in functions) + r'''
+prepare_project_config_dir() { :; }
+prepare_directory_and_data
+'''
+    result = run_shell(script, env)
+    assert result.returncode == 0, result.stderr
+    assert (root / "official-skills-zip/bundled.zip").read_bytes() == b"v1"
+    profile = root / "official-agents/custom"
+    profile.write_text("preserve")
+    archive.write_bytes(b"v2")
+    result = run_shell(script, env)
+    assert result.returncode == 0, result.stderr
+    assert (root / "official-skills-zip/bundled.zip").read_bytes() == b"v2"
+    assert profile.read_text() == "preserve"
+    assert not (tmp_path / "unused").exists()
+    assert not (tmp_path / "nexent").exists()
+
+
+def test_uninstall_only_cleans_managed_data_subdirectories(tmp_path):
+    root = tmp_path / "custom data"
+    legacy = tmp_path / "nexent"
+    legacy.mkdir()
+    (legacy / "README.md").write_text("checkout")
+    for folder in ("official-skills-zip", "official-agents", "agent-workspace", "unrelated"):
+        (root / folder).mkdir(parents=True)
+    source = (REPO / "deploy/docker/uninstall.sh").read_text(encoding="utf-8")
+    cleanup = re.search(r"^remove_nexent_data_dirs\(\) \{.*?^\}", source, re.MULTILINE | re.DOTALL)
+    result = run_shell(cleanup.group() + "\nremove_nexent_data_dirs",
+                       dict(os.environ, ROOT_DIR=str(root), HOME=str(tmp_path), DEPLOYMENT_LANGUAGE="en"))
+    assert result.returncode == 0, result.stderr
+    assert list(root.iterdir()) == [root / "unrelated"]
+    assert (legacy / "README.md").read_text() == "checkout"
+
+
+@pytest.mark.parametrize("broken_archive", [False, True])
+def test_official_agents_stream_profiles_to_workspace_pvc(tmp_path, broken_archive):
+    deploy = tmp_path / "deploy"
+    profile = deploy / "official-agents/example"
+    profile.mkdir(parents=True)
+    (profile / "agent.json").write_text("{}")
+    (profile / ".metadata").write_text("copied")
+    script = shutil.copy2(REPO / "deploy/deploy-official-agents.sh", deploy)
+    pvc = tmp_path / "fake pvc"
+    previous = pvc / "official-agents/example"
+    previous.mkdir(parents=True)
+    (previous / "old").touch()
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text(r'''#!/bin/bash
+set -eu
+case "$*" in
+  "exec -i -n demo deployment/nexent-config -- sh -ec "*)
+    shift 6
+    [ "${@: -2:1}" = /mnt/nexent/official-agents ]
+    if [ "$BROKEN" = True ]; then exec sh -ec "$3" _ "$PVC/official-agents" "$6" </dev/null; fi
+    exec sh -ec "$3" _ "$PVC/official-agents" "$6" ;;
+  "exec deployment/nexent-config -n demo -- curl "*)
+    test -f "$PVC/official-agents/example/agent.json"
+    echo '{"synchronized":1}' > "$PVC/synced"
+    cat "$PVC/synced" ;;
+  *) exit 2 ;;
+esac
+''')
+    kubectl.chmod(0o755)
+    env = dict(os.environ, HOME=str(tmp_path), PVC=str(pvc), BROKEN=str(broken_archive),
+               PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    result = subprocess.run([BASH, script, "--kubernetes", "--namespace", "demo"], env=env,
+                            input="all\n", text=True, capture_output=True, timeout=15)
+    assert (result.returncode != 0) == broken_archive, result.stdout + result.stderr
+    assert not (tmp_path / "nexent").exists()
+    assert not list(pvc.glob(".official-agents.*"))
+    assert (previous / "old").exists() == broken_archive
+    assert (pvc / "synced").exists() != broken_archive
+    if not broken_archive:
+        assert (previous / ".metadata").read_text() == "copied"

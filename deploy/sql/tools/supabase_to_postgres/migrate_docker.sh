@@ -48,6 +48,15 @@ run_migration() {
       )
     fi
     platform inspect "$source_name" >/dev/null 2>&1 || fail "Cannot inspect the original Supabase source container"
+    if [ "$apply" = true ]; then
+      local storage
+      storage=$(platform inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}{{end}}{{end}}' "$source_name") ||
+        fail "Cannot verify original Supabase storage"
+      case "$storage" in
+        bind|volume) ;;
+        *) fail "Original Supabase requires a persistent PostgreSQL mount before source cleanup" ;;
+      esac
+    fi
     if [ "$(platform inspect --format '{{.State.Running}}' "$source_name")" != true ]; then
       [ "$allow_start" = true ] || fail "Original Supabase source is stopped"
       platform start "$source_name" >/dev/null || fail "Cannot start original Supabase"

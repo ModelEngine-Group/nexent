@@ -8,23 +8,19 @@ Confirm that `kubectl` points to the original cluster and the intended namespace
 
 ## 2. Restore the backup to the corresponding persistent volumes
 
-**Each backup produces one timestamped directory** on the management host where you ran the script. With `--backup-dir /mnt/backup/nexent`, the script creates a `k8s-<timestamp>/` directory under that path. It contains the files from the PVCs in the specified namespace. A few example subdirectories are shown below.
+Automatic upgrades save files under `~/nexent-backups/upgrade-k8s-*/k8s-<timestamp>/` on the machine running the command. Keep the entire recovery directory with its original configuration, image inventory and progress log. Standalone backups create `k8s-<timestamp>/` directly under `~/nexent-backups/`. Both commands accept `--backup-dir` to change the parent directory. The example below shows a standalone backup with `--backup-dir /mnt/backup/nexent`.
 
 ```text
 /mnt/backup/nexent/
 └── k8s-20261126-010000/
     ├── nexent-postgresql/
-    ├── nexent-workspace/
+    ├── nexent-project-config/
     └── nexent-skills/
 ```
 
-**Keep or transfer the entire `k8s-20261126-010000/` directory.** For rollback, use the directory identified by `[PASS] Backup complete` in the pre-upgrade backup log.
+**Restore only paths present in the completed backup.** For automatic upgrades, `config/backup-paths.tsv` maps each backup subdirectory to its original path. Work from a copy and retain the original. Match the actual PVC names and original PV bindings. Restore Skills and project configuration individually. Leave all other claims intact. Verify that the original Supabase claim still points to its original volume before starting legacy authentication. Preserve hidden files, ownership and modes. Leave workspaces, ES, MinIO, Redis, logs, trajectories and monitoring data in place. Use separate recovery points for any storage upgraded independently.
 
-Run `kubectl -n nexent get pvc` to check the original deployment's PVCs and the PV bound to each one. Substitute your namespace for `nexent`. When restoring ordinary files, keep each PVC and its mount point in place and clear only the contents of the target data directory.
-
-- **Node-local directories (`hostPath`).** On the node that holds the data, use `mv` to move the contents of the corresponding subdirectory from a working copy of the backup to the original path. For example, with the default local storage settings, move the contents of `nexent-skills/` to `/var/lib/nexent-data/skills/`.
-
-The file move applies to ordinary files. Restore PostgreSQL from a verified database backup and Elasticsearch from a compatible snapshot. Both should represent the same point in time.
+**Stop PostgreSQL before restoring it.** For new physical backups, run the matching `pg_verifybackup` against the directory containing `backup_manifest`. Save the current data, then restore the complete backup into the empty original PGDATA location. Preserve the mount point and restore database ownership and permissions (normally 0700). Start and verify the same PostgreSQL major version. For older live file copies, use a separately verified database backup.
 
 ## 3. Redeploy from the old deployment directory
 

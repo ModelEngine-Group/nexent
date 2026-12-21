@@ -57,6 +57,7 @@ APPLICATION_PVCS = {
     "nexent-logs",
     "nexent-project-config",
     "nexent-trajectory",
+    "nexent-ssh-keys",
 }
 INFRASTRUCTURE_PVCS = {
     "nexent-elasticsearch",
@@ -153,6 +154,15 @@ if [ "$1" = "template" ] && [ "$2" = "nexent-runtime-values" ]; then
 fi
 printf 'helm %s\\n' "$*" >> "$MOCK_LOG"
 case "$1" in
+  list)
+    if [[ "$*" == *--deployed* ]]; then
+      if [ "${MOCK_APP_EXISTS:-false}" = true ]; then echo nexent; fi
+      if [ "${MOCK_INFRA_EXISTS:-false}" = true ]; then echo nexent-infrastructure; fi
+    fi
+    exit 0 ;;
+  template)
+    if [ -n "${MOCK_RENDER_HELM:-}" ]; then exec "$MOCK_RENDER_HELM" "$@"; fi
+    ;;
   status)
     if [ "$2" = "nexent-infrastructure" ] && [ "${MOCK_INFRA_EXISTS:-false}" = "true" ]; then exit 0; fi
     if [ "$2" = "nexent" ] && [ "${MOCK_APP_EXISTS:-false}" = "true" ]; then exit 0; fi
@@ -182,6 +192,12 @@ if [[ "$*" == *"deployment/nexent-postgresql"*"migration psql"* ]]; then
   printf '{"legacy":false}\\n'
   exit 0
 fi
+case "$*" in
+  "create configmap nexent-upgrade-lock "*) echo configmap/nexent-upgrade-lock; exit 0 ;;
+  "get deployments "*) echo "nexent-config old-image"; exit 0 ;;
+  "delete -n nexent -f "*) [ "${MOCK_FAIL_JOB_CLEANUP:-}" != true ]; exit $? ;;
+  "create -n nexent -f "*) [ "${MOCK_FAIL_JOB_CREATE:-}" != true ]; exit $? ;;
+esac
 if [ "$1" = "get" ] && [ "$2" = "namespace" ]; then exit 1; fi
 if [ "$1" = "get" ] && [ "$2" = "pvc" ]; then
   if [ "${MOCK_RUNTIME_STORAGE:-}" = "missing" ]; then exit 1; fi
@@ -232,6 +248,7 @@ if [ "$1" = "get" ] && [ "$2" = "deployment" ]; then
   if [ "$3" = "nexent-config" ] && [[ "$*" == *"/release-name"*".spec.replicas"* ]]; then
     if [ "${MOCK_MISSING_CONFIG:-false}" = "true" ]; then exit 1; fi
     printf '%s:%s:%s' "${MOCK_CONFIG_OWNER:-nexent}" "${MOCK_CONFIG_NAMESPACE:-nexent}" "${MOCK_CONFIG_REPLICAS:-1}"
+    if [[ "$*" == *readyReplicas* ]]; then printf ':%s' "${MOCK_CONFIG_READY:-1}"; fi
     exit 0
   fi
   if [ "${MOCK_APP_EXISTS:-false}" = "true" ]; then printf 'deployment/%s\\n' "$3"; fi
@@ -239,7 +256,10 @@ if [ "$1" = "get" ] && [ "$2" = "deployment" ]; then
 fi
 if [ "$1" = "scale" ] && [ "${MOCK_FAIL_SCALE:-false}" = "true" ]; then exit 1; fi
 if [ "$1" = "get" ] && [ "$2" = "jobs" ]; then
-  if [[ "$*" == *'app in (nexent-system-bootstrap,nexent-runtime-maintenance)'* ]]; then
+  if [[ "$*" == *'app in (nexent-system-bootstrap,nexent-runtime-maintenance'* ]]; then
+    if [[ "$*" == *'nexent-sql-migrate)'* ]] && [ "${MOCK_FAIL_SQL_WRITER:-false}" = true ]; then
+      echo 'nexent-sql-migrate-prior::'
+    fi
     if [ "${MOCK_FAIL_PREVIOUS_WRITER:-false}" = "true" ]; then printf 'nexent-runtime-maintenance-prior::\\n'; fi
   else
     printf 'nexent-system-bootstrap-test\\n'
@@ -1036,7 +1056,7 @@ def test_deploy_renders_generated_values_once_after_summary(
     result = _run(_deploy_command(project), check=False, env=env)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.index("Helm charts:") < result.stdout.index("Rendering generated image values")
+    assert result.stdout.index("Helm charts:") < result.stdout.index("Preparing Helm configuration and storage settings")
     commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("instrument deployment_apply_image_source ") for line in commands) == 1
     assert sum(line.startswith("instrument deployment_prepare_monitoring_env ") for line in commands) == 1
@@ -1081,7 +1101,7 @@ def test_invalid_persistence_mode_fails_before_render_or_config_persistence(
 
     assert result.returncode != 0
     assert "Unsupported persistence mode: unsupported" in result.stdout
-    assert "Rendering generated image values" not in result.stdout
+    assert "Preparing Helm configuration and storage settings" not in result.stdout
     assert not (project / "deploy" / "k8s" / "deploy.options").exists()
     assert not mock_log.exists() or "helm " not in mock_log.read_text(encoding="utf-8")
 
@@ -1096,7 +1116,7 @@ def test_render_failure_does_not_persist_deploy_options_or_call_helm(
 
     assert result.returncode != 0
     assert "SQL init file not found" in result.stdout
-    assert "Rendering generated image values" in result.stdout
+    assert "Preparing Helm configuration and storage settings" in result.stdout
     assert not (project / "deploy" / "k8s" / "deploy.options").exists()
     assert not mock_log.exists() or "helm " not in mock_log.read_text(encoding="utf-8")
 
@@ -1216,7 +1236,7 @@ def test_official_skills_sync_failure_retains_pause_and_retry_activates_after_bo
 
     assert failed.returncode != 0
     assert expected_error in failed.stdout
-    assert "Super Admin User Creation" not in failed.stdout
+    assert "Initializing the super administrator" not in failed.stdout
     failed_commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("helm upgrade --install nexent ") for line in failed_commands) == 1
     assert "suadmin" not in failed_commands
@@ -1228,7 +1248,7 @@ def test_official_skills_sync_failure_retains_pause_and_retry_activates_after_bo
     assert retried.returncode == 0, retried.stdout + retried.stderr
     assert "Official skills synchronized" in retried.stdout
     assert retried.stdout.index("Official skills synchronized") < retried.stdout.index(
-        "Super Admin User Creation"
+        "Initializing the super administrator"
     )
     retry_commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("helm upgrade --install nexent ") for line in retry_commands) == 2
