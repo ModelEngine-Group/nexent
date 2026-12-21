@@ -8,7 +8,7 @@ import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-
 import { RemoteConversationHistoryAdapter } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 import zh from "../../public/locales/zh/common.json";
 
-const api = vi.hoisted(() => ({ runAgent: vi.fn(), stop: vi.fn() }));
+const api = vi.hoisted(() => ({ runAgent: vi.fn(), stop: vi.fn(), getById: vi.fn() }));
 vi.mock("@/services/conversationService", () => ({
   CONVERSATION_PAGE_SIZE: 20,
   conversationService: api,
@@ -214,11 +214,14 @@ it("stops a connecting Workbench run by its exact server ID before sending a fol
   const followUp = (remoteChatModelAdapter.run(options("93", custom)) as AsyncGenerator).next();
 
   finishAdmission();
-  await vi.waitFor(() => expect(api.stop).toHaveBeenCalledExactlyOnceWith("a".repeat(32)));
+  await vi.waitFor(() => expect(api.stop).toHaveBeenCalledExactlyOnceWith("a".repeat(32), undefined, expect.any(AbortSignal)));
   expect(api.runAgent.mock.calls).toHaveLength(requestCount + 1);
+  expect(api.getById).not.toHaveBeenCalled();
+  api.getById.mockResolvedValueOnce({});
   finishStop();
   await first;
   await followUp;
+  expect(api.getById).toHaveBeenCalledExactlyOnceWith("93", expect.objectContaining({ turnLimit: 1 }));
   expect(accepted).toHaveBeenCalledExactlyOnceWith("execute");
   expect(api.runAgent.mock.calls).toHaveLength(requestCount + 2);
 });

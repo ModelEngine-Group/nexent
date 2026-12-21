@@ -508,6 +508,7 @@
   "filePreview.pdf.showOutline": "显示目录",
   "filePreview.pdf.hideOutline": "隐藏目录",
   "chatInterface.firstSubmissionPending": "正在确认首条消息的提交状态",
+  "chatInterface.stopUnconfirmed": "未能确认停止结果，请刷新会话查看最新状态后再发送。",
   "chatInterface.firstSubmissionRetry": "重试确认",
   "chatInterface.newConversation": "新对话",
   "chatInterface.componentUnmount": "组件卸载",

@@ -19,6 +19,7 @@ from contracts.conversation.messages import MessageSource, format_annotations_fo
 from contracts.errors.codes import ErrorCode
 from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
+    AgentNotFoundError,
     AppException,
     ForbiddenError,
     RunModelControlsError,
@@ -40,6 +41,7 @@ from agentos.runtime_metadata import (
 )
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
+from nexent.core.model_service.profiles.outlet_storage import ProfileStorageError
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from nexent.core.model_service.profiles.protocol_parameters import OUTLET_TOKEN_LIMIT_KEYS
 from nexent.core.model_service.profiles.runtime_parameters import merge_conversation_parameters, merge_runtime_parameters
@@ -203,6 +205,28 @@ def _validate_explicit_preferences(preferences, tenant_id, *, agent=None):
                 merge_conversation_parameters(profile, values)
         except ParameterValidationError as error:
             raise RunModelControlsError("model_controls_invalid") from error
+
+
+def initial_model_preferences(request, tenant_id, version):
+    """Only persist verified choices before preparation. Leave execution errors to the worker."""
+    selected, preferences = request.model_id, request.model_parameter_preferences
+    if selected is None and not preferences:
+        return None, {}
+    try:
+        agent = None if request.entrypoint == "workbench" else search_agent_info_by_agent_id(
+            request.agent_id, tenant_id, version,
+        )
+        # Explicit parameters already validate their model and the Agent allowlist.
+        if selected is not None and str(selected) not in preferences:
+            allowed = (agent or {}).get("model_ids") or []
+            if allowed and selected not in allowed:
+                return None, {}
+            validate_selected_record(get_model_by_model_id(selected, tenant_id))
+        if preferences:
+            _validate_explicit_preferences(preferences, tenant_id, agent=agent)
+    except (AgentNotFoundError, ForbiddenError, ProfileStorageError, RunModelControlsError):
+        return None, {}
+    return selected, preferences
 
 
 def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation, northbound=False, saved_user=None):
