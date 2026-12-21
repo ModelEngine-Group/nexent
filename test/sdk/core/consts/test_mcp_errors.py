@@ -185,6 +185,16 @@ def test_tool_error_message_without_attribution_keeps_plain_copy():
     assert en == "MCP tool execution failed. Check its service logs."
 
 
+def test_unattributed_result_error_falls_back_to_server():
+    # A boundary error with no tool/server fields keeps the plain copy and can
+    # still attribute through the server parameter alone.
+    empty = mcp_failure_message("tool_error", "zh", leaf=MCPToolResultError())
+    attributed = mcp_failure_message("tool_error", "en", leaf=MCPToolResultError(), server="http://h:1/mcp")
+
+    assert empty == "MCP 工具执行失败，请检查该工具的服务日志。"
+    assert "http://h:1/mcp" in attributed and "MCP tool execution failed" in attributed
+
+
 def test_tool_result_error_carries_only_sanitized_attribution():
     attributed = MCPToolResultError(tool="chart", server="http://fixture/mcp")
     empty = MCPToolResultError()
@@ -206,6 +216,54 @@ def test_worker_detail_categories_render_fixed_copies():
         en = mcp_failure_message(category, "en")
         assert "unknown failure" not in zh and "unknown failure" not in en
         assert zh and en and zh != en
+
+
+# ---------------------------------------------------------------------------
+# URL credential sanitization in user-facing attribution (review on #4677)
+# ---------------------------------------------------------------------------
+
+CREDENTIALED_SERVER = "http://user:secret@svc-internal:5011/mcp?api_key=abc123"
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+@pytest.mark.parametrize("category", ["tool_error", "tool_not_found"])
+def test_tool_failure_attribution_hides_url_credentials(lang, category):
+    leaf_class = MCPToolResultError if category == "tool_error" else MCPToolNotFoundError
+    leaf = leaf_class(tool="chart", server=CREDENTIALED_SERVER)
+    message = mcp_failure_message(category, lang, leaf=leaf)
+    assert "svc-internal:5011/mcp" in message
+    for secret in ("user:secret", "api_key", "abc123", "secret@"):
+        assert secret not in message
+
+
+def test_unclassified_leaf_description_hides_url_credentials():
+    leaf = RuntimeError(f"connect {CREDENTIALED_SERVER} failed")
+    zh = mcp_failure_message("unknown-category", "zh", leaf=leaf)
+    en = mcp_failure_message(None, "en", leaf=leaf)
+    assert "svc-internal:5011/mcp" in zh and "svc-internal:5011/mcp" in en
+    for secret in ("user:secret", "api_key", "abc123"):
+        assert secret not in zh and secret not in en
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_attributed_server_is_sanitized_for_every_category(lang):
+    # The server parameter feeds connection-style branches that predate the
+    # attribution work; entry-side sanitization must cover them equally.
+    for category in ("connection_refused", "dns_failure", "auth_failed"):
+        message = mcp_failure_message(category, lang, server=CREDENTIALED_SERVER)
+        assert "svc-internal:5011/mcp" in message
+        for secret in ("user:secret", "api_key", "abc123"):
+            assert secret not in message
+
+
+def test_sanitize_display_keeps_identity_and_clips_length():
+    leaf = RuntimeError(f"upstream {CREDENTIALED_SERVER} " + "x" * 400)
+    message = mcp_failure_message("unknown-category", "zh", leaf=leaf)
+    assert "svc-internal:5011/mcp" in message and "user:secret" not in message
+    # describe_exception_leaf clips to its own limit after sanitization.
+    description = describe_exception_leaf(RuntimeError("y" * 500), limit=300)
+    assert description.startswith("RuntimeError: ") and description.endswith("...")
+    assert len(description.split(": ", 1)[1]) == 300
 
 
 def test_connection_refused_message_includes_server():

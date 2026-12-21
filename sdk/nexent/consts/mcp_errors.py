@@ -4,9 +4,11 @@
 
 import asyncio
 import json
+import re
 import socket
 import ssl
 from collections.abc import Iterator
+from urllib.parse import urlparse
 
 
 MCP_TOOL_TIMEOUT_TEXT = "MCP tool request timed out after"
@@ -47,7 +49,8 @@ class MCPToolNotFoundError(Exception):
 
     Raised lazily at first tool call when the DB-cached tool set has drifted
     from the server (for example the tool was removed or renamed); callers
-    should refresh the MCP tool list.
+    should refresh the MCP tool list. ``server`` may hold the raw URL for
+    logging; user-facing rendering sanitizes it.
     """
 
     def __init__(self, tool: str, server: str | None = None):
@@ -66,8 +69,9 @@ class MCPToolResultError(Exception):
     Tool adapters render an error result as plain content, so the failure is
     carried out-of-band from the protocol result into the monitoring fact
     without changing what the Agent receives. ``tool`` and ``server`` carry
-    sanitized attribution only; the raw protocol payload stays on ``__cause__``
-    and never reaches user-facing messages.
+    attribution for logging and may hold the raw server URL; message
+    rendering sanitizes them to the service identity, and the raw protocol
+    payload stays on ``__cause__`` and never reaches user-facing messages.
     """
 
     _nexent_mcp_result_error = True
@@ -281,9 +285,30 @@ def _clip_detail(text: object, limit: int = 200) -> str:
     return message
 
 
+# Display text may embed connection URLs carrying credentials; strip the
+# userinfo, query and fragment from every URL token before rendering.
+_URL_TOKEN = re.compile(r"(?:https?|wss?)://[^\s,，。；;！？)）\"'<>]+")
+
+
+def _sanitize_url(url: str) -> str:
+    """Reduce one URL token to scheme://host:port/path, dropping credentials."""
+    parsed = urlparse(url)
+    host = parsed.netloc.rsplit("@", 1)[-1]
+    return f"{parsed.scheme}://{host}{parsed.path}"
+
+
+def _sanitize_display(text: object, limit: int = 200) -> str:
+    """Strip embedded URL credentials and query strings, then clip to one line.
+
+    The full URL stays available on the exception and in logs; user-facing
+    messages keep only the service identity needed to locate the failure.
+    """
+    return _clip_detail(_URL_TOKEN.sub(lambda match: _sanitize_url(match.group(0)), str(text)), limit)
+
+
 def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
     """One-line ``Type: message`` description used when no category matches."""
-    return f"{type(leaf).__name__}: {_clip_detail(leaf, limit)}"
+    return f"{type(leaf).__name__}: {_sanitize_display(leaf, limit)}"
 
 
 _MCP_FAILURE_MESSAGES: dict[str, dict[str, str]] = {
@@ -348,14 +373,15 @@ def _leaf_attribution(leaf: BaseException | None, zh: bool) -> str:
 
     Reads only the dedicated attribution fields on ``MCPToolResultError`` and
     ``MCPToolNotFoundError``; the exception message (which may wrap a raw
-    protocol payload) is never used.
+    protocol payload) is never used. URL credentials and query strings are
+    stripped so only the service identity reaches user-facing messages.
     """
     if not isinstance(leaf, (MCPToolResultError, MCPToolNotFoundError)):
         return ""
     parts = [part for part in (leaf.tool, leaf.server) if part]
     if not parts:
         return ""
-    return _clip_detail("，".join(parts) if zh else ", ".join(parts))
+    return _sanitize_display("，".join(parts) if zh else ", ".join(parts))
 
 
 def mcp_failure_message(
@@ -369,14 +395,18 @@ def mcp_failure_message(
 
     ``category`` is the classifier result, or None for an unclassified failure;
     both then fall back to the sanitized leaf description. ``server`` is an
-    optional attributed server URL. ``leaf`` feeds the unclassified fallback
-    and the ``tool_error``/``tool_not_found`` attribution so the user still
-    sees who failed; attribution is sanitized and never reads the protocol
-    payload.
+    optional attributed server URL, sanitized to its service identity before
+    any branch renders it. ``leaf`` feeds the unclassified fallback and the
+    ``tool_error``/``tool_not_found`` attribution so the user still sees who
+    failed; attribution is sanitized and never reads the protocol payload.
     """
     zh = lang == "zh"
+    if server:
+        # Every branch renders the server for display only; credentials and
+        # query parameters belong to the connection, not to the message.
+        server = _sanitize_display(server)
     if category in ("tool_error", "tool_not_found"):
-        context = _leaf_attribution(leaf, zh) or (_clip_detail(server) if server else "")
+        context = _leaf_attribution(leaf, zh) or (server or "")
         if context:
             if category == "tool_error":
                 return (

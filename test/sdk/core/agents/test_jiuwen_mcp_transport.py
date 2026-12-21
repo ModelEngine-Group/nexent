@@ -222,3 +222,25 @@ async def test_internal_error_is_marked_only_after_dispatch(monkeypatch, code, c
         assert "private server response" not in str(failure.value)
     else:
         assert failure.value is original
+
+
+@pytest.mark.asyncio
+async def test_is_error_result_finishes_observation_with_attribution(monkeypatch):
+    # The isError branch does not raise: the observation carries the failure
+    # out-of-band, with the tool/server attribution attached.
+    result = SimpleNamespace(isError=True, content=[])
+    pending = Future()
+    pending.set_result(result)
+    manager = MagicMock()
+    manager.submit.return_value = SimpleNamespace(future=pending)
+    owner = SimpleNamespace(cancellation_scope=RunCancellationScope(), manager=manager,
+                            tool_timeout_seconds=1, user_context={}, _call_tool=MagicMock(), request_close=MagicMock())
+    observation = MagicMock()
+    monkeypatch.setattr("nexent.core.agents.cores.jiuwen.mcp.observe_mcp_tool_call",
+                        lambda *args: nullcontext(observation))
+    client = _ManagedNativeClient(owner, MagicMock(), "remote", server_url="http://fixture/mcp")
+    returned = await client.call_tool("remote", {})
+    assert returned is result
+    finished = observation.finish.call_args.args[0]
+    assert isinstance(finished, MCPToolResultError)
+    assert (finished.tool, finished.server) == ("remote", "http://fixture/mcp")
