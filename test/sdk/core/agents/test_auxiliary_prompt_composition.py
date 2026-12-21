@@ -18,6 +18,9 @@ for name in (PREFIX, f"{PREFIX}.core", f"{PREFIX}.core.agents"):
     module = types.ModuleType(name)
     module.__path__ = []
     sys.modules[name] = module
+memory_package = types.ModuleType(f"{PREFIX}.memory")
+memory_package.__path__ = [str(PROMPTS_ROOT.parents[1] / "memory")]
+sys.modules[memory_package.__name__] = memory_package
 spec = importlib.util.spec_from_file_location(
     f"{PREFIX}.core.prompts", PROMPTS_ROOT / "__init__.py",
     submodule_search_locations=[str(PROMPTS_ROOT)],
@@ -101,6 +104,7 @@ def test_memory_uses_original_format_placeholders():
         "memory_extraction", {"final_answer": "Done", "user_query": "Question"}
     )
     assert "Done" in prompt.user and "Question" in prompt.user
+    assert "at most 1000 characters" in prompt.user
     assert "## Map Summary 2" in format_dreaming_source(
         "map_summary", {"index": 2, "content": "Content"}
     )
