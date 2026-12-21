@@ -17,7 +17,17 @@ import type { AidpKnowledgeBaseListResponse } from "@/ext_components/aidp/shared
 import { getAuthHeaders } from "@/lib/auth";
 import log from "@/lib/logger";
 import { parseAidpGraphTemplate } from "../utils/parseAidpGraphTemplate";
-import type { AidpGraphTemplate } from "@/ext_components/aidp/shared/types/graph";
+import type {
+  AidpGraphTemplate,
+  AidpGraphTripleQueryResult,
+  AidpGraphTriplePage,
+  TripleSheetGroup,
+  TripleSheetPreview,
+  TripleSheetExport,
+  AidpGraphAliasChange,
+  AidpGraphAddTriplesRequest,
+  AidpGraphTripleMutationResult,
+} from "@/ext_components/aidp/shared/types/graph";
 import { handleSessionExpired } from "@/lib/session";
 import { ErrorCode, isSessionExpired } from "@/const/errorCode";
 import { parseAidpUploadError } from "@/ext_components/aidp/shared/services/aidpUploadUtils";
@@ -311,6 +321,101 @@ class AidpKnowledgeService {
       { method: "GET", headers: getAuthHeaders() }
     );
     return parseAidpGraphTemplate(await response.json());
+  }
+
+  private async postGraph<T>(url: string, body: unknown): Promise<T> {
+    const response = await fetchWithErrorHandling(url, {
+      method: "POST",
+      headers: {
+        ...getAuthHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    return (await response.json()) as T;
+  }
+
+  async queryGraphTriples(
+    id: string,
+    request: AidpGraphTriplePage
+  ): Promise<AidpGraphTripleQueryResult> {
+    return this.postGraph<AidpGraphTripleQueryResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesQuery(id),
+      request
+    );
+  }
+
+  async exportGraphTriples(
+    id: string,
+    request: TripleSheetExport
+  ): Promise<Blob> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesExport(id),
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      }
+    );
+    return response.blob();
+  }
+
+  async previewGraphTriples(
+    id: string,
+    group: TripleSheetGroup,
+    file: File
+  ): Promise<TripleSheetPreview> {
+    const body = new FormData();
+    body.append("file", file);
+    const headers = new Headers(getAuthHeaders());
+    headers.delete("Content-Type");
+    const response = await fetchWithErrorHandling(
+      buildUrl(API_ENDPOINTS.aidpMgmt.kbGraphTriplesPreview(id), { group }),
+      { method: "POST", headers, body }
+    );
+    return response.json();
+  }
+
+  /** Submit a single manual entry or one batch of a validated workbook. */
+  async addGraphTriples(
+    id: string,
+    payload: AidpGraphAddTriplesRequest
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriples(id),
+      payload
+    );
+  }
+
+  /**
+   * Delete terminology triples by exact source term + relation + target term.
+   * Alias mappings are rejected through `updateGraphAliasMapping` instead.
+   */
+  async deleteGraphTriples(
+    id: string,
+    items: {
+      source: { term: string };
+      relation: string;
+      target: { term: string };
+    }[]
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesDelete(id),
+      { items }
+    );
+  }
+
+  /**
+   * Map a user action to a single upstream batch.
+   */
+  async updateGraphAliasMapping(
+    id: string,
+    payload: AidpGraphAliasChange
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphAliasMapping(id),
+      payload
+    );
   }
 
   /**

@@ -101,6 +101,20 @@ def _display_reason(value: Any) -> str | None:
     return value.strip()[:_MAX_UPSTREAM_ERROR_REASON_LENGTH]
 
 
+def _validation_reason(detail: list[Any]) -> str | None:
+    """Keep only field paths and validator messages, never the submitted input."""
+    reasons = []
+    for item in detail:
+        if not isinstance(item, dict) or not isinstance(item.get("msg"), str):
+            continue
+        loc = item.get("loc")
+        field = ".".join(str(part) for part in loc if isinstance(part, (str, int))) if isinstance(loc, list) else ""
+        message = item["msg"].strip()
+        if message:
+            reasons.append(f"{field}: {message}" if field else message)
+    return _display_reason("; ".join(reasons))
+
+
 class _AidpError(NamedTuple):
     code: int | None = None
     reason: str | None = None
@@ -130,6 +144,9 @@ def _aidp_error_fields(payload: Any) -> _AidpError:
     for source in (nested, payload):
         for key in keys:
             text = source.get(key)
+            if key == "detail" and isinstance(text, list):
+                reason = reason or _validation_reason(text)
+                continue
             if isinstance(text, str) and text.strip():
                 if source is nested or (raw_code is None and key in ("error_msg", "error_message")):
                     failed = True
@@ -154,11 +171,10 @@ def _raise_aidp_http_error(
     fields = fields or _response_error(response)
     upstream_code, upstream_reason = fields.code, fields.reason
     logger.exception(
-        "AIDP %s HTTP error: status_code=%s upstream_code=%s upstream_reason=%s",
+        "AIDP %s HTTP error: status_code=%s upstream_code=%s",
         operation,
         response.status_code,
         upstream_code,
-        upstream_reason or "unavailable",
     )
     details = {
         "upstream_status": response.status_code,
@@ -532,6 +548,7 @@ def _request_aidp_json(
     params: Dict[str, Any] | None = None,
     json_body: Dict[str, Any] | None = None,
     retry: bool = True,
+    timeout: float = _AIDP_READ_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """Run one AIDP JSON request and translate transport/HTTP faults.
 
@@ -549,7 +566,7 @@ def _request_aidp_json(
     try:
         client = http_client_manager.get_sync_client(
             base_url=normalized_url,
-            timeout=_AIDP_READ_TIMEOUT_SECONDS,
+            timeout=timeout,
             verify_ssl=False,
         )
         def request_fn():
@@ -581,7 +598,8 @@ def _request_aidp_json(
         raise AppException(
             ErrorCode.AIDP_CONNECTION_ERROR,
             f"AIDP API request failed: {str(e)}",
-        )
+            details={"reason": "timeout"} if isinstance(e, httpx.TimeoutException) else None,
+        ) from e
     except httpx.HTTPStatusError as e:
         _raise_aidp_http_error(e, context)
     except ValueError as e:

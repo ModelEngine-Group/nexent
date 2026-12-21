@@ -1,7 +1,15 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { beforeEach, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  render as renderUi,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 import zh from "@/public/locales/zh/common.json";
 import userEvent from "@testing-library/user-event";
 import { ConversationKnowledgeScopeModal } from "@/app/newchat/assistant-ui/conversation-knowledge-scope-modal";
@@ -11,6 +19,15 @@ import type {
   ConversationKnowledgeScope,
 } from "@/types/knowledgeScope";
 import type { KnowledgeBase } from "@/types/knowledgeBase";
+
+function render(ui: ReactElement) {
+  const client = new QueryClient();
+  return renderUi(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 const fixtures = vi.hoisted(() => ({
   t: (key: string, options?: { name?: string }) => {
@@ -158,7 +175,11 @@ it.each(
       ...capabilities,
       sources: {
         ...capabilities.sources,
-        aidp: { ...capabilities.sources.aidp, enabled: true },
+        aidp: {
+          ...capabilities.sources.aidp,
+          enabled: true,
+          graph_search_enabled: true,
+        },
       },
     },
   ].flatMap((agentCapabilities) =>
@@ -187,7 +208,24 @@ it.each(
     expect(item).not.toHaveTextContent("resourcePicker.knowledge.documents");
     expect(item).not.toHaveTextContent("resourcePicker.knowledge.chunks");
     expect(item).not.toHaveTextContent("knowledgeBase.document");
+    await waitFor(() =>
+      expect(getComputedStyle(row).pointerEvents).not.toBe("none")
+    );
     await userEvent.click(row);
+    const graphEnabled = agentCapabilities?.sources.aidp.graph_search_enabled;
+    if (graphEnabled) {
+      const toggle = screen.getByRole("switch", {
+        name: "chat.knowledgeScope.advancedFilter",
+      });
+      expect(toggle).toBeEnabled();
+      await userEvent.click(toggle);
+      await userEvent.type(
+        screen.getByPlaceholderText(
+          "chat.knowledgeScope.filterFileNamePlaceholder"
+        ),
+        "UPS"
+      );
+    }
     expect(knowledgeBaseService.getKnowledgeBasesInfo).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("option", { name: /Alpha/ })
@@ -203,7 +241,19 @@ it.each(
     expect(confirm.mock.calls[0][0]).toEqual({
       schema_version: 1,
       local: { mode: "disabled", knowledge_ids: [] },
-      aidp: { mode: "override", kds_ids: ["aidp-1"] },
+      aidp: {
+        mode: "override",
+        kds_ids: ["aidp-1"],
+        ...(graphEnabled
+          ? {
+              metadata_filter: {
+                enabled: true,
+                match: "all",
+                conditions: [{ operator: "contains", value: "UPS" }],
+              },
+            }
+          : {}),
+      },
     });
   }
 );
