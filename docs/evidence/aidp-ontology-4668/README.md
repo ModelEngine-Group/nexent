@@ -1,6 +1,28 @@
 # AIDP ontology and knowledge management · PR [#4668](https://github.com/ModelEngine-Group/nexent/pull/4668)
 
-The pagination comparison below uses two revisions. The original catalog and task screenshots come from [e4712120c](https://github.com/ModelEngine-Group/nexent/commit/e4712120cabba4bcef0f399de731a37f788abb27). Other Chromium screenshots come from [d52a3f8ae](https://github.com/ModelEngine-Group/nexent/commit/d52a3f8ae7bd08356cb8cf0a89a807010ebde24e). The Windows frontend and WSL services ran from the same checkout with isolated PostgreSQL and Redis. A local AIDP simulator supplied test data and controlled export responses.
+The rule help, property notes, knowledge base cards and ontology timestamps below come from [6434497c7](https://github.com/ModelEngine-Group/nexent/commit/6434497c7e6a6d0d45da571fc66d537f9730d2fb). We repeated these checks on [d01373d82](https://github.com/ModelEngine-Group/nexent/commit/d01373d82123594deb487efe21684d13f835d947) and captured the property details and duplicate warning there. The catalog comparison, task filter and other regression screenshots document earlier checks on [e4712120c](https://github.com/ModelEngine-Group/nexent/commit/e4712120cabba4bcef0f399de731a37f788abb27) and [d52a3f8ae](https://github.com/ModelEngine-Group/nexent/commit/d52a3f8ae7bd08356cb8cf0a89a807010ebde24e).
+
+The Windows frontend and WSL services ran from the same checkout with isolated PostgreSQL and Redis. A local AIDP simulator supplied test data and controlled export responses.
+
+## Rule help and property notes
+
+The scoring example starts with a result scored 0.5. A rule worth 0.2 increases it to 0.7 with addition or 0.6 with multiplication. The property note explains the unit of a screen measurement. Chromium verified that the note survived saving, viewing and editing in the same `range` field.
+
+| Scoring example | Optional property note |
+| --- | --- |
+| ![Scoring choices in the create rule drawer](scoring-help.png) | ![The note explains how to read a screen size](property-notes.png) |
+
+## Timestamps in Chromium
+
+With the browser set to UTC+08:00, `1797667423` appeared as `2026-12-19 16:03:43` and `1797675113` as `2026-12-19 18:11:53`. The checks covered seconds, milliseconds and UTC strings. An input containing only `2026-02-10` stayed a calendar date.
+
+| Ontology table | Ontology cards |
+| --- | --- |
+| ![Creation and update times in the table](ontology-table.png) | ![Creation and update times on cards](ontology-cards.png) |
+
+We also checked the ontology overview, task times, knowledge base table, details and file list. Knowledge base cards displayed the full time at viewport widths of 460, 900, 1310 and 1540 pixels. Reopening a chunk preserved its original numeric timestamp in the JSON editor.
+
+![Knowledge base creation times on cards](kb-1310.png)
 
 ## Pagination when the last page still has a link
 
@@ -39,7 +61,7 @@ The editor shows separate display names and API identifiers. The selection count
 
 | Edit an existing entity | Reopen its details |
 | --- | --- |
-| ![Property label and API name in separate inputs](edit-panel.png) | ![Saved property and expanded range description](entity-detail.png) |
+| ![Property label and API name in separate inputs](edit-panel.png) | ![Saved property and expanded property note](entity-detail.png) |
 
 ## Upgrade compatibility
 
