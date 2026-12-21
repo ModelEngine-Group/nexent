@@ -175,6 +175,7 @@ MIGRATED_MODULES = {
     'memory/access.py',
     'memory/agentos_callback.py',
     'memory/context.py',
+    'memory/dreaming/drafts.py',
     'memory/dreaming/scheduler.py',
     'memory/dreaming/service.py',
     'memory/dreaming/summarizer.py',

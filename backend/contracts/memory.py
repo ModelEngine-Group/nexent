@@ -83,6 +83,17 @@ class ActivateVersionRequest(BaseModel):
     expected_active_version_id: Optional[int] = None
 
 
+class SaveLongTermMemoryDraftRequest(BaseModel):
+    content: str
+    expected_revision: str | None
+    parent_version_id: int | None
+
+
+class PublishLongTermMemoryDraftRequest(BaseModel):
+    revision: str
+    expected_active_version_id: int | None
+
+
 class ProviderConfigCreate(BaseModel):
     provider_name: str
     connection_type: Literal["plugin"] = "plugin"

@@ -5,9 +5,13 @@ from http import HTTPStatus
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
-from pydantic import BaseModel
 
-from contracts.memory import ActivateVersionRequest, CreateVersionRequest
+from contracts.memory import (
+    ActivateVersionRequest,
+    CreateVersionRequest,
+    PublishLongTermMemoryDraftRequest,
+    SaveLongTermMemoryDraftRequest,
+)
 from contracts.roles import has_any_role, roles_from_record
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.memory.long_term import (
@@ -32,17 +36,6 @@ def _authorize_mutation(scope: Scope, user_id: str) -> None:
         raise HTTPException(HTTPStatus.FORBIDDEN, "Tenant memory mutation requires the ADMIN role")
 
 
-class SaveDraftRequest(BaseModel):
-    content: str
-    expected_revision: str | None
-    parent_version_id: int | None
-
-
-class PublishDraftRequest(BaseModel):
-    revision: str
-    expected_active_version_id: int | None
-
-
 @router.get("/{scope}/draft")
 def get_draft(scope: Scope, response: Response, authorization: Optional[str] = Header(None)):
     response.headers["Cache-Control"] = "no-store"
@@ -53,7 +46,7 @@ def get_draft(scope: Scope, response: Response, authorization: Optional[str] = H
 
 
 @router.put("/{scope}/draft")
-def save_draft(scope: Scope, payload: SaveDraftRequest, authorization: Optional[str] = Header(None)):
+def save_draft(scope: Scope, payload: SaveLongTermMemoryDraftRequest, authorization: Optional[str] = Header(None)):
     user_id, tenant_id = get_current_user_id(authorization)
     _authorize_mutation(scope, user_id)
     try:
@@ -67,7 +60,7 @@ def save_draft(scope: Scope, payload: SaveDraftRequest, authorization: Optional[
 
 
 @router.post("/{scope}/draft/publish", status_code=HTTPStatus.CREATED)
-def publish_draft(scope: Scope, payload: PublishDraftRequest, authorization: Optional[str] = Header(None)):
+def publish_draft(scope: Scope, payload: PublishLongTermMemoryDraftRequest, authorization: Optional[str] = Header(None)):
     user_id, tenant_id = get_current_user_id(authorization)
     _authorize_mutation(scope, user_id)
     try:
