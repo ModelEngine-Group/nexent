@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock, sentinel
 import pytest
 from fastapi import HTTPException
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from nexent.core.model_service.profiles.outlet_storage import ProfileStorageError
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
@@ -28,7 +29,7 @@ from infrastructure.rdb.agent_admission import AdmissionRequestConflict, Admissi
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
 from infrastructure.workbench_credentials import conversation_mount_scope, protect_workbench_config
-from runtime.agentos import first_conversation
+from runtime.agentos import conversation_preparation, first_conversation
 
 ACTOR = ServicePrincipal("owner", "tenant")
 KEY = "first-" + "4" * 32
@@ -40,7 +41,7 @@ def store(monkeypatch):
     receipt = {"conversation_id": 7, "run_id": RUN_ID, "status": "queued", "user_message_id": 42}
     enqueue = Mock(return_value=(receipt, "hello"))
     prepare = AsyncMock()
-    monkeypatch.setattr(first_conversation, "_first_agent_id", Mock(return_value=9))
+    monkeypatch.setattr(first_conversation, "_first_turn_settings", Mock(return_value=(9, None, {})))
     monkeypatch.setattr(first_conversation, "enqueue_first_turn", enqueue)
     monkeypatch.setattr(first_conversation, "_stage_claimed", prepare)
     monkeypatch.setattr(first_conversation, "generate_first_title", AsyncMock())
@@ -139,9 +140,9 @@ def test_first_workbench_turn_uses_the_published_agent(monkeypatch):
     monkeypatch.setattr(first_conversation, "read_published_workbench_main", published)
     request = AgentRequest(query="question", entrypoint="workbench", workbench=WorkbenchSessionConfig(mode="generic_chat"))
 
-    assert first_conversation._first_agent_id(request, ACTOR) == 23
+    assert first_conversation._first_turn_settings(request, ACTOR) == (23, None, {})
     with pytest.raises(HTTPException) as failure:
-        first_conversation._first_agent_id(request, ACTOR)
+        first_conversation._first_turn_settings(request, ACTOR)
     assert (failure.value.status_code, failure.value.detail["code"]) == (404, "WORKBENCH_MAIN_UNAVAILABLE")
 
 
@@ -150,13 +151,55 @@ def test_first_ordinary_turn_validates_the_requested_agent_version(monkeypatch):
     monkeypatch.setattr(first_conversation, "resolve_root_version", resolve)
 
     with pytest.raises(HTTPException) as failure:
-        first_conversation._first_agent_id(AgentRequest(query="question"), ACTOR)
+        first_conversation._first_turn_settings(AgentRequest(query="question"), ACTOR)
     assert failure.value.status_code == 422
     resolve.assert_not_called()
 
     request = AgentRequest(query="question", agent_id=23, version_no=3)
-    assert first_conversation._first_agent_id(request, ACTOR) == 23
+    assert first_conversation._first_turn_settings(request, ACTOR) == (23, None, {})
     resolve.assert_called_once_with(23, ACTOR.tenant_id, 3, is_debug=False)
+
+
+@pytest.mark.parametrize("workbench", [False, True])
+def test_queued_model_choices_are_scoped_before_preparation(monkeypatch, workbench):
+    agent = {"model_ids": [2]}
+    lookup = Mock(return_value=agent)
+    model = Mock(return_value={"model_type": "llm"})
+    profile = Mock(return_value=SimpleNamespace(identity=SimpleNamespace(model_type="llm")))
+    monkeypatch.setattr(first_conversation, "read_published_workbench_main", lambda: {"agent_id": 23})
+    monkeypatch.setattr(conversation_preparation, "search_agent_info_by_agent_id", lookup)
+    monkeypatch.setattr(conversation_preparation, "get_model_by_model_id", model)
+    monkeypatch.setattr(conversation_preparation, "get_resolved_model_record", profile)
+    monkeypatch.setattr(conversation_preparation, "model_service_references", lambda: {})
+    monkeypatch.setattr(conversation_preparation, "merge_conversation_parameters", Mock())
+    prefs = {"2": {"temperature": 0.4, "top_p": 0.8}}
+    target = ({"entrypoint": "workbench", "workbench": WorkbenchSessionConfig(mode="generic_chat")}
+              if workbench else {"agent_id": 23, "version_no": 3})
+    request = AgentRequest(query="hello", model_id=2, model_parameter_preferences=prefs, **target)
+    assert first_conversation._first_turn_settings(request, ACTOR) == (23, 2, prefs)
+    model.assert_called_once_with(2, ACTOR.tenant_id)
+    profile.assert_called_once_with(2, ACTOR.tenant_id, registered_references={})
+    if workbench:
+        lookup.assert_not_called()
+    else:
+        lookup.assert_called_once_with(23, ACTOR.tenant_id, 3)
+        agent["model_ids"] = [1]
+        assert first_conversation._first_turn_settings(request, ACTOR) == (23, None, {})
+        agent["model_ids"] = [2]
+    profile.side_effect = ProfileStorageError()
+    assert first_conversation._first_turn_settings(request, ACTOR) == (23, None, {})
+    profile.side_effect = None
+    profile.return_value = None
+    assert first_conversation._first_turn_settings(request, ACTOR) == (23, None, {})
+    selection = request.model_copy(update={"model_parameter_preferences": {}})
+    assert first_conversation._first_turn_settings(selection, ACTOR) == (23, 2, {})
+    if not workbench:
+        agent["model_ids"] = [1]
+        assert first_conversation._first_turn_settings(selection, ACTOR) == (23, None, {})
+        agent["model_ids"] = [2]
+    model.return_value = None
+    assert first_conversation._first_turn_settings(selection, ACTOR) == (23, None, {})
+    assert request.model_id == 2 and request.model_parameter_preferences == prefs
 
 
 @pytest.mark.asyncio
@@ -308,7 +351,7 @@ async def test_first_receipt_omits_missing_message_header_and_uses_english_title
 
     assert response.headers["conversation_id"] == "7"
     assert "X-User-Message-Id" not in response.headers
-    enqueue.assert_called_once_with(payload, request, ACTOR, 9, DEFAULT_EN_TITLE)
+    enqueue.assert_called_once_with(payload, request, ACTOR, 9, DEFAULT_EN_TITLE, None, {})
     await response.body_iterator.aclose()
 
 
