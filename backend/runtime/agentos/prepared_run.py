@@ -389,6 +389,10 @@ async def _finish_producer(runner, monitor, identity, journal, status, slot=None
             except (ThreadCapacityExceeded, ThreadQueueTimedOut):
                 if started:
                     raise
+                if slot is None or slot.cleanup is None:
+                    # No local resources remain. Let lease expiry reconcile the terminal.
+                    untrack_execution(identity)
+                    raise
                 # Retain cleanup ownership until the managed lane admits this worker.
                 await asyncio.sleep(0.05)
     except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut):

@@ -571,3 +571,20 @@ async def test_finalization_retains_cleanup_until_admitted(monkeypatch, inside):
         journal.repair_terminal.assert_not_awaited()
     else:
         journal.repair_terminal.assert_awaited_once_with("completed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_slot", [True, False])
+async def test_rejected_terminal_without_cleanup_allows_expiry(monkeypatch, with_slot):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    journal = AsyncMock()
+    slot = SimpleNamespace(cleanup=None, cancel_worker=Mock(), worker=None) if with_slot else None
+    submit = AsyncMock(side_effect=[ThreadQueueTimedOut("run-finalization", 1), AssertionError("unexpected retry")])
+    untrack = Mock()
+    monkeypatch.setattr(prepared_run, "run_blocking", submit)
+    monkeypatch.setattr(prepared_run, "untrack_execution", untrack)
+    runner, monitor = (asyncio.create_task(asyncio.sleep(10)) for _ in range(2))
+    assert not await prepared_run._finish_producer(runner, monitor, identity, journal, "failed", slot)
+    submit.assert_awaited_once()
+    untrack.assert_called_once_with(identity)
+    journal.repair_terminal.assert_not_awaited()
