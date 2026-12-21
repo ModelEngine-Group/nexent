@@ -21,6 +21,28 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     span_id: "span-2",
     name: "查询",
   };
+  const feedbackWrites: string[] = [];
+  const longReplies = Array.from({ length: 11 }, (_, index) => {
+    const turn = index === 10 ? 12 : index + 1;
+    const segments = (turn === 10 ? [10, 11] : [turn]).map((n) => ({
+      trajectory_id: "report-run-" + n,
+      turn_no: n,
+      status: n === 10 ? "error" : "success",
+      agent_id: "42",
+      agent_version_no: 7,
+      started_at: new Date(Date.UTC(2026, 10, 10, 1, n)).toISOString(),
+    }));
+    return {
+      source: { ...reply, assistant_message_id: 100 + turn },
+      question_preview: ["汇总十一月的销售额", "核对各区域的回款进度", "列出逾期订单", "补充预算完成率", "毛利率有什么变化？", "拆分渠道费用", "统计本月新客户", "比较华东区各城市", "整理部门例会摘要", "核对月报差异", "导出月报摘要"][index],
+      answer_preview: ["本月销售额为 328 万元，环比增长 8.6%。", "华东和华南已按期到账。", "两笔尾款尚未到账。", "华东区完成率为 106%。", "整体毛利率提升 0.6 个百分点。", "已按直营、经销和线上渠道分类。", "本月新增客户 21 家。", "杭州增幅为 7.2%。", "已整理销售、回款和风险三项内容。", "差异来自两笔跨月回款。", "月报已整理完成。"][index],
+      execution_count: segments.length,
+      opinion_flag: turn === 1 || turn === 12 ? "Y" : turn === 10 ? "N" : null,
+      comment_preview: turn === 10 ? "请核对明细" : null,
+      agent_version_no: 7, root_agent_id: "42", started_at: segments[0].started_at,
+      segments,
+    };
+  });
   const writes: string[] = [];
   const snapshots: URL[] = [];
   const filters: URL[] = [];
@@ -45,6 +67,7 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
         const request = route.request();
         const url = new URL(request.url());
         const path = url.pathname;
+        if (request.method() !== "GET" && /feedback|opinion|trajectory/.test(path)) feedbackWrites.push(path);
         const ok = (data: unknown) => route.fulfill({ json: { data } });
         if (path.endsWith("/trajectory/records") && url.searchParams.get("facet") === "conversations") {
           return ok({items: [
@@ -87,6 +110,7 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
           filters.push(url);
           const current = Number(url.searchParams.get("page"));
           const first = current === 1;
+          const long = first && !url.searchParams.has("reply_status");
           const stats = {
             mean_ms: 10,
             p50_ms: 10,
@@ -98,9 +122,10 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
             page: current,
             page_size: 10,
             total: 11,
-            matched_reply_count: 1,
-            independent_execution_count: 1,
+            matched_reply_count: long ? longReplies.length : 1,
+            independent_execution_count: 11,
             summary: {
+              complete: true, scope_type: "tenant", computed_at: "2026-11-10T01:00:00Z",
               conversation_count: 11,
               duration: stats,
               conversation_duration: stats,
@@ -114,15 +139,18 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
                 user_name: "Owner",
                 conversation_id: first ? "61" : "62",
                 root_agent_id: "42",
-                root_agent_name: "Agent",
+                root_agent_name: "财务助手",
+                conversation_title: first ? "十一月月报核对" : "订单回款",
                 root_agent_version_no: 7,
-                models: [],
-                round_count: 2,
+                models: ["DeepSeek-V3"],
+                duration_ms: 28800,
+                usage: {total: 12418, complete: true},
+                round_count: long ? 12 : first ? 2 : 13,
                 status: "success",
                 availability: "available",
                 coverage: { complete: true },
                 started_at: "2026-11-10T01:00:00Z",
-                matched_replies: first
+                matched_replies: long ? longReplies : first
                   ? [
                       {
                         source: reply,
@@ -135,15 +163,14 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
                   : [],
                 independent_executions: first
                   ? []
-                  : [
-                      {
-                        trajectory_id: execution.trajectory_id,
-                        turn_no: 3,
-                        status: "error",
-                        agent_id: "42",
-                        agent_version_no: 0,
-                      },
-                    ],
+                  : Array.from({length: 11}, (_, i) => ({
+                      trajectory_id: i ? "independent-" + i : execution.trajectory_id,
+                      turn_no: i + 3,
+                      status: "error",
+                      agent_id: "42",
+                      started_at: "2026-11-10T01:00:00Z",
+                      agent_version_no: 0,
+                    })),
               },
             ],
           });
@@ -283,6 +310,50 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await button("清除筛选").click();
     await expect(search).toHaveValue("");
     await expect.poll(() => latest()?.has("conversation_id")).toBe(false);
+    await button("展开记录").click();
+    const group = page.locator(".trajectory-rounds:visible");
+    const inner = group.locator(".round-pages");
+    await expect(group.locator(".round-entry")).toHaveCount(10);
+    expect(await inner.evaluate((el) => el.previousElementSibling?.classList.contains("round-entry"))).toBe(true);
+    const before = filters.length;
+    await checkbox("全选赞").check();
+    await checkbox("全选踩").check();
+    await expect(checkbox("汇总十一月的销售额")).toBeChecked();
+    await expect(checkbox("核对各区域的回款进度")).not.toBeChecked();
+    await expect(checkbox("第 10 次执行")).toBeChecked();
+    await expect(page.getByText("已选 3 条", {exact:true})).toBeVisible();
+    const onlySelected = group.getByRole("switch",{name:"仅看已选"});
+    await onlySelected.click();
+    await expect(group.locator(".round-entry")).toHaveCount(4);
+    await expect(inner).toHaveCount(0);
+    await onlySelected.click();
+    await expect(inner).toBeVisible();
+    await page.setViewportSize({width:390,height:844});
+    expect(await group.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    const jump = inner.locator("input");
+    await jump.fill("2");
+    await jump.press("Enter");
+    await expect(group.locator(".round-entry")).toHaveCount(2);
+    await expect(checkbox("导出月报摘要")).toBeChecked();
+    await expect(checkbox("第 11 次执行")).toBeChecked();
+    await checkbox("第 11 次执行").uncheck();
+    await expect(checkbox("全选踩")).toHaveJSProperty("indeterminate",true);
+    await checkbox("勾选本页").check();
+    await expect(checkbox("核对月报差异")).toBeChecked();
+    await checkbox("全选赞").uncheck();
+    await expect(checkbox("导出月报摘要")).not.toBeChecked();
+    await page.setViewportSize({width:1440,height:980});
+    await button("收起记录").click();
+    await button("展开记录").click();
+    await expect(checkbox("第 11 次执行")).toBeChecked();
+    expect(filters).toHaveLength(before);
+    await button("查看已选").click();
+    const preview=page.getByRole("dialog");
+    await expect(preview).toContainText("核对月报差异");
+    await expect(preview.getByRole("button",{name:"移除",exact:true})).toHaveCount(1);
+    await preview.getByRole("button",{name:"移除",exact:true}).click();
+    await expect(preview).toHaveCount(0);
+    await expect(checkbox("全选踩")).not.toBeChecked();
     await button("更多筛选").click();
     await toggle("失败");
     await expect(button("匹配 1 条")).toBeVisible();
@@ -292,6 +363,9 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await page.locator(".ant-pagination-item-2").click();
     await button("展开记录").click();
     await checkbox("独立执行 3").check();
+    await expect(checkbox("全选赞")).toBeDisabled();
+    await inner.locator(".ant-pagination-item-2").click();
+    await expect(checkbox("独立执行 13")).toBeVisible();
     const count = filters.length;
     await page.getByRole("button", {name: /收起筛选/}).click();
     await expect(bar.getByRole("combobox")).toHaveCount(3);
@@ -323,7 +397,10 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await button("返回可观测中心").click();
   });
   await contract.assertion(contract.expectedIds("assertions")[0], async () => {
+    await expect(checkbox("独立执行 13")).toBeVisible();
+    await page.locator(".round-pages .ant-pagination-item-1").click();
     await expect(checkbox("独立执行 3")).toBeChecked();
+    expect(feedbackWrites).toEqual([]);
     await expect(page.getByText(/已选 2 条/)).toBeVisible();
     expect(filters.at(-1)?.searchParams.get("page")).toBe("2");
     await page.getByRole("button", {name: /更多筛选/}).click();

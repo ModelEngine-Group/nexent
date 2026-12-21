@@ -102,6 +102,9 @@ export function ObservabilityCenter({ user }: { user: User }) {
   const [expanded, setExpanded] = useState<string[] | undefined>(
     saved?.expanded
   );
+  const [roundPages, setRoundPages] = useState<Record<string, number>>(
+    saved?.roundPages ?? {}
+  );
   const [directoryLabels, setDirectoryLabels] = useState<
     Partial<Record<DirectoryField, string>>
   >(saved?.directoryLabels ?? {});
@@ -169,6 +172,12 @@ export function ObservabilityCenter({ user }: { user: User }) {
           .slice(0, 2)
           .map(recordKey)
       : []);
+  const expandableKeys = (records.data?.items ?? [])
+    .filter(
+      (row) => row.matched_replies?.length || row.independent_executions?.length
+    )
+    .map(recordKey);
+  const allOpen = expandableKeys.every((key) => expandedKeys.includes(key));
   const remember = (
     chosen: TrajectoryListState["chosen"]
   ): TrajectoryListState => ({
@@ -177,6 +186,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
     paging,
     sorting,
     expanded: expandedKeys,
+    roundPages,
     chosen,
     search,
     directoryLabels,
@@ -197,6 +207,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
   const change = (next: TrajectoryFilters) => {
     if (diagnosis?.origin) diagnosis.edit({ origin: undefined });
     setExpanded([]);
+    setRoundPages({});
     selection.clear();
     setFilters(next);
     setPaging((value) => ({ ...value, page: 1 }));
@@ -622,6 +633,26 @@ export function ObservabilityCenter({ user }: { user: User }) {
                 {t("trajectory.recordTotal", { count: records.data.total })}
               </span>
             )}
+            {expandableKeys.length > 0 && (
+              <Button
+                type="link"
+                size="small"
+                aria-expanded={allOpen}
+                onClick={() =>
+                  setExpanded(
+                    allOpen
+                      ? expandedKeys.filter(
+                          (key) => !expandableKeys.includes(key)
+                        )
+                      : Array.from(
+                          new Set([...expandedKeys, ...expandableKeys])
+                        )
+                  )
+                }
+              >
+                {t(allOpen ? "trajectory.collapseAll" : "trajectory.expandAll")}
+              </Button>
+            )}
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {selection.toolbar}
@@ -646,10 +677,19 @@ export function ObservabilityCenter({ user }: { user: User }) {
             rowExpandable: (r) =>
               !!r.matched_replies?.length || !!r.independent_executions?.length,
             expandedRowRender: (row) =>
-              selection.renderRows(row, (source) => {
-                setReply(source);
-                setSelected(row);
-              }),
+              selection.renderRows(
+                row,
+                (source) => {
+                  setReply(source);
+                  setSelected(row);
+                },
+                roundPages[recordKey(row)] ?? 1,
+                (page) =>
+                  setRoundPages((previous) => ({
+                    ...previous,
+                    [recordKey(row)]: page,
+                  }))
+              ),
           }}
           dataSource={records.data?.items ?? []}
           loading={records.isFetching}

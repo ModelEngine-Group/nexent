@@ -902,7 +902,11 @@ describe("administrator page and cleanup confirmation", () => {
             revision
         );
         render(<ObservabilityCenter user={admin} />, { wrapper });
-        await screen.findByText("Conversation");
+        await screen.findByText(
+          "Conversation",
+          { selector: ".trajectory-record-agent > span" },
+          { timeout: 5000 }
+        );
         if (revision === 1)
           await waitFor(() => expect(api.conversation).toHaveBeenCalledOnce());
         else expect(api.conversation).not.toHaveBeenCalled();

@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-ROUNDS-20261221
+  requirement_id: CHAT-TRAJECTORY-ROUNDS-20261221
+  change_type: requirement
+  title: 可观测中心会话分组与按评价跨页勾选
+  description: 主表保留会话信息，按执行轮次分页，支持整条回复与分段选择并去重。
+  feature_contract_changed: true
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-EVOLUTION-D4-001]
+    modified: [CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 旧测试覆盖来源去重及跳转，不验证分段选择与整条回复切换、按评价跨页选择和独立分页。
+    behaviors:
+    - 排序、旧回复和不可用分段，跨页选择的完整和部分状态。
+    - 页码范围、评价条件、空结果、切换筛选及跨会话选择不相互影响。
+    test_selectors:
+    - frontend/tests/component/trajectoryRounds.test.tsx
+    - frontend/tests/component/trajectoryComponents.test.tsx
+    - frontend/tests/component/evolution.test.tsx
+  notes: 可观测性负责，复用独立的浏览器上下文和本地模拟路由，未改变后端和数据库。

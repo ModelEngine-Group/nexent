@@ -164,6 +164,7 @@ export interface TrajectoryListState {
   filters: TrajectoryFilters;
   advancedOpen?: boolean;
   expanded: string[];
+  roundPages?: Record<string, number>;
   paging: { page: number; page_size: number };
   sorting: Pick<RecordsRequest, "sort_by" | "sort_order">;
   directoryLabels: Partial<Record<DirectoryField, string>>;

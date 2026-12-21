@@ -4,7 +4,7 @@ module: CHAT-TRAJECTORY
 case:
   case_id: CHAT-TRAJECTORY-DIAGNOSIS-D4-001
   feature_id: CHAT-TRAJECTORY
-  requirement_ids: [CHAT-TRAJECTORY-SEARCH-20261221, CHAT-TRAJECTORY-DIAGNOSIS-V34]
+  requirement_ids: [CHAT-TRAJECTORY-ROUNDS-20261221, CHAT-TRAJECTORY-SEARCH-20261221, CHAT-TRAJECTORY-DIAGNOSIS-V34]
   business_rule_ids: [TRJ-RULE-003, TRJ-RULE-005]
   title: 跨页选择回复和独立执行后从诊断返回准确的原步骤
   type: E2E
@@ -13,7 +13,7 @@ case:
   automation: automated
   source:
     spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
-    acceptance_criteria: [AC-040, AC-041, AC-054, AC-SEARCH-02]
+    acceptance_criteria: [AC-040, AC-041, AC-054, AC-SEARCH-02, AC-ROUNDS-01, AC-ROUNDS-02]
   execution:
     profiles:
     - name: mock
@@ -26,8 +26,8 @@ case:
     fixtures: [隔离的浏览器上下文和受控轨迹接口]
   steps:
   - order: 1
-    action: 检查桌面与窄屏默认筛选，输入会话名称回车，再从建议精确选择。清除后展开更多筛选，切换执行状态，跨页勾选并收起。
-    expected: 名称查询与精确选择互斥。回复命中数仅在限定回复条件后出现，收起后仍可查看条件，跨页勾选不变。
+    action: 检查桌面与窄屏默认筛选，输入会话名称回车，再从建议精确选择。检查长会话底部分页、跳转、跨页勾选赞踩、仅看已选、整条问答与逐轮取消、已选预览，清除后展开更多筛选，切换执行状态，跨页勾选并收起。
+    expected: 每页最多 10 轮，赞踩跨页选择不改评价，选择去重，诊断返回保留内页。名称查询与精确选择互斥。回复命中数仅在限定回复条件后出现，收起后仍可查看条件，跨页勾选不变。
   - order: 2
     action: 进入诊断，手动开始分析并勾选问题，查看证据再回到报告和原列表，清除条件。
     expected: 只传来源编号，按原始执行和节点取快照，返回时保留问题与列表选择，改筛选后清空。
@@ -35,7 +35,7 @@ case:
   - 按条件展示数量，跨页选择可恢复，修改筛选回到第一页。
   - 两项来源仅在点击开始时分析一次，定位到指定步骤后可返回。
   forbidden_side_effects:
-  - 不得预览或写入共享集、创建任务、自动分析、在地址携带来源或正文。
+  - 不得写入反馈、预览或写入共享集、创建任务、自动分析、在地址携带来源或正文。
   cleanup:
   - 取消接口拦截并关闭独立上下文。
   actor: 可读当前租户轨迹和访问评估页的运维人员
@@ -50,3 +50,5 @@ case:
   - {id: AC-041, description: 混合选择并定位原始执行步骤。, steps: [1, 2], expected_results: [1, 2], forbidden_side_effects: [1]}
   - {id: AC-054, description: 诊断与审核导入独立。, steps: [2], expected_results: [2], forbidden_side_effects: [1]}
   - {id: AC-SEARCH-02, description: 统一搜索和折叠筛选不丢失已选来源。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}
+  - {id: AC-ROUNDS-01, description: 会话内按轮次排序及底部分页，诊断返回恢复内页。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}
+  - {id: AC-ROUNDS-02, description: 逐轮、整条和跨页按赞踩选择，预览并核对实际来源。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}
