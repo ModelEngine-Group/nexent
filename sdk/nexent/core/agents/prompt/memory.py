@@ -34,6 +34,8 @@ def compose_memory_prompt(
     if operation == "memory_extraction":
         values.setdefault("turn_time", "unknown")
         values.setdefault("max_chars", AGENT_MEMORY_TARGET_CHARS)
+        policy = "unknown_time_policy" if values["turn_time"] == "unknown" else "anchored_time_policy"
+        values["time_policy"] = template[policy]
     return AuxiliaryPrompt(
         system=template["system"],
         user=template["user"].format(**values),

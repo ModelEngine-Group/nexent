@@ -31,8 +31,6 @@ from nexent.memory.models import (
 )
 from nexent.memory.policy import MemoryRetrievalPolicy
 from nexent.memory.retrieval.pipeline import RetrievalPipeline
-from nexent.monitor.local_content import local_capture_enabled
-from nexent.monitor.monitoring import get_monitoring_manager
 from nexent.monitor.phase_capture import trace_phase
 from runtime.agentos.memory import _load_embedding, get_memory_store_service
 from runtime.agentos.memory_delivery import external_memory_provider
@@ -145,17 +143,6 @@ async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, 
                 "eligible_sample": [{"id": memory_id} for memory_id in samples],
                 "sampled": bool(ids and len(ids) > len(samples)),
             })
-            if samples and local_capture_enabled(get_monitoring_manager()):
-                with trace_phase("memory.presearch.eligible_preview") as local:
-                    records = await optional_memory_io(
-                        "prompt-memory-eligible-preview", read_prompt_memory_hits, request, samples,
-                        deadline=min(deadline, monotonic() + 0.05),
-                    )
-                    local.set_output({
-                        "sample": [{"id": memory_id, "content": memory_text(records[memory_id]["content"])}
-                                   for memory_id in samples if records and memory_id in records],
-                        "preview_unavailable": records is None,
-                    })
         if not ids:
             memory_facts(span, outcome="unavailable" if ids is None else "no_active_records")
             memory_payload(span, output_value={"outcome": "unavailable" if ids is None else "no_active_records"})

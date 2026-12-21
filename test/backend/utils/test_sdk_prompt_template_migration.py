@@ -74,9 +74,19 @@ def test_memory_prompts_render_substitutions_and_output_structure(language):
     extraction = load_prompt(language, "memory/fa_extraction")
     messages = compose_memory_prompt("memory_extraction", {
         "user_query": "line one\nline two", "final_answer": "answer",
+        "turn_time": "2026-03-14T20:00:00+08:00",
     }, template_override=extraction)
-    assert "<memory-item>" in messages.system and "</memory-item>" in messages.system
+    assert "<memory-item>" in messages.user and "</memory-item>" in messages.user
     assert "line one\nline two" in messages.user and "answer" in messages.user
+    assert "2026-03-14T20:00:00+08:00" in messages.user
+    assert "2026-03-15" in messages.user and "10:00" in messages.user
+    unanchored = compose_memory_prompt("memory_extraction", {
+        "user_query": "tomorrow", "final_answer": "answer",
+    }, template_override=extraction)
+    assert extraction["unknown_time_policy"] in unanchored.user
+    assert "2026-03-15" not in unanchored.user
+    tool_policy = load_prompt(language, "agent/memory_tool_policy")["policy"]
+    assert "YYYY-MM-DD" in tool_policy and "store_memory" in tool_policy
 
     dreaming = compose_memory_prompt("memory_dreaming", {
         "task_mode": "single", "max_chars": 4321, "attempt": 1,

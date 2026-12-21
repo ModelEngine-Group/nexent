@@ -168,7 +168,7 @@ async def test_empty_scope_exports_correlated_presearch_without_query_text(mocke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("capture_local", [False, True])
-async def test_eligible_payload_keeps_text_in_local_only_capture(mocker, capture_local):
+async def test_eligible_trace_reuses_business_ids_even_with_local_capture(mocker, capture_local):
     import json
 
     from nexent.monitor.monitoring import get_monitoring_manager
@@ -189,17 +189,13 @@ async def test_eligible_payload_keeps_text_in_local_only_capture(mocker, capture
         is_enabled=True, tracer=provider.get_tracer("local-test"),
         _config=SimpleNamespace(capture_local_traces=capture_local),
     )
-    mocker.patch.object(preparation, "get_monitoring_manager", return_value=local_manager)
     mocker.patch("nexent.monitor.phase_capture._manager", return_value=local_manager)
-    read_preview = mocker.Mock()
-
+    reads = []
 
     async def optional(name, fn, *args, deadline):
+        reads.append(name)
         if name == "prompt-memory-eligible-ids":
             return [1, 2]
-        if name == "prompt-memory-eligible-preview":
-            read_preview()
-            return {1: {"content": '{"note": "lake sunrise", "password": "trace-test-secret"}'}}
         return None
 
     mocker.patch.object(preparation, "optional_memory_io", side_effect=optional)
@@ -211,17 +207,8 @@ async def test_eligible_payload_keeps_text_in_local_only_capture(mocker, capture
     output = json.loads(span.attributes["output.value"])
     assert output["eligible_count"] == 2
     assert output["eligible_sample"] == [{"id": 1}, {"id": 2}]
-    assert "lake sunrise" not in str(span.attributes)
-    spans = {finished.name: finished for finished in exporter.get_finished_spans()}
-    if capture_local:
-        read_preview.assert_called_once()
-        local = spans["memory.presearch.eligible_preview"]
-        assert local.attributes["nexent.local_only"] is True
-        assert "lake sunrise" in str(local.attributes)
-        assert "trace-test-secret" not in str(local.attributes)
-    else:
-        read_preview.assert_not_called()
-        assert "memory.presearch.eligible_preview" not in spans
+    assert reads == ["prompt-memory-eligible-ids", "prompt-memory-embedding-binding"]
+    assert all(not finished.name.endswith("eligible_preview") for finished in exporter.get_finished_spans())
     assert span.attributes["output.mime_type"] == "application/json"
     provider.shutdown()
 
