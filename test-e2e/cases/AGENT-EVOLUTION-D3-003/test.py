@@ -82,7 +82,7 @@ def _seed(monkeypatch, tmp_path):
 def _model(mode):
     def respond(request):
         if "Audit the change" in str(request["messages"][0]):
-            return json.dumps(dict(unsupported=[], conflicts=[])), []
+            return json.dumps(dict(unresolved=[], unsupported=[], conflicts=[])), []
         text = json.dumps(request["messages"], ensure_ascii=False)
         if "CONTROL" in text:
             return "OK", []
@@ -146,7 +146,7 @@ async def test_evolution_skill_effects(monkeypatch, tmp_path):
 
         from management.services.evolution import trace_agent
 
-        monkeypatch.setattr(trace_agent, "ask_json", AsyncMock(return_value={"unsupported": [], "conflicts": []}))
+        monkeypatch.setattr(trace_agent, "ask_json", AsyncMock(return_value={"unresolved": [], "unsupported": [], "conflicts": []}))
         with object_store():
             await _cumulative(state)
         assert source.read_bytes() == original
@@ -238,7 +238,7 @@ async def test_evolution_skill_correction(monkeypatch, tmp_path):
 
         def correction(request):
             if "Audit the change" in str(request["messages"][0]):
-                return json.dumps(dict(unsupported=[], conflicts=[])), []
+                return json.dumps(dict(unresolved=[], unsupported=[], conflicts=[])), []
             if "Investigate the user request" in str(request["messages"]):
                 return json.dumps(_diagnosis()), []
             if "supported" in str(request["messages"][0]) and "standalone" in str(request["messages"][0]):
@@ -315,7 +315,7 @@ def _candidate(tid):
 def _monthly(mode):
     def respond(request):
         if "Audit the change" in str(request["messages"][0]):
-            return json.dumps(dict(unsupported=[], conflicts=[])), []
+            return json.dumps(dict(unresolved=[], unsupported=[], conflicts=[])), []
         text = json.dumps(request["messages"], ensure_ascii=False)
         if "CONTROL" in text:
             return ("Regression" if mode == "regress" and "net-month" in text else "OK"), []

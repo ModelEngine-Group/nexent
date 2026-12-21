@@ -13,7 +13,7 @@ from management.services.evolution import online, trace_agent
 async def test_unconfirmed_rule_blocks_improved_candidate(monkeypatch):
     from management.services.evolution.guards import review_rules
 
-    ask = AsyncMock(return_value={"unsupported": ["Prefer last amount"], "conflicts": []})
+    ask = AsyncMock(return_value={"unresolved": [], "unsupported": ["Prefer last amount"], "conflicts": []})
     monkeypatch.setattr(trace_agent, "ask_json", ask)
     edit = dict(component="skill_content", before="sum", after="deduplicate and take last amount")
     reason, detail = await review_rules(edit, {"objective": "deduplicate"}, "u", "t")
@@ -34,8 +34,10 @@ def test_retry_refreshes_feedback_but_never_crosses_consent_epoch(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("answer,reason", [
-    ({"unsupported": [], "conflicts": ["Opposite rules"]}, "conflicting_rules"),
-    ({"unsupported": [], "conflicts": []}, None),
+    ({"unresolved": [], "unsupported": [], "conflicts": ["Opposite rules"]}, "conflicting_rules"),
+    ({"unresolved": ["Keep one without resolving inconsistent values"], "unsupported": [],
+      "conflicts": []}, "unconfirmed_rule"),
+    ({"unresolved": [], "unsupported": [], "conflicts": []}, None),
 ])
 async def test_rule_check_distinguishes_replacement_and_conflict(monkeypatch, answer, reason):
     from management.services.evolution.guards import review_rules
@@ -44,6 +46,17 @@ async def test_rule_check_distinguishes_replacement_and_conflict(monkeypatch, an
     monkeypatch.setattr(trace_agent, "ask_json", ask)
     code, _ = await review_rules(dict(component="skill_content", after="edited"), {}, "u", "t")
     assert code == reason and ask.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_missing_ambiguity_check_cannot_approve(monkeypatch):
+    from management.services.evolution.guards import review_rules
+
+    ask = AsyncMock(return_value={"unsupported": [], "conflicts": []})
+    monkeypatch.setattr(trace_agent, "ask_json", ask)
+    with pytest.raises(ValueError, match="rule_review_failed"):
+        await review_rules(dict(component="skill_content", after="keep one per key"), {}, "u", "t")
+    assert ask.await_count == 2
 
 
 def test_stability_requires_same_coverage_and_no_repeated_failure():

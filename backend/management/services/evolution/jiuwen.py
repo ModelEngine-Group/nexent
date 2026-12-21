@@ -354,6 +354,9 @@ def editor_request(request, group, objective):
         "Preserve other content. The host synchronizes registrations and verifies the diff. "
         "Only implement evidenced business requirements. Never invent a default or resolve an unspecified "
         "conflict by input order, recency or arbitrary priority. Ask for clarification when needed. "
+        "If retaining one value per key, explicitly require stopping and asking for clarification "
+        "on conflicting values before any calculation, even if numeric output was requested, "
+        "unless the evidence defines the choice or guarantees identical values. "
         "Replace contrary instructions instead of appending conflicting rules. "
         "Write a concise reusable rule. Omit worked examples, probes, test answers and case IDs."
     )

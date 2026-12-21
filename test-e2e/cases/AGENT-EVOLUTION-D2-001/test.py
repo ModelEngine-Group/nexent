@@ -147,7 +147,7 @@ def proposal_manager(monkeypatch):
 def runtime(monkeypatch, proposal_manager):
     from management.services.evolution import trace_agent
 
-    monkeypatch.setattr(trace_agent, "ask_json", AsyncMock(return_value={"unsupported": [], "conflicts": []}))
+    monkeypatch.setattr(trace_agent, "ask_json", AsyncMock(return_value={"unresolved": [], "unsupported": [], "conflicts": []}))
     state = Runtime()
     original = deepcopy(state.agent)
     with context_database(monkeypatch) as engine:
