@@ -1,5 +1,31 @@
 # AIDP ontology and knowledge management · PR [#4668](https://github.com/ModelEngine-Group/nexent/pull/4668)
 
+## Retrieval, metadata and rule checks
+
+Chromium ran against the Windows frontend and WSL services built from [60cd5f1cc](https://github.com/ModelEngine-Group/nexent/commit/60cd5f1cc377e0182f3ab4588c355892404973dd). These checks used an isolated database, Redis and an AIDP simulator. The retrieval switch and advanced filter were also exercised as mounted production components. Live rule scoring remains unverified.
+
+### Retrieval subgraphs
+
+Graph retrieval starts with the trace switch off. Turning off reranking leaves the switch usable. Switching to vector retrieval hides the control, and returning to mixed retrieval preserves the choice. The SDK protocol tests checked both wrappers and the signed AgentOS transport case checked shared knowledge scope. In PostgreSQL, the combined migration added each missing descriptor to three test rows, preserved existing definitions, and updated zero rows on its second execution.
+
+![Graph retrieval with a trace requested and reranking off](trace.png)
+
+### Dates and metadata
+
+Both Shanghai and Los Angeles browser sessions saved a single `before` condition with the string `2026-12-19 10:30:30`. The date range from 10:30:10 through 10:30:50 on December 19 in UTC+8 produced `[1797647410, 1797647450]`. Both browsers showed the same times in rule details and on edit. Equal bounds blocked submission. A scale of `1e308` remained finite and was accepted.
+
+| Creating a date rule in Shanghai | Viewing the second rule in Los Angeles |
+| --- | --- |
+| ![Date conditions and both endpoints include seconds](daterule.png) | ![The date range is unchanged in another browser time zone](us-dateruledetail.png) |
+
+The metadata form accepted 64 ASCII bytes and rejected 65 ASCII bytes and 22 Chinese characters. The advanced filter accepted 85 Chinese characters followed by one ASCII byte and rejected 86 Chinese characters. Numeric checks accepted the maximum safe integer and rejected the next integer. JSON entry distinguished numbers from quoted digits, preserved explicit nulls and caught precision loss. The property editor cleared the value on type changes and retained numeric zero.
+
+| Metadata name at the byte limit | Entity properties after changing type |
+| --- | --- |
+| ![64 bytes enable confirmation](metadata64.png) | ![Separate names and identifiers with aligned value and note inputs](typed.png) |
+
+## Earlier checks
+
 The rule help, property notes, knowledge base cards and ontology timestamps below come from [6434497c7](https://github.com/ModelEngine-Group/nexent/commit/6434497c7e6a6d0d45da571fc66d537f9730d2fb). We repeated these checks on [d01373d82](https://github.com/ModelEngine-Group/nexent/commit/d01373d82123594deb487efe21684d13f835d947) and captured the property details and duplicate warning there. The catalog comparison, task filter and other regression screenshots document earlier checks on [e4712120c](https://github.com/ModelEngine-Group/nexent/commit/e4712120cabba4bcef0f399de731a37f788abb27) and [d52a3f8ae](https://github.com/ModelEngine-Group/nexent/commit/d52a3f8ae7bd08356cb8cf0a89a807010ebde24e).
 
 The Windows frontend and WSL services ran from the same checkout with isolated PostgreSQL and Redis. A local AIDP simulator supplied test data and controlled export responses.
@@ -89,9 +115,9 @@ The JSON editor marked `doc_type` for clearing and retained seconds in `effectiv
 
 ## Task type filter
 
-The list and filter use the same action labels. Selecting a type requested page 1 with the corresponding `task_type`. Both All and Reset removed the parameter.
+The dropdown contained all 12 AIDP task types with one ontology import entry. Selecting the metadata indexing action requested page one with `task_type=metadata_index_create` and returned the matching task. A simulated JSON failure displayed its localized explanation and error code.
 
-![Task type selection in the column header](task-filter.png)
+![Updated task labels and ontology counters](types.png)
 
 ## Export failures
 
