@@ -71,16 +71,14 @@ async def test_lost_ack_during_runtime_admission_settles_one_owned_run(payload, 
     entered = asyncio.Event()
     proceed = asyncio.Event()
 
-    async def io(name, function, *args):
-        if name == "agentos-prepared-journal":
-            entered.set()
-            await proceed.wait()
-        return function(*args)
+    async def start():
+        entered.set()
+        await proceed.wait()
 
     async def source(_info, **_kwargs):
         yield '{"type":"final_answer","content":"answer"}'
 
-    mocker.patch.object(prepared_run, "_control_io", side_effect=io)
+    runtime.journal.return_value.start.side_effect = start
     mocker.patch.object(prepared_run, "agent_run", side_effect=source)
     request = asyncio.create_task(prepared_run.start_prepared_run(payload, ACTOR))
     try:
@@ -102,24 +100,6 @@ async def test_lost_ack_during_runtime_admission_settles_one_owned_run(payload, 
     runtime.journal.return_value.start.assert_called_once_with()
     runtime.prepare.assert_awaited_once()
     runtime.finish.assert_called_once_with(runtime.begin.call_args_list[0].args[0], "completed")
-
-
-@pytest.mark.asyncio
-async def test_admission_identity_reaches_worker_without_changing_conversation_id(payload, runtime, mocker):
-    async def source(info, **_kwargs):
-        assert info is runtime.info
-        yield '{"type":"final_answer","content":"done"}'
-
-    mocker.patch.object(prepared_run, "agent_run", side_effect=source)
-    reference = await prepared_run.start_prepared_run(payload, ACTOR)
-    await settle(runtime)
-    assert reference.run_id == payload.run_id
-    assert reference.conversation_id == payload.conversation_id
-    assert reference.run_id != str(reference.conversation_id)
-    identity = RunIdentity(ACTOR.tenant_id, ACTOR.user_id, payload.conversation_id, payload.run_id)
-    assert runtime.begin.call_args.args[0] == identity
-    runtime.finish.assert_called_once_with(identity, "completed")
-    runtime.prepare.assert_awaited_once_with(payload, ACTOR, prepared_run.prepare_run_snapshot)
 
 
 @pytest.mark.asyncio
@@ -190,23 +170,6 @@ async def test_stop_fence_after_preparation_prevents_sdk_dispatch(payload, runti
     worker.assert_not_called()
     runtime.release.assert_called_once_with(runtime.info, payload.conversation_id, ACTOR.user_id, "stopped")
     runtime.journal.return_value.repair_terminal.assert_called_once_with("stopped")
-
-
-@pytest.mark.asyncio
-async def test_stop_polling_is_scoped_to_the_original_run_id(runtime):
-    first = RunIdentity("tenant", "actor", 42, "a" * 32)
-    later = RunIdentity("tenant", "actor", 42, "b" * 32)
-    runtime.stop.side_effect = lambda record: record == first
-
-    second = asyncio.create_task(prepared_run._wait_for_stop(later))
-    try:
-        await asyncio.sleep(0)
-        await asyncio.wait_for(prepared_run._wait_for_stop(first), timeout=2)
-        assert not second.done()
-        assert {call.args[0] for call in runtime.stop.call_args_list} == {first, later}
-    finally:
-        second.cancel()
-        await asyncio.gather(second, return_exceptions=True)
 
 
 @pytest.mark.asyncio

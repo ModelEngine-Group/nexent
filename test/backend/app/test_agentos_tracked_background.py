@@ -20,7 +20,8 @@ async def test_runtime_uses_prepared_materializer_and_runtime_thread_manager(moc
     thread_manager = SimpleNamespace()
     mocker.patch.object(prepared_run, "runtime_thread_manager", thread_manager)
 
-    async def model_stream(info, *, thread_manager):
+    async def model_stream(info, *, thread_manager, batch_size):
+        assert batch_size == 32
         assert info is runtime.info
         assert thread_manager is prepared_run.runtime_thread_manager
         yield '{"type":"final_answer","content":"done"}'

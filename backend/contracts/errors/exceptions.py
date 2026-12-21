@@ -250,6 +250,13 @@ class WorkbenchError(ValidationError, ValueError):
         super().__init__(code)
 
 
+class FirstTurnPendingError(AppException):
+    """Conversation configuration is owned by an unconfirmed first turn."""
+
+    def __init__(self):
+        super().__init__(ErrorCode.CHAT_FIRST_TURN_PENDING)
+
+
 class WorkbenchConfigVersionConflict(ValueError):
     """Raised when a Workbench optimistic-lock check fails."""
 
@@ -676,6 +683,14 @@ class SnapshotCompilationError(Exception):
 
 class AccountConflictError(Exception):
     """An account email or stable identity conflicts with an existing record."""
+
+
+class UsernameConflictError(AccountConflictError):
+    """A login name belongs to another active account."""
+
+
+class InvalidUsernameError(ValidationError):
+    """A login name has an unsupported format."""
 
 
 def sampling_configuration_error_payload(exception: Optional[BaseException]) -> Optional[dict]:

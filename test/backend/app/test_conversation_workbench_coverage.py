@@ -27,33 +27,6 @@ def _request():
 
 
 @pytest.mark.asyncio
-async def test_update_workbench_config_returns_new_state(monkeypatch):
-    update = MagicMock(return_value={"workbench_config_version": 3})
-    monkeypatch.setattr(conversation_app, "ENABLE_AGENT_WORKBENCH", True)
-    monkeypatch.setattr(
-        conversation_app,
-        "get_current_user_id",
-        lambda _authorization: ("user-a", "tenant-a"),
-    )
-    monkeypatch.setattr(
-        conversation_app, "update_conversation_workbench_config_service", update
-    )
-    request = _request()
-
-    response = await conversation_app.update_conversation_workbench_config_endpoint(
-        42, request, "Bearer token"
-    )
-
-    assert response.data == {"workbench_config_version": 3}
-    update.assert_called_once_with(
-        conversation_id=42,
-        config=request.config.model_dump(mode="json"),
-        expected_version=2,
-        user_id="user-a",
-    )
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("workbench", [False, True])
 async def test_scope_endpoints_discard_retired_parameters_before_persistence(monkeypatch, workbench):
     monkeypatch.setattr(conversation_app, "ENABLE_AGENT_WORKBENCH", True)

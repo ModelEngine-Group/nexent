@@ -16,6 +16,10 @@ from contracts.errors.exceptions import (
     ForbiddenError,
 )
 from contracts.access.roles import has_any_role
+from permission.authorization.agent_debug import (
+    authorize_debug_version,
+    has_agent_group_access,
+)
 from management.db.agent.repository import (
     is_system_agent,
     query_agent_records_for_nl2agent,
@@ -46,13 +50,17 @@ def require_agent_draft_edit(
         raise AgentDraftEditError("agent_deleted")
 
     user_role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
+    can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
     permission = resolve_agent_list_permission(
         user_role=user_role,
         agent=draft,
         user_id=user_id,
-        can_edit_all=has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES),
+        can_edit_all=can_edit_all,
     )
     if permission != PERMISSION_EDIT:
+        raise AgentDraftEditError("agent_read_only")
+    is_owner = str(draft.get("created_by")) == str(user_id)
+    if not can_edit_all and not is_owner and not has_agent_group_access(draft, user_id, tenant_id):
         raise AgentDraftEditError("agent_read_only")
     return draft
 

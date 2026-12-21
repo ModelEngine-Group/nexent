@@ -21,6 +21,7 @@ from infrastructure.rdb.automation_ownership import AgentAutomationTask, AgentAu
 from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 from infrastructure.rdb.model_record import ModelRecord
 from infrastructure.rdb.model_monitoring import ModelMonitoringRecord
+from management.db.tool.models import ToolDisplayText
 from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
 from management.db.tool.models import OuterApiService, OuterApiTool
 from infrastructure.rdb.agent_record import AgentInfo, AgentRelation, AgentVersion

@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
 
 from contracts.access.roles import normalize_roles
 
@@ -12,6 +12,7 @@ class UserSignUpRequest(BaseModel):
     """User registration request model"""
 
     email: EmailStr
+    username: Optional[str] = None
     password: str = Field(..., min_length=8)
     invite_code: str = Field(..., min_length=1)
     auto_login: Optional[bool] = True  # Whether to return session after signup
@@ -29,14 +30,29 @@ class UserSignUpRequest(BaseModel):
 class UserSignInRequest(BaseModel):
     """User login request model"""
 
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str
+
+    def login_identifier_error(self) -> str | None:
+        if (self.email is None) == (self.username is None):
+            return "Provide exactly one login identifier"
+        return None
+
+
+class UpdateOwnUsernameRequest(BaseModel):
+    """Change the authenticated account's login name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str
 
 
 class OAuthCompleteRequest(BaseModel):
     """Complete a pending OAuth signup."""
 
     email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str = Field(..., min_length=6)
     invite_code: str = Field(..., min_length=1)
 
@@ -272,6 +288,25 @@ class GroupBatchDeleteRequest(BaseModel):
     group_ids: List[int] = Field(
         ..., min_length=1, description="Group IDs to delete; whole active subtrees are removed"
     )
+    expected_group_ids: Optional[List[int]] = Field(
+        None,
+        description="Optional confirmed deletion scope (whole subtree, roots included); "
+        "when provided and it differs from the collected targets the delete is refused",
+    )
+    expected_member_binding_count: Optional[int] = Field(
+        None,
+        ge=0,
+        description="Optional confirmed member binding count; when provided and it differs "
+        "from the actual count the delete is refused",
+    )
+
+
+class GroupDeleteImpactRequest(BaseModel):
+    """Request model for previewing the cascade impact of deleting several groups"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to preview; whole active subtrees are counted"
+    )
 
 
 class GroupBatchMoveRequest(BaseModel):
@@ -431,3 +466,24 @@ class InvitationListRequest(BaseModel):
         None, description="Sort field (create_time, update_time, etc.)"
     )
     sort_order: Optional[str] = Field(None, description="Sort order (asc, desc)")
+
+
+MAX_BULK_USERS = 500
+
+
+class ManagedUserSelection(BaseModel):
+    tenant_id: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    user_ids: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=100)]],
+                        Field(min_length=1, max_length=MAX_BULK_USERS)]
+
+
+class PasswordResetVerification(BaseModel):
+    password: SecretStr
+
+
+class PasswordResetProof(BaseModel):
+    proof: SecretStr
+
+
+class PasswordResetRequest(PasswordResetProof):
+    password: SecretStr

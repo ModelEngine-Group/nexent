@@ -84,11 +84,13 @@ def snapshot_runtime_knowledge_tree(
 
 def resolve_runtime_workbench_knowledge(
     scope: ConversationKnowledgeScopeRequest, agent_id: int, version_no: int, *, tenant_id: str, user_id: str,
-    request_tool_params: ToolParamsRequest | None = None,
+    request_tool_params: ToolParamsRequest | None = None, runtime_records: list[dict] | None = None,
 ) -> tuple[ResolvedKnowledgeScope, list[dict]]:
     """Resolve Workbench knowledge against the root alone, including a catalog mount when selected."""
     root = search_agent_info_by_agent_id(agent_id, tenant_id, version_no)
-    records = mount_knowledge_records(read_runtime_tool_records(agent_id, tenant_id, version_no), scope, tenant_id)
+    if runtime_records is None:
+        runtime_records = read_runtime_tool_records(agent_id, tenant_id, version_no)
+    records = mount_knowledge_records(runtime_records, scope, tenant_id)
     resolved = resolve_tree_knowledge_scope(
         scope, tenant_id=tenant_id, user_id=user_id, request_tool_params=request_tool_params,
         agent_tree=[{"agent_name": root["name"], "tools": records}],

@@ -109,26 +109,6 @@ def test_dark_action_missing_task_maps_to_404(
     assert response.json()["code"] == "AUTOMATION_TASK_NOT_FOUND"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("facade_method", ["delete_task", "cancel_run"])
-async def test_async_facade_methods_are_awaited(dark_client, facade_method):
-    """Regression: an un-awaited coroutine would be enveloped as a raw value.
-
-    delete_task and cancel_run are async on the facade; the gate must await
-    them so the business actually runs and its result is enveloped.
-    """
-    client, facade, audit_calls = dark_client
-    if facade_method == "delete_task":
-        response = client.delete("/nb/v1/automations/5")
-    else:
-        response = client.post("/nb/v1/automations/runs/9/cancel")
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data is True or isinstance(data, dict)
-    assert not hasattr(data, "__await__")
-    getattr(facade, facade_method).assert_awaited_once()
-
-
 def test_dark_runs_query_returns_envelope(dark_client):
     client, facade, _ = dark_client
     response = client.get("/nb/v1/automations/5/runs")

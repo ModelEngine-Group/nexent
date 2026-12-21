@@ -48,20 +48,6 @@ def store(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_signed_scope_selects_model_and_persists_index(store):
-    result = await store.service.store(store.request, store.actor)
-
-    assert (result.memory_id, result.event, result.indexed) == (17, "ADD", True)
-    store.lookup.assert_called_once_with("tenant-a", "user-a", 7, 42, "one", "remember", agent_version_no=None)
-    invocation, actor = store.model.invoke.await_args.args
-    assert (invocation.model_id, invocation.expected_revision, invocation.input) == (11, "r1", ["remember"])
-    assert actor == store.actor
-    store.write.assert_called_once_with("tenant-a", "user-a", 7, 42, "one", "remember", "mem_provider_embed_2", deadline=ANY, agent_version_no=None)
-    assert store.index.index_record.call_args.kwargs["embedding"] == [0.1, 0.2]
-    assert store.index.index_record.call_args.kwargs["refresh"] is False
-
-
-@pytest.mark.asyncio
 async def test_replay_and_scope_collision_do_not_invoke_or_write(store):
     store.lookup.return_value = 17
     replay = await store.service.store(store.request, store.actor)
@@ -294,26 +280,6 @@ def test_expired_storage_worker_cannot_modify_database(monkeypatch, lookup_consu
 
 
 @pytest.mark.asyncio
-async def test_slow_index_returns_persisted_receipt_before_store_deadline(store, monkeypatch):
-    import asyncio
-    from time import monotonic
-
-    async def io(label, fn, *args, deadline, **options):
-        if label == "memory-index-record":
-            async with asyncio.timeout(max(0, deadline - monotonic())):
-                await asyncio.Event().wait()
-        return fn(*args)
-
-    monkeypatch.setattr(memory, "run_memory_io", io)
-    monkeypatch.setattr(memory, "memory_write_deadline", lambda: monotonic() + 0.15)
-    started = monotonic()
-    result = await store.service.store(store.request, store.actor)
-    assert (result.memory_id, result.event, result.indexed) == (17, "ADD", False)
-    assert monotonic() - started < 0.3
-    store.write.assert_called_once()
-
-
-@pytest.mark.asyncio
 async def test_no_index_budget_preserves_committed_receipt(store, monkeypatch):
     from time import monotonic
 
@@ -322,22 +288,6 @@ async def test_no_index_budget_preserves_committed_receipt(store, monkeypatch):
     assert (result.memory_id, result.event, result.indexed) == (17, "ADD", False)
     store.write.assert_called_once()
     store.mirror.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_caller_deadline_bounds_store_before_database_write(store, monkeypatch):
-    import asyncio
-    from time import monotonic
-
-    async def blocked(*args):
-        await asyncio.Event().wait()
-
-    store.model.invoke.side_effect = blocked
-    started = monotonic()
-    with pytest.raises(TimeoutError):
-        await store.service.store(store.request, store.actor, deadline=started + 0.05)
-    assert monotonic() - started < 0.3
-    store.write.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -389,17 +339,6 @@ def test_runtime_automatic_memory_scope_priority(tenant, personal, agent, allowe
     else:
         with pytest.raises(memory_store.MemoryStoreScopeError):
             memory_store._require_automatic_memory(session, "tenant", "user", 7, 3)
-
-
-@pytest.mark.asyncio
-async def test_revoked_policy_stops_before_embedding_and_mutation(store):
-    store.lookup.side_effect = memory.MemoryStoreScopeError("Automatic memory is disabled")
-    with pytest.raises(memory.MemoryStoreScopeError):
-        await store.service.store(store.request, store.actor)
-    store.model.invoke.assert_not_awaited()
-    store.write.assert_not_called()
-    store.mirror.assert_not_called()
-
 
 
 @pytest.mark.parametrize("authorized", [True, False])

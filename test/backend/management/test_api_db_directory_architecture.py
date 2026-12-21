@@ -31,8 +31,8 @@ def test_business_api_modules_are_importable_packages(service):
     assert routes
     for path in routes:
         source = path.read_text(encoding="utf-8")
-        compile(source, str(path), "exec")
-        tree = ast.parse(source)
+        tree = ast.parse(source, filename=str(path))
+        compile(tree, str(path), "exec")
         classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
         if path == BACKEND / "runtime/api/exception_handler.py":
             assert classes == {"ExceptionHandlerMiddleware"}
@@ -101,8 +101,8 @@ from management.db import models
 from infrastructure.rdb.base import SimpleTableBase, TableBase
 classes = {value for value in vars(models).values()
            if isinstance(value, type) and hasattr(value, '__tablename__')}
-assert len(classes) == 77
-assert len(TableBase.metadata.tables) == 72
+assert len(classes) == 78
+assert len(TableBase.metadata.tables) == 73
 assert len(SimpleTableBase.metadata.tables) == 5
 assert models.ResourceReview.__module__ == 'infrastructure.rdb.resource_review_model'
 assert models.OuterApiTool is models.OuterApiService
@@ -130,7 +130,7 @@ print(json.dumps({'tables': len(classes), 'client_loaded': False}))
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout) == {"tables": 77, "client_loaded": False}
+    assert json.loads(result.stdout) == {"tables": 78, "client_loaded": False}
 
 
 @pytest.mark.parametrize(("directory", "forbidden"), [

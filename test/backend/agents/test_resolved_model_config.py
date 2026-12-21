@@ -24,8 +24,8 @@ def test_saved_output_default_does_not_become_provider_hard_limit(monkeypatch, r
             input_limit=None, output_limit=32768)),
         context_configuration=SimpleNamespace(output_reserve_tokens=reserve, tokenizer_family=None,
             capacity_source="profile", capability_profile_version=None), parameter_values=parameters)
-    monkeypatch.setattr(model_adapter, "project_saved_outlet", Mock(
-        return_value={"reasoning_capability": {"status": "unknown"}},
+    monkeypatch.setattr(model_adapter, "reasoning_capability_from_profile", Mock(
+        return_value={"status": "unknown"},
     ))
     factory = Mock()
     monkeypatch.setattr(agent_model_config, "ModelConfig", factory)

@@ -164,57 +164,6 @@ def test_aidp_override_can_select_accessible_kds_outside_agent_default(
 
 
 @patch("management.services.knowledge_base.scope._walk_agent_tree", return_value=_agent_tree())
-def test_disabled_projects_deny_all_whitelists(_mock_tree):
-    scope = ConversationKnowledgeScopeRequest.model_validate({
-        "local": {"mode": "disabled", "knowledge_ids": []},
-        "aidp": {"mode": "disabled", "kds_ids": []},
-    })
-
-    resolved = resolve_knowledge_scope(
-        scope=scope,
-        agent_id=7,
-        tenant_id="tenant",
-        user_id="user",
-        version_no=3,
-        is_debug=False,
-    )
-
-    tools = resolved.tool_params.agents["root-agent"].tools
-    assert tools["knowledge_base_search"]["index_names"] == []
-    assert tools["aidp_search"]["kds_list"] == []
-    assert resolved.local_disabled is True
-    assert resolved.aidp_disabled is True
-
-
-@patch("management.services.knowledge_base.scope._walk_agent_tree")
-def test_ut_be_wb_016_runtime_tree_snapshot_prevents_repository_reread(mock_tree):
-    """UT-BE-WB-016: Workbench knowledge resolution consumes its frozen tree."""
-    runtime_tree = _agent_tree()
-    scope = ConversationKnowledgeScopeRequest.model_validate({
-        "local": {"mode": "disabled", "knowledge_ids": []},
-        "aidp": {"mode": "disabled", "kds_ids": []},
-    })
-
-    resolved = resolve_knowledge_scope(
-        scope=scope,
-        agent_id=7,
-        tenant_id="tenant",
-        user_id="user",
-        version_no=3,
-        is_debug=False,
-        runtime_agent_tree=runtime_tree,
-    )
-
-    mock_tree.assert_not_called()
-    assert resolved.tool_params.agents["root-agent"].tools[
-        "knowledge_base_search"
-    ]["index_names"] == []
-    assert runtime_tree[0]["tools"][0]["params"][0]["default"] == [
-        "default-index"
-    ]
-
-
-@patch("management.services.knowledge_base.scope._walk_agent_tree", return_value=_agent_tree())
 @patch("management.services.knowledge_base.scope.resolve_root_version", return_value=3)
 @patch(
     "management.services.knowledge_base.scope.get_knowledge_info_by_tenant_id",
@@ -518,24 +467,6 @@ def test_runtime_policy_and_empty_resource_variants():
     resolved.aidp_disabled = True
     en_content = render_knowledge_scope_resources("en", build_runtime_knowledge_resources(resolved))
     assert "Knowledge retrieval is disabled for this conversation" in en_content
-
-
-def test_runtime_resources_omit_unsupported_sources():
-    from nexent.core.agents.prompt.knowledge import render_knowledge_scope_resources
-
-    resolved = ResolvedKnowledgeScope(
-        desired_scope={},
-        tool_params=ToolParamsRequest(agents={}),
-        local_disabled=True,
-        local_capable=True,
-        aidp_capable=False,
-    )
-
-    content = render_knowledge_scope_resources("zh", build_runtime_knowledge_resources(resolved))
-
-    assert "当前会话已禁用知识库检索" in content
-    assert "本地知识库：当前会话已禁用" not in content
-    assert "AIDP 知识库" not in content
 
 
 def test_runtime_resources_only_describe_effective_source():

@@ -6,7 +6,7 @@ from shutil import rmtree
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import MetaData, create_engine, insert, select, text, update
+from sqlalchemy import JSON, MetaData, create_engine, insert, select, text, update
 from sqlalchemy.orm import Session
 
 from agentos.protocol import AgentRunReference, EvaluationSkillTool
@@ -49,7 +49,10 @@ def catalog(tmp_path, monkeypatch):
             # PostgreSQL's partial uniqueness indexes are outside this read-path fixture.
             skill_table = SkillInfo.__table__.to_metadata(MetaData())
             skill_table.indexes.clear()
-            for table in (skill_table, SkillInstance.__table__, SkillToolRelation.__table__):
+            # Keep PostgreSQL JSONB mappings intact outside this SQLite fixture.
+            instance_table = SkillInstance.__table__.to_metadata(MetaData())
+            instance_table.c.selected_tool_ids.type = JSON()
+            for table in (skill_table, instance_table, SkillToolRelation.__table__):
                 table.create(connection)
             for skill_id, owner, label in (
                 (DEFAULT_ID, ASSET_OWNER_TENANT_ID, "platform"), (OVERRIDE_ID, ACTOR.tenant_id, "tenant"),

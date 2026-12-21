@@ -191,6 +191,7 @@ COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_pos
 COPY deploy/sql/init.sql /opt/nexent/sql/init.sql
 COPY deploy/sql/migrations /opt/nexent/sql/migrations
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
+COPY deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql /opt/deploy/sql/migrations/
 
 COPY backend/__init__.py /opt/backend/
 COPY deploy/common/bootstrap /opt/deploy/common/bootstrap
@@ -232,6 +233,7 @@ ENV MODEL_CATALOG_JSON_PATH=/opt/nexent/model_catalog.json \
     MODELS_DEV_CATALOG_JSON_PATH=/opt/nexent/models_dev_catalog.json
 COPY backend/plugins/memory /opt/backend/plugins/memory
 COPY backend/tools/langchain /opt/backend/tools/langchain
+COPY backend/tools/mcp/nl2agent/plan_tools.py backend/tools/mcp/nl2agent/plan_policy.py /opt/backend/tools/mcp/nl2agent/
 COPY backend/contracts /opt/backend/contracts
 COPY backend/permission/__init__.py /opt/backend/permission/
 COPY backend/permission/authorization /opt/backend/permission/authorization

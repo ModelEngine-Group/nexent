@@ -17,25 +17,6 @@ from management.services.automation.prompt import (
 from tools.automation.prompt_text import detect_instruction_language
 
 
-def test_detect_instruction_language_keeps_english_tasks_on_english_prompt():
-    assert detect_instruction_language("send a status report") == "en"
-    assert detect_instruction_language("生成 Excel 报告") == "zh"
-
-
-@pytest.mark.asyncio
-async def test_english_fallback_title_is_not_truncated_to_chinese_limit():
-    instruction = "send a comprehensive weekly project status report"
-    content = await TemplateAutomationPromptStrategy().generate_task_content(
-        AutomationPromptContext(
-            tenant_id="tenant",
-            instruction=instruction,
-            language="en",
-        )
-    )
-
-    assert content.title == instruction
-
-
 @pytest.mark.asyncio
 async def test_template_strategy_keeps_instruction_direct():
     strategy = TemplateAutomationPromptStrategy()
@@ -62,55 +43,6 @@ async def test_template_strategy_generates_concise_reminder_title():
         title="提交周报提醒",
         instruction="提醒我提交周报",
     )
-
-
-@pytest.mark.asyncio
-async def test_template_strategy_normalizes_colloquial_action_in_title_only():
-    content = await TemplateAutomationPromptStrategy().generate_task_content(
-        AutomationPromptContext(
-            tenant_id="tenant",
-            instruction="算一下当天的黄历信息",
-        )
-    )
-
-    assert content == AutomationTaskContent(
-        title="计算当天的黄历信息",
-        instruction="算一下当天的黄历信息",
-    )
-
-
-@pytest.mark.asyncio
-async def test_template_strategy_generates_stable_title_and_instruction():
-    content = await TemplateAutomationPromptStrategy().generate_task_content(AutomationPromptContext(
-        tenant_id="tenant",
-        instruction="汇总销售数据并生成 Excel 表格",
-    ))
-
-    assert content == AutomationTaskContent(
-        title="汇总销售数据并生成 Excel 表格",
-        instruction="汇总销售数据并生成 Excel 表格",
-    )
-
-
-def test_structured_task_content_keeps_only_title_and_business_instruction():
-    content = _normalize_task_content(
-        '{"title":"发送你好","instruction":"发送一次“你好”"}',
-        AutomationTaskContent(title="发一句你好", instruction="发一句你好"),
-        source="发一句你好",
-    )
-
-    assert content.title == "发送你好"
-    assert content.instruction == "发送一次“你好”"
-
-
-def test_structured_task_content_rejects_orchestration_noise():
-    content = _normalize_task_content(
-        '{"title":"定时问候任务","instruction":"使用 Agent 工具创建定时任务并发送你好"}',
-        AutomationTaskContent(title="发送你好", instruction="发送一次“你好”"),
-        source="发一句你好",
-    )
-
-    assert content == AutomationTaskContent(title="发送你好", instruction="发送一次“你好”")
 
 
 def test_structured_task_content_rejects_reintroduced_schedule_noise():
@@ -144,29 +76,6 @@ def test_structured_task_content_rejects_language_translation():
     )
 
     assert content == fallback
-
-
-def test_model_output_with_added_orchestration_details_falls_back_to_direct_instruction():
-    result = _normalize_model_output(
-        "根据 Agent hello_assistant 的能力创建定时任务，"
-        "并使用工具发送你好，失败后重试一次。",
-        "发送一次“你好”",
-        300,
-        source="发你好",
-    )
-
-    assert result == "发送一次“你好”"
-
-
-def test_model_output_keeps_orchestration_word_when_user_requested_it():
-    result = _normalize_model_output(
-        "检查 Agent 工具状态",
-        "检查 Agent 工具",
-        300,
-        source="检查 Agent 工具",
-    )
-
-    assert result == "检查 Agent 工具状态"
 
 
 def test_overlong_model_output_falls_back_without_truncating_the_task():

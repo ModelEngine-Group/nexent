@@ -4,8 +4,14 @@
 from types import SimpleNamespace
 
 import pytest
-
-from nexent.core.agents.cores.smolagents.tool_fastpath import OFFICIAL_FASTPATH_TOOL_CLASSES, official_fastpath_tools
+from nexent.core.agents.cores.smolagents.tool_fastpath import (
+    OFFICIAL_FASTPATH_TOOL_CLASSES,
+    official_fastpath_tools,
+)
+from nexent.core.agents.sandbox.execution_policy import (
+    ExecutionType,
+    classify_tool_execution,
+)
 from nexent.core.ext_components.aidp.aidp_search_tool import AidpSearchTool
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
 from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
@@ -67,3 +73,19 @@ def test_sdk_fastpath_initializes_without_runtime(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", sdk_only)
     assert official_fastpath_tools([], [], OFFICIAL_FASTPATH_TOOL_CLASSES) == {}
+
+
+def test_remote_classification_requires_the_exact_verified_binding():
+    config = SimpleNamespace(source="mcp", class_name="RemoteTool")
+    remote = SimpleNamespace(name="query")
+    impostor = SimpleNamespace(name="query")
+    assert classify_tool_execution(config, remote) is ExecutionType.SANDBOX
+    assert classify_tool_execution(config, impostor, verified_remote_binding=remote) is ExecutionType.SANDBOX
+    assert classify_tool_execution(config, remote, verified_remote_binding=remote) is ExecutionType.EXTERNAL
+
+
+def test_common_classifier_keeps_unregistered_local_operations_in_the_sandbox():
+    trusted = object.__new__(ReadSkillMdTool)
+    config = SimpleNamespace(source="builtin", class_name="ReadSkillMdTool")
+    assert classify_tool_execution(config, trusted) is ExecutionType.DIRECT
+    assert classify_tool_execution(config, trusted, direct_classes=()) is ExecutionType.SANDBOX

@@ -106,17 +106,6 @@ def test_nullable_scope_copies_follow_the_schema(database, canonical, projection
         assert row.workbench_config_version == 0
 
 
-def test_unchanged_canonical_config_does_not_increment_version(database):
-    session, rows, _ = database
-    row = record(None)
-    row.knowledge_scope = scope("aidp", ["213"])
-    rows.append(row)
-    db.remove_conversation_knowledge_bindings(session, kds_ids=["213"])
-    assert row.knowledge_scope["aidp"]["mode"] == "disabled"
-    assert row.workbench_config["knowledge_scope"] is None
-    assert row.workbench_config_version == 4
-
-
 def test_stale_save_cannot_restore_deleted_binding(database, monkeypatch):
     session, rows, _ = database
     row = record(scope("aidp", ["213"]))

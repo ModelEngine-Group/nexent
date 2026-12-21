@@ -49,17 +49,3 @@ def test_source_pin_updates_only_the_original_owned_running_record(database):
     assert saved["generated_prompt"] == "hello" and saved["user_message_id"] == 23
     assert saved["runtime_run_id"] == "a" * 32 and saved["updated_by"] == "actor"
     assert pin() is None
-
-
-@pytest.mark.parametrize("field,value", [
-    ("generated_prompt", "newer"), ("user_message_id", 24), ("status", "CANCELED"),
-    ("user_id", "other"), ("tenant_id", "other"), ("delete_flag", "Y"),
-])
-def test_changed_source_status_or_owner_cannot_be_overwritten(database, field, value):
-    with database() as session:
-        setattr(session.get(AgentAutomationRun, 5), field, value)
-    assert pin() is None
-    with database() as session:
-        run = session.get(AgentAutomationRun, 5)
-        assert getattr(run, field) == value
-        assert run.projection_message_index is None

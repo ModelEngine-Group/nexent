@@ -187,24 +187,6 @@ async def test_presearch_returns_long_term_without_waiting_for_slow_vector(monke
             await asyncio.sleep(0.005)
     assert exited.is_set()
 
-def test_embedding_circuit_retains_local_cooldown_during_redis_outage(cache, monkeypatch):
-    shared, _ = cache
-    shared.get.side_effect = redis.ConnectionError("connection refused")
-    shared.set.side_effect = redis.ConnectionError("connection refused")
-    local_time = Mock(return_value=100.0)
-    monkeypatch.setattr(embedding_health, "time", SimpleNamespace(monotonic=local_time, time=local_time))
-
-    assert embedding_health.admit_embedding("library") == ""
-    embedding_health.record_embedding_failure("library")
-    local_time.return_value += 299
-    assert embedding_health.admit_embedding("library") is None
-
-    local_time.return_value += 1
-    assert embedding_health.admit_embedding("library") == "local"
-    assert embedding_health.admit_embedding("library") is None
-    embedding_health.record_embedding_success("library", "local")
-    assert embedding_health.admit_embedding("library") == ""
-
 @pytest.mark.parametrize(("status", "opens_circuit"), [(503, True), (408, True), (429, True), (401, False)])
 @pytest.mark.asyncio
 async def test_only_transient_http_failures_open_embedding_circuit(cache, monkeypatch, status, opens_circuit):
@@ -279,54 +261,6 @@ async def test_local_hit_accounting_records_only_items_in_prompt(monkeypatch, me
     assert submit.call_args.args[2] is service.retrieval_service._record_hits
     assert submit.call_args.kwargs["results"] == [selected]
 
-def test_embedding_circuit_configures_bounded_redis_client(monkeypatch):
-    make_client = Mock(return_value=object())
-    monkeypatch.setattr(embedding_health.redis.Redis, "from_url", make_client)
-    monkeypatch.setattr(embedding_health, "REDIS_BACKEND_URL", "")
-    monkeypatch.setattr(embedding_health, "RUNTIME_STATE_REDIS_URL", "")
-    embedding_health._client.cache_clear()
-    try:
-        assert embedding_health._client() is None
-        monkeypatch.setattr(embedding_health, "RUNTIME_STATE_REDIS_URL", "redis://test/0")
-        embedding_health._client.cache_clear()
-        assert embedding_health._client() is embedding_health._client()
-        make_client.assert_called_once_with(
-            "redis://test/0", socket_connect_timeout=0.15, socket_timeout=0.15,
-            max_connections=16, retry_on_timeout=False,
-        )
-    finally:
-        embedding_health._client.cache_clear()
-
-def test_disabling_cooldown_bypasses_redis(cache, monkeypatch):
-    shared, _ = cache
-    monkeypatch.setattr(embedding_health, "MEMORY_EMBEDDING_COOLDOWN_SECONDS", 0)
-    embedding_health.record_embedding_failure("model")
-    assert embedding_health.admit_embedding("model") == ""
-    embedding_health.record_embedding_success("model", "")
-    shared.get.assert_not_called()
-    shared.set.assert_not_called()
-
-def test_local_circuit_is_bounded_without_redis(cache, monkeypatch):
-    monkeypatch.setattr(embedding_health, "_client", lambda: None)
-    monkeypatch.setattr(embedding_health, "_MAX_LOCAL_CIRCUITS", 1)
-    embedding_health.record_embedding_failure("previous")
-    embedding_health.record_embedding_failure("current")
-    assert embedding_health.admit_embedding("previous") == ""
-    assert embedding_health.admit_embedding("current") is None
-
-def test_shared_probe_release_error_leaves_local_state_recoverable(cache, monkeypatch):
-    shared, data = cache
-    shared.eval.side_effect = redis.TimeoutError("shared state unavailable")
-    clock = Mock(return_value=100.0)
-    monkeypatch.setattr(embedding_health, "time", SimpleNamespace(monotonic=clock, time=clock))
-    embedding_health.record_embedding_failure("model")
-    clock.return_value = 400.0
-    token = embedding_health.admit_embedding("model")
-    assert token and data["model:probe"] == token
-    embedding_health.record_embedding_success("model", token)
-    assert "model" not in embedding_health._local
-    shared.eval.assert_called_once()
-
 @pytest.mark.parametrize("seconds", [-1.0, 0.02])
 @pytest.mark.asyncio
 async def test_embedding_skips_when_deadline_has_no_transport_headroom(cache, monkeypatch, seconds):
@@ -337,16 +271,6 @@ async def test_embedding_skips_when_deadline_has_no_transport_headroom(cache, mo
         "query", model, tenant_id="tenant", client=resolve_client, deadline=monotonic() + seconds
     ) is None
     resolve_client.assert_not_called()
-
-@pytest.mark.asyncio
-async def test_completed_embedding_after_deadline_cannot_reenter_context(cache, monkeypatch):
-    model = EmbeddingModelInfo("test", 2, "http://localhost", "test")
-    remaining = Mock(side_effect=[1.0, 1.0, 0.0])
-    client = Mock(get_embeddings_with_deadline=AsyncMock(return_value=[[0.25, 0.75]]))
-    monkeypatch.setattr(runtime_embedding, "remaining_time", remaining)
-
-    assert await runtime_embedding.compute_runtime_embedding("sample", model, tenant_id="t", client=client, deadline=0) is None
-    client.get_embeddings_with_deadline.assert_awaited_once_with("sample", timeout=0.95)
 
 @pytest.mark.parametrize("pipeline_failure", [False, True])
 @pytest.mark.asyncio

@@ -29,6 +29,7 @@ from contracts.conversation.messages import MessageSource, encode_activity_curso
 from management.db.conversation import repository as db
 from management.db.conversation import pins as pins
 from infrastructure.rdb import conversation_message_write, conversation_projection
+from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.client import db_client
 from contracts.system.settings_catalog import DEFAULT_CATALOG
 from management.db.models import (
@@ -45,7 +46,7 @@ def persistence(monkeypatch, request):
     engine = db_client.engine.execution_options(schema_translate_map={"nexent": schema})
     with engine.begin() as connection:
         connection.execute(CreateSchema(schema))
-        for model in (AgentInfo, ConversationRecord, ConversationMessage, ConversationMessageUnit,
+        for model in (AgentInfo, ConversationRunAdmission, ConversationRecord, ConversationMessage, ConversationMessageUnit,
                       ConversationSourceSearch, ConversationSourceImage, TrajectoryExecution):
             model.__table__.create(connection)
     try:

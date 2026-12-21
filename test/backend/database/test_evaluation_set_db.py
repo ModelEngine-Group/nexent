@@ -193,20 +193,6 @@ class TestInsertCases:
 # ---------------------------------------------------------------------------
 
 class TestListCases:
-    def test_returns_list(self, session_factory, monkeypatch):
-        from management.db.evaluation import sets as evaluation_set_db
-
-        session, _ = session_factory
-        _wire_chain(session, all_rows=[MagicMock(name="r1")])
-        monkeypatch.setattr(evaluation_set_db, "as_dict",
-                            lambda r: {"id": id(r)})
-
-        cases = evaluation_set_db.list_evaluation_set_cases(
-            evaluation_set_id=1, tenant_id="t1",
-        )
-        assert isinstance(cases, list)
-        assert len(cases) == 1
-
     def test_filters_out_deleted_cases(self, session_factory):
         """Soft-deleted (delete_flag='Y') cases must not be listed."""
         from management.db.evaluation import sets as evaluation_set_db

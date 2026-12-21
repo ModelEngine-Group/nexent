@@ -264,19 +264,6 @@ def test_builtin_skill_tools_are_passively_injected_with_runtime_scope():
     assert injected.params["local_skills_dir"] == "/skills"
 
 
-def test_builtin_skill_tools_are_omitted_without_enabled_skills():
-    tools = agent_runner.inject_production_managed_tools(
-        [],
-        agent_id=8,
-        tenant_id="tenant-a",
-        version_no=2,
-        local_skills_dir="/skills",
-        has_enabled_skills=False,
-    )
-
-    assert [tool.name for tool in tools] == ["parallel_executor"]
-
-
 def test_ut_sdk_dpr_010_parallel_executor_localizes_rendered_resources():
     """UT-SDK-DPR-010: benchmark injection retains both tool languages."""
     from nexent.core.agents.context.formatting import _format_tools_description

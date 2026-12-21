@@ -2,6 +2,7 @@ name: Run Automated Unit Tests
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: automated-unit-test-${{ github.ref }}
@@ -11,54 +12,94 @@ on:
   workflow_dispatch:
     inputs:
       pytest_file_timeout:
-        description: 'per-file timeout in seconds (0=disabled)'
+        description: 'Timeout per pytest process in seconds (0 disables the timeout)'
         required: false
-        # Raised from 300 → 600 because trajectory cleanup tests that
-        # enumerate 1000 OTLP files consistently need ~350s on CI runners
-        # (self-hosted jason-workstation-2 has slower disk I/O than the
-        # development Docker image).  Anything under 600s is still faster
-        # than the overall job timeout and gives those slow-but-legitimate
-        # tests headroom without letting truly hung subprocesses run wild.
         default: '600'
+      pytest_isolate_files:
+        description: 'Run each file in a separate pytest process for comparison or diagnosis'
+        type: boolean
+        default: false
+      pytest_single_job:
+        description: 'Run all tests in a single job for diagnosis or benchmarking'
+        type: boolean
+        default: false
+      pytest_retry_probe:
+        description: 'Fail the Gateway job before pytest on the first manual attempt to verify failed-job retry'
+        type: boolean
+        default: false
       codecov_os:
         description: 'Optional Codecov OS override; blank detects the executing runner architecture'
         required: false
         default: ''
   pull_request:
     branches: [develop, 'release/**', 'hotfix/**']
-    paths:
-      - 'backend/**'
-      - 'infrastructure/**'
-      - 'web/**'
-      - 'sdk/**'
-      - 'deploy/common/**'
-      - 'deploy/tests/**'
-      - 'deploy/offline/**'
-      - 'deploy/docker/**'
-      - 'deploy/k8s/**'
-      - 'test/**'
-      - '.github/workflows/**'
   push:
     branches: [develop, 'release/**', 'hotfix/**']
-    paths:
-      - 'backend/**'
-      - 'infrastructure/**'
-      - 'web/**'
-      - 'sdk/**'
-      - 'deploy/common/**'
-      - 'deploy/tests/**'
-      - 'deploy/offline/**'
-      - 'deploy/docker/**'
-      - 'deploy/k8s/**'
-      - 'test/**'
-      - '.github/workflows/**'
 
 jobs:
-  test:
+  plan:
+    name: Plan UT modules
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      modules: ${{ steps.scope.outputs.modules }}
+      artifact_name: ${{ steps.scope.outputs.artifact_name }}
+      baseline_run: ${{ steps.baseline.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A PR's first parent is the base used for its merge checkout.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - name: Find the exact base coverage snapshot
+        id: baseline
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if base=$(git rev-parse --verify HEAD^1) &&
+             runs=$(gh api -X GET "repos/$GH_REPO/actions/workflows/auto-unit-test.yml/runs" \
+               -f head_sha="$base" -f status=success -F per_page=10 \
+               --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .id'); then
+            for run in $runs; do
+              if gh run download "$run" --name ut-baseline-index --dir "$RUNNER_TEMP/ut-baseline-index"; then
+                echo "run=$run" >> "$GITHUB_OUTPUT"
+                break
+              fi
+            done
+          fi
+
+      - name: Generate and validate the UT matrix
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SINGLE_JOB: ${{ inputs.pytest_single_job }}
+        run: |
+          args=(--plan-ci)
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            args+=(--pr-diff)
+            index="$RUNNER_TEMP/ut-baseline-index/sources.json"
+            if [[ -s "$index" ]]; then
+              args+=(--baseline-index "$index")
+            fi
+          elif [[ "$SINGLE_JOB" == true ]]; then
+            args+=(--single-job)
+          fi
+          python3 test/run_all_test.py "${args[@]}" >> "$GITHUB_OUTPUT"
+
+  test-modules:
+    name: UT / ${{ matrix.module }}
+    needs: plan
+    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected'
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.plan.outputs.modules) }}
     runs-on: ut
     env:
       UV_PYTHON: "3.11.15"
-      CODECOV_CLI_VERSION: "11.3.2"
+      NEXENT_PYTEST_TARGETS: ""
+      SINGLE_JOB: ${{ inputs.pytest_single_job }}
     steps:
       - name: Restore write access to leftover test directories
         shell: bash
@@ -156,31 +197,169 @@ jobs:
           uv sync --managed-python --extra management-cleanse --extra runtime-images --extra runtime-knowledge --extra test --index pytorch-cpu --upgrade-package torch --upgrade-package torchvision
           cd ..
 
-      - name: Run all tests and collect coverage
-        id: unit-tests
-        # Set NEXENT_PYTEST_WORKERS in the runner environment to override the default of up to 8.
-        env:
-          NEXENT_PYTEST_TMPDIR: ${{ runner.temp }}/nexent-pytest-${{ github.run_id }}-${{ github.run_attempt }}
-          NEXENT_PYTEST_FILE_TIMEOUT: ${{ github.event.inputs.pytest_file_timeout || '600' }}
+      - name: Exercise failed module retry
+        if: inputs.pytest_retry_probe && !inputs.pytest_single_job && matrix.module == 'gateway' && github.run_attempt == 1
         run: |
-          source backend/.venv/bin/activate && python test/run_all_test.py
-          TEST_EXIT_CODE=$?
+          echo "::error::Intentional one-shot failure for the module retry drill"
+          exit 1
 
-          if [ -f "test/coverage.xml" ]; then
-            echo "Coverage XML file generated successfully."
+      - name: Run tests and collect coverage
+        id: unit-tests
+        env:
+          NEXENT_PYTEST_TMPDIR: ${{ runner.temp }}/nexent-pytest-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.module }}
+          NEXENT_PYTEST_BATCHES: ${{ inputs.pytest_isolate_files && '0' || '1' }}
+          NEXENT_PYTEST_FILE_TIMEOUT: ${{ github.event.inputs.pytest_file_timeout || '600' }}
+          UT_MODULE: ${{ matrix.module }}
+        run: |
+          source backend/.venv/bin/activate
+          output="$RUNNER_TEMP/ut-module-$UT_MODULE"
+          if [[ "$SINGLE_JOB" == true ]]; then
+            python test/run_all_test.py
+            test -s test/coverage.xml
+            mkdir -p "$output"
+            cp test/coverage.xml "$output/"
           else
-            echo "Coverage XML file not found."
+            python test/run_all_test.py --module "$UT_MODULE" --module-output "$output"
+          fi
+
+      - name: Upload module results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ut-module-${{ matrix.module }}
+          path: ${{ runner.temp }}/ut-module-${{ matrix.module }}
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 1
+
+  test:
+    needs: [plan, test-modules]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    env:
+      CODECOV_CLI_VERSION: "11.3.2"
+      SINGLE_JOB: ${{ inputs.pytest_single_job }}
+    steps:
+      - name: Verify the UT workflow result
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          MODULE_RESULT: ${{ needs.test-modules.result }}
+          UT_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          if [[ "$PLAN_RESULT" == success && "$UT_MODE" == skip && "$MODULE_RESULT" == skipped ]]; then
+            echo "This pull request does not change UT-sensitive files."
+          elif [[ "$PLAN_RESULT" != success || "$MODULE_RESULT" != success ]] ||
+               [[ "$UT_MODE" != full && "$UT_MODE" != selected ]]; then
+            echo "::error::UT plan finished with status $PLAN_RESULT (mode=$UT_MODE) and module jobs with status $MODULE_RESULT"
             exit 1
           fi
 
-          if [ $TEST_EXIT_CODE -ne 0 ]; then
-            echo "Tests failed with exit code $TEST_EXIT_CODE"
-            exit $TEST_EXIT_CODE
+      - name: Checkout tested revision
+        if: needs.plan.outputs.mode != 'skip'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Download module results
+        if: needs.plan.outputs.mode != 'skip'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.plan.outputs.artifact_name }}
+          pattern: ${{ !needs.plan.outputs.artifact_name && 'ut-module-*' || '' }}
+          path: ${{ runner.temp }}/ut-modules/${{ needs.plan.outputs.artifact_name }}
+          merge-multiple: false
+
+      - name: Download unchanged module coverage from the tested base
+        if: needs.plan.outputs.mode == 'selected'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.baseline_run }}
+          pattern: ut-module-*
+          path: ${{ runner.temp }}/ut-baseline-modules
+          merge-multiple: false
+
+      - name: Install uv
+        if: needs.plan.outputs.mode != 'skip' && inputs.pytest_single_job != true
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.6"
+
+      - name: Merge coverage and verify the planned tests ran
+        if: needs.plan.outputs.mode != 'skip'
+        env:
+          UT_MODE: ${{ needs.plan.outputs.mode }}
+          SELECTED_MODULES: ${{ needs.plan.outputs.modules }}
+          EVENT_NAME: ${{ github.event_name }}
+          ISOLATE_FILES: ${{ inputs.pytest_isolate_files }}
+        run: |
+          if [[ "$SINGLE_JOB" == true ]]; then
+            cp "$RUNNER_TEMP/ut-modules/ut-module-all/coverage.xml" test/coverage.xml
           else
-            echo "All tests passed successfully."
+            args=()
+            if [[ "$UT_MODE" == selected ]]; then
+              args+=(--selected-modules "$SELECTED_MODULES" --baseline-artifacts "$RUNNER_TEMP/ut-baseline-modules")
+            fi
+            coverage_version=$(python3 test/run_all_test.py --coverage-version "$RUNNER_TEMP/ut-modules" "${args[@]}")
+            if [[ "$EVENT_NAME" == pull_request ]]; then
+              args+=(--pr-diff)
+            elif [[ "$ISOLATE_FILES" != true ]]; then
+              args+=(--write-baseline-index "$RUNNER_TEMP/sources.json")
+            fi
+            uv run --no-project --python 3.11.15 --with "coverage==$coverage_version" \
+              python test/run_all_test.py --merge-modules "$RUNNER_TEMP/ut-modules" "${args[@]}"
           fi
+          test -s test/coverage.xml
+
+      - name: Publish merged coverage report
+        if: needs.plan.outputs.mode != 'skip'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ut-shard-coverage
+          path: test/coverage.xml
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Publish baseline module index
+        if: github.event_name != 'pull_request' && needs.plan.outputs.mode == 'full' && inputs.pytest_single_job != true && inputs.pytest_isolate_files != true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ut-baseline-index
+          path: ${{ runner.temp }}/sources.json
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Download the tested base coverage report
+        if: github.event_name == 'pull_request' && needs.plan.outputs.mode != 'skip' && needs.plan.outputs.baseline_run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.baseline_run }}
+          name: ut-shard-coverage
+          path: ${{ runner.temp }}/ut-baseline-report
+
+      - name: Check patch coverage and affected modules
+        id: coverage-gate
+        if: github.event_name == 'pull_request' && needs.plan.outputs.mode != 'skip'
+        continue-on-error: true
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          base=$(git rev-parse HEAD^1)
+          echo "Checking coverage against $base"
+          baseline="$RUNNER_TEMP/ut-baseline-report/coverage.xml"
+          if [[ ! -s "$baseline" ]]; then
+            # Older base runs uploaded to Codecov before the workflow saved XML artifacts.
+            baseline="$RUNNER_TEMP/base-totals.json"
+            owner="${REPOSITORY%/*}"
+            repo="${REPOSITORY#*/}"
+            curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 25 \
+              "https://api.codecov.io/api/v2/github/$owner/repos/$repo/totals/?sha=$base&flag=unittests" -o "$baseline"
+          fi
+          python3 test/ut_coverage_gate.py test/coverage.xml "$baseline" "$base" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
 
       - name: Set up cached Codecov CLI
+        if: needs.plan.outputs.mode != 'skip'
         id: codecov-cli
         env:
           CODECOV_OS: ${{ inputs.codecov_os || (runner.arch == 'ARM64' && 'linux-arm64' || 'linux') }}
@@ -226,6 +405,7 @@ jobs:
           echo "binary=$binary" >> "$GITHUB_OUTPUT"
 
       - name: Upload coverage to Codecov
+        if: needs.plan.outputs.mode != 'skip'
         # codecov/codecov-action@v7
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
         with:
@@ -239,3 +419,10 @@ jobs:
           fail_ci_if_error: true
           os: ${{ inputs.codecov_os || (runner.arch == 'ARM64' && 'linux-arm64' || 'linux') }}
           verbose: false
+
+
+      - name: Require the PR coverage gates to pass
+        if: always() && steps.coverage-gate.outcome == 'failure'
+        run: |
+          echo "::error::PR patch coverage or affected-module coverage did not pass. See the coverage check summary."
+          exit 1

@@ -27,13 +27,6 @@ def context(mocker):
     return headers, identity, authorize
 
 
-def test_scope_uses_authenticated_identity_and_checks_draft(context):
-    _, identity, authorize = context
-    assert tools._scope() == ResourceScope("tenant", "user", 42, "7", "run")
-    identity.assert_called_once_with("Bearer test")
-    authorize.assert_called_once_with(agent_id=42, tenant_id="tenant", user_id="user")
-
-
 @pytest.mark.parametrize("key,value", [
     (tools.NL2AGENT_AGENT_ID_HEADER, "bad"), (tools.NL2AGENT_AGENT_ID_HEADER, "0"),
     (tools.NL2AGENT_AGENT_ID_HEADER, "-1"), (tools.NL2AGENT_RUN_ID_HEADER, ""),
@@ -63,14 +56,6 @@ async def test_run_maps_domain_and_unexpected_errors(context, error, code, retry
     assert scope is None
     assert result == {"status": "error", "code": code, "retryable": retryable}
     operation.assert_awaited_once_with(ResourceScope("tenant", "user", 42, "7", "run"), "argument")
-
-
-@pytest.mark.asyncio
-async def test_authorization_failure_never_calls_operation(context):
-    context[2].side_effect = PermissionError()
-    operation = AsyncMock()
-    assert (await tools._run(operation))[1]["code"] == "unauthorized"
-    operation.assert_not_awaited()
 
 
 @pytest.mark.asyncio

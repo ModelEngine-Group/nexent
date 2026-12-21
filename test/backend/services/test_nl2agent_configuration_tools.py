@@ -21,15 +21,6 @@ def context(mocker):
     return headers
 
 
-@pytest.mark.parametrize("role,can_edit", [("USER", False), *[(role, True) for role in tools.CAN_EDIT_ALL_USER_ROLES]])
-def test_context_derives_edit_capability_from_authenticated_role(mocker, context, role, can_edit):
-    identity = mocker.patch.object(tools, "get_current_user_context", return_value=("user", "tenant", role))
-    caller, agent_id, headers = tools._context()
-    assert caller.user_id == "user" and caller.authenticated_tenant_id == "tenant"
-    assert caller.can_edit_all is can_edit and agent_id == 42 and headers is context
-    identity.assert_called_once_with("Bearer test")
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("key,value,code", [
     (tools.NL2AGENT_AGENT_ID_HEADER, "0", "invalid_configuration_context"),

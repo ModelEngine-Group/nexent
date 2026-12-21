@@ -516,4 +516,5 @@ def present_public_resume(
     if not include_journal_controls:
         excluded_headers.add("x-agentos-run-id")
     headers = {name: value for name, value in response.headers.items() if name not in excluded_headers}
-    return StreamingResponse(events(), media_type="text/event-stream", headers=headers, background=response.background)
+    # A failed ASGI send can leave the subscriber suspended at a yielded batch.
+    return ClosingStreamingResponse(events(), media_type="text/event-stream", headers=headers, background=response.background)

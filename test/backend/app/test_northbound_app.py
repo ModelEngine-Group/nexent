@@ -749,7 +749,12 @@ def test_get_agent_by_name_internal_error():
         assert resp.status_code == 500
 
 
-def test_get_agent_knowledge_bases_success():
+@pytest.mark.parametrize(("schema_version", "provider_parameter", "expected"), [
+    (None, "kds_list", "kds_list"),
+    (2, "kds_list", "index_names"),
+    (2, None, None),
+])
+def test_get_agent_knowledge_bases_success(schema_version, provider_parameter, expected):
     """Test user-visible knowledge bases are returned for a published agent."""
     with patch('management.api.northbound.routes._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
             patch('management.api.northbound.routes.get_agent_knowledge_bases_for_northbound', new_callable=AsyncMock) as mock_get:
@@ -759,7 +764,7 @@ def test_get_agent_knowledge_bases_success():
             "data": {
                 "source": "aidp",
                 "tool_name": "AidpSearchTool",
-                "range_parameter": "kds_list",
+                "range_parameter": provider_parameter,
                 "knowledge_bases": [{"id": "kds-1", "name": "Policies"}],
             },
             "requestId": "req-123",
@@ -768,10 +773,13 @@ def test_get_agent_knowledge_bases_success():
         resp = client.get(
             "/nb/v1/agents/agent1/knowledge-bases",
             headers=_build_headers(),
+            params={} if schema_version is None else {"schema_version": schema_version},
         )
 
         assert resp.status_code == 200
-        assert resp.json()["data"]["range_parameter"] == "kds_list"
+        assert resp.json()["data"]["range_parameter"] == expected
+        assert resp.json()["data"]["knowledge_bases"] == [{"id": "kds-1", "name": "Policies"}]
+        assert mock_get.return_value["data"]["range_parameter"] == provider_parameter
         mock_get.assert_awaited_once()
 
 

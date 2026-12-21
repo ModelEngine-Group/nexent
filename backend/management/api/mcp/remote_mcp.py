@@ -18,6 +18,7 @@ from management.services.mcp.service import get_remote_mcp_server_list, check_mc
 from management.services.mcp.registration import add_mcp_service
 from management.services.mcp.service import list_visible_mcp_records
 from management.services.tool.discovery import get_tool_from_remote_mcp_server
+from management.services.tool.display_text import enrich_mcp_tools
 from management.services.mcp.containers import MCPContainerManager
 from web.server.security_audit import record_security_event
 from permission.authentication.session import get_current_user_info
@@ -50,12 +51,13 @@ async def get_tools_from_mcp(
     Get tools from MCP server by MCP ID.
     """
     try:
-        _, tenant_id, _ = get_current_user_info(authorization, http_request)
+        user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
 
         tools_info = await list_mcp_service_tools_by_id(
             tenant_id=tenant_id,
             mcp_id=mcp_id,
         )
+        enrich_mcp_tools(tools_info, tenant_id=tenant_id, user_id=user_id, mcp_id=mcp_id)
 
         return JSONResponse(
             status_code=HTTPStatus.OK,

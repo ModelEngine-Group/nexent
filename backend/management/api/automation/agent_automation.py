@@ -188,6 +188,16 @@ async def list_runs(
         raise _map_error(exc)
 
 
+@router.get("/runs/{run_id}/result", response_model=AutomationResponse)
+def get_run_result(run_id: int, authorization: Optional[str] = Header(None)):
+    try:
+        user_id, tenant_id = _get_current_user(authorization)
+        result = agent_automation_facade.get_run_result(run_id, tenant_id, user_id)
+        return AutomationResponse(data=result)
+    except AgentAutomationError as exc:
+        raise _map_error(exc)
+
+
 @router.post("/runs/{run_id}/cancel", response_model=AutomationResponse)
 async def cancel_run(run_id: int, authorization: Optional[str] = Header(None)):
     try:

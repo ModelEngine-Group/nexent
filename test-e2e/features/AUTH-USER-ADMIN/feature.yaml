@@ -1,0 +1,36 @@
+schema_version: '1.0'
+module:
+  id: AUTH-IDENTITY
+  name: Authentication
+feature:
+  feature_id: AUTH-USER-ADMIN
+  name: Managed user credential and account lifecycle
+  status: active
+  description: Administration of tenant user credentials and managed account deletion.
+  business_rules:
+  - rule_id: AUTH-USER-ADMIN-RULE-01
+    description: A verified session or API key for an account awaiting password change
+      is limited to the six password recovery routes. Changing the password clears
+      the flag and replaces the current session while revoking prior sessions.
+  - rule_id: AUTH-USER-ADMIN-RULE-02
+    description: A local administrator reauthenticates before resetting one eligible
+      user's password. A successful reset rotates credentials, revokes prior sessions
+      and requires password change.
+  - rule_id: AUTH-USER-ADMIN-RULE-03
+    description: Tenant-scoped managed deletion validates the whole selection and
+      leaves a built-in administrator. Account and database cleanup is atomic. Ungranted
+      personal knowledge bases from the configured provider are cleaned up individually
+      after commit. AIDP preview failure never blocks deletion.
+  - rule_id: AUTH-USER-ADMIN-RULE-04
+    description: Upgrade the installed account and permission tables without changing
+      existing account roles or active role permissions. Backfill resource grants
+      and user-group paths without duplicating data on replay.
+  required_test_stages:
+  - D2
+  - D3
+  - D5
+  source:
+    requirement_ids:
+    - AUTH-USER-ADMIN-20261207
+    notes: User management enhancement handoff, required password change, reset and
+      batch deletion.

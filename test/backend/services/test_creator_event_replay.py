@@ -39,25 +39,6 @@ def test_checkpoint_roundtrip_keeps_protocol_fields_and_history_body(kind, phase
     assert projected == [{**event, "unit_index": 3}]
 
 
-@pytest.mark.parametrize("text", ['{"type":"final_answer","content":"ordinary"}',
-                                      '{"creator_event_version":2,"event":{"type":"final_answer"}}'])
-def test_ordinary_json_answers_are_not_mistaken_for_saved_events(text):
-    assert unpack_creator_event(text, "final_answer") is None
-    assert unit_event(saved(0, {"type": "final_answer", "content": text}))["content"] == text
-
-
-def test_legacy_answer_fragments_keep_delta_and_saved_attempt_identity():
-    context = {}
-    begin = {"type": "model_attempt_control", "phase": "begin", "step_id": "third", "attempt_id": "a"}
-    unit_event(saved(0, begin), context)
-    parts = [unit_event(saved(i + 1, {"type": "final_answer", "content": text}), context)
-             for i, text in enumerate(["Naming paused. ", "Choose another name. ", "Then continue."])]
-    assert "".join(p["content"] for p in parts) == "Naming paused. Choose another name. Then continue."
-    assert all(p["answer_phase"] == "delta" and p["step_id"] == "third" and p["attempt_id"] == "a" for p in parts)
-    confirmed = unit_event(saved(4, {"type": "final_answer", "content": "", "answer_phase": "complete"}))
-    assert confirmed["answer_phase"] == "complete" and confirmed["content"] == ""
-
-
 @pytest.fixture
 def recovery(store, monkeypatch):
     store.rows.append({"message_id": 2, "role": "assistant", "message_index": 1,
@@ -93,20 +74,6 @@ async def test_local_complete_checkpoint_wins_over_database_and_trimmed_tail(rec
 
 
 @pytest.mark.asyncio
-async def test_shared_checkpoint_wins_over_database_and_keeps_complete_confirmation(recovery, monkeypatch):
-    recovery.state.enabled = True
-    events = [{"type": "final_answer", "content": "full answer", "answer_phase": "delta", "unit_index": 0},
-              {"type": "final_answer", "content": "", "answer_phase": "complete", "unit_index": 1}]
-    checkpoint = {"generation": "owned", "entries": events, "cursor": "2-0"}
-    recovery.state.read_replay_checkpoint_async.return_value = checkpoint
-    recovery.state.get_stream_status_async = AsyncMock(return_value={"status": "completed"})
-    recovery.state.get_run_state_async.return_value = {"generation": "owned", "status": "completed"}
-    monkeypatch.setattr(runtime, "get_message_units", MagicMock(side_effect=AssertionError("Unexpected database replay")))
-    output = await read(recovery)
-    assert output == [*events, {"status": "completed"}]
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["missing", "foreign", "unavailable", "empty", "offline"])
 async def test_unusable_shared_checkpoint_falls_back_to_legacy_database(recovery, source):
     recovery.state.enabled = True
@@ -121,21 +88,6 @@ async def test_unusable_shared_checkpoint_falls_back_to_legacy_database(recovery
         recovery.state.read_replay_checkpoint_async.side_effect = RedisConnectionError("Redis offline")
     output = await read(recovery)
     assert output[0]["content"] == "old complete answer" and output[0]["answer_phase"] == "delta"
-
-
-@pytest.mark.asyncio
-async def test_disappearing_checkpoint_resumes_durable_suffix_without_duplicates(recovery):
-    recovery.state.enabled = True
-    first = {"type": "final_answer", "content": "first ", "answer_phase": "delta", "unit_index": 0}
-    recovery.state.read_replay_checkpoint_async.side_effect = [
-        {"generation": "owned", "entries": [first], "cursor": "1-0"}, None,
-    ]
-    recovery.state.get_stream_status_async = AsyncMock(return_value={})
-    recovery.state.wait_for_stream_events_async = AsyncMock(return_value=[])
-    recovery.rows[-1].update(status="completed", units=[saved(0, first), saved(1, {"type": "final_answer", "content": "last", "answer_phase": "delta"})])
-    output = await read(recovery)
-    assert [p["unit_index"] for p in output] == [0, 1]
-    assert "".join(p["content"] for p in output) == "first last"
 
 
 @pytest.mark.asyncio

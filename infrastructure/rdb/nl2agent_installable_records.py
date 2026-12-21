@@ -32,7 +32,9 @@ def mcp_market_visibility(user_id: str, group_ids: list[int]):
 def _official_skills(session, tenant_id, archive_names):
     if not archive_names:
         return []
-    rows = session.execute(select(SkillInfo.skill_name, SkillInfo.tenant_id, SkillInfo.skill_description).where(
+    rows = session.execute(select(
+        SkillInfo.skill_name, SkillInfo.tenant_id, SkillInfo.skill_description,
+    ).where(
         SkillInfo.skill_name.in_(archive_names), SkillInfo.delete_flag != "Y",
         or_(SkillInfo.tenant_id == tenant_id, SkillInfo.tenant_id.is_(None)),
     ))

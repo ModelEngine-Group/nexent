@@ -20,6 +20,7 @@ from contracts.nl2agent.resources import (
 from runtime.model import resource_embeddings
 from tools.nl2agent.resources import flow
 from tools.nl2agent.binding_facts import verified_binding_facts
+from tools.nl2agent.binding_facts import verified_binding_refs
 from tools.nl2agent.resources.recommendation import Nl2AgentResourceError, recommend_installed_resources
 from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY
 from infrastructure.rdb.nl2agent_binding_records import read_creator_binding_records, read_creator_catalog_records
@@ -71,6 +72,10 @@ async def _recommend_installed(scope, candidates, recommended, catalog, binding_
         catalog=catalog, candidates=candidates, recommended_refs=recommended,
         bound_instances=records["tools"],
         bound_skill_params={f"skill:{row['skill_id']}": row.get("config_values") for row in records["skills"]},
+        shared_bound_skill_refs={f"skill:{row['skill_id']}" for row in records["skills"]
+                                 if row.get("uses_shared_tool_config")},
+        selected_skill_tools={f"skill:{row['skill_id']}": row["selected_tool_ids"] for row in records["skills"]
+                              if row.get("selected_tool_ids")},
         load_knowledge=None, draft_description=draft_description, binding_facts=binding_facts,
     )
 
@@ -78,7 +83,7 @@ async def _recommend_installed(scope, candidates, recommended, catalog, binding_
 def _sources():
     return flow.ResourceSources(
         lambda scope, record: resource_embeddings.create_embedding_model(record),
-        _installed, _installable, _mcp_status, _recommend_installed,
+        _installed, _installable, _mcp_status, _recommend_installed, _bound_refs,
     )
 
 
@@ -100,7 +105,7 @@ async def _bound_refs(scope):
         lane="control-io", owner="runtime",
     )
     facts = verified_binding_facts(catalog, records["tools"], records["skills"])
-    return {f'{item["resource_type"]}:{item["resource_id"]}' for item in facts}
+    return verified_binding_refs(facts)
 
 
 async def apply_resource_card(scope, subtype, action, data, *, resume_confirmation=False, validate_only=False):

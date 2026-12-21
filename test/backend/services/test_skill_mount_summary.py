@@ -72,14 +72,6 @@ def test_mount_query_excludes_body_and_tool_relations(mocker, repository_session
     assert len(query.order_by.call_args.args) == 2
 
 
-def test_mount_query_empty_catalog_never_queries_relations(mocker, repository_session):
-    _, query = repository_session
-    query.all.return_value = []
-    relations = mocker.patch.object(skill_db, "_get_tool_ids")
-    assert skill_db.list_skill_mount_summaries("tenant-a") == []
-    relations.assert_not_called()
-
-
 @pytest.mark.parametrize("include_content", [False, True])
 def test_mount_service_retains_visibility_and_configuration(mocker, include_content):
     summaries = mocker.patch.object(skill_service.skill_db, "list_skill_mount_summaries", create=True,

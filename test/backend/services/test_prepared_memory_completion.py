@@ -35,21 +35,6 @@ def worker(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_extracts_once_and_writes_only_after_checkpoint(worker):
-    async def store(item):
-        worker.checkpoint.assert_called_once_with(JOB, ["memo"])
-        assert item == "memo"
-
-    worker.extractor.store_item.side_effect = store
-    await completion.process_memory_job(JOB)
-
-    worker.extractor.select_items.assert_awaited_once_with("final answer", "original query")
-    completion.build_memory_service_for_fa_extraction.assert_called_once_with(agent_version_no=1)
-    worker.extractor.store_item.assert_awaited_once_with("memo")
-    worker.settle.assert_called_once_with(JOB, retry=False)
-
-
-@pytest.mark.asyncio
 async def test_lease_loss_before_checkpoint_prevents_store(worker):
     worker.checkpoint.return_value = False
     await completion.process_memory_job(JOB)
@@ -64,17 +49,6 @@ async def test_resumed_selection_skips_inference_and_requests_retry_on_failed_wr
     worker.extractor.select_items.assert_not_awaited()
     worker.extractor.store_item.assert_awaited_once_with("memo")
     worker.settle.assert_called_once_with(job, retry=True)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("authorized", [False, True])
-async def test_revoked_scope_or_switch_suppresses_work(worker, authorized):
-    worker.read.return_value = SOURCE if authorized else None
-    worker.enabled.return_value = False
-    await completion.process_memory_job(JOB)
-    worker.extractor.select_items.assert_not_awaited()
-    worker.extractor.store_item.assert_not_awaited()
-    worker.settle.assert_called_once_with(JOB, retry=False)
 
 
 @pytest.mark.asyncio

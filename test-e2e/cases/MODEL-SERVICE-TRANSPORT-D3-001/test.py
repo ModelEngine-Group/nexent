@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from .tls_failure_cases import test_real_tls_failure_policy_and_safe_diagnostics  # noqa: F401
 from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
 from nexent.core.concurrency.cancellation import RunCancellationScope, RunTerminated
 from nexent.core.concurrency.manager import ThreadManager

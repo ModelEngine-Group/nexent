@@ -5,13 +5,14 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 from contracts.system.trajectory import CleanupRequest, RecordsQuery
+from ops.services.trajectory.archive import Archive, storage_error
+from ops.services.trajectory.cache import ByteCache
+from pydantic import ValidationError
+
 from nexent.monitor.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
-from ops.services.trajectory.archive import Archive, storage_error
-from ops.services.trajectory.cache import ByteCache
-from pydantic import ValidationError
 
 
 @pytest.mark.parametrize(
@@ -25,12 +26,24 @@ from pydantic import ValidationError
         {"started_from": "2026-11-02T00:00:00Z", "started_to": "2026-11-01T00:00:00Z"},
         {"sort_by": "secret"},
         {"unknown": "value"},
+        {"view": "conversation", "status": ["invalid", "success"]},
+        {"status": ["expired", "success"]},
+        {"status": ["success", "not_captured"]},
+        {"model": ["x" * 201, "valid"]},
         {"id_query": "x" * 201},
     ],
 )
 def test_invalid_collection_parameters(params):
     with pytest.raises(ValidationError):
         RecordsQuery(**params)
+
+
+def test_multiselect_values_are_validated_individually_and_deduplicated():
+    filters = RecordsQuery(
+        view="conversation", status=["error", "expired", "error"], model=["x,y", "model + /", "x,y"]
+    ).filters
+    assert filters["status"] == ["error", "expired"]
+    assert filters["model"] == ["x,y", "model + /"]
 
 
 def test_utc_normalization_and_semantically_equal_time_boundaries():
@@ -140,6 +153,8 @@ def test_read_configuration_is_independent_and_shared_per_process(
     from nexent.monitor.trajectory.store import TrajectoryFileStore
     from ops.services.trajectory import dependencies as runtime
     from ops.services.trajectory.primitives import QueryError
+
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
 
     monkeypatch.setattr(runtime, "_service", None)
     monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)

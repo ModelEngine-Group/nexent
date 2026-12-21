@@ -637,6 +637,7 @@ def _published_workbench_aidp_catalog(row):
             connection.exec_driver_sql(
                 "CREATE TABLE nexent.ag_tool_instance_t (tool_instance_id INT, agent_id INT, version_no INT, "
                 "tenant_id TEXT, enabled BOOLEAN, delete_flag TEXT, tool_id INT, params JSON, "
+                "is_skill_dependency_only BOOLEAN DEFAULT FALSE, "
                 "user_id TEXT, create_time TIMESTAMP, update_time TIMESTAMP, created_by TEXT, updated_by TEXT)"
             )
             connection.exec_driver_sql(
@@ -1537,7 +1538,7 @@ async def _assert_resume_over_signed_http(monkeypatch):
         def __init__(self, tenant_id, user_id, conversation_id, requested_run_id):
             assert (tenant_id, user_id, conversation_id, requested_run_id) == ("tenant-a", "user-a", 42, run_id)
 
-        def replay(self, after_id):
+        async def replay(self, after_id):
             reads.append(after_id)
             if after_id == START:
                 return (
@@ -1552,7 +1553,7 @@ async def _assert_resume_over_signed_http(monkeypatch):
                 [("2-0", {"kind": "chunk", "data": "data: replay\n\n"})],
             )
 
-        def run_state(self):
+        async def run_state(self):
             return "2-0", "running", False
 
         async def wait(self, after_id):
@@ -1564,7 +1565,7 @@ async def _assert_resume_over_signed_http(monkeypatch):
 
     monkeypatch.setattr(resume, "_control_io", control_io)
     monkeypatch.setattr(resume, "runtime_state_service", SimpleNamespace(enabled=True))
-    monkeypatch.setattr(resume, "RunJournal", Journal)
+    monkeypatch.setattr(resume, "AsyncRunJournal", Journal)
     monkeypatch.setattr(
         resume, "conversation_belongs_to",
         lambda conversation_id, *, user_id, tenant_id: (conversation_id, user_id, tenant_id) == (42, "user-a", "tenant-a"),
@@ -1668,7 +1669,7 @@ async def _assert_run_lifecycle_over_signed_http(monkeypatch):
             assert (tenant_id, user_id, conversation_id) == ("tenant-a", "user-a", 42)
             self.run_id = run_id
 
-        def run_state(self, request_stop=False):
+        async def run_state(self, request_stop=False):
             event, status = states[self.run_id]
             if request_stop and status in {"running", "starting"}:
                 requested.add(self.run_id)
@@ -1679,7 +1680,7 @@ async def _assert_run_lifecycle_over_signed_http(monkeypatch):
 
     monkeypatch.setattr(resume, "_control_io", control_io)
     monkeypatch.setattr(resume, "read_execution", lambda *args, **kwargs: None)
-    monkeypatch.setattr(resume, "RunJournal", Journal)
+    monkeypatch.setattr(resume, "AsyncRunJournal", Journal)
     monkeypatch.setattr(resume, "runtime_state_service", SimpleNamespace(enabled=True))
     monkeypatch.setattr(
         resume, "conversation_belongs_to",
@@ -1731,6 +1732,7 @@ async def test_runtime_public_stop_receives_gateway_identity(monkeypatch):
     ))
     monkeypatch.setattr(agent_stop, "stop_queued_turn", lambda actor, run_id: False)
     monkeypatch.setattr(agent_stop, "stop_run", stopped)
+    monkeypatch.setattr(agent_stop, "stop_queued_turn", lambda actor, run_id: False)
     public = FastAPI()
     public.include_router(agent_stop.router, prefix="/api")
     public.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
@@ -1833,21 +1835,21 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             assert run_id == reference.run_id
             self.retain_for_projection = retain_for_projection
 
-        def acknowledge_projection(self):
+        async def acknowledge_projection(self):
             assert len(persisted) == 1
 
-        def start(self):
+        async def start(self):
             assert self.retain_for_projection
             journal_events.append((START, {"kind": "start"}))
 
-        def append(self, index, data):
+        async def append(self, index, data):
             journal_events.append((f"{index}-0", {"kind": "chunk", "data": data}))
 
-        def repair_terminal(self, status):
+        async def repair_terminal(self, status):
             journal_events.append((f"{len(journal_events)}-0", {"kind": "terminal", "status": status}))
             finished.set()
 
-        def replay(self, after_id):
+        async def replay(self, after_id):
             index = next(i for i, (event_id, _) in enumerate(journal_events) if event_id == after_id)
             return [journal_events[index]], journal_events[index + 1:], journal_events[-1:]
 
@@ -2028,7 +2030,8 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
 
     monkeypatch.setattr(prepared_run, "mark_running", mark_running)
     monkeypatch.setattr(prepared_run, "finish_execution", lambda _identity, status: status == "completed")
-    monkeypatch.setattr(prepared_run, "stop_requested", lambda _identity: False)
+    monkeypatch.setattr(prepared_run, "run_blocking", control_io)
+    monkeypatch.setattr(prepared_run, "_wait_for_stop", lambda _identity: asyncio.Event().wait())
     monkeypatch.setattr(prepared_run, "load_prepared_run", hydrate)
     monkeypatch.setattr(prepared_run, "agent_run", runner)
     monkeypatch.setattr(resume, "conversation_belongs_to", owns)
@@ -2042,7 +2045,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     monkeypatch.setattr(resume, "_control_io", control_io)
     for module in (prepared_run, resume):
         monkeypatch.setattr(module, "runtime_state_service", SimpleNamespace(enabled=True))
-        monkeypatch.setattr(module, "RunJournal", Journal)
+        monkeypatch.setattr(module, "AsyncRunJournal", Journal)
 
     runtime = FastAPI(root_path="/api")
     runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
@@ -2181,6 +2184,8 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             'data: {"type":"final_answer","content":"answer"}\n\n'
         )
         assert body.endswith(f'id: {reference.run_id}:8\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
+        assert '"type":"turn_metrics_pending"' in body
+        assert body.endswith(f'id: {reference.run_id}:8\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
         assert "absolute_path" not in body and '"type":"file_artifact"' in body
 
         def sign_outputs(artifacts):
@@ -2197,6 +2202,9 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         monkeypatch.setattr(turn_store, "pending_turn", lambda *_: None)
         monkeypatch.setattr(agentos_events, "enrich_file_uploads_with_presigned_urls", sign_outputs)
         monkeypatch.setattr(agentos_events, "run_blocking", control_io)
+        # This automation run has no pending browser turn or persisted browser metrics.
+        monkeypatch.setattr(prepared_turn, "read_turn_metrics", lambda *_: None)
+        monkeypatch.setattr(prepared_turn, "find_pending_turn", AsyncMock(return_value=None))
         monkeypatch.setattr(conversation_run, "get_current_user_id", lambda token: (actor.user_id, token))
         management = FastAPI()
         management.include_router(conversation_run.router)
@@ -2238,7 +2246,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         monkeypatch.setattr(resume, "read_execution", lambda run_id, user, tenant, cid, **_: {
             "conversation_id": cid, "status": "completed", "cancellation_requested": False,
         } if (run_id, user, tenant, cid) == (reference.run_id, actor.user_id, actor.tenant_id, 42) else None)
-        monkeypatch.setattr(Journal, "run_state", lambda self: (journal_events[-1][0], "completed", False), raising=False)
+        monkeypatch.setattr(Journal, "run_state", AsyncMock(return_value=(journal_events[-1][0], "completed", False)), raising=False)
         task["agent_id"] = 99
         await automation.AgentAutomationRunner().recover_prepared_run(stored_run.copy())
         assert stored_run["assistant_message_id"] == 77 and stored_run["status"] == "SUCCEEDED"
@@ -2265,6 +2273,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         assert [(unit["unit_index"], unit["unit_content"]) for unit in batch["message_units"][1:4]] == [
             (1, search.result), (2, "step"), (3, "answer"),
         ]
+        assert json.loads(batch["message_units"][4]["unit_content"])["run_id"] == reference.run_id
 
         denied = await agentos.resume(cursor, "user-b", actor.tenant_id)
         assert denied.status_code == 404
@@ -2278,7 +2287,7 @@ async def _assert_prepared_planning_over_signed_http(monkeypatch, tmp_path):
     from unittest.mock import Mock
 
     from contracts.model.selection import model_record_revision
-    from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
+    from infrastructure.redis.plan_repo import PlanRepo
     from runtime.agentos.prepared import run as prepared_run
 
     principal = ServicePrincipal("planning-user", "planning-tenant")
@@ -2757,10 +2766,10 @@ async def _assert_public_prepared_turn_over_signed_http(
             assert owned(cid, user_id=user_id, tenant_id=tenant_id) and run_id == reference.run_id
             assert "confirm" in calls
 
-        def acknowledge_projection(self):
+        async def acknowledge_projection(self):
             calls.append("acknowledge")
 
-        def replay(self, anchor):
+        async def replay(self, anchor):
             assert anchor == START
             terminal = ("2-0", {"kind": "terminal", "status": "completed"})
             return [(START, {"kind": "start"})], [
@@ -2850,7 +2859,7 @@ async def _assert_public_prepared_turn_over_signed_http(
     monkeypatch.setattr(resume, "conversation_belongs_to", owned)
     monkeypatch.setattr(resume, "active_execution", lambda *_: None)
     monkeypatch.setattr(resume, "runtime_state_service", SimpleNamespace(enabled=True))
-    monkeypatch.setattr(resume, "RunJournal", Journal)
+    monkeypatch.setattr(resume, "AsyncRunJournal", Journal)
 
     runtime = FastAPI(root_path="/api")
     runtime.add_middleware(AgentOSMiddleware)
@@ -3146,7 +3155,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from management.services.agent.preparation import evaluation_snapshot, run as compile_run
     from management.services.model.run import controls as run_controls
     from nexent.core.agents.orchestration import entry as sdk_runner
-    from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
+    from infrastructure.redis.plan_repo import PlanRepo
     from nexent.core.concurrency import LanePolicy, ThreadManager
     from nexent.monitor import get_agent_monitoring_context
     from runtime.agentos.debug import ownership as debug_lifecycle
@@ -3976,7 +3985,7 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
         assert (ref, user, tenant) == (reference, actor.user_id, actor.tenant_id)
         assert request.model_id == 7 and request.enable_automation_tool is False
         assert request.tool_params.agents["root"].tools == {"search": {"top_k": 5}}
-        assert options == {"current_user_message_id": 23}
+        assert options == {"current_user_message_id": 23, "automation_execution": True}
         return None if mode == "unsupported" else snapshot
 
     async def project(client, ref, row):

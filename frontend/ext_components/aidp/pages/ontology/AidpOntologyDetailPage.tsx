@@ -105,16 +105,6 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
     refreshDetail();
   }, [domainId, queryClient, refreshDetail, scope.key]);
 
-  const refreshBindings = useCallback(() => {
-    void queryClient.invalidateQueries({
-      queryKey: [...scope.key, "ontology-bindings", domainId],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: [...scope.key, "ontology-entities", domainId],
-    });
-    refreshDetail();
-  }, [domainId, queryClient, refreshDetail, scope.key]);
-
   const domain: AidpOntologyDomain | undefined = query.data;
 
   useEffect(() => {
@@ -334,7 +324,7 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                 <AidpOntologyBindingsTab
                   domainId={domainId}
                   boundKbCount={domain.bound_kb_count}
-                  onChanged={refreshBindings}
+                  onChanged={refreshEntities}
                 />
               )}
               {activeTab === "tasks" && <AidpOntologyTasksTab />}

@@ -6,6 +6,7 @@ import json
 
 from agentos.protocol import LocalSearchOverrides
 from contracts.constants import environment
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from tools.local.aidp import shared_aidp_parameters
 from nexent.core.agents.contracts.config import ToolConfig
 
@@ -135,6 +136,9 @@ def local_tool_revision(tenant_id: str, agent_id: int, version_no: int, row: dic
     if "workbench_skill_ids" in row:
         identity = row["workbench_skill_ids"]
         key_scope = b"nexent/agentos/local-sdk-tool/workbench/v1"
+        if row.get("shared_tool_mount"):
+            identity = [identity, row.get("tool_instance_id")]
+            key_scope = b"nexent/agentos/local-sdk-tool/workbench/shared/v1"
     elif "skill_instance_ids" in row:
         identity = sorted(row["skill_instance_ids"])
         key_scope = b"nexent/agentos/local-sdk-tool/v2"
@@ -151,7 +155,7 @@ def local_tool_revision(tenant_id: str, agent_id: int, version_no: int, row: dic
 
 def apply_local_parameter_overrides(tool: ToolConfig, parameters: dict) -> ToolConfig:
     """Retain the compiler's run-language and shared-AIDP ownership rules."""
-    params = {**tool.params, **parameters}
+    params = {**tool.params, **storage_knowledge_params(knowledge_tool_name(tool.name, tool.class_name), parameters)}
     canonical = LOCAL_SDK_CLASS_NAMES.get(tool.class_name)
     if canonical == "deepseek_search":
         params.pop("localization", None)

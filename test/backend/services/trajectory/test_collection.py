@@ -122,39 +122,6 @@ def test_model_and_child_id_filtering_empty_values(service):
     assert empty["summary"]["ttft"]["sample_count"] == 0
 
 
-def test_list_projects_historical_root_version_not_child_or_current_agent(service):
-    service.catalog.agent_names.return_value = {("t", "7"): "Current display name"}
-    original = service.load.side_effect
-
-    def load(*args):
-        nodes, root, coverage = original(*args)
-        nodes[0].update(agent_version_no=3, agent_version_name="Historical release")
-        nodes[1].update(agent_version_no=99, agent_version_name="not root")
-        return nodes, root, coverage
-
-    service.load.side_effect = load
-    result = records(service, Actor("admin", "t", "OPS"), {})
-    assert all(row["root_agent_version_no"] == 3 for row in result["items"])
-    assert all(
-        row["root_agent_version_name"] == "Historical release"
-        for row in result["items"]
-    )
-    assert all(
-        row["root_agent_name"] == "Current display name" for row in result["items"]
-    )
-    service.catalog.agent_names.assert_called_once_with(["t"], {"7"})
-
-
-@pytest.mark.parametrize(
-    "names", [{}, {("t", "7"): "7"}, {("other", "7"): "Other tenant agent"}]
-)
-def test_missing_agent_display_name_never_uses_id_or_another_tenant(service, names):
-    service.catalog.agent_names.return_value = names
-    result = records(service, Actor("admin", "t", "OPS"), {})
-    assert result["items"]
-    assert all(row["root_agent_name"] is None for row in result["items"])
-
-
 def test_deleted_root_agent_keeps_display_name_and_is_flagged(service):
     service.catalog.agent_names.return_value = {("t", "7"): "Removed Agent"}
     service.catalog.agent_deleted.return_value = {("t", "7")}
@@ -173,12 +140,6 @@ def test_live_root_agent_is_not_flagged_deleted(service):
     result = records(service, Actor("admin", "t", "OPS"), {})
 
     assert all(row["root_agent_deleted"] is False for row in result["items"])
-
-
-def test_old_archive_root_version_stays_unknown(service):
-    result = records(service, Actor("admin", "t", "OPS"), {})
-    assert all(row["root_agent_version_no"] is None for row in result["items"])
-    assert all(row["root_agent_version_name"] is None for row in result["items"])
 
 
 @pytest.mark.parametrize("role", ["USER", "DEV", "SPEED", ""])

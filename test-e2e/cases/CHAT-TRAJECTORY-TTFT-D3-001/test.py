@@ -4,6 +4,7 @@
 import asyncio
 import json
 import math
+import os
 import threading
 import time
 from contextlib import contextmanager
@@ -11,8 +12,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
-from nexent.monitor.trajectory.store import TrajectoryFileStore
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest
 from nexent.core.model_service.http_sender import HttpRequestSender
@@ -29,6 +28,11 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF
 from shared.model_service_profiles import resolved_profile_for_test
+
+from nexent.monitor.trajectory.bodies import inline_chunks
+from nexent.monitor.trajectory.io import Directory
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 
 pytestmark = [pytest.mark.case_id('CHAT-TRAJECTORY-TTFT-D3-001'), pytest.mark.stage('D3')]
 
@@ -73,16 +77,33 @@ def attrs(span):
     return values
 
 
+def portable_lines(path):
+    """Resolve archived body references before comparing the original provider payloads."""
+    with Directory(os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)) as directory, path.open('rb') as source:
+        chunks = inline_chunks(directory, source.fileno(), path.stat().st_size, lambda **_: None)
+        return b''.join(chunks).splitlines()
+
+
 def spans(capture):
     assert capture.processor.force_flush(3000)
-    return [span for path in capture.root.rglob('*.otlp.jsonl') for line in path.read_text().splitlines()
+    return [span for path in capture.root.rglob('*.otlp.jsonl') for line in portable_lines(path)
             for resource in json.loads(line)['resourceSpans'] for scope in resource['scopeSpans']
             for span in scope['spans'] if span['name'] != 'nexent.trajectory.fragment']
 
 
+REASONING_DELTAS = {
+    'reasoning': {'reasoning_content': '思考'},
+    'reasoning_alias': {'reasoning': '思考'},
+    'reasoning_details': {'reasoning_details': [{'type': 'reasoning.text', 'text': '思考'}]},
+    'reasoning_summary': {'reasoning_details': [{'type': 'reasoning.summary', 'summary': '摘要'}]},
+}
+
+
 @contextmanager
-def provider(mode):
+def provider(mode, sent=None):
     requests = []
+    if sent is None:
+        sent = {}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -125,13 +146,27 @@ def provider(mode):
 
             emit({'role': 'assistant', 'content': ''})
             emit(usage={'prompt_tokens': 2, 'completion_tokens': 0, 'total_tokens': 2})
+            if mode in REASONING_DELTAS:
+                emit({'reasoning': '', 'reasoning_details': [
+                    {'type': 'reasoning.text', 'text': ''}, {'type': 'reasoning.encrypted', 'data': 'opaque'},
+                ]})
+                time.sleep(0.025)
+                sent['reasoning'] = time.time_ns()
+                emit(REASONING_DELTAS[mode])
+                time.sleep(0.2)
+                sent['answer'] = time.time_ns()
+                emit({'content': 'final'})
+                emit(finish='stop')
+                self.wfile.write(b'data: [DONE]\n\n')
+                self.wfile.flush()
+                return
             if mode != 'retry_empty':
                 emit({'tool_calls': [{'index': 0, 'id': 'call', 'type': 'function',
                                        'function': {'name': 'unused', 'arguments': ''}}]})
             time.sleep(0.025)
             if mode != 'empty':
                 first_empty = mode == 'retry_empty' and len(requests) == 1
-                delta = {'reasoning_content': '思考'} if mode == 'reasoning' or first_empty else (
+                delta = {'reasoning_content': '思考'} if first_empty else (
                     {'tool_calls': [{'index': 0, 'function': {'arguments': '{}'}}]} if mode == 'tool_delta'
                     else {'content': 'answer'}
                 )
@@ -193,9 +228,13 @@ async def invoke(capture, base, entry, *, streaming=True, attempts=1, empty_poli
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('entry', ['sync', 'async', 'legacy'])
-@pytest.mark.parametrize('mode,basis', [('content', 'content'), ('reasoning', 'reasoning'), ('tool_delta', 'tool_delta')])
+@pytest.mark.parametrize('mode,basis', [
+    ('content', 'content'), ('tool_delta', 'tool_delta'),
+    *((mode, 'reasoning') for mode in REASONING_DELTAS),
+])
 async def test_ttft_semantic_output_reaches_file(capture, entry, mode, basis):
-    with provider(mode) as (base, requests):
+    sent = {}
+    with provider(mode, sent) as (base, requests):
         with capture.tracer.start_as_current_span('agent.run'):
             answer = await invoke(capture, base, entry)
             with capture.tracer.start_as_current_span('unused-tool', attributes={'openinference.span.kind': 'TOOL'}):
@@ -215,6 +254,9 @@ async def test_ttft_semantic_output_reaches_file(capture, entry, mode, basis):
     assert values['llm.ttft_basis'] == basis
     first = [event for event in model['events'] if event['name'] == 'first_token_received']
     assert len(first) == 1 and attrs(first[0])['llm.time_to_first_token'] == seconds
+    if mode in REASONING_DELTAS:
+        assert answer == 'final'
+        assert sent['reasoning'] <= int(first[0]['timeUnixNano']) < sent['answer']
     assert all('llm.ttft_ms' not in attrs(span) for span in saved if span not in models)
     histogram = capture.reader.get_metrics_data().resource_metrics[0].scope_metrics[0].metrics[0].data.data_points[0]
     assert histogram.count == 1 and histogram.sum == seconds

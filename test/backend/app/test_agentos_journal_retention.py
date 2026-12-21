@@ -2,7 +2,7 @@
 """Verify journal retention writes and scoped projection acknowledgment."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -40,7 +40,7 @@ def test_journal_limits_depend_on_projection_retention(mocker, retain_for_projec
 async def test_acknowledgment_uses_the_authenticated_run_scope(mocker, store_error):
     reference = AgentRunReference(conversation_id=12, run_id="a" * 32)
     actor = ServicePrincipal("owner", "tenant")
-    journal = mocker.Mock()
+    journal = AsyncMock()
     if store_error:
         journal.acknowledge_projection.side_effect = RedisError("unavailable")
     owned = mocker.patch.object(resume, "_owned_journal", return_value=journal)

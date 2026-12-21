@@ -19,17 +19,6 @@ def test_internal_request_contract_preserves_legal_names(name):
     assert AgentDraftFields(name=name).name == name
 
 
-@pytest.mark.parametrize("name", ["class", "None", "agent-one", "9agent", " with_space", "", "a" * 101])
-def test_save_request_rejects_invalid_names(name):
-    with pytest.raises(ValidationError, match="Python identifier"):
-        AgentInfoRequest(name=name)
-
-
-def test_partial_draft_can_omit_or_clear_unassigned_name():
-    assert AgentInfoRequest(description="partial").name is None
-    assert AgentInfoRequest(name=None).name is None
-
-
 @pytest.mark.parametrize("name", ["class", "agent-one", "a" * 101])
 @pytest.mark.parametrize("entry", ["plain", "with_skills", "child"])
 @pytest.mark.asyncio

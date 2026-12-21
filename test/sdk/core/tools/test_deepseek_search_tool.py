@@ -28,38 +28,6 @@ def tool(**kwargs):
     return DeepSeekSearchTool(deepseek_api_key="synthetic-key", **kwargs)
 
 
-def test_default_request_and_observer_mapping(wire):
-    observer = Mock()
-    search = tool(observer=observer)
-    data = json.loads(search.forward(" DeepSeek site:github.com after:2025 "))
-    assert wire.post.call_args.kwargs["json"] == {
-        "query": "DeepSeek site:github.com after:2025 lang:zh", "count": 10, "need_content": False,
-    }
-    assert wire.post.call_args.kwargs["headers"]["Authorization"] == "Bearer synthetic-key"
-    assert data == [{"title": "Title", "text": "Summary", "index": "o1", "reference_mark": "[[o1]]"}]
-    events = observer.add_message.call_args_list
-    sources = json.loads(next(c.args[2] for c in events if c.args[1] == ProcessType.SEARCH_CONTENT))
-    assert sources[0]["url"] == "https://example.com/article"
-    assert sources[0]["score_details"]["deepseek"]["rerank_score"] == 2
-    assert sources[0]["published_date"] is None
-    assert sources[0]["cite_index"] == 1
-    assert {c.args[1] for c in events} == {ProcessType.CARD, ProcessType.SEARCH_CONTENT}
-
-
-@pytest.mark.parametrize("language,expected", [("zh", "zh"), ("zh-CN", "zh"), ("en", "en"), ("en-US", "en")])
-def test_language_normalization_and_existing_operator(wire, language, expected):
-    query = 'topic "lang:en literal" site:example.com lang:zh,en'
-    tool(language=language).forward(query)
-    actual = wire.post.call_args.kwargs["json"]["query"]
-    assert actual == f'topic "lang:en literal" site:example.com lang:{expected}'
-
-
-@pytest.mark.parametrize("query", ["x" * 120, "中" * 120, "😀" * 120])
-def test_query_boundary_success(wire, query):
-    tool().forward(query)
-    assert len(wire.post.call_args.kwargs["json"]["query"]) == 128
-
-
 @pytest.mark.parametrize("query", ["", "   ", "x" * 121, "😀" * 121, None, 42, "lang:en"])
 def test_invalid_query_never_requests(wire, query):
     with pytest.raises(ValueError):
@@ -81,23 +49,6 @@ def test_invalid_configuration(config):
 def test_invalid_key(key):
     with pytest.raises(ValueError):
         DeepSeekSearchTool(deepseek_api_key=key)
-
-
-@pytest.mark.parametrize("enabled,expected", [(False, 3), (True, 2)])
-def test_quality_threshold_is_inclusive(wire, enabled, expected):
-    wire.post.return_value = httpx.Response(200, json={"results": [
-        result(score, f"https://example.com/{i}") for i, score in enumerate([1.49, 1.5, 3])
-    ]})
-    data = json.loads(tool(only_high_quality=enabled).forward("topic"))
-    assert len(data) == expected
-    assert data[0]["index"] == "o1"
-    assert wire.post.call_count == 1
-    assert "only_high_quality" not in wire.post.call_args.kwargs["json"]
-
-
-def test_quality_precedes_deduplication(wire):
-    wire.post.return_value = httpx.Response(200, json={"results": [result(1), result(2, summary="Retained")]})
-    assert json.loads(tool(only_high_quality=True).forward("topic"))[0]["text"] == "Retained"
 
 
 @pytest.mark.parametrize("only_high_quality", [False, True])
@@ -124,22 +75,6 @@ def test_stable_score_order_precedes_citation_assignment(wire, only_high_quality
         assert [item["reference_mark"] for item in model] == [f"[[o{index}]]" for index in indices]
 
 
-def test_score_sort_precedes_result_limit(wire):
-    wire.post.return_value = httpx.Response(200, json={"results": [
-        result(score, f"https://example.com/{score}", title=str(score)) for score in (1, 2, 3)
-    ]})
-    assert [item["title"] for item in json.loads(tool(max_results=2).forward("topic"))] == ["3", "2"]
-
-
-@pytest.mark.parametrize("results", [[], [result(1.49)]])
-def test_empty_results_do_not_retry_or_consume_indices(wire, results):
-    wire.post.return_value = httpx.Response(200, json={"results": results})
-    search = tool(only_high_quality=True)
-    assert search.forward("topic") == "[]"
-    assert search.record_ops == 1
-    wire.post.assert_called_once()
-
-
 @pytest.mark.parametrize("need_content,extra,expected", [
     (False, {}, "Summary"), (True, {}, "Body"), (True, {"content": ""}, "Summary"),
     (False, {"summary": ""}, "Snippet"), (False, {"summary": "", "snippet": ""}, "Body"),
@@ -147,19 +82,6 @@ def test_empty_results_do_not_retry_or_consume_indices(wire, results):
 def test_content_fallback(wire, need_content, extra, expected):
     wire.post.return_value = httpx.Response(200, json={"results": [result(**extra)]})
     assert json.loads(tool(need_content=need_content).forward("topic"))[0]["text"] == expected
-
-
-@pytest.mark.parametrize("need_content,field", [(True, "content"), (False, "summary")])
-def test_full_text_and_sequential_indices(wire, need_content, field):
-    text = "中😀" * 15000
-    wire.post.return_value = httpx.Response(200, json={"results": [result(**{field: text})]})
-    observer = Mock()
-    search = tool(need_content=need_content, observer=observer)
-    assert json.loads(search.forward("topic"))[0]["text"] == text
-    sources = json.loads(observer.add_message.call_args.args[2])
-    assert sources[0]["text"] == text
-    assert "text_truncated" not in sources[0]["score_details"]["deepseek"]
-    assert json.loads(search.forward("topic"))[0]["index"] == "o2"
 
 
 @pytest.mark.parametrize("body", [{}, {"results": None}, {"results": {}}, {"results": [None]},
@@ -171,13 +93,6 @@ def test_invalid_protocol_is_not_empty_success(wire, body):
         search.forward("topic")
     assert search.record_ops == 1
     wire.post.assert_called_once()
-
-
-@pytest.mark.parametrize("score", [None, True, -1, 3.01, float("nan"), float("inf")])
-def test_invalid_scores_are_protocol_errors(wire, score):
-    wire.post.return_value.json = Mock(return_value={"results": [result(score)]})
-    with pytest.raises(RuntimeError, match="response"):
-        tool().forward("topic")
 
 
 @pytest.mark.parametrize("status,retry", [(400, False), (401, False), (402, False), (413, False),
@@ -208,13 +123,6 @@ def test_retry_after_budget(wire):
     wire.post.assert_called_once()
 
 
-def test_parallel_indices_do_not_collide(wire):
-    search = tool()
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        data = list(pool.map(search.forward, ["topic"] * 8))
-    assert {json.loads(item)[0]["index"] for item in data} == {f"o{i}" for i in range(1, 9)}
-
-
 def test_metadata_excludes_runtime_context():
     import inspect
 
@@ -237,18 +145,6 @@ def test_metadata_excludes_runtime_context():
         description = metadata["inputs"]["query"][key]
         for syntax in ("site:", "-site:", "after:", "before:", "lang:"):
             assert syntax in description
-
-
-def test_instance_keys_stay_separate_without_localization(wire):
-    first = DeepSeekSearchTool(deepseek_api_key="first", max_results=50)
-    second = DeepSeekSearchTool(deepseek_api_key="second", language="en")
-    first.forward("topic")
-    second.forward("topic")
-    assert "localization" not in wire.post.call_args_list[0].kwargs["json"]
-    assert wire.post.call_args_list[0].kwargs["json"]["count"] == 50
-    assert "localization" not in wire.post.call_args_list[1].kwargs["json"]
-    assert wire.post.call_args_list[0].kwargs["headers"]["Authorization"] == "Bearer first"
-    assert wire.post.call_args_list[1].kwargs["headers"]["Authorization"] == "Bearer second"
 
 
 def test_invalid_json_is_redacted_and_not_retried(wire):

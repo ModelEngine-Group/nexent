@@ -30,6 +30,7 @@ from nexent.monitor.trajectory.store import (
     TrajectoryFileStore,
     component,
 )
+from nexent.monitor.agent_core import recorded_core
 
 from .archive import storage_error
 from .nodes import attributes, build_nodes
@@ -390,6 +391,7 @@ def import_archive(stream, *, limits=None):
                     )
                 } | {
                     "round_no": run["turn_no"],
+                    "core_type": recorded_core(run.get("core_type")),
                     "availability": state,
                     "matches_filters": True,
                 }
@@ -418,6 +420,7 @@ def import_archive(stream, *, limits=None):
                             ),
                             conversation_id=meta["conversation_id"],
                             complete=state == "available",
+                            run_core_type=execution["core_type"],
                             check=budget.check,
                             defer_previews=True,
                         )

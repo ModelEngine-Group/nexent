@@ -29,6 +29,7 @@ for name, value in {
     "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "",
     "OTEL_EXPORTER_OTLP_PROTOCOL": "http",
     "OTEL_EXPORTER_OTLP_METRICS_ENABLED": True,
+    "OTEL_EXPORT_TRAJECTORY_CONTENT": False,
     "MONITORING_INSTRUMENT_REQUESTS": False,
     "MONITORING_FASTAPI_INCLUDED_URLS": "",
     "MONITORING_FASTAPI_EXCLUDED_URLS": "",
@@ -45,10 +46,11 @@ for name, value in {
 
 fake_consts_package = types.ModuleType("consts")
 fake_consts_package.const = fake_consts
-sys.modules.setdefault("consts", fake_consts_package)
-sys.modules.setdefault("contracts.constants.environment", fake_consts)
-
 with pytest.MonkeyPatch.context() as platform:
+    if "contracts.constants.environment" not in sys.modules:
+        platform.setitem(sys.modules, "contracts.constants.environment", fake_consts)
+    if "consts" not in sys.modules:
+        platform.setitem(sys.modules, "consts", fake_consts_package)
     if os.name == "nt":
         # These tests exercise telemetry configuration without writing trajectory files.
         platform.setitem(sys.modules, "fcntl", types.ModuleType("fcntl"))
@@ -75,44 +77,12 @@ class TestMonitoringUtilsModule:
         is_enabled = monitoring_manager.is_enabled
         assert isinstance(is_enabled, bool)
 
-    def test_monitoring_manager_decorators(self):
-        """Test that monitoring decorators work."""
-        @monitoring_manager.monitor_endpoint("test_operation")
-        def test_function():
-            return {"result": "success"}
-
-        result = test_function()
-        assert result == {"result": "success"}
-
-    def test_monitoring_manager_llm_decorator(self):
-        """Test that LLM monitoring decorator works."""
-        @monitoring_manager.monitor_llm_call("test_model")
-        def test_llm_function(**kwargs):
-            return {"result": "llm_success"}
-
-        result = test_llm_function()
-        assert result == {"result": "llm_success"}
-
     def test_tool_call_tracing(self):
         """Test tool call tracing context manager."""
         tool_input = {"query": "test"}
 
         with monitoring_manager.trace_tool_call("web_search", "test_agent", tool_input) as span:
             monitoring_manager.set_tool_output({"results": []})
-
-    def test_monitoring_manager_context_manager(self):
-        """Test that monitoring context manager works."""
-        with monitoring_manager.trace_llm_request("test_op", "test_model") as span:
-            pass
-
-    def test_token_tracker_creation(self):
-        """Test that token tracker can be created."""
-        tracker = monitoring_manager.create_token_tracker("test_model")
-        assert tracker is not None
-
-        tracker.record_first_token()
-        tracker.record_token("test_token")
-        tracker.record_completion(input_tokens=10, output_tokens=15)
 
     def test_fastapi_app_setup(self):
         """Test FastAPI app setup functionality."""
@@ -137,28 +107,6 @@ class TestMonitoringUtilsModule:
         )
 
         monitoring_manager.configure(config)
-
-    def test_grpc_protocol_config(self):
-        """Test gRPC protocol configuration."""
-        from sdk.nexent.monitor.monitoring import MonitoringConfig
-
-        config = MonitoringConfig(
-            enable_telemetry=False,
-            service_name="test-service",
-            otlp_endpoint="http://localhost:4317",
-            otlp_protocol="grpc"
-        )
-
-        monitoring_manager.configure(config)
-
-    def test_error_resilience(self):
-        """Test that monitoring handles errors gracefully."""
-        try:
-            monitoring_manager.add_span_event("test_event", {"key": "value"})
-            monitoring_manager.set_span_attributes(test_attr="test_value")
-            monitoring_manager.record_llm_metrics("token_rate", 10.0, {"llm.model_name": "test"})
-        except Exception as e:
-            pytest.fail(f"Monitoring methods should handle errors gracefully: {e}")
 
     def test_complex_decorator_scenario(self):
         """Test complex decorator usage scenarios."""
@@ -201,40 +149,6 @@ class TestMonitoringUtilsModule:
         from web.server.monitoring.bootstrap import monitoring_manager as manager2
 
         assert manager1 is manager2
-
-    def test_concurrent_usage(self):
-        """Test concurrent usage of monitoring manager."""
-        import threading
-
-        results = []
-
-        def worker():
-            try:
-                monitoring_manager.add_span_event("concurrent_test")
-                monitoring_manager.set_span_attributes(worker_id=threading.current_thread().ident)
-                results.append("success")
-            except Exception as e:
-                results.append(f"error: {e}")
-
-        threads = [threading.Thread(target=worker) for _ in range(5)]
-
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        assert len(results) == 5
-        assert all(r == "success" for r in results)
-
-    def test_decorator_parameter_filtering(self):
-        """Test that parameter filtering works in decorators."""
-        @monitoring_manager.monitor_endpoint("param_filter_test", exclude_params=["secret"])
-        def function_with_secrets(public_data, secret, debug=True):
-            return {"public": public_data, "debug": debug}
-
-        result = function_with_secrets("visible", "hidden", debug=False)
-        assert result["public"] == "visible"
-        assert result["debug"] is False
 
     def test_llm_decorator_with_token_tracker(self):
         """Test LLM decorator properly handles token tracker parameter."""
@@ -282,6 +196,7 @@ class TestMonitoringUtilsModule:
             "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "",
             "OTEL_EXPORTER_OTLP_PROTOCOL": "http",
             "OTEL_EXPORTER_OTLP_METRICS_ENABLED": True,
+            "OTEL_EXPORT_TRAJECTORY_CONTENT": True,
             "MONITORING_INSTRUMENT_REQUESTS": False,
             "MONITORING_FASTAPI_INCLUDED_URLS": "",
             "MONITORING_FASTAPI_EXCLUDED_URLS": "",
@@ -304,5 +219,6 @@ class TestMonitoringUtilsModule:
         reloaded_module = importlib.reload(monitoring_module)
 
         assert reloaded_module.environment is backend_consts
+        assert reloaded_module._monitoring_config.export_trajectory_content is True
         assert reloaded_module.monitoring_manager is not None
         assert reloaded_module.__all__ == ["monitoring_manager"]

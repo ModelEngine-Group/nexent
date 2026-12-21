@@ -287,6 +287,40 @@ async def test_upload_recovery_uses_management_lane_and_returns_owned_task(monke
     assert all(call.args[1] == "nexent-config" for call in fail_uploads.call_args_list)
 
 
+@pytest.mark.parametrize("mode,distributed,expected", [
+    ("fixed_replicas", False, [call(fixed_replicas=True)]),
+    ("fixed_replicas", True, [call(fixed_replicas=True)]),
+    ("startup", False, [call()]),
+    ("startup", True, []),
+])
+def test_replica_recovery_policy(monkeypatch, mode, distributed, expected):
+    from runtime.execution import recovery
+
+    monkeypatch.setattr(recovery, "renew_execution_leases", MagicMock())
+    reclaim = MagicMock()
+    monkeypatch.setattr(recovery, "NEXENT_RECOVERY_MODE", mode)
+    monkeypatch.setattr(recovery, "uses_distributed_runtime", lambda: distributed)
+    monkeypatch.setattr(recovery, "recover_expired_executions", reclaim)
+    monkeypatch.setattr(recovery, "pending_journal_repairs", lambda: [])
+
+    recovery.reconcile_executions()
+
+    assert reclaim.call_args_list == expected
+
+
+@pytest.mark.parametrize("cancelled,expected", [(False, "failed"), (True, "stopped")])
+def test_recover_row_clears_lease_and_schedules_terminal_repair(cancelled, expected):
+    from infrastructure.rdb.agent_execution import AgentExecution, _recover_row
+
+    row = AgentExecution(status="running", agent_scope="agent:7", cancellation_requested=cancelled,
+                         lease_until=datetime.now(), journal_repair_pending=False)
+    _recover_row(MagicMock(), row)
+
+    assert row.status == expected
+    assert row.lease_until is None
+    assert row.journal_repair_pending
+
+
 def test_durable_recovery_retries_failed_redis_write_without_clearing_repair(monkeypatch):
     from redis.exceptions import ConnectionError
     from runtime.execution import recovery

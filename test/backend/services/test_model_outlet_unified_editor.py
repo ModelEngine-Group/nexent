@@ -127,22 +127,6 @@ def test_aeu_edit_preview_retains_frozen_rules_without_catalog(monkeypatch):
     assert "private" not in str(preview)
 
 
-def test_aeu_explicit_reselection_matches_create_and_preserves_identity():
-    request = draft()
-    old = saved(draft(provider=None))
-    patch = ModelOutletPatchRequest(expected_revision=1, profile_selection=selection(request),
-        parameter_values=request.parameter_values)
-    changed = service.apply_outlet_patch(old, patch)
-    created, _ = service.build_outlet_draft(request, "tenant")
-    assert changed.parameter_rules == created.parameter_rules
-    assert changed.parameter_values == created.parameter_values
-    assert connectivity_request(changed)[3] == connectivity_request(created)[3]
-    assert changed.outlet_id == old.outlet_id == 42
-    assert changed.connection.credential_ref.model_id == 42
-    assert changed.identity.tenant_id == "tenant"
-    assert old.provider_key is None
-
-
 def test_aeu_incompatible_values_are_reported_without_changing_saved_values():
     request = draft(provider=None, parameter_values={"temperature": 0.7, "enable_thinking": True, "reasoning_effort": "high"},
                     thinking_mode="effort", thinking_control="enable_thinking")

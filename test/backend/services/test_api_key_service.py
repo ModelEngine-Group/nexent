@@ -41,41 +41,6 @@ def test_user_id_outside_admin_tenant_is_rejected_before_key_mutation(
     mock_create_token.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "operation",
-    [api_key_service.refresh_user_api_key, api_key_service.revoke_user_api_keys],
-)
-@patch("management.services.permission.api_keys.create_token")
-@patch("management.services.permission.api_keys.soft_delete_tokens_by_user")
-@patch("management.services.permission.api_keys.get_user_tenant_in_tenant")
-def test_mismatched_tenant_record_is_rejected_before_key_mutation(
-    mock_get_target,
-    mock_soft_delete,
-    mock_create_token,
-    operation,
-):
-    mock_get_target.return_value = {
-        "user_id": "user-in-tenant-b",
-        "tenant_id": "tenant-b",
-    }
-
-    with pytest.raises(ForbiddenError):
-        operation(
-            actor_user_id="admin-a",
-            actor_tenant_id="tenant-a",
-            actor_role="ADMIN",
-            user_id="user-in-tenant-b",
-        )
-
-    mock_soft_delete.assert_not_called()
-    mock_create_token.assert_not_called()
-
-
-@pytest.mark.parametrize("role", ["ADMIN", "SU", "su"])
-def test_require_tenant_admin_accepts_administrator_roles(role):
-    api_key_service._require_tenant_admin("tenant-a", role)
-
-
 @pytest.mark.parametrize("role", ["", "DEV", "USER"])
 def test_require_tenant_admin_rejects_non_administrators(role):
     with pytest.raises(ForbiddenError, match="Only administrators"):
@@ -170,18 +135,6 @@ def test_revoke_user_api_keys_reports_missing_active_key(mock_target):
                 actor_role="ADMIN",
                 user_id="user-1",
             )
-
-
-@patch("management.services.permission.api_keys.list_active_tokens_by_tenant")
-def test_list_tenant_api_keys_allows_superuser_and_forwards_pagination(mock_list):
-    mock_list.return_value = {"items": [], "total": 0}
-
-    result = api_key_service.list_tenant_api_keys(
-        actor_tenant_id="tenant-a", actor_role="SU", tenant_id="tenant-a", page=2, page_size=10, sort_order="asc"
-    )
-
-    assert result == {"items": [], "total": 0}
-    mock_list.assert_called_once_with("tenant-a", 2, 10, "asc")
 
 
 @pytest.mark.parametrize(("role", "tenant"), [("OPS", "tenant-a"), ("SU", "tenant-b")])

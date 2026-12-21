@@ -199,6 +199,8 @@ async def test_automation_records_projection_before_dispatch_and_keeps_uncertain
     assert compile_snapshot.await_args.args[0].model_id == 102
     assert compile_snapshot.await_args.args[1:] == (REFERENCE, *ACTOR)
     assert compile_snapshot.await_args.kwargs["current_user_message_id"] == 31
+    assert compile_snapshot.await_args.kwargs["automation_execution"] is True
+    assert compile_snapshot.await_args.args[0].enable_automation_tool is False
     assert compile_snapshot.await_args.kwargs["owned_conversation"] == runner.get_conversation.return_value
     runner.get_conversation.assert_called_once_with(REFERENCE.conversation_id, user_id=ACTOR[0], tenant_id=ACTOR[1])
     legacy.assert_not_awaited()

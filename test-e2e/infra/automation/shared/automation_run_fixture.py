@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from shared.postgres import apply_product_postgres_env
@@ -19,6 +19,7 @@ from infrastructure.rdb import automation_execution, conversation_projection
 from infrastructure.rdb import automation_messages as messages
 from management.db.automation import repository as runs
 from infrastructure.rdb import agent_execution, conversation_state, model_records
+from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.model_record import ModelRecord
 from management.db.conversation import prepared_turn, repository as conversations
@@ -32,33 +33,38 @@ from management.db.models import (
 @pytest.fixture
 def run_store(monkeypatch):
     schema = "auto_outcome_" + uuid4().hex
-    engine = db_client.engine.execution_options(schema_translate_map={"nexent": schema})
+    base_engine = db_client.engine
+    engine = base_engine.execution_options(schema_translate_map={"nexent": schema})
     with engine.begin() as connection:
         connection.execute(CreateSchema(schema))
-        for model in (AgentInfo, ConversationRecord, ConversationMessage, ConversationMessageUnit,
+        for model in (AgentInfo, ConversationRunAdmission, ConversationRecord, ConversationMessage, ConversationMessageUnit,
                       ConversationSourceSearch, ConversationSourceImage, AgentAutomationTask, AgentAutomationRun,
                       ConversationProjectionReceipt, TrajectoryExecution, UserAccount, UserTenant, ModelRecord,
                       agent_execution.AgentExecution):
             model.__table__.create(connection)
 
-    @contextmanager
-    def sessions(db_session=None):
-        if db_session is not None:
-            yield db_session
-            return
-        with Session(engine) as session, session.begin():
-            @event.listens_for(session.connection(), "before_cursor_execute", retval=True)
-            def scope_scheduler_sql(_connection, _cursor, statement, parameters, _context, _executemany):
-                # SQLAlchemy schema translation applies to ORM queries, but the scheduler claim uses literal SQL.
-                return statement.replace("nexent.agent_automation_", f'"{schema}".agent_automation_'), parameters
+    def scope_scheduler_sql(_connection, _cursor, statement, parameters, _context, _executemany):
+        # The scheduler claim uses literal SQL, outside SQLAlchemy schema translation.
+        return statement.replace("nexent.agent_automation_", f'"{schema}".agent_automation_'), parameters
 
-            session.execute(text("SET LOCAL lock_timeout = '3s'"))
-            session.execute(text("SET LOCAL statement_timeout = '5s'"))
+    factory = sessionmaker(bind=engine)
+
+    @event.listens_for(factory, "after_begin")
+    def set_timeouts(_session, _transaction, connection):
+        connection.execute(text("SET LOCAL lock_timeout = '3s'"))
+        connection.execute(text("SET LOCAL statement_timeout = '5s'"))
+
+    @contextmanager
+    def sessions():
+        with factory.begin() as session:
             yield session
 
     for module in (messages, runs, automation_execution, conversations, conversation_projection, prepared_turn,
                    conversation_state, agent_execution, model_records):
         monkeypatch.setattr(module, "get_db_session", sessions)
+    event.listen(engine, "before_cursor_execute", scope_scheduler_sql, retval=True)
+    monkeypatch.setattr(db_client, "engine", engine)
+    monkeypatch.setattr(db_client, "session_maker", factory)
     now = datetime.now(timezone.utc)
     task_data = dict(
         tenant_id="tenant", user_id="owner", conversation_id=1, agent_id=7,
@@ -91,7 +97,8 @@ def run_store(monkeypatch):
 
         yield SimpleNamespace(sessions=sessions, task=task, new_run=new_run, rows=rows, schema=schema)
     finally:
+        event.remove(engine, "before_cursor_execute", scope_scheduler_sql)
         with engine.begin() as connection:
             connection.execute(DropSchema(schema, cascade=True))
-        with db_client.engine.connect() as connection:
+        with base_engine.connect() as connection:
             assert connection.scalar(text("SELECT to_regnamespace(:schema)"), {"schema": schema}) is None

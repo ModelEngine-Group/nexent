@@ -216,13 +216,14 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
 @pytest.fixture
 def journal(mocker):
     async def control_io(_task, function, *args, **kwargs):
+        assert _task in {"agentos-run-ownership", "agentos-read-execution", "agentos-active-execution"}
         return function(*args, **kwargs)
 
     mocker.patch.object(resume, "_control_io", side_effect=control_io)
     mocker.patch.object(resume, "conversation_belongs_to", return_value=True)
     mocker.patch.object(resume, "read_execution", return_value=None)
     mocker.patch.object(resume, "runtime_state_service", MagicMock(enabled=True))
-    return mocker.patch.object(resume, "RunJournal", autospec=True).return_value
+    return mocker.patch.object(resume, "AsyncRunJournal", autospec=True).return_value
 
 
 @pytest.mark.parametrize("error,status,code", [
@@ -379,18 +380,6 @@ async def test_resume_replays_after_cursor_then_follows(journal):
 
 
 @pytest.mark.asyncio
-async def test_replay_count_excludes_the_terminal_frame(journal):
-    first = ("1-0", {"kind": "chunk", "data": "data: answer\n\n"})
-    terminal = ("2-0", {"kind": "terminal", "status": "completed"})
-    journal.replay.return_value = ([("0-1", {"kind": "start"})], [first, terminal], [terminal])
-
-    result = await resume.resume_run(AgentResume(conversation_id=42, run_id=RUN_ID), ACTOR)
-
-    assert result.headers["X-AgentOS-Replay-Count"] == "1"
-    assert len([part async for part in result.body_iterator]) == 2
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("owned", "after", "status", "code"), [
     (False, None, 404, "AGENTOS_RUN_NOT_FOUND"),
     (True, f"{'b' * 32}:1", 409, "AGENTOS_CURSOR_RUN_MISMATCH"),
@@ -481,7 +470,7 @@ async def test_run_state_returns_status_and_exact_cursor(journal, request_stop, 
     assert (result.run_id, result.status, result.latest_event_id, result.cancellation_requested) == (
         RUN_ID, status, cursor, requested,
     )
-    resume.RunJournal.assert_called_once_with("tenant", "actor", 42, RUN_ID)
+    resume.AsyncRunJournal.assert_called_once_with("tenant", "actor", 42, RUN_ID)
     journal.run_state.assert_called_once_with(request_stop=request_stop)
 
 

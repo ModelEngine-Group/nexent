@@ -9,17 +9,16 @@ from contracts.errors.exceptions import ResourceBindingError
 from management.services.agent import configuration as service
 from permission.authorization.tool_access import ToolDenylist
 from permission.resources import denylist
+from management.services.skill import shared_tool
 
 
 @pytest.fixture
 def save_context(mocker):
+    mocker.patch.object(shared_tool, "apply_bulk_shared_bindings", return_value=(set(), set()))
     mocker.patch.object(service, "is_system_agent", return_value=False)
     mocker.patch.object(service, "_validate_agent_relationships", return_value=None)
     mocker.patch.object(service, "_normalize_agent_output_reserve")
-    mocker.patch.object(service, "search_agent_info_by_agent_id", return_value={})
-    mocker.patch.object(service, "get_user_tenant_by_user_id", return_value={})
-    mocker.patch.object(service, "roles_from_record", return_value=["ADMIN"])
-    mocker.patch.object(service, "resolve_agent_list_permission", return_value="EDIT")
+    mocker.patch.object(service, "require_agent_draft_edit", return_value={})
     mocker.patch.object(service, "build_reasoning_snapshot", return_value={})
     update = mocker.patch.object(service, "update_agent")
     write_skill = mocker.patch.object(service.skill_db, "create_or_update_skill_by_skill_info")

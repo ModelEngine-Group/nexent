@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, AsyncMock
 
 import pytest
+from unittest.mock import PropertyMock
 import pytest_asyncio
 from fastapi import HTTPException
 from agentos.errors import ConversationRunError
@@ -336,7 +337,10 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     use_workbench = kind.startswith("workbench")
     workbench_metadata = use_workbench and "metadata" in kind
     redis = object()
-    get_redis = mocker.patch.object(prepared_evaluation, "get_redis_client", return_value=redis)
+    get_redis = PropertyMock(return_value=redis)
+    mocker.patch.object(prepared_evaluation, "runtime_state_service", type(
+        "RuntimeState", (), {"enabled": True, "client": get_redis},
+    )())
     record = model_record(model_id=11, connect_status="available")
     model = create_model_config_from_record(record)
     mocker.patch("infrastructure.rdb.outlets.get_resolved_model_record", return_value=model.resolved_profile)
@@ -603,14 +607,19 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     assert prepared.resource.subagents[0].version_no == 5
     assert info.agent_config.enable_planning is planning
     if planning:
+        assert info.local_tool_context is not None
+        bound_plans = [tool for tool in info.agent_config.tools if tool.name in {"create_plan", "update_plan"}]
+        assert len(bound_plans) == 2 and all(tool.source == "langchain" for tool in bound_plans)
+        assert "local_tool_context" not in info.model_dump()
         if debug_planning:
             get_redis.assert_not_called()
             assert info.redis_client is None
         else:
             get_redis.assert_called_once_with()
-            assert info.redis_client is redis
-        bindings = [tool for tool in prepared.resource.tools if tool.tool_id in ("create_plan", "update_plan_step")]
-        assert [tool.tool_id for tool in bindings] == ["create_plan", "update_plan_step"]
+            assert info.redis_client is None
+            assert info.local_tool_context.plan_repo._redis is redis
+        bindings = [tool for tool in prepared.resource.tools if tool.tool_id in ("create_plan", "update_plan")]
+        assert [tool.tool_id for tool in bindings] == ["create_plan", "update_plan"]
         assert all(tool.version == "1" and not tool.parameters and tool.credential_ref is None for tool in bindings)
     else:
         get_redis.assert_not_called()
@@ -640,8 +649,9 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
                 assert callable(tool.metadata["create_proposal"])
                 assert "create_proposal" not in encoded
             if planning and agent is info.agent_config:
-                expected.extend(["create_plan", "update_plan_step"])
-                tools = [create_local_tool(item, observer=info.observer) for item in agent.tools[-2:]]
+                expected.extend(["create_plan", "update_plan"])
+                from nexent.core.agents.resources.tools import ToolResources
+                tools = [ToolResources.create_langchain_tool(SimpleNamespace(), item) for item in agent.tools[-2:]]
                 assert [tool.name for tool in tools] == expected[-2:]
             assert [tool.name for tool in agent.tools] == expected
             config = agent.tools[0]

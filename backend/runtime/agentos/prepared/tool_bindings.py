@@ -11,11 +11,14 @@ from infrastructure.rdb.agent_tool_records import (
 from infrastructure.rdb.skill_execution_records import read_tool_skill_pairs
 
 
+from permission.authorization.tool_access import load_tool_denylist
+
+
 def read_runtime_tool_records(agent_id: int, tenant_id: str, version_no: int = 0) -> list[dict]:
+    pairs = read_tool_skill_pairs(agent_id, version_no, tenant_id)
+    policy = load_tool_denylist(tenant_id) if any(instance.get("uses_shared_tool_config") for instance, _ in pairs) else None
     return merge_runtime_tool_records(
-        read_agent_tools(agent_id, tenant_id, version_no=version_no),
-        read_tool_skill_pairs(agent_id, version_no, tenant_id),
-        read_tool_definitions,
+        read_agent_tools(agent_id, tenant_id, version_no=version_no), pairs, read_tool_definitions, shared_policy=policy,
     )
 
 

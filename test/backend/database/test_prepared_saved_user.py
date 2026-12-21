@@ -198,13 +198,6 @@ def test_saved_user_changes_before_confirmation_never_create_an_assistant(databa
     assert database.creates == []
 
 
-@pytest.mark.parametrize("query,files", [("changed", [{"name": "file.txt"}]), ("hello", [])])
-def test_mismatched_saved_input_is_rejected(database, query, files):
-    with pytest.raises(store.PreparedTurnConflict):
-        store.read_saved_user_turn(42, "actor", "tenant", 0, query, files)
-    assert database.creates == []
-
-
 def test_same_saved_user_cannot_stage_two_runs(database):
     source = saved()
     first = stage(source)

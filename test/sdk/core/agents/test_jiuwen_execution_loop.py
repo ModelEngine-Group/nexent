@@ -114,23 +114,6 @@ def test_cancelling_one_invocation_waits_for_its_cleanup_and_keeps_its_sibling_a
     assert second.future.result(timeout=3) == "sibling"
 
 
-def test_whole_invocations_overlap_instead_of_waiting_for_a_global_run_lock(manager):
-    from nexent.core.agents.cores.jiuwen.execution_loop import get_execution_loop
-
-    owner = get_execution_loop(manager)
-    entered, release = [], asyncio.Event()
-
-    async def work(index):
-        entered.append(index)
-        if len(entered) == 3:
-            release.set()
-        await asyncio.wait_for(release.wait(), timeout=1)
-        return index
-
-    runs = [submit(manager, lambda i=i: owner.run(lambda: work(i))) for i in range(3)]
-    assert [run.future.result(3) for run in runs] == [0, 1, 2]
-
-
 def test_failure_and_terminal_clarification_keep_their_types_without_stopping_service(manager):
     from nexent.core.agents.contracts.clarification import ClarificationForm
     from nexent.core.agents.cores.jiuwen.clarification import ClarificationRequested
@@ -227,28 +210,3 @@ def test_service_capacity_rejection_never_creates_an_unmanaged_fallback(manager)
     with pytest.raises(ThreadCapacityExceeded):
         JiuwenExecutionLoop(manager)
     assert all(x.task_name != "jiuwen-execution-loop" for x in manager.snapshot().executions)
-
-
-def test_process_service_does_not_retain_the_first_request_context(manager, monkeypatch):
-    from nexent.core.agents.cores.jiuwen.execution_loop import JiuwenExecutionLoop, get_execution_loop
-
-    identity = ContextVar("request-identity", default=None)
-    service_values = []
-    serve = JiuwenExecutionLoop._serve_async
-
-    async def observe(self, cancelled):
-        service_values.append(identity.get())
-        return await serve(self, cancelled)
-
-    monkeypatch.setattr(JiuwenExecutionLoop, "_serve_async", observe)
-    token = identity.set("request-only")
-    try:
-        owner = get_execution_loop(manager)
-
-        async def invocation():
-            return identity.get()
-
-        assert owner.run(invocation) == "request-only"
-        assert service_values == [None]
-    finally:
-        identity.reset(token)

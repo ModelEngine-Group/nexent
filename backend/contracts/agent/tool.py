@@ -32,6 +32,18 @@ class ToolInstanceSearchRequest(BaseModel):
     agent_id: int
 
 
+class KnowledgeOptionsRequest(BaseModel):
+    """Match the editor to a saved connection without accepting credentials."""
+
+    agent_id: int = Field(gt=0)
+    tool_id: int = Field(gt=0)
+    provider: Literal["dify_search", "idata_search"]
+    kind: Literal["spaces", "datasets"]
+    server_url: str = Field(min_length=1)
+    provider_user: str | None = None
+    knowledge_space_id: str | None = None
+
+
 class ToolSourceEnum(Enum):
     LOCAL = "local"
     MCP = "mcp"
@@ -53,10 +65,39 @@ class ToolInfo(BaseModel):
     category: Optional[str] = None
     labels: Optional[List[str]] = None
     is_user_selectable: bool = True
+    protocol_title: Optional[str] = None
+
+
+class ToolDisplayTextEntry(BaseModel):
+    """Resolved human-facing display text for one locale (source-merged single value).
+
+    Null fields mean no stored text; the client falls back to the raw tool name or
+    the model-facing English description. This is isolated from model-facing text.
+    """
+
+    display_name: Optional[str] = Field(None, max_length=100)
+    display_description: Optional[str] = Field(None, max_length=500)
+
+
+class ToolDisplayTextUpdateRequest(BaseModel):
+    """Request model for editing an MCP tool's display text in one locale."""
+
+    tool_id: int = Field(..., gt=0, description="Tool registry id (tenant-scoped)")
+    locale: Literal["zh", "en"] = Field(..., description="Display locale to edit")
+    display_name: Optional[str] = Field(
+        None, max_length=100, description="New display name; whitespace-only clears it"
+    )
+    display_description: Optional[str] = Field(
+        None, max_length=500, description="New display description; whitespace-only clears it"
+    )
 
 
 class ToolValidateRequest(BaseModel):
     """Request model for tool validation"""
+
+    agent_id: Optional[int] = Field(None, gt=0)
+    tool_id: Optional[int] = Field(None, gt=0)
+    use_saved_config: bool = False
 
     language: Literal["zh", "en"] = Field(
         "zh", description="Current frontend language for this validation run"

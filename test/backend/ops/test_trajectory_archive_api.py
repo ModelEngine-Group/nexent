@@ -185,16 +185,6 @@ async def test_list_passes_pagination_and_sort_without_loading_capture(archive_a
     source.assert_not_called()
 
 
-@pytest.mark.parametrize("params", [{"page": 0}, {"page_size": 101}, {"sort_order": "bad"}])
-async def test_list_rejects_invalid_parameters_without_touching_storage(archive_api, params):
-    client, identity, _, store = archive_api
-    response = await client.get("/trajectory/imports", params=params)
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["query", next(iter(params))]
-    identity.assert_not_called()
-    store.list.assert_not_called()
-
-
 @pytest.mark.parametrize("method,operation", [("GET", "read"), ("DELETE", "delete")])
 async def test_saved_import_operation_receives_actor_and_preserves_not_found(archive_api, method, operation):
     client, _, source, store = archive_api

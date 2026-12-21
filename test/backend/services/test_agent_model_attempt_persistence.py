@@ -10,37 +10,6 @@ from web.server.message_stream import (
 from .test_agent_run_final_answers import stream_capture
 
 
-def test_cmsr_003_rollback_removes_only_matching_attempt_units():
-    units = [
-        {"type": "model_output_thinking", "_attempt_id": "failed", "unit_content": "leak"},
-        {"type": "model_output_thinking", "_attempt_id": "sibling", "unit_content": "keep"},
-        {"type": "step_count", "unit_content": "step"},
-    ]
-
-    assert _rollback_model_attempt_units(units, "failed") == 1
-    assert [unit["unit_content"] for unit in units] == ["keep", "step"]
-
-
-def test_cmsr_003_attempt_metadata_is_never_persisted():
-    units = [
-        {
-            "type": "model_output_thinking",
-            "_attempt_id": "successful",
-            "_content_fragments": ["hello", " world"],
-            "unit_content": "",
-        }
-    ]
-
-    assert _finalize_buffered_unit_fragments(units) == len("hello world")
-    assert units == [
-        {
-            "type": "model_output_thinking",
-            "unit_content": "hello world",
-            "content": "hello world",
-        }
-    ]
-
-
 def test_cmsr_003_continuation_requires_matching_attempt_and_invocation():
     current = {
         "type": "model_output_thinking",

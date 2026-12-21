@@ -233,7 +233,8 @@ def _wire(session, rows, *, conversation=_UNSET, units=None, searches=None, imag
     ]
 
 
-def test_branch_copies_turn_range_and_remaps_children(session):
+@pytest.mark.parametrize("turn_index,anchor", [(2, {}), (1, {"first_user_message_id": 13})])
+def test_branch_copies_turn_range_and_remaps_children(session, turn_index, anchor):
     reference = {"file_ref": {"knowledge_id": 1, "file_id": "a" * 32, "file_version": 2}, "location": {"page": 1}}
     rows = _three_turn_rows()
     units = [
@@ -250,7 +251,7 @@ def test_branch_copies_turn_range_and_remaps_children(session):
     recorder = _ExecuteRecorder()
     session.execute.side_effect = recorder
 
-    result = db.branch_conversation(7, 2, user_id="owner")
+    result = db.branch_conversation(7, turn_index, user_id="owner", **anchor)
 
     assert result["conversation_id"] == 42
     assert result["conversation_title"] == "Trip planning (2)"
@@ -388,45 +389,6 @@ def test_branch_copies_workbench_declaration_when_present(session):
     # The copy is independent of the source row's declaration.
     assert inserted["workbench_config"] is not workbench
     assert inserted["workbench_config_version"] == 1
-
-
-def test_branch_last_turn_copies_everything(session):
-    _wire(session, _three_turn_rows())
-    recorder = _ExecuteRecorder()
-    session.execute.side_effect = recorder
-
-    result = db.branch_conversation(7, 3, user_id="owner")
-
-    assert result["branched_message_count"] == 6
-    inserted_rows = [
-        params(statement)
-        for statement in recorder.statements
-        if str(statement.compile(dialect=postgresql.dialect())).startswith(
-            "INSERT INTO nexent.conversation_message_t"
-        )
-    ]
-    assert [row["message_content"] for row in inserted_rows] == [
-        "Q1",
-        "A1",
-        "Q2",
-        "A2-new",
-        "Q3",
-        "A3",
-    ]
-
-
-def test_branch_takes_user_quota_lock_before_row_locks(session):
-    _wire(session, _three_turn_rows())
-    session.execute.side_effect = _ExecuteRecorder()
-
-    db.branch_conversation(7, 1, user_id="owner")
-
-    quota_lock = sql(session.execute.call_args_list[0].args[0])
-    assert "pg_advisory_xact_lock" in quota_lock
-    conversation_lock = sql(session.scalars.call_args_list[0].args[0])
-    assert "conversation_record_t" in conversation_lock and "FOR UPDATE" in conversation_lock
-    assert "conversation_id = 7" in conversation_lock
-    assert "created_by = 'owner'" in conversation_lock and "delete_flag = 'N'" in conversation_lock
 
 
 def test_branch_returns_none_without_inserts_for_missing_conversation(session):

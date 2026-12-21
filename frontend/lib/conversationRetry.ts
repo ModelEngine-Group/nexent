@@ -11,7 +11,17 @@ type RetryMessage = {
 };
 
 // Store only acknowledged server identities, never question text or credentials.
-const savedUsers = new Map<string, UserBoundary>();
+let savedUsers: ReadonlyMap<string, UserBoundary> = new Map();
+const savedUserListeners = new Set<() => void>();
+
+export const getAcknowledgedConversationUsers = () => savedUsers;
+
+export function subscribeToAcknowledgedConversationUsers(listener: () => void) {
+  savedUserListeners.add(listener);
+  return () => {
+    savedUserListeners.delete(listener);
+  };
+}
 
 export function acknowledgeConversationUser(
   localId: string,
@@ -25,13 +35,15 @@ export function acknowledgeConversationUser(
     index < 0
   )
     return;
-  savedUsers.delete(localId);
-  savedUsers.set(localId, {
+  const next = new Map(savedUsers);
+  next.delete(localId);
+  next.set(localId, {
     retry_user_message_id: id,
     retry_message_index: index,
   });
-  if (savedUsers.size > 1000)
-    savedUsers.delete(savedUsers.keys().next().value!);
+  if (next.size > 1000) next.delete(next.keys().next().value!);
+  savedUsers = next;
+  savedUserListeners.forEach((listener) => listener());
 }
 
 export function getConversationRetryTarget(

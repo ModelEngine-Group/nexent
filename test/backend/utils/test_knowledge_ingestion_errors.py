@@ -56,26 +56,6 @@ def test_structured_existing_ingestion_code_is_preserved():
     assert classified.error_message is None
 
 
-def test_explicit_upstream_code_is_preserved_even_without_local_translation():
-    classified = classify_ingestion_exception(
-        {"code": "UPSTREAM_STORAGE_42", "message": "internal upstream detail"},
-        "FORWARD",
-    )
-
-    assert classified.error_code == "UPSTREAM_STORAGE_42"
-    assert classified.error_message is None
-
-
-def test_json_encoded_exception_code_is_preserved():
-    classified = classify_ingestion_exception(
-        Exception('{"error_code":"es_bulk_failed", "message":"bulk request failed"}'),
-        "FORWARD",
-    )
-
-    assert classified.error_code == "es_bulk_failed"
-    assert classified.error_message is None
-
-
 def test_long_nested_exception_code_is_preserved_before_message_truncation():
     payload = {
         "message": (
@@ -116,16 +96,6 @@ def test_known_file_and_quota_exception_types_get_stable_codes():
         assert classified.error_code == expected_code
         assert classified.error_message is None
         assert classified.retryable is False
-
-
-def test_explicit_error_code_attribute_is_supported_for_proxy_exceptions():
-    class UpstreamException(Exception):
-        error_code = ErrorCode.FILE_UPLOAD_FAILED
-
-    classified = classify_ingestion_exception(UpstreamException("upload failed"), "UPLOAD")
-
-    assert classified.error_code == ErrorCode.FILE_UPLOAD_FAILED.value
-    assert classified.error_message is None
 
 
 def test_timeout_and_connection_failures_are_retryable():

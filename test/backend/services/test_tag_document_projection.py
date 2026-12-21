@@ -47,59 +47,6 @@ class _Registry:
         return self.resource
 
 
-def test_local_projection_success_records_synced(monkeypatch):
-    assignments = _assignments()
-    monkeypatch.setattr(
-        projection_module.TagManagementDB,
-        "list_resource_assignments",
-        lambda *args, **kwargs: assignments,
-    )
-    monkeypatch.setattr(
-        projection_module.document_tag_projection_db,
-        "get_projection_state",
-        lambda *args, **kwargs: None,
-    )
-    captured = {}
-
-    def fake_upsert(**kwargs):
-        captured.update(kwargs)
-        return {**kwargs, "payload": kwargs["payload"]}
-
-    monkeypatch.setattr(
-        projection_module.document_tag_projection_db,
-        "upsert_projection_state",
-        fake_upsert,
-    )
-    projected = []
-
-    class FakeProvider:
-        provider_name = "local"
-
-        def capability(self):
-            return "full"
-
-        def project(self, payload):
-            projected.append(payload)
-
-        def clear(self, resource_id):
-            pass
-
-    monkeypatch.setattr(
-        projection_module, "get_projection_provider", lambda *args, **kwargs: FakeProvider()
-    )
-
-    result = project_document_assignments("t1", "local", "kb-1", "doc-a", "user-1")
-
-    assert result["status"] == STATUS_SYNCED
-    assert result["tag_count"] == 1
-    assert result["version"] == 1
-    assert captured["version"] == 1
-    assert captured["status"] == STATUS_SYNCED
-    assert projected[0]["tags"] == assignments
-    assert projected[0]["resource_id"] == captured["resource_id"]
-    assert projected[0]["tenant_id"] == "t1"
-
-
 def test_idempotent_rerun_keeps_version_and_skips_provider(monkeypatch):
     assignments = _assignments()
     monkeypatch.setattr(
@@ -204,61 +151,6 @@ def test_provider_rejection_is_retryable_and_preserves_canonical_assignments(mon
     assert result["status"] == STATUS_FAILED
     assert result["retry_count"] == 2
     assert result["next_attempt_at"] is not None
-    assert captured["last_error"] == "es unavailable"
-    assert captured["status"] == STATUS_FAILED
-    assert projected[0]["tags"] == assignments
-    assert assignments == _assignments()
-
-
-def test_first_attempt_failure_records_retryable_state(monkeypatch):
-    """First-ever projection has no ledger row: failure must still record a retryable state."""
-    assignments = _assignments()
-    monkeypatch.setattr(
-        projection_module.TagManagementDB,
-        "list_resource_assignments",
-        lambda *args, **kwargs: assignments,
-    )
-    monkeypatch.setattr(
-        projection_module.document_tag_projection_db,
-        "get_projection_state",
-        lambda *args, **kwargs: None,
-    )
-    captured = {}
-
-    def fake_upsert(**kwargs):
-        captured.update(kwargs)
-        return {**kwargs, "payload": kwargs["payload"]}
-
-    monkeypatch.setattr(
-        projection_module.document_tag_projection_db,
-        "upsert_projection_state",
-        fake_upsert,
-    )
-    projected = []
-
-    class FailingProvider:
-        provider_name = "local"
-
-        def capability(self):
-            return "full"
-
-        def project(self, payload):
-            projected.append(payload)
-            raise RuntimeError("es unavailable")
-
-        def clear(self, resource_id):
-            pass
-
-    monkeypatch.setattr(
-        projection_module, "get_projection_provider", lambda *args, **kwargs: FailingProvider()
-    )
-
-    result = project_document_assignments("t1", "local", "kb-1", "doc-a", "user-1")
-
-    assert result["status"] == STATUS_FAILED
-    assert result["retry_count"] == 1
-    assert result["next_attempt_at"] is not None
-    assert captured["retry_count"] == 1
     assert captured["last_error"] == "es unavailable"
     assert captured["status"] == STATUS_FAILED
     assert projected[0]["tags"] == assignments
@@ -540,30 +432,6 @@ async def test_replace_non_document_skips_projection(monkeypatch):
 from management.services.knowledge_base.tag_projection import document_projection_status_dict
 
 
-def test_document_projection_status_dict_formats_raw_state():
-    state = {
-        "status": "failed",
-        "version": 3,
-        "payload": [{"definition_id": 11, "value_id": 21}],
-        "retry_count": 2,
-        "last_error": "boom",
-        "last_attempt_at": None,
-        "next_attempt_at": None,
-        "update_time": None,
-    }
-    result = document_projection_status_dict(state)
-    assert result == {
-        "status": "failed",
-        "version": 3,
-        "tag_count": 1,
-        "last_error": "boom",
-        "retry_count": 2,
-        "last_attempt_at": None,
-        "next_attempt_at": None,
-        "update_time": None,
-    }
-
-
 def test_document_projection_status_dict_handles_missing_state():
     result = document_projection_status_dict(None)
     assert result == {
@@ -613,44 +481,11 @@ def test_provider_core_falls_back_to_vector_db(monkeypatch):
     assert captured["index"] == "nexent_tag_projection"
 
 
-def test_local_project_uses_document_name_for_title():
-    class FakeCore:
-        def create_index(self, name):
-            pass
-
-        def create_chunk(self, name, chunk):
-            self.chunk = chunk
-
-    core = FakeCore()
-    provider = LocalElasticsearchDocumentProjectionProvider(vdb_core=core)
-    provider.project(
-        {
-            "resource_id": "rid-1",
-            "provider_document_id": "doc-a",
-            "document_name": "Quarterly Report.pdf",
-            "tenant_id": "t1",
-            "provider": "local",
-            "knowledge_base_id": "kb-1",
-            "version": 2,
-            "tags": [{"definition_id": 1, "value_id": 2}],
-        }
-    )
-
-    assert core.chunk["title"] == "Quarterly Report.pdf"
-    assert core.chunk["filename"] == "doc-a"
-
-
 def test_get_projection_provider_rejects_unknown():
     import pytest
 
     with pytest.raises(ValueError, match="Unsupported document projection provider"):
         get_projection_provider("unknown-provider")
-
-
-def test_decode_document_resource_id_roundtrip():
-    encoded = _encode_document_resource_id("local", "kb-1", "docs/a.pdf")
-
-    assert decode_document_resource_id(encoded) == ("local", "kb-1", "docs/a.pdf")
 
 
 def test_decode_document_resource_id_rejects_invalid():

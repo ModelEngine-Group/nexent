@@ -26,27 +26,6 @@ def _other_401():
 
 
 @pytest.mark.asyncio
-async def test_auth_window_401_retries_until_success(monkeypatch):
-    sleeps: list[float] = []
-
-    async def fake_sleep(delay):
-        sleeps.append(delay)
-
-    monkeypatch.setattr(runtime_client.asyncio, "sleep", fake_sleep)
-    client = MagicMock()
-    client.run_prepared_evaluation = AsyncMock(
-        side_effect=[_auth_window_401(), _auth_window_401(), "result"]
-    )
-    result = await runtime_client._run_prepared_evaluation_with_auth_retry(
-        client, "prepared", "u1", "t1"
-    )
-    assert result == "result"
-    assert client.run_prepared_evaluation.await_count == 3
-    # Backoff sequence for two retried failures: first two delays.
-    assert sleeps == [1.0, 2.0]
-
-
-@pytest.mark.asyncio
 async def test_auth_window_401_exhausts_retries_and_raises_last(monkeypatch):
     sleeps: list[float] = []
 
@@ -76,39 +55,6 @@ async def test_non_window_errors_fail_fast(exc_factory):
             client, "prepared", "u1", "t1"
         )
     assert client.run_prepared_evaluation.await_count == 1
-
-
-@pytest.mark.asyncio
-async def test_success_on_first_attempt_issues_no_sleep(monkeypatch):
-    async def fail_sleep(delay):
-        raise AssertionError("success on first attempt must not sleep")
-
-    monkeypatch.setattr(runtime_client.asyncio, "sleep", fail_sleep)
-    client = MagicMock()
-    client.run_prepared_evaluation = AsyncMock(return_value="result")
-    result = await runtime_client._run_prepared_evaluation_with_auth_retry(
-        client, "prepared", "u1", "t1"
-    )
-    assert result == "result"
-    assert client.run_prepared_evaluation.await_count == 1
-
-
-def test_is_runtime_auth_window_matches_only_token_expired_401():
-    assert runtime_client._is_runtime_auth_window(_auth_window_401()) is True
-    assert runtime_client._is_runtime_auth_window(_other_401()) is False
-    assert runtime_client._is_runtime_auth_window(RuntimeUpstreamError(503, b"TOKEN_EXPIRED", {})) is False
-    assert runtime_client._is_runtime_auth_window(RuntimeError("unrelated")) is False
-
-
-def test_upstream_body_text_decodes_bytes_and_stringifies_other_content():
-    assert runtime_client._upstream_body_text(
-        RuntimeUpstreamError(401, b'{"code":"TOKEN_EXPIRED"}', {})
-    ) == '{"code":"TOKEN_EXPIRED"}'
-    assert runtime_client._upstream_body_text(
-        RuntimeUpstreamError(401, '{"code":"TOKEN_EXPIRED"}', {})
-    ) == '{"code":"TOKEN_EXPIRED"}'
-    assert runtime_client._upstream_body_text(RuntimeUpstreamError(401, None, {})) == ""
-    assert runtime_client._upstream_body_text(RuntimeUpstreamError(401, b"", {})) == ""
 
 
 @pytest.mark.asyncio

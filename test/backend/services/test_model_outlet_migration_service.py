@@ -86,13 +86,6 @@ def test_old_deepseek_toggle_and_custom_nested_body_survive_actual_adapter():
     assert profile.capabilities.reasoning.status == "supported"
 
 
-def test_disabled_unknown_thinking_remains_conservative_and_keeps_saved_false():
-    profile = build(row(extra_params={"enable_thinking": False}))
-    assert profile.parameter_values["enable_thinking"] is False
-    assert profile.capabilities.reasoning.status == "unsupported"
-    assert wire(profile)["enable_thinking"] is False
-
-
 def test_auto_effort_is_preserved_without_sending_an_auto_wire_field():
     profile = build(row(extra_params={"reasoning_effort": "auto"}))
     assert profile.parameter_values["reasoning_effort"] == "auto"

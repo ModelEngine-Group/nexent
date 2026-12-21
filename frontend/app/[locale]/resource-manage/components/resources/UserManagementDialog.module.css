@@ -1,0 +1,222 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+.modal .container {
+  padding: 0;
+}
+
+.modal .header {
+  margin: 0;
+  padding: 20px 44px 20px 24px;
+  border-bottom: 1px solid var(--color-border-separator);
+  overflow-wrap: anywhere;
+}
+
+.modal .body {
+  max-height: 55vh;
+  padding: 24px;
+  overflow: auto;
+}
+
+.modal .footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 16px 24px;
+  border-top: 1px solid var(--color-border-separator);
+}
+
+.modal .footer :global(.ant-btn + .ant-btn) {
+  margin-inline-start: 0;
+}
+
+.stack {
+  display: grid;
+  gap: 16px;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.headingIcon {
+  display: grid;
+  flex: 0 0 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  color: var(--color-info-primary);
+  background: var(--color-info-primary-subtler);
+}
+
+.headingText {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.headingTitle {
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.headingSubtitle,
+.resetHint {
+  color: var(--palette-gray-70);
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+.resetHint {
+  margin: 0;
+}
+
+.resetSteps {
+  margin-bottom: 4px;
+}
+
+.resetEntry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.resetCopyText {
+  display: grid;
+}
+
+.resetCopyText > span {
+  grid-area: 1 / 1;
+}
+
+.resetCopyText > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.resetStack .resetEntry .resetCopied {
+  color: var(--palette-green-70);
+}
+
+.resetInputIcon {
+  color: var(--color-text-secondary);
+}
+
+.resetStack .resetNotice {
+  border-color: var(--color-info-primary-subtler);
+}
+
+.resetStack :global(.ant-form-item-label) {
+  padding-bottom: 6px;
+}
+
+.deletionIcon {
+  color: var(--palette-red-70);
+  background: var(--color-error-subtler);
+}
+
+.deletionSummary {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.deletionDetails {
+  overflow-wrap: anywhere;
+  border: 1px solid var(--color-border-separator);
+  border-radius: var(--radius-lg);
+}
+
+.deletionDetailsHeading {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--color-bg-1);
+  color: var(--color-text-primary);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.deletionGroup {
+  padding: 10px 14px;
+}
+
+.deletionGroup + .deletionGroup {
+  border-top: 1px solid var(--color-border-separator-subtle);
+}
+
+.deletionOwner,
+.deletionItems > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.deletionOwner {
+  margin: 0 0 6px;
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.deletionItems {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deletionOwner + .deletionItems {
+  padding-inline-start: 24px;
+}
+
+.deletionOwner > svg,
+.deletionItems > li > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--color-icon-secondary);
+}
+
+.deletionNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--palette-gray-70);
+}
+
+.deletionNote > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--color-info-primary);
+}
+
+.deletionImpact {
+  padding: 10px 14px;
+  border-top: 1px solid var(--color-border-separator-subtle);
+  font-size: var(--font-body-1);
+}
+
+@media (max-width: 575px) {
+  .modal .header {
+    padding-inline-start: 16px;
+  }
+
+  .modal .body,
+  .modal .footer {
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 439px) {
+  .resetEntry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .resetEntry > button {
+    justify-self: start;
+  }
+}

@@ -187,7 +187,10 @@ def _merge_tool_params(
         agent_payload = agents.setdefault(agent_name, {"tools": {}})
         tools = agent_payload.setdefault("tools", {})
         for tool_name, params in tool_overrides.items():
-            tools.setdefault(tool_name, {}).update(params)
+            existing = tools.setdefault(tool_name, {})
+            if AIDP_RANGE_PARAM in params:
+                existing.pop(LOCAL_RANGE_PARAM, None)
+            existing.update(params)
     return ToolParamsRequest.model_validate(payload)
 
 
@@ -198,7 +201,10 @@ def resolve_tree_knowledge_scope(
     read_local_names=read_local_display_names, resolve_aidp=resolve_aidp_access_snapshot,
 ) -> ResolvedKnowledgeScope:
     """Resolve an authorized scope for a detached tree of configured tools."""
+    from permission.authorization.workbench_skills import validate_workbench_overrides
+
     agent_tree = deepcopy(agent_tree)
+    supplied_agents = request_tool_params.agents if request_tool_params is not None else {}
     desired = scope.model_dump(mode="json")
     if not scope.aidp.metadata_filter.enabled:
         desired.get("aidp", {}).pop("metadata_filter", None)
@@ -249,6 +255,9 @@ def resolve_tree_knowledge_scope(
         for tool in node["tools"]:
             class_name = tool.get("class_name")
             identifier = _tool_identifier(tool)
+            supplied_agent = supplied_agents.get(agent_name)
+            if supplied_agent is not None:
+                validate_workbench_overrides(tool, supplied_agent.tools.get(identifier, supplied_agent.tools.get(class_name)))
             if class_name == LOCAL_TOOL_CLASS:
                 local_capable = True
                 if scope.local.mode == "inherit":

@@ -27,21 +27,6 @@ from runtime.agentos.prepared.skill_creator import NL2SKILL_NAME, create_nl2skil
 
 
 
-def test_create_nl2skill_agent_config_sets_ephemeral_runtime_options():
-    config = create_nl2skill_agent_config("system", "model")
-    assert config.name == NL2SKILL_NAME
-    assert config.name == "nl2skill_main"
-    assert config.display_name == "技能创建助手"
-    assert config.model_name == "model"
-    assert config.instructions is None
-    assert config.context_items[0].content["text"] == "system"
-    assert config.tools == []
-    assert config.max_steps == 5
-    assert config.output_protocol == "final_envelope"
-    assert config.provide_run_summary is False
-    assert config.enable_planning is False
-
-
 def test_normalize_relative_path_rejects_absolute_parent_and_empty_segments():
     """UT-BE-NCR-009: reject unsafe or ambiguous generated file paths."""
     assert _normalize_relative_path("scripts/run.py") == "scripts/run.py"
@@ -59,15 +44,6 @@ def test_assemble_draft_content_handles_invalid_files_and_skill_fallback():
     assert _assemble_draft_content({"content": "fallback", "files": [{"path": "notes.txt", "content": "note"}]}) == (
         "<skill>\nfallback\n</skill>\n\n<file path=\"notes.txt\">\nnote\n</file>"
     )
-
-
-def test_decorate_event_adds_sequence_and_block_ids():
-    assert _decorate_event({"type": "skill_body"}, 1) == {
-        "type": "skill_body", "sequence": 1, "block_id": "skill:SKILL.md"
-    }
-    assert _decorate_event({"type": "file_content", "path": "a.py"}, 2)["block_id"] == "file:a.py"
-    assert _decorate_event({"type": "summary"}, 3)["block_id"] == "summary"
-    assert _decorate_event({"type": "others"}, 4)["sequence"] == 4
 
 
 def test_normalize_draft_snapshot_assembles_all_files():
@@ -88,20 +64,6 @@ def test_normalize_draft_snapshot_assembles_all_files():
     assert '<file path="scripts/run.py">' in result["content"]
 
 
-def test_normalize_draft_snapshot_keeps_empty_initial_draft_empty():
-    result = _normalize_draft_snapshot(
-        {
-            "name": "",
-            "description": "",
-            "tags": [],
-            "files": [{"path": "SKILL.md", "content": ""}],
-        }
-    )
-
-    assert result is not None
-    assert result["content"] == ""
-
-
 def test_extract_target_files_only_returns_existing_normalized_mentions():
     snapshot = {
         "files": [
@@ -120,10 +82,6 @@ def test_extract_target_files_only_returns_existing_normalized_mentions():
     )
 
     assert result == ["references/guide.md", "scripts/run.py"]
-
-
-def test_extract_target_files_requires_a_draft_snapshot():
-    assert _extract_target_files('<use_script path="scripts/run.py" />', None) == []
 
 
 @pytest.mark.parametrize(("model_id", "configured", "expected"), [

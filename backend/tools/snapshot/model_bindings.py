@@ -114,14 +114,14 @@ def create_model_config_from_record(record):
 
 def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None):
     """Map one frozen outlet into the existing Agent configuration contract."""
-    from nexent.core.model_service.adapters.factory import project_saved_outlet
+    from nexent.core.model_service.adapters.factory import reasoning_capability_from_profile
 
     return ModelConfig(
         cite_name=cite_name if cite_name is not None else record["display_name"], api_key=record.get("api_key") or "",
         model_name=snapshot.identity.request_model_id, url=snapshot.connection.base_url,
         http_headers=record.get("http_headers") or {},
         resolved_profile=snapshot, model_factory=snapshot.identity.provider_id,
-        reasoning_capability=project_saved_outlet(record)["reasoning_capability"],
+        reasoning_capability=reasoning_capability_from_profile(snapshot),
         temperature=snapshot.parameter_values.get("temperature"), top_p=snapshot.parameter_values.get("top_p"),
         enable_thinking=snapshot.parameter_values.get("enable_thinking") is True,
         reasoning_effort=(snapshot.parameter_values.get("reasoning_effort")
@@ -137,6 +137,9 @@ def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None)
     )
 
 
+from nexent.core.model_service.profiles.outlet_storage import ProfileStorageError
+
+
 def load_agent_model_catalog(
     tenant_id: str, *, versions: dict[str, tuple[int | None, str]] | None = None,
 ) -> list[ModelConfig]:
@@ -144,26 +147,63 @@ def load_agent_model_catalog(
     if not tenant_id:
         raise ValueError("A tenant is required for Agent model preparation")
     records = get_model_records({"model_type": "llm"}, tenant_id)
-    model_list = [
-        create_model_config_from_record(record) for record in records
-        if record.get("model_id") is None or record.get("profile_schema_version") is not None
-    ]
-    include_logprobs = get_config_snapshot().get("LLM_INCLUDE_LOGPROBS")
-    main_model_config = get_bound_model(tenant_id, "llm") or {}
-    # Reuse the row already captured for this run, including its credential and revision.
-    if main_model_config.get("profile_schema_version") is not None:
-        main_model_config = next((record for record in records
-                                  if record.get("model_id") == main_model_config.get("model_id")), main_model_config)
+    return build_agent_model_catalog(tenant_id, records, get_bound_model(tenant_id, "llm") or {}, versions=versions)
+
+
+def build_agent_model_catalog(
+    tenant_id: str, records: list[dict], main_model_config: dict, *,
+    versions: dict[str, tuple[int | None, str]] | None = None,
+) -> list[ModelConfig]:
+    """Build run-local aliases from the captured records, decoding each saved outlet once."""
+    if not tenant_id or main_model_config.get("tenant_id", tenant_id) != tenant_id:
+        raise ProfileStorageError()
+    model_list = []
+    main_snapshot = None
+    for record in records:
+        if record.get("tenant_id", tenant_id) != tenant_id:
+            raise ProfileStorageError()
+        is_default = (main_model_config.get("profile_schema_version") is not None
+                      and record.get("model_id") == main_model_config.get("model_id"))
+        if is_default:
+            main_model_config = record
+        if record.get("model_id") is not None and record.get("profile_schema_version") is None:
+            continue
+        model = create_model_config_from_record(record)
+        model_list.append(model)
+        if is_default and record.get("tenant_id") == tenant_id:
+            main_snapshot = getattr(model, "resolved_profile", None)
+
+    extra_body = {"logprobs": True} if get_config_snapshot().get("LLM_INCLUDE_LOGPROBS") else None
     # Alias configs are only executable when a persisted default has a valid profile.
     if main_model_config.get("model_id") is not None and main_model_config.get("profile_schema_version") is None:
         _capture_model_versions(versions, model_list, records, main_model_config)
         return model_list
 
-    main_snapshot = restore_model_snapshot(main_model_config, tenant_id)
-    model_list.extend(
-        _default_config(main_model_config, main_snapshot, alias, include_logprobs)
-        for alias in ("main_model", "sub_model")
-    )
+    if main_snapshot is None:
+        main_snapshot = restore_model_snapshot(main_model_config, tenant_id)
+    if main_snapshot is not None:
+        model_list.extend(
+            _resolved_model_config(
+                main_model_config,
+                main_snapshot,
+                cite_name=alias,
+                extra_body=extra_body,
+            )
+            for alias in ("main_model", "sub_model")
+        )
+    else:
+        main_prompt_cache = resolve_prompt_cache_profile(main_model_config.get("model_factory"))
+        for alias in ("main_model", "sub_model"):
+            model_list.append(ModelConfig(
+                cite_name=alias, api_key=main_model_config.get("api_key", ""),
+                model_name=get_model_name_from_config(main_model_config) if main_model_config.get("model_name") else "",
+                url=main_model_config.get("base_url", ""), ssl_verify=main_model_config.get("ssl_verify", True),
+                model_factory=main_model_config.get("model_factory"),
+                timeout_seconds=main_model_config.get("timeout_seconds"),
+                concurrency_limit=main_model_config.get("concurrency_limit"),
+                prompt_cache=main_prompt_cache, extra_body=extra_body,
+            ))
+
     _capture_model_versions(versions, model_list, records, main_model_config)
     return model_list
 

@@ -17,6 +17,7 @@ from unittest.mock import patch
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from unittest.mock import AsyncMock
 
 
 from test.common.module_stubs import capture_module_stubs
@@ -2303,3 +2304,34 @@ _install_module_stubs = capture_module_stubs(_modules_before_stubs)
 @pytest.fixture(autouse=True)
 def _isolated_imports(monkeypatch):
     _install_module_stubs(monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "file_status", [{}, {"file1.txt": {"state": "COMPLETED", "source_type": "minio"}}],
+    ids=["unknown-status", "completed"],
+)
+@pytest.mark.asyncio
+async def test_list_files_msearch_response_error(file_status):
+    """Keep the file and return empty chunks when msearch reports an error."""
+    mock_vdb_core = MagicMock()
+    mock_vdb_core.get_documents_detail.return_value = [
+        {"path_or_url": "file1.txt", "filename": "file1.txt", "file_size": 100,
+         "create_time": "2024-01-01T00:00:00", "status": "COMPLETED", "chunk_count": 1}
+    ]
+    mock_vdb_core.multi_search.return_value = {
+        "responses": [{"error": "Search failed"}]  # Error in response
+    }
+
+    with patch(
+        'management.services.knowledge_base.files.get_all_files_status',
+        new_callable=AsyncMock,
+        return_value=file_status,
+    ):
+        result = await ElasticSearchService.list_files(
+            index_name="test-index",
+            include_chunks=True,
+            vdb_core=mock_vdb_core,
+        )
+
+    assert len(result["files"]) == 1
+    assert result["files"][0]["chunks"] == []

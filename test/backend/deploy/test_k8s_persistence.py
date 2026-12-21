@@ -2,6 +2,7 @@
 
 """Render both Kubernetes releases with the deployment storage choices."""
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -46,6 +47,57 @@ def test_default_storage_uses_dynamically_provisioned_claims(chart, names):
         assert "ReadWriteMany" in claim["spec"]["accessModes"]
         assert claim["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
         assert claim["metadata"]["labels"]["nexent.io/persistence-mode"] == "dynamic"
+
+
+@pytest.mark.parametrize("mode,existing_claim", [("dynamic", ""), ("local", ""), ("existing", "existing-es")])
+def test_elasticsearch_recreates_pods_before_reusing_its_data_volume(mode, existing_claim):
+    documents = render(
+        "nexent-infrastructure",
+        f"nexent-elasticsearch.persistence.mode={mode}",
+        f"nexent-elasticsearch.persistence.existingClaim={existing_claim}",
+    )
+    deployment = next(
+        doc for doc in documents if doc["kind"] == "Deployment" and doc["metadata"]["name"] == "nexent-elasticsearch"
+    )
+    assert deployment["spec"].get("strategy") == {"type": "Recreate"}
+
+
+@pytest.mark.parametrize("state,get_status,patch_status,steps", [
+    ("nexent-infrastructure:test-ns:RollingUpdate:uid-1", 0, 0, ["get", "patch", "helm"]),
+    ("nexent-infrastructure:test-ns:Recreate:uid-1", 0, 0, ["get", "helm"]),
+    ("", 0, 0, ["get", "helm"]),
+    ("another-release:test-ns:RollingUpdate:uid-1", 0, 0, ["get", "helm"]),
+    ("nexent-infrastructure:other-ns:RollingUpdate:uid-1", 0, 0, ["get", "helm"]),
+    ("", 1, 0, ["get"]),
+    ("nexent-infrastructure:test-ns:RollingUpdate:uid-1", 0, 1, ["get", "patch"]),
+])
+def test_infrastructure_upgrade_migrates_owned_elasticsearch(state, get_status, patch_status, steps, monkeypatch):
+    monkeypatch.setenv("ES_STATE", state)
+    monkeypatch.setenv("GET_STATUS", str(get_status))
+    monkeypatch.setenv("PATCH_STATUS", str(patch_status))
+    result = run_shell(shell_function("k8s", "helm_upgrade_infrastructure_release") + r'''
+NAMESPACE=test-ns
+INFRASTRUCTURE_RELEASE_NAME=nexent-infrastructure
+kubectl() {
+    echo "$1" >&2
+    case "$1" in
+        get) echo "$ES_STATE"; return "$GET_STATUS" ;;
+        patch)
+            [[ "$*" == *"--type=merge"* ]] || return 2
+            echo "${!#}"
+            return "$PATCH_STATUS" ;;
+        *) return 2 ;;
+    esac
+}
+helm() { echo helm >&2; }
+helm_upgrade_infrastructure_release
+''')
+    assert result.stderr.splitlines() == steps
+    assert (result.returncode == 0) == ("helm" in steps)
+    if "patch" in steps:
+        assert json.loads(result.stdout) == {
+            "metadata": {"uid": "uid-1"}, "spec": {"strategy": {"type": "Recreate", "rollingUpdate": None}}
+        }
 
 
 def test_explicit_local_storage_renders_matching_static_pvs_and_claims():

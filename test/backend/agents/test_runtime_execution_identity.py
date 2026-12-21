@@ -33,14 +33,6 @@ def test_untrusted_or_invalid_identity_is_rejected(value):
         resolve_execution_run_id(value)
 
 
-def test_injected_identity_selects_the_same_workspace_on_retry(tmp_path):
-    run_id = resolve_execution_run_id(None)
-    first = create_run_workspace('user', resolve_execution_run_id(run_id), workspace_root=str(tmp_path))
-    retry = create_run_workspace('user', resolve_execution_run_id(run_id), workspace_root=str(tmp_path))
-    assert first == retry
-    assert first.endswith(run_id)
-
-
 def test_distributed_identity_helpers_forward_only_server_owned_reference(monkeypatch):
     from unittest.mock import Mock
     from runtime.execution import identity

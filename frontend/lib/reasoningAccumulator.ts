@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 interface ReasoningPart {
   type: "reasoning";
   text: string;
@@ -5,7 +7,10 @@ interface ReasoningPart {
 }
 
 /** Keep one reasoning block in its original position until a model/tool boundary. */
-export function createReasoningAccumulator(parts: unknown[]) {
+export function createReasoningAccumulator(
+  parts: unknown[],
+  onReplace?: (previous: ReasoningPart, next: ReasoningPart) => void
+) {
   let current: ReasoningPart | null = null;
   let pendingStepLabel = "";
   let pendingWhitespace = "";
@@ -24,10 +29,12 @@ export function createReasoningAccumulator(parts: unknown[]) {
   >();
 
   const replace = (next: ReasoningPart) => {
+    const previous = current;
     const index = current ? parts.indexOf(current) : -1;
     if (index < 0) parts.push(next);
     else parts[index] = next;
     current = next;
+    if (previous) onReplace?.(previous, next);
   };
 
   return {
@@ -111,8 +118,7 @@ export function createReasoningAccumulator(parts: unknown[]) {
             ...current,
             text: checkpoint.text,
           };
-          parts[index] = restored;
-          current = restored;
+          replace(restored);
         }
       } else if (current) {
         const index = parts.indexOf(current);

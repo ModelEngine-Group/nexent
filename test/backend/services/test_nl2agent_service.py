@@ -69,6 +69,15 @@ def _empty_tool_denylist(mocker):
     )
 
 
+@pytest.fixture(autouse=True)
+def _mock_display_text_enrichment(mocker):
+    # Display-text enrichment has dedicated tests; isolate it from search assertions.
+    mocker.patch(
+        "management.services.tool.display_text.attach_display_text",
+        lambda tools: None,
+    )
+
+
 @pytest.fixture
 def skill_repository(monkeypatch):
     """Provide the listing boundary without initializing repository mutations."""
@@ -577,34 +586,36 @@ def test_search_filters_catalog_and_returns_safe_metadata(mocker):
     assert "params" not in result[0].model_dump()
 
 
-def test_search_sorts_ties_by_tool_id_and_limits_to_five(mocker):
+def test_search_attaches_display_text_to_recommendations(mocker):
     mocker.patch(
         "management.services.agent.nl2agent.drafts.query_all_tools",
         return_value=[
             {
-                "tool_id": tool_id,
-                "name": f"tool_{tool_id}",
-                "description": "matching tool",
+                "tool_id": 8,
+                "name": "weather_search",
+                "description": "Search weather forecasts",
                 "source": "mcp",
-                "usage": "server",
+                "usage": "weather-server",
                 "is_available": True,
             }
-            for tool_id in [9, 2, 7, 1, 5, 3]
         ],
     )
-    mocker.patch("management.services.agent.nl2agent.drafts.fuzz.WRatio", return_value=80)
+    mocker.patch("management.services.agent.nl2agent.drafts.fuzz.WRatio", return_value=90)
     mocker.patch(
-        "management.services.agent.nl2agent.drafts.fuzz.token_set_ratio",
-        return_value=80,
+        "management.services.agent.nl2agent.drafts.fuzz.token_set_ratio", return_value=90
     )
 
-    result = search_installed_mcp_tools_by_query(
-        "tenant-a",
-        "weather forecast search",
+    def fake_attach(tools):
+        for tool in tools:
+            tool["display_text"] = {"zh": {"display_name": "天气检索"}}
+
+    mocker.patch(
+        "management.services.tool.display_text.attach_display_text", fake_attach
     )
 
-    assert [item.tool_id for item in result] == [1, 2, 3, 5, 7]
-    assert all(item.score == 0.8 for item in result)
+    result = search_installed_mcp_tools_by_query("tenant-a", "weather forecast")
+
+    assert result[0].display_text == {"zh": {"display_name": "天气检索"}}
 
 
 def test_search_filters_scores_below_threshold(mocker):
@@ -1308,6 +1319,11 @@ async def test_recommend_resources_dispatches_homogeneous_sources(mocker):
     )
     installed_result = MagicMock()
     uninstalled_result = MagicMock()
+    catalog = [{"candidate_ref": installed.candidate_ref, "source": installed.source, "name": installed.name}]
+    catalog_loader = mocker.patch(
+        "management.services.agent.nl2agent.drafts._load_installed_resource_catalog",
+        new=AsyncMock(return_value=catalog),
+    )
     installed_resolver = mocker.patch(
         "management.services.agent.nl2agent.drafts.recommend_installed_resources_impl",
         new=AsyncMock(return_value=installed_result),
@@ -1331,7 +1347,11 @@ async def test_recommend_resources_dispatches_homogeneous_sources(mocker):
         tenant_id="tenant-a",
         user_id="user-a",
     ) is uninstalled_result
-    installed_resolver.assert_awaited_once()
+    catalog_loader.assert_awaited_once_with(tenant_id="tenant-a", user_id="user-a")
+    installed_resolver.assert_awaited_once_with(
+        catalog=catalog, agent_id=42, candidates=[installed], recommended_refs=[installed.candidate_ref],
+        tenant_id="tenant-a", user_id="user-a",
+    )
     uninstalled_resolver.assert_awaited_once()
 
     for candidates in ([], [installed, uninstalled]):

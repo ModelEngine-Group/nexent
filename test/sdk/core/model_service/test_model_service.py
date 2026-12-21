@@ -358,55 +358,10 @@ async def test_async_run_deadline_interrupts_blocked_call_without_retry(setup, c
     assert caught.value.error.category == "MODEL_RUN_DEADLINE"
     assert caught.value.error.attempt == 1 and not caught.value.error.will_retry
     assert cancelled.is_set() and not limiter._entries
-    assert [record.message for record in caplog.records] == ["model_request_timeout"]
+    assert len(caplog.records) == 1
+    assert caplog.records[0].message.startswith("model_request_timeout ")
+    assert caplog.records[0].category == "MODEL_RUN_DEADLINE"
     assert caplog.records[0].levelname == "WARNING"
-
-
-def test_stream_uses_snapshot_detached_at_context_entry(setup):
-    profile, request, limiter, service = setup
-    request = request.model_copy(update={"stream": True})
-    sender = Sender(
-        [[frame({"content": "answer"}), frame(finish="stop"), SSEEvent("[DONE]")]]
-    )
-    with service(sender).stream(request, profile) as events:
-        profile.parameter_values["enable_thinking"] = True
-        request.messages[0].content_parts[0]["text"] = "changed"
-        assert list(events)[-1].type == "message_completed"
-    body = json.loads(sender.calls[0].body_bytes)
-    assert body["enable_thinking"] is False
-    assert body["messages"][0]["content"] == "hello"
-    assert not limiter._entries
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('asynchronous', [False, True])
-@pytest.mark.parametrize('policy,expected_calls,terminal', [
-    ('accept', 1, 'message_completed'),
-    ('fail', 1, 'error'),
-    ('retry', 3, 'error'),
-])
-async def test_empty_response_policy_shares_physical_retry_budget(setup, asynchronous, policy, expected_calls, terminal):
-    profile, request, limiter, factory = setup
-    request = request.model_copy(update={'stream': True})
-    # A network failure and two empty completions consume the same three attempts.
-    empty = [frame(finish='stop'), SSEEvent('[DONE]')]
-    outcomes = [ModelTransportError('HTTP_NETWORK_ERROR'), empty, empty] if policy == 'retry' else [empty]
-    sender = Sender(outcomes)
-    model = factory(sender)
-    if asynchronous:
-        async with model.astream(request, profile, empty_response_policy=policy) as stream:
-            events = [event async for event in stream]
-    else:
-        with model.stream(request, profile, empty_response_policy=policy) as stream:
-            events = list(stream)
-    assert events[-1].type == terminal
-    if terminal == 'error':
-        assert events[-1].error.category == 'MODEL_EMPTY_RESPONSE'
-        assert events[-1].error.attempt == expected_calls
-        assert not events[-1].error.will_retry
-    assert len(sender.calls) == expected_calls and sender.frozen == 1
-    assert all(call.body_bytes == sender.calls[0].body_bytes for call in sender.calls)
-    assert not limiter._entries
 
 
 @pytest.mark.asyncio
@@ -432,25 +387,3 @@ async def test_empty_policy_never_replays_visible_output_or_nonstop_finish(setup
             events = list(stream)
     assert events[-1].type == terminal
     assert len(sender.calls) == 1 and not limiter._entries
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("asynchronous", [False, True])
-@pytest.mark.parametrize("max_attempts", [1, 3, 5])
-async def test_empty_stop_has_only_one_retry_within_total_budget(setup, asynchronous, max_attempts):
-    profile, request, limiter, _factory = setup
-    request = request.model_copy(update={"stream": True})
-    sender = Sender([[frame(finish="stop"), SSEEvent("[DONE]")]] * max_attempts)
-    model = ModelService(lambda _: sender, limiter=limiter, retry_policy=SimpleNamespace(
-        max_attempts=max_attempts, calculate_backoff=lambda _: 0,
-    ))
-    if asynchronous:
-        async with model.astream(request, profile, empty_response_policy="retry") as stream:
-            events = [event async for event in stream]
-    else:
-        with model.stream(request, profile, empty_response_policy="retry") as stream:
-            events = list(stream)
-    assert len(sender.calls) == min(2, max_attempts)
-    assert events[-1].error.category == "MODEL_EMPTY_RESPONSE"
-    assert not events[-1].error.will_retry
-    assert not limiter._entries

@@ -60,6 +60,7 @@ def context_database(monkeypatch):
         from infrastructure.rdb import client
         from infrastructure.rdb.account_record import UserAccount, UserTenant
         from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
+        from infrastructure.rdb.agent_admission import ConversationRunAdmission
         from infrastructure.system_configuration import runtime as configuration_runtime
         from contracts.system.settings_catalog import DEFAULT_CATALOG
         from management.db.conversation import repository as conversation_db
@@ -86,7 +87,7 @@ def context_database(monkeypatch):
         monkeypatch.setattr(conversation_db, "_get_user_tenant", lambda _: {"tenant_id": "spike-tenant"})
         with engine.begin() as connection:
             connection.execute(text("CREATE SCHEMA nexent"))
-        for model in (AgentInfo, ConversationRecord, ConversationMessage, ConversationMessageUnit,
+        for model in (AgentInfo, ConversationRunAdmission, ConversationRecord, ConversationMessage, ConversationMessageUnit,
                       ConversationSourceSearch, ConversationSourceImage, UserTenant, TrajectoryExecution,
                       TrajectoryStatistics, ConversationProjectionReceipt, UserAccount):
             model.__table__.create(engine)

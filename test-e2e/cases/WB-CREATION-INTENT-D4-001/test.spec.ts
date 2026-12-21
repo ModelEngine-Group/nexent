@@ -22,7 +22,7 @@ journey("WB-CREATION-INTENT-D4-001", async ({ page, contract }) => {
   const context = () => mode === "agent_create" ? "将长文章整理成带原文出处的中文要点，保留前几轮约定的输出要求。" : "可复用的发票字段提取技能，输出结构化 JSON。";
   const form = () => ({ schema_version: 1, questions: [{ id: "workbench_creation_mode", type: "single_choice", title: mode === "agent_create" ? "是否进入智能体创建模式？" : "是否进入技能创建模式？", required: true, allow_other: false, creation_request: context(), options: [{ id: mode, label: mode === "agent_create" ? "进入智能体创建" : "进入技能创建" }, { id: "continue_chat", label: "继续普通对话" }] }] });
   const json = (data: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
-  await page.route("**/api/conversation/91", (route) => route.fulfill(json({ code: 0, data: [{ ...history, message: stored, workbench_config: config, workbench_config_version: 1 }] })));
+  await page.route(/\/api\/conversation\/91(?:\?|$)/, (route) => route.fulfill(json({ code: 0, data: [{ ...history, message: stored, workbench_config: config, workbench_config_version: 1 }] })));
   await page.route("**/api/agent/run", async (route) => {
     const body = route.request().postDataJSON(); runs.push(body);
     stored.push({ role: "user", message_id: ++nextId, message: body.query, status: "completed", ...(body.clarification_response ? { clarification_response: { ...body.clarification_response, source_message_id: stored.at(-1)?.message_id } } : {}) });

@@ -5,7 +5,7 @@
 import json
 import socket
 from contextlib import contextmanager
-from unittest.mock import AsyncMock
+from unittest.mock import Mock
 from urllib.parse import urlparse
 
 import pytest
@@ -15,6 +15,7 @@ from management.db.models import AgentInfo
 from model_controls.nl2agent_evidence import tool_receipt
 from model_controls.runtime import runtime_fixture
 from management.services.agent.nl2agent import drafts as nl2agent_service
+from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 
 pytestmark = [pytest.mark.case_id("NL2A-INPUT-D3-001"), pytest.mark.stage("D3")]
 
@@ -74,14 +75,10 @@ def owned_runtime(monkeypatch):
 
 
 def test_search_reports_limit_and_accepts_complete_batch(monkeypatch):
-    monkeypatch.setattr(nl2agent_service, "_load_installed_resource_catalog", AsyncMock(return_value=[]))
-    monkeypatch.setattr(nl2agent_service, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
-    # The legacy run preparation also reads installed resources. Observe search
-    # dispatch separately from that read to prove that invalid tools never search.
-    installed = AsyncMock(wraps=nl2agent_service.search_installed_resources_impl)
-    installable = AsyncMock(wraps=nl2agent_service.search_uninstalled_resources_impl)
-    monkeypatch.setattr(nl2agent_service, "search_installed_resources_impl", installed)
-    monkeypatch.setattr(nl2agent_service, "search_uninstalled_resources_impl", installable)
+    installed = Mock(wraps=nl2agent_draft_tools.read_creator_catalog_records)
+    installable = Mock(return_value=[])
+    monkeypatch.setattr(nl2agent_draft_tools, "read_creator_catalog_records", installed)
+    monkeypatch.setattr(nl2agent_draft_tools, "load_installable_catalog", installable)
     requirements = [{"requirement_id": f"req-{i}", "query": f"Capability {i}"} for i in range(9)]
 
     with owned_runtime(monkeypatch) as runtime:
@@ -92,8 +89,8 @@ def test_search_reports_limit_and_accepts_complete_batch(monkeypatch):
             assert receipt["code"] == "requirements_limit_exceeded"
             assert receipt["retryable"] is False
             assert receipt["max_requirements"] == 8
-        installed.assert_not_awaited()
-        installable.assert_not_awaited()
+        installed.assert_not_called()
+        installable.assert_not_called()
         assert draft_rows(runtime) == before
 
         supported = requirements[:8]
@@ -103,8 +100,8 @@ def test_search_reports_limit_and_accepts_complete_batch(monkeypatch):
                 "candidates": [],
                 "uncovered_requirement_ids": [item["requirement_id"] for item in supported],
             }
-        installed.assert_awaited_once()
-        installable.assert_awaited_once()
+        installed.assert_called_once()
+        installable.assert_called_once()
         assert draft_rows(runtime) == before
 
 
@@ -139,7 +136,14 @@ def test_search_reads_later_repository_pages_and_rejects_stalled_cursor(monkeypa
             "nextCursor": "100" if stall else str(start + 100) if start < 300 else None,
         }
 
-    monkeypatch.setattr(nl2agent_service, "_load_installed_resource_catalog", AsyncMock(return_value=[]))
+    # Runtime normally reads the database directly. Supply the paged Management
+    # catalog here so the real cursor checks feed the tool's search and error handling.
+    async def paged_catalog(scope):
+        return await nl2agent_service._load_internal_uninstalled_resource_catalog(
+            tenant_id=scope.tenant_id, user_id=scope.user_id,
+        )
+
+    monkeypatch.setattr(nl2agent_draft_tools, "_read_installable_catalog", paged_catalog)
     monkeypatch.setattr(transfer, "get_official_skills_with_status", lambda **kwargs: [])
     monkeypatch.setattr(skill_repository, "list_skill_repository_listings_impl", skill_page)
     monkeypatch.setattr(mcp_repository, "list_community_mcp_services", mcp_page)

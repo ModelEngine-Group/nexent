@@ -13,6 +13,7 @@ from sqlalchemy import (
     Sequence,
     String,
     Text,
+    false,
     select,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -135,6 +136,10 @@ class ToolInstance(TableBase):
     user_id = Column(String(100), doc="User ID")
     tenant_id = Column(String(100), doc="Tenant ID")
     enabled = Column(Boolean, doc="Enabled")
+    is_skill_dependency_only = Column(
+        Boolean, nullable=False, server_default=false(),
+        doc="Enabled for a Skill dependency without an independent Agent Tool selection",
+    )
     version_no = Column(Integer, default=0, primary_key=True, nullable=False,
                         doc="Version number. 0 = draft/editing state, >=1 = published snapshot")
 
@@ -165,6 +170,7 @@ def read_skill_derived_tools(
     agent_id: int, version_no: int, tenant_id: str, names: list[str], *, source: Literal["mcp", "local", "langchain"],
 ) -> list[dict]:
     """Read active skill contributions for tools of one catalog source."""
+    from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
     from infrastructure.rdb.client import get_db_session
 
     tool, instance = ToolInfo, ToolInstance
@@ -196,11 +202,13 @@ def read_skill_derived_tools(
     tools = []
     for tool_id, group in groupby(rows, key=lambda row: row["tool_id"]):
         sources = {row["skill_instance_id"]: row for row in group}
-        values = merge_skill_tool_parameters(tool_id, [
-            (row["skill_name"], {**(row["defaults"] or {}), **(row["overrides"] or {})})
-            for row in sources.values()
-        ])
         row = next(iter(sources.values()))
+        name = knowledge_tool_name(row["name"], row["class_name"]) if source == "local" else None
+        values = merge_skill_tool_parameters(tool_id, [
+            (item["skill_name"], {**storage_knowledge_params(name, item["defaults"] or {}),
+                                  **storage_knowledge_params(name, item["overrides"] or {})})
+            for item in sources.values()
+        ])
         params = [
             {**param, "default": values[param["name"]]} if param["name"] in values else param
             for param in (row["params"] or [])

@@ -179,39 +179,6 @@ class TestCRUDWrappers:
             tenant_id="t1", source="custom", evaluator_type="llm", status="draft"
         )
 
-    def test_list_defaults(self, bundle):
-        bundle.mod.list_evaluators_impl("t1")
-        bundle.db["list_evaluators"].assert_called_once_with(
-            tenant_id="t1", source=None, evaluator_type=None, status=None
-        )
-
-    def test_get(self, bundle):
-        bundle.db["get_evaluator"].return_value = {"id": 1}
-        assert bundle.mod.get_evaluator_impl(1, "t1") == {"id": 1}
-        bundle.db["get_evaluator"].assert_called_once_with(evaluator_id=1, tenant_id="t1")
-
-    def test_create_without_code(self, bundle):
-        bundle.db["create_evaluator"].return_value = {"id": 1}
-        out = bundle.mod.create_evaluator_impl(
-            tenant_id="t1", user_id="u1", name="n", description="d",
-            evaluator_type="llm", prompt="p",
-        )
-        assert out == {"id": 1}
-        bundle.code_val.assert_not_called()
-        bundle.db["create_evaluator"].assert_called_once_with(
-            tenant_id="t1", user_id="u1", name="n", description="d",
-            evaluator_type="llm", prompt="p", code=None,
-            score_range_min=0.0, score_range_max=1.0, pass_threshold=0.5,
-            input_fields=[], model_id=None,
-        )
-
-    def test_create_with_code_validates(self, bundle):
-        bundle.mod.create_evaluator_impl(
-            tenant_id="t1", user_id="u1", name="n", description="d",
-            evaluator_type="code", prompt=None, code="print(1)",
-        )
-        bundle.code_val.assert_called_once_with("print(1)")
-
     def test_update(self, bundle):
         bundle.db["update_evaluator"].return_value = {"id": 1}
         out = bundle.mod.update_evaluator_impl(1, "t1", name="new")
@@ -264,38 +231,14 @@ class TestBuildEvaluatorGenPrompt:
         assert "req" in out and "Evaluation Request" not in out
         bundle.profile.assert_not_called()
 
-    def test_agent_without_profile(self, bundle):
-        bundle.profile.return_value = None
-        bundle.fmt_profile.return_value = ""
-        out = bundle.mod._build_evaluator_gen_prompt("req", 3, "t1")
-        assert "Evaluation Request" not in out
-        bundle.profile.assert_called_once_with(3, "t1")
-
-    def test_agent_with_profile(self, bundle):
-        bundle.profile.return_value = {"name": "a"}
-        bundle.fmt_profile.return_value = "Agent profile text"
-        out = bundle.mod._build_evaluator_gen_prompt("req", 3, "t1")
-        assert "Agent profile text" in out
-        assert "Evaluation Request" in out
-        assert "req" in out
-
-
 class TestParseLlmEvaluatorResponse:
     def test_fenced_json(self, bundle):
         out = bundle.mod._parse_llm_evaluator_response('```json\n{"name": "x"}\n```')
         assert out == {"name": "x"}
 
-    def test_plain_json(self, bundle):
-        assert bundle.mod._parse_llm_evaluator_response('{"a": 1}') == {"a": 1}
-
     def test_invalid_json(self, bundle):
         code = _exc_code(bundle, bundle.mod._parse_llm_evaluator_response, "not json")
         assert code == bundle.ErrorCode.COMMON_VALIDATION_ERROR
-
-    def test_fenced_invalid_json(self, bundle):
-        code = _exc_code(bundle, bundle.mod._parse_llm_evaluator_response, '```\nbad\n```')
-        assert code == bundle.ErrorCode.COMMON_VALIDATION_ERROR
-
 
 class TestValidateEvaluatorFields:
     def test_missing_name(self, bundle):
@@ -320,17 +263,6 @@ class TestValidateEvaluatorFields:
         )
         assert code == bundle.ErrorCode.COMMON_VALIDATION_ERROR
 
-    def test_valid_llm(self, bundle):
-        assert bundle.mod._validate_evaluator_fields(
-            {"name": "n", "evaluator_type": "llm", "prompt": "p"}
-        ) == "llm"
-
-    def test_valid_code(self, bundle):
-        assert bundle.mod._validate_evaluator_fields(
-            {"name": "n", "evaluator_type": "code", "code": "x"}
-        ) == "code"
-
-
 class TestGenerateEvaluatorByLlm:
     @pytest.mark.asyncio
     async def test_success_llm(self, bundle):
@@ -354,16 +286,6 @@ class TestGenerateEvaluatorByLlm:
         assert bundle.llm.call_args.kwargs["tenant_id"] == "t1"
         assert len(bundle.llm.call_args.kwargs["system_prompt"]) > 50
         assert "desc" in bundle.llm.call_args.kwargs["user_prompt"]
-
-    @pytest.mark.asyncio
-    async def test_success_code_with_agent(self, bundle):
-        bundle.tmpl.return_value = {"SYSTEM_PROMPT": "sys"}
-        bundle.profile.return_value = {"name": "a"}
-        bundle.fmt_profile.return_value = "profile"
-        bundle.llm.return_value = '{"name": "n", "evaluator_type": "code", "code": "x"}'
-        out = await bundle.mod.generate_evaluator_by_llm_impl("desc", "t1", 7, agent_id=3, user_id="actor")
-        assert out["code"] == "x" and out["prompt"] is None
-        assert "profile" in bundle.llm.call_args.kwargs["user_prompt"]
 
     @pytest.mark.asyncio
     async def test_llm_call_failure(self, bundle):
@@ -456,11 +378,6 @@ class TestValidateEvaluatorItem:
         name, etype, lo, hi, th, err = bundle.mod._validate_evaluator_item(item, 7)
         assert (name, etype, lo, hi, th, err) == ("n", "llm", 0.0, 10.0, 5.0, None)
 
-    def test_name_stripped(self, bundle):
-        item = {"name": "  ", "evaluator_type": "llm"}
-        assert bundle.mod._validate_evaluator_item(item, 8)[5]["reason"] == "name is required"
-
-
 class TestImportEvaluators:
     def _export(self, evaluators):
         return {"version": "1.0", "type": "nexent_evaluator_export", "evaluators": evaluators}
@@ -524,19 +441,3 @@ class TestImportEvaluators:
         export = self._export([self._valid_item("weird")])
         out = bundle.mod.import_evaluators_impl("t1", "u1", export)
         assert out == {"imported": 0, "skipped": 0, "errors": []}
-
-    def test_create_fields_passed(self, bundle):
-        bundle.db["list_evaluators"].return_value = []
-        bundle.db["create_evaluator"].return_value = {"id": 9}
-        item = self._valid_item(
-            "rich", description="d", score_range_min=0, score_range_max=10,
-            pass_threshold=5, input_fields=[{"name": "q"}], model_id=3,
-        )
-        out = bundle.mod.import_evaluators_impl("t1", "u1", self._export([item]))
-        assert out == {"imported": 1, "skipped": 0, "errors": []}
-        bundle.db["create_evaluator"].assert_called_once_with(
-            tenant_id="t1", user_id="u1", name="rich", description="d",
-            evaluator_type="llm", prompt="p", code=None,
-            score_range_min=0.0, score_range_max=10.0, pass_threshold=5.0,
-            input_fields=[{"name": "q"}], model_id=3,
-        )

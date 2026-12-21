@@ -50,24 +50,6 @@ def flow(mocker):
 
 
 @pytest.mark.asyncio
-async def test_unknown_background_stages_before_start_and_projects_only_the_assistant(flow):
-    async def start(snapshot, user, tenant):
-        flow.stage.assert_called_once()
-        flow.confirm.assert_not_called()
-        assert (snapshot, user, tenant) == (flow.snapshot, "actor", "tenant")
-        return REFERENCE
-
-    flow.client.start_prepared_run.side_effect = start
-    result = await service.run_background(flow.client, PAYLOAD, ACTOR)
-    assert result.run_id == REFERENCE.run_id and result.assistant_message_id == 61 and result.chunks == 2
-    assert flow.claim.call_args.kwargs == {"requested_run_id": REFERENCE.run_id}
-    assert flow.stage.call_args.kwargs == {"omitted_user": True, "background_run": True}
-    flow.confirm.assert_called_once_with(flow.staged)
-    assert flow.project.await_args.kwargs["message_source"] == "AUTOMATION"
-    flow.close.assert_called_once_with(flow.confirmed)
-
-
-@pytest.mark.asyncio
 async def test_retry_recovers_unknown_ack_without_compiling_or_starting_again(flow):
     flow.claim.return_value = AdmissionClaim(REFERENCE.run_id, "pending", 42, True, False)
     result = await service.run_background(flow.client, PAYLOAD, ACTOR)

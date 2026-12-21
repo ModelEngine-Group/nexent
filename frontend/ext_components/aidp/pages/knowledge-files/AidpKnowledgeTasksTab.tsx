@@ -5,20 +5,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Alert, App, Button, Drawer, Empty, Input, Table, Tooltip } from "antd";
+import { Alert, App, Button, Empty, Input, Table, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
-  CloseOutlined,
   InfoCircleOutlined,
   ReloadOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
 
-import type { AidpDocumentItem } from "@/ext_components/aidp/shared/types/management";
+import type {
+  AidpDocumentItem,
+  AidpDocumentOperationItem,
+} from "@/ext_components/aidp/shared/types/management";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { AIDP_UNKNOWN_VALUE } from "@/ext_components/aidp/shared/utils/aidpKnowledgeDisplay";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import { ApiError } from "@/services/api";
 import log from "@/lib/logger";
 import { useAidpUploadTasks } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpUploadTasks";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
@@ -26,19 +27,23 @@ import AidpResizableTitle from "@/ext_components/aidp/pages/knowledge-list/AidpR
 import {
   AIDP_DETAIL_PAGE_SIZE,
   TASK_COLUMN_MIN_WIDTHS,
-  documentStatusMeta,
-  formatDetailDateTime,
   formatFailureTaskDateTime,
   formatFileSize,
-  parseAidpFailureReason,
-  statusCode,
   sumColumnWidths,
   withResizableHeaders,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
+import {
+  buildTaskProgress,
+  taskStatusMeta,
+  TASK_STATUS_FILTERS,
+} from "./utils/aidpTaskProgress";
+import AidpTaskProgressDrawer from "./AidpTaskProgressDrawer";
+import styles from "./AidpTaskProgress.module.css";
 
-type TaskFilter = 0 | 1 | 2 | 3 | 4 | 5;
+type TaskFilter = 0 | (typeof TASK_STATUS_FILTERS)[number]["value"];
 
 interface AidpKnowledgeTasksTabProps {
+  graphEnabled?: boolean;
   knowledgeBaseId: string;
   canEdit: boolean;
   /**
@@ -51,20 +56,14 @@ interface AidpKnowledgeTasksTabProps {
 
 const UNKNOWN = AIDP_UNKNOWN_VALUE;
 
-/**
- * "Upload tasks" tab of the AIDP knowledge base detail view.
- *
- * Shows the AIDP upload-task history, including rows that have not finished
- * processing or have failed, with keyword search, status filtering, failure
- * details and retry actions.
- */
 const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
   knowledgeBaseId,
+  graphEnabled = false,
   canEdit,
   pollingPaused,
 }) => {
   const { t, i18n } = useTranslation();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [taskKeyword, setTaskKeyword] = useState("");
   const [taskStatus, setTaskStatus] = useState<TaskFilter>(0);
   const [taskParams, setTaskParams] = useState({
@@ -73,15 +72,17 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     keyword: "",
   });
   const { page: taskPage, pageSize: taskPageSize } = taskParams;
-  const [failureTask, setFailureTask] = useState<AidpDocumentItem | null>(null);
+  // The open detail is scoped to the knowledge base it was opened from, so
+  // switching knowledge bases can never keep showing the previous file.
+  const [detailState, setDetailState] = useState<{
+    knowledgeBaseId: string;
+    task: AidpDocumentItem;
+  } | null>(null);
+  const detailTask =
+    detailState?.knowledgeBaseId === knowledgeBaseId ? detailState.task : null;
   const [retryingFileUuid, setRetryingFileUuid] = useState<string | null>(null);
-  const failureReason = useMemo(
-    () =>
-      parseAidpFailureReason(
-        failureTask?.extraction_failure_reason || failureTask?.reason
-      ),
-    [failureTask]
-  );
+  const [batchRetrying, setBatchRetrying] = useState(false);
+  const [selectedTaskKeys, setSelectedTaskKeys] = useState<React.Key[]>([]);
   const [taskColumnWidths, setTaskColumnWidths] = useState<
     Record<string, number>
   >({});
@@ -94,17 +95,20 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     taskStatus,
     !pollingPaused
   );
-  const tasks = tasksQuery.data?.value ?? [];
+  const tasks = useMemo(() => tasksQuery.data?.value ?? [], [tasksQuery.data]);
+  // Keep the last visible History row if the task leaves the filtered page.
+  const updatedTask =
+    detailTask?.file_uuid &&
+    tasks.find((row) => row.file_uuid === detailTask.file_uuid);
+  if (updatedTask && updatedTask !== detailTask) {
+    setDetailState({ knowledgeBaseId, task: updatedTask });
+  }
   const taskTotal = tasksQuery.data?.total_count ?? tasks.length;
   const taskHasMore = tasksQuery.data?.has_more ?? false;
   const taskTotalReliable = tasksQuery.data?.total_reliable !== false;
-  const taskStats = tasksQuery.data?.stats ?? {
-    total: 0,
-    extracting: 0,
-    failed: 0,
-    success: 0,
-    queued: 0,
-  };
+  const taskStats = tasksQuery.data?.stats;
+  const retentionDays = tasksQuery.data?.retention_days ?? 30;
+  const retrying = batchRetrying || retryingFileUuid !== null;
   const loadingTasks = tasksQuery.isFetching;
   const { refetch: refetchTasks } = tasksQuery;
   const taskError = tasksQuery.isError
@@ -114,6 +118,16 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
         t("aidpKnowledge.detailTasksLoadFailed")
       )
     : undefined;
+
+  const selectedRetries = useMemo(() => {
+    const selected = new Set(selectedTaskKeys);
+    return tasks.filter(
+      (task) =>
+        task.file_uuid &&
+        selected.has(task.file_uuid) &&
+        taskStatusMeta(task.status).kind === "failed"
+    );
+  }, [selectedTaskKeys, tasks]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -161,60 +175,113 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     [refetchTasks]
   );
 
-  const handleRetry = useCallback(
-    async (task: AidpDocumentItem) => {
-      if (!task.file_uuid) return;
-      setRetryingFileUuid(task.file_uuid);
-      const onlyRetryGraph = documentStatusMeta(task.status)?.code === 5;
-      try {
-        const result = await aidpKnowledgeService.retryUploadTasks(
+  const retryFailureMessage = (failure?: AidpDocumentOperationItem) =>
+    (i18n.language.startsWith("zh")
+      ? failure?.reason_zh || failure?.reason_en
+      : failure?.reason_en || failure?.reason_zh) ||
+    failure?.message ||
+    failure?.reason ||
+    t("aidpKnowledge.retryTaskFailed");
+
+  const handleRetry = async (single?: AidpDocumentItem) => {
+    const files = single ? [single] : selectedRetries;
+    if (!canEdit || !files.length) return;
+    if (single) setRetryingFileUuid(single.file_uuid);
+    else setBatchRetrying(true);
+    try {
+      const { summary, failed_list } =
+        await aidpKnowledgeService.retryUploadTasks(
           knowledgeBaseId,
-          [
-            {
-              file_uuid: task.file_uuid,
-              only_retry_graph: onlyRetryGraph,
-            },
-          ]
+          files.map((task) => ({
+            file_uuid: task.file_uuid,
+            only_retry_graph: taskStatusMeta(task.status).code === 5,
+          }))
         );
-        if (result.summary.failed > 0) {
-          const first = result.failed_list[0];
-          const reason =
-            (i18n.language.startsWith("zh")
-              ? first?.reason_zh || first?.reason_en
-              : first?.reason_en || first?.reason_zh) ||
-            first?.message ||
-            first?.reason ||
-            t("aidpKnowledge.retryTaskFailed");
-          const code = first?.error_code ?? first?.code;
-          throw code ? new ApiError(code, reason) : new Error(reason);
+      const { success, failed } = summary;
+      if (single) {
+        if (failed) {
+          message.error(retryFailureMessage(failed_list[0]));
+          return;
         }
         message.success(t("aidpKnowledge.retryTaskSuccess"));
-        setFailureTask(null);
-        void refreshTasks();
-      } catch (error) {
-        log.error("Failed to retry AIDP upload task:", {
-          id: knowledgeBaseId,
-          fileUuid: task.file_uuid,
-          error,
-        });
-        message.error(
-          getAidpErrorMessage(error, t, t("aidpKnowledge.retryTaskFailed"))
+        setDetailState(null);
+        setSelectedTaskKeys((keys) =>
+          keys.filter((key) => key !== single.file_uuid)
         );
-      } finally {
-        setRetryingFileUuid(null);
+      } else {
+        setSelectedTaskKeys(failed_list.map((item) => item.file_uuid));
+        if (!failed) {
+          message.success(t("aidpKnowledge.retryBatchSuccess", { success }));
+        } else {
+          const names = new Map(
+            files.map((file) => [
+              file.file_uuid,
+              file.original_file_name || file.file_name,
+            ])
+          );
+          const showResult = success ? modal.warning : modal.error;
+          showResult({
+            title: t(
+              success
+                ? "aidpKnowledge.retryBatchPartial"
+                : "aidpKnowledge.retryBatchFailed",
+              { success, failed }
+            ),
+            content: (
+              <ul className="max-h-72 space-y-2 overflow-y-auto break-words">
+                {failed_list.map((failure) => (
+                  <li key={failure.file_uuid}>
+                    <strong>
+                      {names.get(failure.file_uuid) || failure.file_uuid}
+                    </strong>
+                    <div>{retryFailureMessage(failure)}</div>
+                  </li>
+                ))}
+              </ul>
+            ),
+          });
+        }
       }
-    },
-    [i18n.language, knowledgeBaseId, message, refreshTasks, t]
-  );
+    } catch (error) {
+      log.error("Failed to retry AIDP upload tasks", {
+        knowledgeBaseId,
+        error,
+      });
+      message.error(
+        getAidpErrorMessage(error, t, t("aidpKnowledge.retryTaskFailed"))
+      );
+    } finally {
+      setRetryingFileUuid(null);
+      setBatchRetrying(false);
+      void refreshTasks();
+    }
+  };
 
-  const taskStatusOptions = [
-    { value: 0, label: t("aidpKnowledge.taskAll") },
-    { value: 1, label: t("aidpKnowledge.taskSuccess") },
-    { value: 2, label: t("aidpKnowledge.taskExtracting") },
-    { value: 3, label: t("aidpKnowledge.taskFailed") },
-    { value: 4, label: t("aidpKnowledge.taskQueued") },
-    { value: 5, label: t("aidpKnowledge.taskGraphFailed") },
-  ];
+  const renderTaskStatus = (record: AidpDocumentItem) => {
+    const { meta, percent: progress } = buildTaskProgress(record, graphEnabled);
+    const label = meta.labelKey ? t(meta.labelKey) : (record.status ?? UNKNOWN);
+    return (
+      <div className={styles.statusCell} data-state={meta.color}>
+        <div className={styles.statusLine}>
+          <span className={styles.statusLabel}>{label}</span>
+          <span>{progress === null ? UNKNOWN : progress + "%"}</span>
+        </div>
+        <div
+          className={styles.track}
+          role="progressbar"
+          aria-label={t("aidpKnowledge.taskStageProgress")}
+          aria-valuenow={progress ?? undefined}
+          aria-valuetext={
+            progress === null
+              ? t("aidpKnowledge.taskProgressUnavailable")
+              : undefined
+          }
+        >
+          <span style={{ width: (progress ?? 0) + "%" }} />
+        </div>
+      </div>
+    );
+  };
 
   const baseTaskColumns: ColumnsType<AidpDocumentItem> = [
     {
@@ -222,14 +289,14 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       dataIndex: "file_name",
       key: "file_name",
       fixed: "left",
-      width: 300,
+      width: 224,
       ellipsis: true,
     },
     {
       title: t("aidpKnowledge.detailFileType"),
       dataIndex: "file_type",
       key: "file_type",
-      width: 75,
+      width: 70,
       render: (value?: string) => value || UNKNOWN,
     },
     {
@@ -243,65 +310,71 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       title: t("aidpKnowledge.detailUpdateTime"),
       dataIndex: "updated_at",
       key: "updated_at",
-      width: 135,
+      width: 164,
       ellipsis: true,
-      render: (value?: string) => formatDetailDateTime(value),
+      render: (value?: string) => formatFailureTaskDateTime(value),
     },
     {
-      title: t("aidpKnowledge.detailTaskStatus"),
+      title: t("aidpKnowledge.detailUploadTime"),
+      dataIndex: "created_at",
+      key: "uploaded_at",
+      width: 164,
+      ellipsis: true,
+      render: (value?: string) => formatFailureTaskDateTime(value),
+    },
+    {
+      title: (
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+          {t("aidpKnowledge.detailTaskStatus")}
+          <Tooltip title={t("aidpKnowledge.taskStatusHelp")}>
+            <InfoCircleOutlined className="text-gray-400" />
+          </Tooltip>
+        </span>
+      ),
       dataIndex: "status",
       key: "status",
-      width: 120,
-      filters: taskStatusOptions.map(({ value, label }) => ({
-        text: label,
-        value,
-      })),
+      width: 310,
+      filters: [
+        { value: 0, text: t("aidpKnowledge.taskAll") },
+        ...TASK_STATUS_FILTERS.map(({ value, labelKey }) => ({
+          value,
+          text: t(labelKey),
+        })),
+      ],
       filterMultiple: false,
       filteredValue: [taskStatus],
-      render: (status: AidpDocumentItem["status"]) => {
-        const meta = documentStatusMeta(status);
-        return (
-          <span className="inline-flex items-center gap-2 whitespace-nowrap text-gray-700">
-            <i
-              className={`h-2 w-2 shrink-0 rounded-full ${meta?.dotClass ?? "bg-gray-400"}`}
-            />
-            {meta?.labelKey ? t(meta.labelKey) : (status ?? UNKNOWN)}
-          </span>
-        );
-      },
+      render: (_status: AidpDocumentItem["status"], record: AidpDocumentItem) =>
+        renderTaskStatus(record),
     },
     {
       title: t("aidpKnowledge.detailOperation"),
       key: "actions",
+      width: canEdit ? 176 : 92,
       fixed: "right",
-      width: 175,
-      render: (_value, record) => {
-        const code = statusCode(record.status);
-        if (code !== 3 && code !== 5) return null;
-        return (
-          <div className="flex items-center gap-3 whitespace-nowrap">
-            {canEdit && (
+      render: (_, record) => (
+        <div className={styles.actions}>
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setDetailState({ knowledgeBaseId, task: record })}
+          >
+            {t("aidpKnowledge.taskDetails")}
+          </Button>
+          {canEdit &&
+            record.file_uuid &&
+            taskStatusMeta(record.status).kind === "failed" && (
               <Button
                 type="link"
                 size="small"
-                className="px-0"
+                disabled={retrying}
                 loading={retryingFileUuid === record.file_uuid}
                 onClick={() => void handleRetry(record)}
               >
                 {t("aidpKnowledge.retryTask")}
               </Button>
             )}
-            <Button
-              type="link"
-              size="small"
-              className="px-0"
-              onClick={() => setFailureTask(record)}
-            >
-              {t("aidpKnowledge.failureDetails")}
-            </Button>
-          </div>
-        );
-      },
+        </div>
+      ),
     },
   ];
   const taskColumns = withResizableHeaders(
@@ -310,13 +383,6 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     TASK_COLUMN_MIN_WIDTHS,
     setTaskColumnWidths
   );
-
-  const descriptionValue = (value: unknown): string => {
-    if (value === undefined || value === null || value === "") return UNKNOWN;
-    if (typeof value === "boolean")
-      return value ? t("common.yes") : t("common.no");
-    return String(value);
-  };
 
   return (
     <>
@@ -327,50 +393,74 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
               allowClear
               prefix={<SearchOutlined className="text-gray-400" />}
               value={taskKeyword}
-              onChange={(event) => setTaskKeyword(event.target.value)}
+              onChange={(event) => {
+                setSelectedTaskKeys([]);
+                setTaskKeyword(event.target.value);
+              }}
               placeholder={t("aidpKnowledge.detailFileSearch")}
               style={{ width: 220, maxWidth: "100%" }}
             />
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600">
-              <Tooltip title={t("aidpKnowledge.taskRetention", { days: 30 })}>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
+              <Tooltip
+                title={t("aidpKnowledge.taskRetention", {
+                  days: retentionDays,
+                })}
+              >
                 <span className="inline-flex shrink-0 cursor-help items-center gap-1 text-gray-500">
-                  {t("aidpKnowledge.taskStatusSummary", { days: 30 })}
+                  {t("aidpKnowledge.taskStatusSummary", {
+                    days: retentionDays,
+                  })}
                   <InfoCircleOutlined />
                 </span>
               </Tooltip>
+              <span className="text-gray-300">·</span>
               <span className="whitespace-nowrap">
                 {t("aidpKnowledge.taskStatTotal", {
-                  count: taskStats.total,
+                  count: taskStats?.total ?? 0,
                 })}
               </span>
-              <span className="whitespace-nowrap">
-                <i className="mr-1 inline-block h-2 w-2 rounded-full bg-blue-500" />
+              <span className="text-gray-300">·</span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <i className="h-2 w-2 rounded-full bg-blue-500" />
                 {t("aidpKnowledge.taskStatExtracting", {
-                  count: taskStats.extracting,
+                  count: taskStats?.extracting ?? 0,
                 })}
               </span>
-              <span className="whitespace-nowrap">
-                <i className="mr-1 inline-block h-2 w-2 rounded-full bg-red-500" />
+              <span className="text-gray-300">·</span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <i className="h-2 w-2 rounded-full bg-red-500" />
                 {t("aidpKnowledge.taskStatFailed", {
-                  count: taskStats.failed,
+                  count: taskStats?.failed ?? 0,
                 })}
               </span>
-              <span className="whitespace-nowrap">
-                <i className="mr-1 inline-block h-2 w-2 rounded-full bg-green-500" />
+              <span className="text-gray-300">·</span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <i className="h-2 w-2 rounded-full bg-green-500" />
                 {t("aidpKnowledge.taskStatSuccess", {
-                  count: taskStats.success,
+                  count: taskStats?.success ?? 0,
                 })}
               </span>
             </div>
           </div>
-          <Tooltip title={t("aidpKnowledge.refresh")}>
-            <Button
-              className="ml-auto shrink-0"
-              aria-label={t("aidpKnowledge.refresh")}
-              icon={<ReloadOutlined spin={loadingTasks} />}
-              onClick={() => void refreshTasks()}
-            />
-          </Tooltip>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {canEdit && (
+              <Button
+                data-testid="task-batch-retry"
+                disabled={!selectedRetries.length || retryingFileUuid !== null}
+                loading={batchRetrying}
+                onClick={() => void handleRetry()}
+              >
+                {t("aidpKnowledge.retryTask")}
+              </Button>
+            )}
+            <Tooltip title={t("aidpKnowledge.refresh")}>
+              <Button
+                aria-label={t("aidpKnowledge.refresh")}
+                icon={<ReloadOutlined spin={loadingTasks} />}
+                onClick={() => void refreshTasks()}
+              />
+            </Tooltip>
+          </div>
         </div>
         {taskError && (
           <Alert type="error" showIcon title={taskError} className="mb-4" />
@@ -378,31 +468,41 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
         <div className="flex-1">
           <Table<AidpDocumentItem>
             rowKey={(record) => record.file_uuid || record.file_ino_no}
+            className={styles.taskTable}
             columns={taskColumns}
             dataSource={tasks}
             loading={loadingTasks}
+            rowSelection={
+              canEdit
+                ? {
+                    selectedRowKeys: selectedTaskKeys,
+                    onChange: (keys) => setSelectedTaskKeys(keys),
+                    fixed: true,
+                    columnWidth: 42,
+                  }
+                : undefined
+            }
             onChange={(_pagination, filters) => {
               const selectedStatus = filters.status?.[0];
-              const nextStatus =
-                typeof selectedStatus === "number" &&
-                selectedStatus >= 1 &&
-                selectedStatus <= 5
-                  ? (selectedStatus as TaskFilter)
-                  : 0;
-              setTaskStatus(nextStatus);
+              setTaskStatus(
+                TASK_STATUS_FILTERS.find(
+                  ({ value }) => value === selectedStatus
+                )?.value ?? 0
+              );
+              setSelectedTaskKeys([]);
               setTaskParams((current) => ({ ...current, page: 1 }));
             }}
             pagination={false}
             components={{
               header: { cell: AidpResizableTitle },
             }}
-            scroll={{ x: sumColumnWidths(taskColumns) }}
+            scroll={{ x: sumColumnWidths(taskColumns) + (canEdit ? 42 : 0) }}
             locale={{
               emptyText: taskError ? null : (
                 <Empty description={t("aidpKnowledge.detailTasksEmpty")} />
               ),
             }}
-            size="middle"
+            size="small"
           />
         </div>
         <div className="mt-4 shrink-0 border-t border-gray-200 py-3">
@@ -412,96 +512,29 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
             total={taskTotal}
             totalReliable={taskTotalReliable}
             hasMore={taskHasMore}
-            onPageChange={(page) =>
-              setTaskParams((current) => ({ ...current, page }))
-            }
-            onPageSizeChange={(pageSize) =>
-              setTaskParams((current) => ({ ...current, pageSize, page: 1 }))
-            }
+            onPageChange={(page) => {
+              setSelectedTaskKeys([]);
+              setTaskParams((current) => ({ ...current, page }));
+            }}
+            onPageSizeChange={(pageSize) => {
+              setSelectedTaskKeys([]);
+              setTaskParams((current) => ({ ...current, pageSize, page: 1 }));
+            }}
           />
         </div>
       </section>
 
-      <Drawer
-        title={
-          <div className="flex w-full items-center justify-between">
-            <span className="text-xl font-medium leading-7">
-              {t("aidpKnowledge.failureDetails")}
-            </span>
-            <Button
-              type="text"
-              size="small"
-              aria-label={t("common.close")}
-              icon={<CloseOutlined />}
-              onClick={() => setFailureTask(null)}
-            />
-          </div>
-        }
-        closable={false}
-        open={Boolean(failureTask)}
-        onClose={() => setFailureTask(null)}
-        size={640}
-      >
-        {failureTask && (
-          <div className="space-y-4">
-            <div className="space-y-1">
-              <div className="text-xs font-normal leading-5 text-gray-500">
-                {t("aidpKnowledge.detailFailureFileName")}
-              </div>
-              <div className="break-words text-sm leading-5 text-gray-900">
-                {failureTask.file_name || UNKNOWN}
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-xs font-normal leading-5 text-gray-500">
-                {t("aidpKnowledge.detailTaskStatus")}
-              </div>
-              <div className="text-sm leading-5 text-gray-900">
-                <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                  <i className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
-                  {statusCode(failureTask.status) === 5
-                    ? t("aidpKnowledge.taskGraphFailed")
-                    : t("aidpKnowledge.taskFailed")}
-                </span>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-xs font-normal leading-5 text-gray-500">
-                {t("aidpKnowledge.detailTaskUpdatedAt")}
-              </div>
-              <div className="text-sm leading-5 text-gray-900">
-                {formatFailureTaskDateTime(failureTask.updated_at)}
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-xs font-normal leading-5 text-gray-500">
-                {t("aidpKnowledge.detailErrorCode")}
-              </div>
-              <div className="text-sm leading-5 text-gray-900">
-                {descriptionValue(failureReason?.code)}
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-xs font-normal leading-5 text-gray-500">
-                {t("aidpKnowledge.detailFailureReason")}
-              </div>
-              <div className="whitespace-pre-wrap break-words text-sm leading-5 text-gray-900">
-                {descriptionValue(failureReason?.message ?? failureReason?.raw)}
-              </div>
-            </div>
-          </div>
-        )}
-        {failureTask && canEdit && (
-          <Button
-            className="mt-5"
-            type="primary"
-            loading={retryingFileUuid === failureTask.file_uuid}
-            onClick={() => void handleRetry(failureTask)}
-          >
-            {t("aidpKnowledge.retryTask")}
-          </Button>
-        )}
-      </Drawer>
+      {detailTask && (
+        <AidpTaskProgressDrawer
+          key={detailTask.file_uuid}
+          task={detailTask}
+          graphEnabled={graphEnabled}
+          canEdit={canEdit}
+          retrying={retrying}
+          onRetry={handleRetry}
+          onClose={() => setDetailState(null)}
+        />
+      )}
     </>
   );
 };

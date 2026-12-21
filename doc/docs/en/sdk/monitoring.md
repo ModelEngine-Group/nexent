@@ -172,6 +172,7 @@ For direct backend-to-LangSmith export, set `OTEL_EXPORTER_OTLP_ENDPOINT=https:/
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ENABLE_TELEMETRY` | `false` | Enable/disable monitoring |
+| `OTEL_EXPORT_TRAJECTORY_CONTENT` | `false` | When local capture and remote tracing are both enabled, send new Agent trajectories to the configured OTLP receiver with the archived spans and redacted bodies, including prompts, model responses and tool inputs and outputs. Set it in `deploy/env/monitoring.env` for Docker or use `global.monitoring.exportTrajectoryContent` for Helm. |
 | `MONITORING_PROVIDER` | `otlp` | Provider profile: `otlp`, `phoenix`, `langfuse`, `langsmith`; plus `local_file` (local capture, see Local Deployment Forms) |
 | `MONITORING_DASHBOARD_URL` | (empty) | Browser-accessible monitoring UI URL used by the frontend top bar |
 | `MONITORING_DASHBOARD_ALLOWED_ROLES` | `SU` | Comma-separated roles allowed to see the dashboard entry (empty hides it from every role). The frontend hard-excludes the `SPEED` role, so the entry never shows in speed mode even if listed |
@@ -192,7 +193,7 @@ For direct backend-to-LangSmith export, set `OTEL_EXPORTER_OTLP_ENDPOINT=https:/
 | `LANGSMITH_API_KEY` | (empty) | LangSmith API key; mapped to the `x-api-key` OTLP header |
 | `LANGSMITH_PROJECT` | (empty) | Optional LangSmith project header |
 | `LANGSMITH_OTLP_TRACES_ENDPOINT` | `https://api.smith.langchain.com/otel/v1/traces` | Collector trace endpoint for online LangSmith |
-| `LOCAL_FILE_MONITORING_ENABLED` | `true` | Switch for local trace capture when `MONITORING_PROVIDER=local_file` |
+| `LOCAL_FILE_MONITORING_ENABLED` | `true` | Enables local conversation archives and can run alongside remote OTLP export. |
 | `MONITORING_FASTAPI_INCLUDED_URLS` | (empty) | FastAPI auto-instrumentation include-only URL patterns (comma-separated regex); takes precedence over excludes |
 | `MONITORING_EXCLUDED_ELASTICSEARCH_OPERATIONS` | `search,indices.stats,…` | Elasticsearch operations excluded from spans (set explicitly empty to disable the filter) |
 | `MONITORING_EXCLUDED_SPAN_NAMES` | `knowledge.process.submit,knowledge.upload.batch` | Span names excluded by name (set explicitly empty to disable the filter) |
@@ -200,6 +201,8 @@ For direct backend-to-LangSmith export, set `OTEL_EXPORTER_OTLP_ENDPOINT=https:/
 | `ENABLE_MODEL_MONITORING` | `true` | Enable model-call records (DB records + OpenAI client interception) |
 | `MODEL_MONITORING_BATCH_SIZE` | `100` | Batch size for model-call record writes |
 | `MODEL_MONITORING_FLUSH_INTERVAL_SECONDS` | `30` | Flush interval for model-call records (seconds) |
+
+With full trajectory export enabled, Runtime sends each batch after the local archive confirms its write. Bodies stored in local blocks travel inline. Runtime logs a warning if the queue is full or delivery fails after bounded retries. The delivery queue is in memory. Restarting the service does not replay historical archives.
 
 ## Code Integration
 

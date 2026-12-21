@@ -132,6 +132,8 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
     from management.services.agent.preparation import knowledge_search
     from runtime.agentos.prepared import knowledge as prepared_knowledge
 
+    mocker.patch("runtime.adapters.nexent.factory.get_sandbox_minio_client", return_value=None)
+
     if aliased:
         knowledge_tool.name = "tenant_knowledge"
     index = {

@@ -265,8 +265,20 @@ def update_knowledge_record(query: Dict[str, Any]) -> bool:
                 record.knowledge_describe = query["knowledge_describe"]
 
             # Update permission
-            if query.get("ingroup_permission"):
-                record.ingroup_permission = query["ingroup_permission"]
+            permission = query.get("ingroup_permission")
+            if permission:
+                if permission == "PRIVATE" and record.ingroup_permission != "PRIVATE":
+                    session.execute(text("""
+                        UPDATE nexent.resource_grant_t
+                        SET delete_flag = 'Y', updated_by = :actor_id, update_time = CURRENT_TIMESTAMP
+                        WHERE tenant_id = :tenant_id AND resource_type = 'kb' AND resource_id = :resource_id
+                            AND scope = 'groups' AND delete_flag = 'N'
+                    """), {
+                        "tenant_id": record.tenant_id,
+                        "resource_id": record.index_name,
+                        "actor_id": query.get("user_id") or record.updated_by or "",
+                    })
+                record.ingroup_permission = permission
 
             # Update group IDs
             if query.get("group_ids") is not None:

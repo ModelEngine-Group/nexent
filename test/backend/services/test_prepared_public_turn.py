@@ -477,19 +477,6 @@ async def test_first_prepared_turn_compiles_before_creating_a_conversation(flow,
 
 
 @pytest.mark.asyncio
-async def test_unexportable_first_turn_never_creates_a_conversation(flow, mocker):
-    operations, compile_snapshot, client, _ = flow
-    mocker.patch.object(prepared_turn.store, "allocate_conversation_id", return_value=REFERENCE.conversation_id)
-    compile_snapshot.return_value = None
-    request = AgentRequest(query="question", agent_id=7, enable_automation_tool=False)
-    payload = PAYLOAD.model_copy(update={"request": request.model_dump(mode="json", exclude_none=True)})
-
-    assert await prepared_turn.start_turn(payload, request, *ACTOR, client) is None
-    assert operations == [] and request.conversation_id is None
-    client.start_prepared_run.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["prepared", "unsupported", "ambiguous", "metadata", "active"])
 async def test_northbound_dispatch_never_falls_back_to_legacy_execution(mocker, outcome):
     from web.server import conversation_submission

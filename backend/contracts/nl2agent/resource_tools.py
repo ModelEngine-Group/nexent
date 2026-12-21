@@ -52,6 +52,8 @@ class ResourceCandidate(BaseModel):
     requirement_ids: list[str] = Field(min_length=1)
     score: float = Field(ge=0, le=1)
     knowledge_queries: list[str] = Field(default_factory=list, max_length=32)
+    email_operations: list[Literal["get_email", "send_email"]] = Field(default_factory=list, max_length=2,
+                                                                      exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_requirement_ids(self) -> "ResourceCandidate":

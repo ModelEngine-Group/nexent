@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import {
   memo,
   useEffect,
@@ -510,6 +511,7 @@ const SourceListItem = memo(function SourceListItem({
     },
     [fileIdentity]
   );
+  const { aidpPocMode } = useDeployment();
   const isAidp = isAidpSource(item);
   const sourceLabel = getSourceLabel(item, {
     knowledgeBase: t("chat.sources.knowledgeBase"),
@@ -659,7 +661,7 @@ const SourceListItem = memo(function SourceListItem({
     [citationContext, retrievalHighlightTerms, item.text, selected]
   );
   const previewUrl = isAidp
-    ? aidpFileIdentity
+    ? aidpPocMode && aidpFileIdentity
       ? aidpKnowledgeService.getPreviewUrl(
           aidpFileIdentity.kdsId,
           aidpFileIdentity.fileUuid
@@ -672,6 +674,23 @@ const SourceListItem = memo(function SourceListItem({
       );
 
   if (item.sourceType === "document") {
+    const documentContent = (
+      <>
+        <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <SourceCardBody
+            title={
+              <span className="block min-w-0 flex-1 wrap-break-word text-sm font-medium text-foreground group-hover:underline">
+                {item.title || item.filename || t("chat.sources.document")}
+              </span>
+            }
+            item={item}
+            selected={selected}
+            highlightTerms={highlightTerms}
+          />
+        </div>
+      </>
+    );
     return (
       <li
         ref={itemRef}
@@ -680,36 +699,25 @@ const SourceListItem = memo(function SourceListItem({
         className={cn("rounded-lg border p-3", selectedClassName)}
       >
         <div className="flex items-start gap-2 text-left text-sm">
-          <button
-            type="button"
-            onClick={() =>
-              item.fileRef
-                ? void handlePreview()
-                : previewUrl &&
-                  window.open(previewUrl, "_blank", "noopener,noreferrer")
-            }
-            disabled={
-              isPreviewing || isDownloading || (!item.fileRef && !previewUrl)
-            }
-            className="group flex min-w-0 flex-1 items-start gap-2 text-left transition-colors hover:text-primary disabled:cursor-default disabled:hover:text-foreground"
-            aria-label={t("chat.sources.preview", {
-              name: item.filename || item.title || t("chat.sources.document"),
-            })}
-          >
-            <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 flex-1">
-              <SourceCardBody
-                title={
-                  <span className="block min-w-0 flex-1 wrap-break-word text-sm font-medium text-foreground group-hover:underline">
-                    {item.title || item.filename || t("chat.sources.document")}
-                  </span>
-                }
-                item={item}
-                selected={selected}
-                highlightTerms={highlightTerms}
-              />
+          {isAidp && !previewUrl && !item.fileRef ? (
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              {documentContent}
             </div>
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                item.fileRef ? void handlePreview() : previewUrl && window.open(previewUrl, "_blank", "noopener,noreferrer")
+              }
+              disabled={isPreviewing || isDownloading || (!item.fileRef && !previewUrl)}
+              className="group flex min-w-0 flex-1 items-start gap-2 text-left transition-colors hover:text-primary disabled:cursor-default disabled:hover:text-foreground"
+              aria-label={t("chat.sources.preview", {
+                name: item.filename || item.title || t("chat.sources.document"),
+              })}
+            >
+              {documentContent}
+            </button>
+          )}
           {(!isAidp || aidpFileIdentity) && (
             <button
               type="button"

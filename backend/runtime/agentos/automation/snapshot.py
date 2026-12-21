@@ -25,9 +25,11 @@ from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from runtime.agentos.prepared.knowledge_tree import resolve_root_version
 from web.server.agent_attachment_input import export_conversation_history
 from agentos.identity import ServicePrincipal
+from tools.automation.prompt_text import render_automation_execution_query
 from runtime.execution.monitoring_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb.automation_messages import read_manual_automation_turn
 from infrastructure.rdb.workbench_mounts import workbench_execution_config
+from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
 
 
 @dataclass(frozen=True)
@@ -59,7 +61,7 @@ def compile_manual_automation_turn(
             RunHistoryMessage(role="assistant", content=turn.assistant_final_answer),
         ])
     run_input = RunInput(
-        query=prepend_current_time(prompt, None, language="zh"), user_query=prompt, history=turn_messages,
+        query=render_automation_execution_query(prompt), user_query=prompt, history=turn_messages,
     )
     stored = task.get("runtime_snapshot") or {}
     options = {
@@ -77,8 +79,10 @@ def compile_manual_automation_turn(
         if type(version) is not int or version < 1 or conversation.get("workbench_config") is None:
             raise WorkbenchError("WORKBENCH_CONFIG_UNAVAILABLE")
         try:
-            config = WorkbenchSessionConfig.model_validate(workbench["config"])
-        except (ValidationError, KeyError) as exc:
+            config = WorkbenchSessionConfig.model_validate(
+                open_workbench_config(workbench["config"], conversation_mount_scope(actor.user_id, scope.conversation_id)),
+            )
+        except (ValidationError, KeyError, ValueError) as exc:
             raise WorkbenchError("WORKBENCH_CONFIG_INVALID") from exc
         snapshot = compile_workbench_snapshot(
             config, scope.model_copy(update={"workbench_config_version": version}), run_input, actor, **options,

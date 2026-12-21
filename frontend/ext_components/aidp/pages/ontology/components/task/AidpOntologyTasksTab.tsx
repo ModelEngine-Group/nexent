@@ -4,8 +4,8 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Input, Popover, Table, type TableColumnsType } from "antd";
-import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { Button, Popover, Table, type TableColumnsType } from "antd";
+import { ReloadOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
@@ -33,10 +33,9 @@ interface TaskRow {
   id: string;
   name: string;
   status: TaskStatus;
-  progress: number | null;
+  progress: number;
   startTime: string;
   endTime: string | null;
-  errorCode?: string;
   errorReason?: string;
 }
 
@@ -61,11 +60,25 @@ const toTaskRow = (task: AidpOntologyTask): TaskRow => ({
   id: task.task_id ?? "—",
   name: task.task_type ?? "—",
   status: TASK_STATUS_MAP[String(task.status ?? "").toLowerCase()] ?? "queued",
-  progress: task.progress,
+  progress: task.progress ?? 0,
   startTime: formatAidpDateTime(task.start_time),
   endTime: task.end_time ? formatAidpDateTime(task.end_time) : null,
-  errorReason: task.error_message || undefined,
+  errorReason:
+    typeof task.error_message === "string"
+      ? task.error_message.trim()
+      : undefined,
 });
+
+const TASK_TYPES = [
+  "kg_chunk_orthogonal",
+  "metadata_edit",
+  "metadata_index_create",
+  "metadata_unbind",
+  "ontology_auto_extract",
+  "ontology_batch_import",
+  "ontology_import",
+  "ontology_tag_clear",
+];
 
 const localizedTaskType = (t: (key: string) => string, raw: string): string => {
   const key = `aidpKnowledge.ontologyTaskType.${raw}`;
@@ -83,19 +96,35 @@ const STATUS_COLOR: Record<TaskStatus, string> = {
 };
 
 const AidpOntologyTasksTab: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const scope = useAidpQueryScope();
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
+  const [{ page, lastTotal }, setPagination] = useState<{
+    page: number;
+    lastTotal?: number;
+  }>({ page: 1 });
+  const [taskType, setTaskType] = useState<string>();
   const [pageSize, setPageSize] = useState(10);
 
   const tasksQuery = useQuery({
-    queryKey: [...scope.key, "ontology-tasks", page, pageSize],
-    queryFn: () => aidpOntologyService.listTasks(page, pageSize),
+    queryKey: [
+      ...scope.key,
+      "ontology-tasks",
+      i18n.language,
+      page,
+      pageSize,
+      taskType,
+    ],
+    queryFn: ({ signal }) =>
+      aidpOntologyService.listTasks(page, pageSize, taskType, signal),
     enabled: scope.enabled,
     retry: false,
   });
 
+  // Keep the last known total for navigation if the requested page fails.
+  const total =
+    tasksQuery.data?.total_reliable === false
+      ? undefined
+      : (tasksQuery.data?.total_count ?? lastTotal);
   const rows = useMemo(
     () => (tasksQuery.data?.value ?? []).map(toTaskRow),
     [tasksQuery.data?.value]
@@ -105,60 +134,55 @@ const AidpOntologyTasksTab: React.FC = () => {
 
   const taskNameLabel = (raw: string) => localizedTaskType(t, raw);
 
-  const filteredRows = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return rows;
-    return rows.filter(
-      (task) =>
-        task.name.toLowerCase().includes(needle) ||
-        localizedTaskType(t, task.name).toLowerCase().includes(needle) ||
-        task.id.toLowerCase().includes(needle)
-    );
-  }, [rows, search, t]);
-
   const columns: TableColumnsType<TaskRow> = [
     {
       title: t("aidpKnowledge.ontologyTaskColumnName"),
       dataIndex: "name",
       key: "name",
-      width: 140,
-      render: (value: string) => taskNameLabel(value),
+      filters: TASK_TYPES.map((value) => ({
+        text: taskNameLabel(value),
+        value,
+      })),
+      filterMultiple: false,
+      filteredValue: taskType ? [taskType] : null,
+      render: taskNameLabel,
     },
     {
       title: t("aidpKnowledge.ontologyTaskColumnId"),
       dataIndex: "id",
       key: "id",
-      width: 120,
     },
     {
       title: t("aidpKnowledge.ontologyTaskColumnStatus"),
       dataIndex: "status",
       key: "status",
-      width: 220,
       render: (_value, record) => (
         <div className={styles.statusCell}>
           <div className={styles.statusLine}>
-            <span
-              className={styles.statusDot}
-              style={{ background: STATUS_COLOR[record.status] }}
-              aria-hidden="true"
-            />
             <span className={styles.statusLabel}>
+              <span
+                className={styles.statusDot}
+                style={{ background: STATUS_COLOR[record.status] }}
+                aria-hidden="true"
+              />
               {statusLabel(record.status)}
             </span>
-            <span className={styles.progressTrack}>
-              <span
-                className={styles.progressBar}
-                style={{
-                  width: `${record.progress ?? 0}%`,
-                  background: STATUS_COLOR[record.status],
-                }}
-              />
-            </span>
-            <span className={styles.progressValue}>
-              {record.progress ?? 0}%
-            </span>
+            <span className={styles.progressValue}>{record.progress}%</span>
           </div>
+          <span
+            className={styles.progressTrack}
+            role="progressbar"
+            aria-label={statusLabel(record.status)}
+            aria-valuenow={record.progress}
+          >
+            <span
+              className={styles.progressBar}
+              style={{
+                width: `${record.progress}%`,
+                background: STATUS_COLOR[record.status],
+              }}
+            />
+          </span>
         </div>
       ),
     },
@@ -166,47 +190,28 @@ const AidpOntologyTasksTab: React.FC = () => {
       title: t("aidpKnowledge.ontologyTaskColumnStart"),
       dataIndex: "startTime",
       key: "startTime",
-      width: 170,
     },
     {
       title: t("aidpKnowledge.ontologyTaskColumnEnd"),
       dataIndex: "endTime",
       key: "endTime",
-      width: 170,
       render: (value: string | null) => value || "—",
     },
     {
       title: t("aidpKnowledge.ontologyColumnActions"),
       key: "actions",
-      width: 100,
       fixed: "right",
       render: (_value, record) =>
-        record.status === "failed" ? (
+        record.status !== "success" && record.errorReason ? (
           <Popover
             trigger="click"
-            placement="bottomRight"
-            overlayStyle={{ maxWidth: 420 }}
+            placement="left"
             title={t("aidpKnowledge.ontologyTaskFailureTitle")}
             content={
-              <div className={styles.failureDetail}>
-                {record.errorCode && (
-                  <div>
-                    <span className={styles.failureLabel}>
-                      {t("aidpKnowledge.ontologyTaskErrorCode")}
-                    </span>
-                    <span>{record.errorCode}</span>
-                  </div>
-                )}
-                <div>
-                  <span className={styles.failureLabel}>
-                    {t("aidpKnowledge.ontologyTaskErrorReason")}
-                  </span>
-                  <span>{record.errorReason || "—"}</span>
-                </div>
-              </div>
+              <div className={styles.failureDetail}>{record.errorReason}</div>
             }
           >
-            <Button type="link" size="small">
+            <Button type="link" size="small" className={styles.detailButton}>
               {t("aidpKnowledge.ontologyTaskFailureDetail")}
             </Button>
           </Popover>
@@ -247,23 +252,13 @@ const AidpOntologyTasksTab: React.FC = () => {
 
   return (
     <div className={tableStyles.tab}>
-      <div className={tableStyles.toolbar}>
-        <Input
-          allowClear
-          className={tableStyles.searchInput}
-          prefix={<SearchOutlined />}
-          placeholder={t("aidpKnowledge.ontologyTaskSearchPlaceholder")}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
+      <div className={tableStyles.toolbarActions}>
+        <Button
+          type="text"
+          aria-label={t("aidpKnowledge.refresh")}
+          icon={<ReloadOutlined spin={tasksQuery.isFetching} />}
+          onClick={() => void tasksQuery.refetch()}
         />
-        <div className={tableStyles.toolbarActions}>
-          <Button
-            type="text"
-            aria-label={t("aidpKnowledge.refresh")}
-            icon={<ReloadOutlined spin={tasksQuery.isFetching} />}
-            onClick={() => void tasksQuery.refetch()}
-          />
-        </div>
       </div>
       <div className={tableStyles.tableArea} ref={tableContainer}>
         <Table<TaskRow>
@@ -271,31 +266,39 @@ const AidpOntologyTasksTab: React.FC = () => {
           size="middle"
           className={tableStyles.table}
           columns={resizableColumns}
-          dataSource={filteredRows}
+          onChange={(_, filters) => {
+            const type = filters.name?.[0];
+            setTaskType(typeof type === "string" ? type : undefined);
+            setPagination({ page: 1 });
+          }}
+          dataSource={rows}
           loading={tasksQuery.isLoading}
           pagination={false}
           tableLayout="fixed"
           components={{ header: { cell: AidpResizableTitle } }}
           scroll={{ x: totalWidth }}
           locale={{
-            emptyText: search
-              ? t("aidpKnowledge.ontologyTaskSearchEmpty")
-              : t("aidpKnowledge.ontologyTaskEmpty"),
+            emptyText: tasksQuery.isError
+              ? t("aidpKnowledge.ontologyTaskLoadFailed")
+              : taskType
+                ? t("aidpKnowledge.ontologyTaskSearchEmpty")
+                : t("aidpKnowledge.ontologyTaskEmpty"),
           }}
         />
       </div>
-      {rows.length > 0 && (
+      {(rows.length > 0 || (tasksQuery.isError && page > 1)) && (
         <AidpPagination
           currentPage={page}
           pageSize={pageSize}
-          pageSizeOptions={[10, 20, 50, 100]}
-          total={tasksQuery.data?.total_count ?? rows.length}
-          totalReliable
+          total={total ?? rows.length}
+          totalReliable={total !== undefined}
           hasMore={Boolean(tasksQuery.data?.has_more)}
-          onPageChange={(nextPage) => setPage(nextPage)}
+          onPageChange={(nextPage) =>
+            setPagination({ page: nextPage, lastTotal: total })
+          }
           onPageSizeChange={(nextSize) => {
             setPageSize(nextSize);
-            setPage(1);
+            setPagination({ page: 1 });
           }}
         />
       )}

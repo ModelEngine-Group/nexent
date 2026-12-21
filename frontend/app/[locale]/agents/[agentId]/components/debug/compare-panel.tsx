@@ -25,12 +25,14 @@ import {
 } from "@assistant-ui/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useConfig } from "@/hooks/useConfig";
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useAgentStore } from "@/stores/agentStore";
 import { useModelList } from "@/hooks/model/useModelList";
 import type { Agent } from "@/types/agentConfig";
 import { isDictationConfigured } from "@/lib/dictationConfig";
 import { compositeAttachmentAdapter } from "@/app/newchat/adapter/attachment-adapter";
 import { ServerDictationAdapter } from "@/app/newchat/adapter/server-dictation-adapter";
+import { getRuntimePlanStore } from "@/lib/planStore";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { Composer, type ChatMode } from "@/app/newchat/assistant-ui/composer";
 import { ModelSelector } from "@/app/newchat/ui/model-selector";
@@ -69,7 +71,7 @@ const createSideAdapter = (
           runtimeMode: "agent-debug",
           agentId,
           modelId: String(modelId),
-          enablePlan,
+          enablePlan: options.runConfig?.custom?.enablePlan ?? enablePlan,
         },
       },
     });
@@ -175,6 +177,10 @@ const SideThread: FC<SideThreadProps> = ({
       custom: {
         agentId: Number(agent.id),
         enablePlan,
+        planStore: getRuntimePlanStore(
+          runtime,
+          runtime.threads.getState().mainThreadId
+        ),
         modelId: String(modelId),
       },
     });
@@ -200,7 +206,11 @@ const SideThread: FC<SideThreadProps> = ({
 
       mirroredMessageIds.current.add(latestUserMessage.id);
       const rightRuntime = rightRuntimeRef.current;
-      if (!rightRuntime) return;
+      if (
+        !rightRuntime ||
+        latestUserMessage.metadata?.custom?.clarificationResponse
+      )
+        return;
 
       rightRuntime.thread.append({
         role: "user",
@@ -262,6 +272,7 @@ export const AgentDebugComparePanel: FC<AgentDebugComparePanelProps> = ({
   const { t } = useTranslation();
   const { modelConfig } = useConfig();
   const { editedAgent } = useAgentStore();
+  const { supportsPlanning } = useDeployment();
   const { availableLlmModels } = useModelList();
   const [compareLeftModelId, setCompareLeftModelId] = useState<number | null>(
     null
@@ -343,7 +354,7 @@ export const AgentDebugComparePanel: FC<AgentDebugComparePanelProps> = ({
             clearEpoch={clearEpoch}
             agent={debugAgent}
             modelId={compareLeftModelId}
-            enablePlan={chatMode === "planning"}
+            enablePlan={supportsPlanning}
             chatMode={chatMode}
             isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
             composerPortalTarget={composerPortalTarget}
@@ -362,7 +373,7 @@ export const AgentDebugComparePanel: FC<AgentDebugComparePanelProps> = ({
             clearEpoch={clearEpoch}
             agent={debugAgent}
             modelId={compareRightModelId}
-            enablePlan={chatMode === "planning"}
+            enablePlan={supportsPlanning}
             chatMode={chatMode}
             isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
             onChatModeChange={setChatMode}

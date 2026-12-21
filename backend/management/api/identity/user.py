@@ -6,12 +6,16 @@ User management API endpoints
 
 import logging
 from http import HTTPStatus
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Request
-from starlette.responses import JSONResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from pydantic import StringConstraints
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse, Response
 
+from contracts.constants.constants import SU_ROLES
 from contracts.errors.exceptions import (
+    AccountConflictError,
     ForbiddenError,
     NotFoundException,
     RoleAssignmentConflict,
@@ -19,7 +23,15 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     tenant_resource_limit_error_payload,
 )
-from contracts.access.identity import UserListRequest, UserUpdateRequest
+from contracts.access.identity import (
+    ManagedUserSelection,
+    PasswordResetProof,
+    PasswordResetRequest,
+    PasswordResetVerification,
+    UserListRequest,
+    UserUpdateRequest,
+)
+from contracts.access.roles import has_any_role, roles_from_record
 from permission.authentication.session import (
     extract_session_id_from_authorization,
     get_current_user_context,
@@ -27,7 +39,24 @@ from permission.authentication.session import (
 )
 from web.server.security_audit import record_security_event
 from management.services.identity.roles import assignable_roles
-from management.services.identity.users import delete_managed_user, get_users_for_requester, update_user_for_requester
+from management.services.identity.managed_deletion import delete_managed_user
+from management.services.identity.managed_deletion import (
+    BulkUserOperationBusy,
+    UserDeletionRejected,
+    delete_managed_users,
+    preview_managed_deletion,
+)
+from management.services.identity.password_reset import (
+    propose_reset_password,
+    reset_user_password,
+    verify_reset_actor,
+)
+from management.services.identity.users import get_users_for_requester, update_user_for_requester
+from management.services.identity import user_import
+from management.services.identity.user_import_cache import ImportBatchError
+from management.services.identity.user_import_workbook import (
+    MAX_WORKBOOK_BYTES, WORKBOOK_TYPE, ImportWorkbookError, write_import_template,
+)
 
 logger = logging.getLogger("user_app")
 router = APIRouter(prefix="/users", tags=["users"])
@@ -163,6 +192,173 @@ async def update_user_endpoint(
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Failed to update user: {str(exc)}")
 
 
+def _import_owner(tenant_id: Annotated[str, Query(min_length=1, max_length=100)], authorization: Optional[str] = Header(None)):
+    try:
+        actor_id, _ = get_current_user_id(authorization)
+        return user_import.authorize_import(actor_id, tenant_id)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except NotFoundException as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+ImportOwner = Annotated[tuple[str, str], Depends(_import_owner)]
+ImportBatchId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+_IMPORT_PRIVATE = {"Cache-Control": "no-store"}
+
+
+def _xlsx(data, filename):
+    return Response(data, media_type=WORKBOOK_TYPE, headers={
+        **_IMPORT_PRIVATE, "Content-Disposition": f'attachment; filename="{filename}"',
+    })
+
+
+def _import_error(code, status):
+    return JSONResponse({"code": code, "message": code}, status_code=status, headers=_IMPORT_PRIVATE)
+
+
+def _import_batch_error(exc):
+    code = str(exc)
+    return _import_error(code, {"batch_unavailable": 404, "batch_capacity": 503}.get(code, 409))
+
+
+@router.get("/import/template")
+def download_import_template(owner: ImportOwner):
+    return _xlsx(write_import_template(), "user-import-template.xlsx")
+
+
+@router.post("/import/preview")
+async def preview_user_import(request: Request, owner: ImportOwner):
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_WORKBOOK_BYTES:
+            return _import_error("workbook_size", 413)
+        data.extend(chunk)
+    try:
+        result = await run_in_threadpool(user_import.preview_import, owner, bytes(data))
+        return JSONResponse({"data": result}, headers=_IMPORT_PRIVATE)
+    except ImportWorkbookError as exc:
+        return _import_error(str(exc), 400)
+    except ImportBatchError as exc:
+        return _import_batch_error(exc)
+
+
+@router.get("/import/{batch_id}/problems")
+def download_import_problems(batch_id: ImportBatchId, owner: ImportOwner):
+    try:
+        return _xlsx(user_import.export_problems(owner, batch_id), "user-import-problems.xlsx")
+    except ImportBatchError as exc:
+        return _import_batch_error(exc)
+
+
+@router.post("/import/{batch_id}/execute")
+def execute_user_import(batch_id: ImportBatchId, owner: ImportOwner):
+    try:
+        return JSONResponse({"data": user_import.execute_import(owner, batch_id)}, headers=_IMPORT_PRIVATE)
+    except ImportBatchError as exc:
+        return _import_batch_error(exc)
+    except BulkUserOperationBusy:
+        return _import_error("USER_BULK_OPERATION_RUNNING", 409)
+    except AccountConflictError:
+        return _import_error("preview_changed", 409)
+    except TenantResourceLimitError as exc:
+        return JSONResponse(tenant_resource_limit_error_payload(exc), status_code=429, headers=_IMPORT_PRIVATE)
+    except RoleAssignmentConflict:
+        return _import_error("preview_changed", 409)
+    except ForbiddenError:
+        return _import_error("import_forbidden", 403)
+    except NotFoundException:
+        return _import_error("import_tenant_missing", 404)
+    except Exception as exc:
+        logger.error("User import transaction failed for tenant %s (%s)", owner[1], type(exc).__name__)
+        return _import_error("import_failed", 500)
+
+
+@router.get("/import/{batch_id}/result")
+def download_import_result(batch_id: ImportBatchId, owner: ImportOwner):
+    try:
+        return _xlsx(user_import.export_result(owner, batch_id), "user-import-result.xlsx")
+    except ImportBatchError as exc:
+        return _import_batch_error(exc)
+
+
+@router.delete("/import/{batch_id}", status_code=204)
+def close_user_import(batch_id: ImportBatchId, owner: ImportOwner):
+    user_import.discard_import(owner, batch_id)
+    return Response(status_code=204, headers=_IMPORT_PRIVATE)
+
+
+def _deletion_conflict(exc: RoleAssignmentConflict) -> JSONResponse:
+    if isinstance(exc, UserDeletionRejected):
+        code, details = "USER_DELETION_REJECTED", {"users": exc.users}
+    elif isinstance(exc, BulkUserOperationBusy):
+        code, details = "USER_BULK_OPERATION_RUNNING", None
+    else:
+        code, details = "USER_LAST_ADMIN", None
+    return JSONResponse(status_code=409, content={"code": code, "message": str(exc), "details": details})
+
+
+@router.post("/batch-delete/preview")
+def preview_batch_delete(selection: ManagedUserSelection, authorization: Optional[str] = Header(None)):
+    try:
+        actor_id, _ = get_current_user_id(authorization)
+        return {"data": preview_managed_deletion(actor_id, selection.tenant_id, selection.user_ids)}
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@router.post("/batch-delete")
+async def batch_delete(selection: ManagedUserSelection, authorization: Optional[str] = Header(None)):
+    try:
+        actor_id, _ = get_current_user_id(authorization)
+        count = await delete_managed_users(actor_id, selection.tenant_id, selection.user_ids)
+        return {"data": {"deleted_count": count}}
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except RoleAssignmentConflict as exc:
+        return _deletion_conflict(exc)
+
+
+def _password_reset_action(authorization, action, user_id, *arguments):
+    try:
+        actor_id, _ = get_current_user_id(authorization)
+        session_id = extract_session_id_from_authorization(authorization)
+        return action(actor_id, user_id, session_id, *arguments)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except NotFoundException as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/{user_id}/password-reset/verify")
+def verify_password_reset(
+    user_id: str, verification: PasswordResetVerification, authorization: Optional[str] = Header(None),
+):
+    proof = _password_reset_action(authorization, verify_reset_actor, user_id, verification.password.get_secret_value())
+    return JSONResponse({"data": {"proof": proof}}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{user_id}/password-reset/generate")
+def generate_reset_password(user_id: str, verification: PasswordResetProof, authorization: Optional[str] = Header(None)):
+    password = _password_reset_action(authorization, propose_reset_password, user_id, verification.proof.get_secret_value())
+    return JSONResponse({"data": {"password": password}}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{user_id}/password-reset")
+def complete_password_reset(user_id: str, reset: PasswordResetRequest, authorization: Optional[str] = Header(None)):
+    password = reset.password.get_secret_value()
+    _password_reset_action(authorization, reset_user_password, user_id, reset.proof.get_secret_value(), password)
+    return JSONResponse({"data": {"password": password}}, headers={"Cache-Control": "no-store"})
+
+
 @router.delete("/{user_id}")
 async def delete_user_endpoint(
     user_id: str, http_request: Request, authorization: Optional[str] = Header(None)
@@ -205,14 +401,14 @@ async def delete_user_endpoint(
     except ForbiddenError as exc:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc))
     except RoleAssignmentConflict as exc:
-        raise HTTPException(status_code=HTTPStatus.CONFLICT, detail=str(exc))
+        return _deletion_conflict(exc)
     except ValueError as exc:
         logger.warning(f"User deletion validation error for user {user_id}: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except Exception as exc:
-        logger.error(f"Unexpected error deleting user {user_id}: {str(exc)}")
+        logger.error("Unexpected error deleting user %s (%s)", user_id, type(exc).__name__)
         # Include the actual error message for debugging
-        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Failed to delete user: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to delete user")
 
 
 @router.get("/{user_id}/assignable_roles")

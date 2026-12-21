@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 from urllib.parse import urljoin
 
 from agentos.protocol import EvaluationAnalysisTool
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from contracts.constants.environment import (
     AIDP_API_KEY,
     AIDP_SERVER_URL,
@@ -20,6 +21,7 @@ from contracts.constants.environment import (
 )
 from contracts.errors.exceptions import MCPConnectionError, NotFoundException, ToolExecutionException
 from agentos.errors import RuntimeServiceTimeoutError
+from contracts.errors.exceptions import ValidationError
 from contracts.agent.tool import ToolSourceEnum, ToolValidateRequest
 from fastmcp import Client
 from management.db.mcp.remote import (
@@ -39,6 +41,8 @@ from nexent.core.ext_components.aidp.constants import (
     INDEPENDENT_AIDP_SEARCH_TOOL_NAME,
 )
 from nexent.core.ext_components.aidp.retrieval_config import validate_config
+from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS, parse_knowledge_indices
+from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
 
@@ -202,6 +206,7 @@ def _validate_local_tool(
     tenant_id: Optional[str] = None,
     user_id: Optional[str] = None,
     language: str = "zh",
+    *, protected: bool = False,
 ) -> Dict[str, Any]:
     """
     Validate local tool by actually instantiating and calling it.
@@ -227,8 +232,14 @@ def _validate_local_tool(
         if not tool_class:
             raise NotFoundException(f"Tool class not found for {tool_name}")
 
-        # Parse instantiation parameters first
-        instantiation_params = dict(params or {})
+        tool_name = knowledge_tool_name(tool_name, getattr(tool_class, "__name__", None))
+        runtime_inputs = dict(inputs or {})
+        try:
+            if tool_name in KNOWLEDGE_TOOL_SCOPE_FIELDS and "index_names" in runtime_inputs:
+                runtime_inputs["index_names"] = parse_knowledge_indices(runtime_inputs["index_names"])
+            instantiation_params = dict(storage_knowledge_params(tool_name, params) or {})
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
         if tool_name == "deepseek_search":
             instantiation_params.pop("localization", None)
             instantiation_params.pop("max_content_chars", None)
@@ -292,14 +303,6 @@ def _validate_local_tool(
                 if k not in ["observer", "rerank_model", "rerank"]
             }
             filtered_params["observer"] = None
-            if tool_name == INDEPENDENT_AIDP_SEARCH_TOOL_NAME:
-                # Older UI builds incorrectly sent the independent AIDP KDS
-                # selection under the local-search name ``index_names``.
-                # Normalize that alias without ever replacing the independent
-                # connector's own URL or API key.
-                legacy_index_names = filtered_params.pop("index_names", None)
-                if not filtered_params.get("kds_list") and legacy_index_names:
-                    filtered_params["kds_list"] = legacy_index_names
             if tool_name == AIDP_SEARCH_TOOL_NAME:
                 # AIDP credentials are sourced from ``contracts.constants.environment`` (i.e. the
                 # process environment). Inject them here exactly as
@@ -339,9 +342,18 @@ def _validate_local_tool(
         else:
             tool_instance = tool_class(**instantiation_params)
 
-        result = tool_instance.forward(**(inputs or {}))
+        try:
+            result = tool_instance.forward(**runtime_inputs)
+        except ValueError as exc:
+            if tool_name in KNOWLEDGE_TOOL_SCOPE_FIELDS and str(exc).startswith(("query ", "index_names ")):
+                raise ValidationError(str(exc)) from exc
+            raise
         return result
+    except ValidationError:
+        raise
     except Exception as e:
+        if protected:
+            raise ToolExecutionException("Tool test failed. Check the connection and credentials.") from None
         logger.error(f"Local tool validation failed for {tool_name}: {e}")
         raise ToolExecutionException(
             f"Local tool {tool_name} validation failed: {str(e)}"
@@ -389,6 +401,14 @@ def _validate_langchain_tool(
         )
 
 
+def _test_saved_tool(request, tenant_id, user_id):
+    from management.services.skill.shared_tool import saved_test_config
+
+    params = saved_test_config(request, tenant_id, user_id)
+    return _validate_local_tool(request.name, request.inputs, params, tenant_id, user_id,
+                                language=request.language, protected=True)
+
+
 async def validate_tool_impl(
     request: ToolValidateRequest,
     tenant_id: Optional[str] = None,
@@ -411,6 +431,11 @@ async def validate_tool_impl(
         ToolExecutionException: If tool execution fails
         Exception: If unsupported tool source is provided
     """
+    if getattr(request, "use_saved_config", False) is True:
+        return await run_blocking(
+            "validate-local-tool", _test_saved_tool, request, tenant_id, user_id,
+            lane="model-tool-io", owner="management.services.tool.configuration",
+        )
     try:
         tool_name, inputs, source, usage, params = (
             request.name,
@@ -459,6 +484,8 @@ async def validate_tool_impl(
             raise Exception(f"Unsupported tool source: {source}")
 
     except RuntimeServiceTimeoutError:
+        raise
+    except ValidationError:
         raise
     except NotFoundException as e:
         logger.error(f"Tool not found: {e}")

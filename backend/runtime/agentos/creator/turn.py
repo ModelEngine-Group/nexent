@@ -337,8 +337,13 @@ async def _admit(request, kind, actor, language):
 
     metadata = AgentRunMetadata(
         tenant_id=tenant_id, user_id=user_id, agent_id=executor_id, conversation_id=key[0], query=request.query,
-        is_debug=False, extra_metadata={"app_version": environment.APP_VERSION, "core_type": "smolagents",
-                                       "creator_mode": f"nl2{kind}", "trajectory_source_message_id": str(turn.source_message_id)},
+        is_debug=False,
+        extra_metadata={
+            "app_version": environment.APP_VERSION,
+            "core_type": environment.NEXENT_AGENT_CORE,
+            "creator_mode": f"nl2{kind}",
+            "trajectory_source_message_id": str(turn.source_message_id),
+        },
     )
     started = asyncio.Event()
     task = asyncio.create_task(_produce(source, metadata, turn, key, run_id, durable, channel, started))

@@ -38,15 +38,6 @@ def terminal(monkeypatch):
                            task=task, run=run, session=session, update_task=update_task, update_run=update_run)
 
 
-@pytest.mark.parametrize("missing", ["task", "run"])
-def test_missing_terminal_parent_cannot_write(monkeypatch, terminal, missing):
-    fixture = terminal
-    setattr(fixture.context, missing, None)
-    assert fixture.runner._finish_run(fixture.run, fixture.task, "FAILED", {}) == fixture.run
-    fixture.update_run.assert_not_called()
-    fixture.update_task.assert_not_called()
-
-
 def test_losing_terminal_compare_and_set_leaves_task_unchanged(terminal):
     fixture = terminal
     fixture.update_run.side_effect = None

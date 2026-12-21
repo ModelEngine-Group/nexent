@@ -22,8 +22,8 @@ case:
   steps:
   - order: 1
     action: Open configuration knowledge selector, choose an AIDP KDS and confirm, then reopen.
-    expected: AIDP catalog is shown by shared drawer; configuration saves the unchanged string KDS in aidp_search kds_list
-      and reopens selected.
+    expected: The shared drawer shows the AIDP catalog. Configuration sends the unchanged KDS ID in the aidp_search
+      index_names array and reopens with that KDS selected.
   - order: 2
     action: Open Workbench knowledge selector, cancel one draft, then confirm another selection, reopen and send.
     expected: No management action or local catalog; canceled draft is discarded, confirmed scope reopens and the run request

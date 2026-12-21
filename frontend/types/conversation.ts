@@ -166,6 +166,7 @@ export interface StreamingMessage {
 }
 
 export interface ApiConversationDetail {
+  first_turn_pending?: boolean;
   create_time: number;
   last_activity_time?: number;
   // The history endpoint currently serializes this id as a string, while
@@ -185,10 +186,24 @@ export interface ApiConversationDetail {
   workbench_config_version?: number;
   message: ApiMessage[];
   streaming_message?: StreamingMessage;
+  next_cursor?: string | null;
+  newer_cursor?: string | null;
 }
 
 export interface ApiConversationResponse {
   code: number;
   data: ApiConversationDetail[];
   message: string;
+}
+
+export interface ConversationQuestion {
+  message_id: number;
+  summary: string;
+  create_time: number | null;
+  has_attachment: boolean;
+}
+
+export interface ConversationQuestionPage {
+  items: ConversationQuestion[];
+  next_cursor: string | null;
 }

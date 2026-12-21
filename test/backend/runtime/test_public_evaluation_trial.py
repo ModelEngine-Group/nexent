@@ -283,7 +283,7 @@ async def test_snapshot_export_failure_retains_trial_error_contract(mocker):
 
 
 def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
-    mocker.patch.object(persisted, "read_tenant_context_policy", return_value=None)
+    mocker.patch.object(persisted, "read_preparation_catalog", return_value=([], {}, {}))
     mocker.patch.object(persisted, "get_config_snapshot", return_value={})
     agent = mocker.patch.object(persisted, "search_agent_info_by_agent_id", return_value={})
     relations = mocker.patch.object(persisted, "read_child_agent_relations", side_effect=[
@@ -302,14 +302,13 @@ def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
 
 @pytest.mark.parametrize("language", ["en", "zh"])
 def test_persisted_agent_keeps_execution_protocol_out_of_shared_prompt(mocker, language):
-    mocker.patch.object(persisted, "read_tenant_context_policy", return_value=None)
+    mocker.patch.object(persisted, "read_preparation_catalog", return_value=([], {}, {}))
     mocker.patch.object(persisted, "get_config_snapshot", return_value={
         "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": 30,
     })
     mocker.patch.object(persisted, "read_child_agent_relations", return_value=[])
     mocker.patch.object(persisted, "read_external_agent_bindings", return_value={})
     mocker.patch.object(persisted, "_resolve_input_budget", return_value=(4096, None, None))
-    mocker.patch.object(persisted, "get_bound_model", return_value={})
     business_prompt = "Use the caller's units. The documented token is <code>value</code>."
     info = {"name": "persisted_prompt", "description": "Fixture", "prompt": business_prompt}
 

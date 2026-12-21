@@ -240,6 +240,37 @@ class TestUploadTasksEndpoint:
             2, 7, 4, "制度",
         )
 
+    @pytest.mark.parametrize(
+        ("failed", "graph_failed", "expected"),
+        [(0, 67, 67), (3, 67, 70), (3, None, 3), (3, True, 3)],
+    )
+    def test_upload_task_failed_includes_graph_failures(self, failed, graph_failed, expected):
+        from ext_components.aidp.services import aidp_permission_service
+        client = _client()
+        from ext_components.aidp.apps import aidp_mgmt_app
+
+        # A page can contain just one failure while History counts all matches.
+        history = {
+            "value": [{"file_uuid": "f-1", "status": "GRAPHFAILED"}],
+            "total_record_count": 80,
+            "failed_record_count": failed,
+            "graph_failed_record_count": graph_failed,
+        }
+        with patch.object(aidp_permission_service, "require_permission"), \
+             patch.object(aidp_mgmt_app, "_resolve_doc_history_channel",
+                          return_value={"fs_id": "fs-1", "src_dir": "/aidp/knowledge/kb-1"}), \
+             patch.object(aidp_mgmt_app, "list_aidp_doc_history_impl", return_value=history):
+            response = client.get(
+                "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks?page_size=1",
+                headers=_bearer(),
+            )
+
+        assert response.status_code == HTTPStatus.OK
+        body = response.json()
+        assert body["stats"]["failed"] == expected
+        assert body["stats"]["total"] == body["total_count"] == 80
+        assert body["value"] == history["value"]
+
     def test_filtered_upload_task_short_page_disables_next_page(self):
         from ext_components.aidp.services import aidp_permission_service
         client = _client()

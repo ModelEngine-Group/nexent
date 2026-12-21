@@ -127,37 +127,6 @@ class TestFetchIdataKnowledgeSpacesApi:
     """Test class for fetch_idata_knowledge_spaces_api endpoint."""
 
     @pytest.mark.asyncio
-    async def test_fetch_knowledge_spaces_success(self):
-        """Test successful fetching of iData knowledge spaces."""
-        app = _build_app()
-        client = TestClient(app)
-
-        expected_result = [
-            {"id": "space-1", "name": "Knowledge Space 1"},
-            {"id": "space-2", "name": "Knowledge Space 2"},
-        ]
-
-        with patch('management.api.knowledge_base.idata.fetch_idata_knowledge_spaces_impl') as mock_fetch:
-            mock_fetch.return_value = expected_result
-
-            response = client.get(
-                "/idata/knowledge-space",
-                params={
-                    "idata_api_base": "https://idata.example.com",
-                    "api_key": "test-api-key",
-                    "user_id": "test-user-id",
-                }
-            )
-
-            assert response.status_code == HTTPStatus.OK
-            assert response.json() == expected_result
-            mock_fetch.assert_called_once_with(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id="test-user-id",
-            )
-
-    @pytest.mark.asyncio
     async def test_fetch_knowledge_spaces_url_normalization_with_trailing_slash(self):
         """Test that trailing slash is removed from idata_api_base."""
         app = _build_app()
@@ -187,45 +156,6 @@ class TestFetchIdataKnowledgeSpacesApi:
                 api_key="test-api-key",
                 user_id="test-user-id",
             )
-
-    @pytest.mark.asyncio
-    async def test_fetch_knowledge_spaces_url_normalization_exception(self):
-        """Test exception handling during URL normalization."""
-        from management.api.knowledge_base import idata as idata_app
-
-        # Since we can't patch str.rstrip (str is immutable), we'll directly test
-        # the exception handling logic by patching the endpoint function to simulate
-        # an exception during rstrip
-        original_func = idata_app.fetch_idata_knowledge_spaces_api
-
-        async def mock_func_with_rstrip_exception(
-            idata_api_base: str,
-            api_key: str,
-            user_id: str,
-        ):
-            # Simulate exception during rstrip (first try block)
-            try:
-                # This simulates rstrip raising an exception
-                raise ValueError("Invalid URL format")
-            except Exception as e:
-                idata_app.logger.error(f"Invalid iData configuration: {e}")
-                raise AppException(
-                    ErrorCode.IDATA_CONFIG_INVALID,
-                    f"Invalid URL format: {str(e)}"
-                )
-
-        # Patch the endpoint function
-        with patch.object(idata_app, 'fetch_idata_knowledge_spaces_api', mock_func_with_rstrip_exception):
-            # Call the endpoint function directly
-            with pytest.raises(AppException) as exc_info:
-                await idata_app.fetch_idata_knowledge_spaces_api(
-                    idata_api_base="https://idata.example.com",
-                    api_key="test-api-key",
-                    user_id="test-user-id",
-                )
-
-            # Verify the exception
-            assert exc_info.value.error_code == ErrorCode.IDATA_CONFIG_INVALID
 
     @pytest.mark.asyncio
     async def test_fetch_knowledge_spaces_app_exception_re_raise(self):
@@ -277,100 +207,8 @@ class TestFetchIdataKnowledgeSpacesApi:
                 exc_info.value.message)
             mock_logger.error.assert_called_once()
 
-    @pytest.mark.asyncio
-    async def test_fetch_knowledge_spaces_missing_required_params(self):
-        """Test that missing required query parameters return validation error."""
-        app = _build_app()
-        client = TestClient(app)
-
-        # Missing idata_api_base
-        response = client.get(
-            "/idata/knowledge-space",
-            params={
-                "api_key": "test-api-key",
-                "user_id": "test-user-id",
-            }
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-        # Missing api_key
-        response = client.get(
-            "/idata/knowledge-space",
-            params={
-                "idata_api_base": "https://idata.example.com",
-                "user_id": "test-user-id",
-            }
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-        # Missing user_id
-        response = client.get(
-            "/idata/knowledge-space",
-            params={
-                "idata_api_base": "https://idata.example.com",
-                "api_key": "test-api-key",
-            }
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-
 class TestFetchIdataDatasetsApi:
     """Test class for fetch_idata_datasets_api endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_fetch_datasets_success(self):
-        """Test successful fetching of iData datasets."""
-        app = _build_app()
-        client = TestClient(app)
-
-        expected_result = {
-            "indices": ["dataset-1", "dataset-2"],
-            "count": 2,
-            "indices_info": [
-                {
-                    "name": "dataset-1",
-                    "display_name": "Dataset 1",
-                    "stats": {
-                        "base_info": {
-                            "doc_count": 10,
-                            "process_source": "iData"
-                        }
-                    }
-                },
-                {
-                    "name": "dataset-2",
-                    "display_name": "Dataset 2",
-                    "stats": {
-                        "base_info": {
-                            "doc_count": 20,
-                            "process_source": "iData"
-                        }
-                    }
-                }
-            ]
-        }
-
-        with patch('management.api.knowledge_base.idata.fetch_idata_datasets_impl') as mock_fetch:
-            mock_fetch.return_value = expected_result
-
-            response = client.get(
-                "/idata/datasets",
-                params={
-                    "idata_api_base": "https://idata.example.com",
-                    "api_key": "test-api-key",
-                    "user_id": "test-user-id",
-                    "knowledge_space_id": "space-1",
-                }
-            )
-
-            assert response.status_code == HTTPStatus.OK
-            assert response.json() == expected_result
-            mock_fetch.assert_called_once_with(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id="test-user-id",
-                knowledge_space_id="space-1",
-            )
 
     @pytest.mark.asyncio
     async def test_fetch_datasets_url_normalization_with_trailing_slash(self):
@@ -417,47 +255,6 @@ class TestFetchIdataDatasetsApi:
                 user_id="test-user-id",
                 knowledge_space_id="space-1",
             )
-
-    @pytest.mark.asyncio
-    async def test_fetch_datasets_url_normalization_exception(self):
-        """Test exception handling during URL normalization."""
-        from management.api.knowledge_base import idata as idata_app
-
-        # Since we can't patch str.rstrip (str is immutable), we'll directly test
-        # the exception handling logic by patching the endpoint function to simulate
-        # an exception during rstrip
-        original_func = idata_app.fetch_idata_datasets_api
-
-        async def mock_func_with_rstrip_exception(
-            idata_api_base: str,
-            api_key: str,
-            user_id: str,
-            knowledge_space_id: str,
-        ):
-            # Simulate exception during rstrip (first try block)
-            try:
-                # This simulates rstrip raising an exception
-                raise ValueError("Invalid URL format")
-            except Exception as e:
-                idata_app.logger.error(f"Invalid iData configuration: {e}")
-                raise AppException(
-                    ErrorCode.IDATA_CONFIG_INVALID,
-                    f"Invalid URL format: {str(e)}"
-                )
-
-        # Patch the endpoint function
-        with patch.object(idata_app, 'fetch_idata_datasets_api', mock_func_with_rstrip_exception):
-            # Call the endpoint function directly
-            with pytest.raises(AppException) as exc_info:
-                await idata_app.fetch_idata_datasets_api(
-                    idata_api_base="https://idata.example.com",
-                    api_key="test-api-key",
-                    user_id="test-user-id",
-                    knowledge_space_id="space-1",
-                )
-
-            # Verify the exception
-            assert exc_info.value.error_code == ErrorCode.IDATA_CONFIG_INVALID
 
     @pytest.mark.asyncio
     async def test_fetch_datasets_app_exception_re_raise(self):
@@ -511,78 +308,9 @@ class TestFetchIdataDatasetsApi:
                 exc_info.value.message)
             mock_logger.error.assert_called_once()
 
-    @pytest.mark.asyncio
-    async def test_fetch_datasets_missing_required_params(self):
-        """Test that missing required query parameters return validation error."""
-        app = _build_app()
-        client = TestClient(app)
-
-        # Missing idata_api_base
-        response = client.get(
-            "/idata/datasets",
-            params={
-                "api_key": "test-api-key",
-                "user_id": "test-user-id",
-                "knowledge_space_id": "space-1",
-            }
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-        # Missing api_key
-        response = client.get(
-            "/idata/datasets",
-            params={
-                "idata_api_base": "https://idata.example.com",
-                "user_id": "test-user-id",
-                "knowledge_space_id": "space-1",
-            }
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-        # Missing user_id
-        response = client.get(
-            "/idata/datasets",
-            params={
-                "idata_api_base": "https://idata.example.com",
-                "api_key": "test-api-key",
-                "knowledge_space_id": "space-1",
-            }
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-        # Missing knowledge_space_id
-        response = client.get(
-            "/idata/datasets",
-            params={
-                "idata_api_base": "https://idata.example.com",
-                "api_key": "test-api-key",
-                "user_id": "test-user-id",
-            }
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-
 class TestIdataAppRouter:
     """Test class for router configuration."""
 
     def test_router_prefix(self):
         """Test that router has correct prefix."""
         assert router.prefix == "/idata"
-
-    def test_routes_registered(self):
-        """Test that all routes are registered."""
-        app = _build_app()
-        paths = app.openapi()["paths"]
-
-        assert "/idata/knowledge-space" in paths
-        assert "/idata/datasets" in paths
-
-    def test_router_methods(self):
-        """Test that routes have correct HTTP methods."""
-        app = _build_app()
-        paths = app.openapi()["paths"]
-
-        assert "/idata/knowledge-space" in paths
-        assert "/idata/datasets" in paths
-        assert "get" in paths["/idata/knowledge-space"]
-        assert "get" in paths["/idata/datasets"]

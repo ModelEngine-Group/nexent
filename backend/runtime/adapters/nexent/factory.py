@@ -19,6 +19,7 @@ def build_run_info(*, language="zh", **prepared_values) -> AgentRunInfo:
         prepared_values["stop_event"] = threading.Event()
     prepared_values.setdefault("collaboration_timeout_seconds", environment.RUNTIME_AGENT_COLLABORATION_TIMEOUT_SECONDS)
     prepared_values.setdefault("tool_call_timeout_seconds", environment.DEFAULT_TOOL_CALL_TIMEOUT)
+    prepared_values["require_remote_isolation"] = environment.NEXENT_SANDBOX_REQUIRE_REMOTE_ISOLATION
     return AgentRunInfo(**prepared_values)
 
 

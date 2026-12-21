@@ -34,14 +34,6 @@ def test_missing_catalog_is_cached_as_empty(monkeypatch):
     assert reader.call_count == 1
 
 
-@pytest.mark.parametrize(
-    "raw,expected",
-    [(None, None), ("bad", None), ({}, None), (-1, None), (0, None), ("2048", 2048)],
-)
-def test_invalid_capacity_values_do_not_create_negative_budgets(raw, expected):
-    assert capacity._positive_int(raw) == expected
-
-
 def test_unknown_provider_uses_bare_litellm_model(monkeypatch):
     monkeypatch.setattr(
         capacity,

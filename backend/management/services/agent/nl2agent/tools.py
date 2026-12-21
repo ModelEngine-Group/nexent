@@ -184,6 +184,7 @@ class InstalledMcpToolRecommendation(BaseModel):
     labels: list[str]
     inputs: dict[str, Any]
     score: float
+    display_text: dict[str, Any] | None = None
 
 
 class SearchInstalledMcpToolsObservation(BaseModel):

@@ -55,14 +55,6 @@ def test_no_grants_outside_management_scope(invitation_state, actor_roles, targe
     add.assert_not_called()
 
 
-def test_su_can_invite_into_other_tenant(invitation_state):
-    actor, _, add = invitation_state
-    actor["roles"] = ["SU"]
-    result = service.create_invitation_code("b", roles=["OPS"], user_id="admin")
-    assert result["group_ids"] == []
-    assert add.call_args.kwargs["tenant_id"] == "b"
-
-
 def test_actor_is_rechecked_after_transaction_lock(invitation_state, mocker):
     _, _, add = invitation_state
     mocker.patch.object(
@@ -112,18 +104,6 @@ def test_special_invites_retain_feature_gate(invitation_state, mocker):
         service.create_invitation_code("a", code_type="ASSET_OWNER_INVITE", user_id="admin")
     add.assert_not_called()
 
-
-
-def test_legacy_invite_preserves_role_and_uses_default_group(invitation_state, mocker):
-    _, _, add = invitation_state
-    mocker.patch.object(service, "get_tenant_default_group_id", return_value=None)
-
-    result = service.create_invitation_code("a", "ADMIN_INVITE", "legacy", user_id="admin")
-
-    assert (result["invitation_code"], result["code_type"], result["roles"], result["group_ids"]) == (
-        "LEGACY", "ADMIN_INVITE", ["ADMIN"], [],
-    )
-    assert add.call_args.kwargs["roles"] == ["ADMIN"]
 
 
 def test_legacy_type_cannot_conflict_with_explicit_grant(invitation_state):

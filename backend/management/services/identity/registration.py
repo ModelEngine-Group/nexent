@@ -47,7 +47,7 @@ def invitation_usage(session, invitation_id):
     )
 
 
-def register_invited_account(email, encoded_password, code):
+def register_invited_account(email, encoded_password, code, *, username=None):
     code = code.strip().upper()
     snapshot = query_invitation_by_code(code)
     if not snapshot:
@@ -57,7 +57,8 @@ def register_invited_account(email, encoded_password, code):
         if invite.status != "IN_USE" or invitation_usage(session, invite.invitation_id) >= invite.capacity:
             raise IncorrectInviteCodeException("Invitation capacity is exhausted")
         roles = invitation_roles(as_dict(invite))
-        account = create_account(email, encoded_password, db_session=session)
+        username_fields = {"username": username} if username is not None else {}
+        account = create_account(email, encoded_password, db_session=session, **username_fields)
         user_id = account["user_id"]
         member = insert_user_tenant(
             user_id, invite.tenant_id, primary_role(roles), account["email"], db_session=session, roles=roles

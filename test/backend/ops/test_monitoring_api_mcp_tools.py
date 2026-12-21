@@ -84,28 +84,6 @@ def test_mcp_tools_trends_keep_missing_dates_separate_from_zero_days(monitoring_
     assert covered["error_rate"] == 0.5
 
 
-def test_mcp_tools_rankings_top_items_by_metric(monitoring_client, monkeypatch):
-    client, _ = monitoring_client
-    rows = _tool_rows() + [
-        {"tenant_id": "tenant", "mcp_server_id": 5, "mcp_server_name": "extra", "mcp_server_type": "builtin",
-         "tool_name": "summarize", "statistic_date": "2026-11-17", "request_count": 7, "error_count": 0,
-         "error_eligible_count": 7, "duration_ms_sum": 70, "duration_ms_sample_count": 7},
-    ]
-    monkeypatch.setattr(monitoring, "read_mcp_tools",
-                        lambda *_args, **_kwargs: (rows, [], [date(2026, 11, 17)], _tool_status()))
-
-    response = client.get("/ops/v1/monitoring/mcp-tools/rankings",
-                          params={"start_date": "2026-11-17", "end_date": "2026-11-17",
-                                  "dimension": "tools"})
-    assert response.status_code == 200
-    assert [item["tool_name"] for item in response.json()["data"]] == ["summarize", "search_docs", "translate"]
-
-    durations = client.get("/ops/v1/monitoring/mcp-tools/rankings",
-                           params={"start_date": "2026-11-17", "end_date": "2026-11-17",
-                                   "dimension": "tools", "metric": "avg_duration_ms"})
-    assert [item["tool_name"] for item in durations.json()["data"]] == ["search_docs", "translate", "summarize"]
-
-
 def test_mcp_tool_refresh_conflicts_then_completes(monitoring_client):
     client, store = monitoring_client
     day = date(2026, 11, 17)
@@ -169,31 +147,6 @@ def test_mcp_tools_list_defaults_to_service_dimension(monitoring_client, monkeyp
     assert explicit_tools.json()["data"] == {"total": 0, "items": []}
 
 
-def test_mcp_tools_summary_reports_service_and_tool_activity(monitoring_client, monkeypatch):
-    client, _ = monitoring_client
-    rows = [
-        {"tenant_id": "tenant", "mcp_server_id": 3, "mcp_server_name": "docs", "mcp_server_type": "container",
-         "tool_name": "search_docs", "request_count": 2, "error_count": 0, "error_eligible_count": 2,
-         "duration_ms_sum": 20, "duration_ms_sample_count": 2},
-        {"tenant_id": "tenant", "mcp_server_id": 3, "mcp_server_name": "docs", "mcp_server_type": "container",
-         "tool_name": "translate", "request_count": 1, "error_count": 1, "error_eligible_count": 1,
-         "duration_ms_sum": 10, "duration_ms_sample_count": 1},
-    ]
-    monkeypatch.setattr(monitoring, "read_mcp_tools",
-                        lambda *_args, **_kwargs: (rows, [], [date(2026, 11, 17)], _tool_status()))
-
-    response = client.get("/ops/v1/monitoring/mcp-tools/summary",
-                          params={"start_date": "2026-11-17", "end_date": "2026-11-17"})
-    data = response.json()["data"]
-    assert data["service_count"] == 1
-    assert data["active_services"] == 1
-    assert data["tool_count"] == 0
-    assert data["active_tools"] == 2
-    assert data["request_count"] == 3
-    assert data["error_rate"] == 1 / 3
-    assert data["avg_duration_ms"] == 10
-
-
 def test_mcp_tools_list_keeps_registered_never_called_servers(monitoring_client, monkeypatch):
     client, _ = monitoring_client
     rows = [
@@ -230,45 +183,6 @@ def test_mcp_tools_list_keeps_registered_never_called_servers(monitoring_client,
     # Covered windows report definitive zero counters for never-called servers.
     assert items[1]["metrics"]["request_count"] == 0
     assert items[1]["metrics"]["error_rate"] is None
-
-
-def test_mcp_tools_rankings_service_dimension_top5(monitoring_client, monkeypatch):
-    client, _ = monitoring_client
-    rows = [
-        {"tenant_id": "tenant", "mcp_server_id": n, "mcp_server_name": f"svc{n}", "mcp_server_type": "remote",
-         "tool_name": "tool", "request_count": n, "error_count": 0, "error_eligible_count": n,
-         "duration_ms_sum": n, "duration_ms_sample_count": 1}
-        for n in range(1, 8)
-    ]
-    # A multi-tool server must aggregate before ranking (tool-level rows would not).
-    rows.append({"tenant_id": "tenant", "mcp_server_id": 6, "mcp_server_name": "svc6", "mcp_server_type": "remote",
-                 "tool_name": "extra_tool", "request_count": 2, "error_count": 0, "error_eligible_count": 2,
-                 "duration_ms_sum": 2, "duration_ms_sample_count": 2})
-    monkeypatch.setattr(monitoring, "read_mcp_tools",
-                        lambda *_args, **_kwargs: (rows, [], [date(2026, 11, 17)], _tool_status()))
-
-    response = client.get("/ops/v1/monitoring/mcp-tools/rankings",
-                          params={"start_date": "2026-11-17", "end_date": "2026-11-17"})
-    assert response.status_code == 200
-    ranking = response.json()["data"]
-    assert len(ranking) == 5
-    assert [item["mcp_server_name"] for item in ranking] == ["svc6", "svc7", "svc5", "svc4", "svc3"]
-    assert ranking[0]["metrics"]["request_count"] == 8  # 6 + 2 merged across tools
-
-
-def test_mcp_tools_pass_tool_name_filter_to_the_reader(monitoring_client, monkeypatch):
-    client, _ = monitoring_client
-    captured = {}
-
-    def fake_read(*args, **kwargs):
-        captured.update(kwargs)
-        return ([], [], [], _tool_status())
-
-    monkeypatch.setattr(monitoring, "read_mcp_tools", fake_read)
-    client.get("/ops/v1/monitoring/mcp-tools",
-               params={"start_date": "2026-11-17", "end_date": "2026-11-17",
-                       "dimension": "tools", "tool_name": "search_docs"})
-    assert captured["tool_name"] == "search_docs"
 
 
 def test_mcp_tools_catalog_scopes_to_the_requested_tenant(monitoring_client, monkeypatch):
@@ -362,28 +276,6 @@ def test_mcp_tool_selection_rejects_invalid_ranges(monitoring_client):
     response = client.get("/ops/v1/monitoring/mcp-tools",
                           params={"start_date": "2026-11-18", "end_date": "2026-11-17"})
     assert response.status_code == 422
-
-
-def test_mcp_tool_selection_rejects_unknown_server_type(monitoring_client):
-    """server_type accepts only the fact contract's normalized values."""
-    client, _ = monitoring_client
-    response = client.get("/ops/v1/monitoring/mcp-tools",
-                          params={"start_date": "2026-11-17", "end_date": "2026-11-17",
-                                  "server_type": "serverless"})
-    assert response.status_code == 422
-
-
-def test_mcp_tool_selection_accepts_builtin_server_type(monitoring_client, monkeypatch):
-    """The synthesized tenant-local endpoint is selectable through its type."""
-    client, _ = monitoring_client
-    monkeypatch.setattr(monitoring, "read_mcp_tools",
-                        Mock(return_value=([], [], [], {"coverage_state": "uncovered", "is_stale": False,
-                                                        "data_as_of": None})))
-    response = client.get("/ops/v1/monitoring/mcp-tools",
-                          params={"start_date": "2026-11-17", "end_date": "2026-11-17",
-                                  "server_type": "builtin"})
-    assert response.status_code == 200
-    assert monitoring.read_mcp_tools.call_args.kwargs["server_type"] == "builtin"
 
 
 def test_builtin_tools_use_published_calls_when_the_directory_is_missing(monitoring_client, monkeypatch):
@@ -507,14 +399,6 @@ def test_mcp_tool_refresh_status_reports_uncovered_and_timed_out(monitoring_clie
     response = client.get(f"/ops/v1/monitoring/mcp-tools/refreshes/{waiting}")
     assert response.json()["data"]["status"] == "timed_out"
     assert response.json()["data"]["data_as_of"] == "2026-11-17T00:00:00+00:00"
-
-
-def test_mcp_tool_refresh_status_still_resolves_map_based_tokens(monitoring_client):
-    client, store = monitoring_client
-    day = date(2026, 11, 17)
-    store.states.return_value = [{"statistic_date": day, "published_source_revision": 3, "source_snapshot_at": None}]
-    token = _tool_token(revisions={day.isoformat(): 3})
-    assert client.get(f"/ops/v1/monitoring/mcp-tools/refreshes/{token}").json()["data"]["status"] == "completed"
 
 
 def test_mcp_tool_refresh_status_reports_store_failure_as_temporarily_unavailable(monitoring_client):

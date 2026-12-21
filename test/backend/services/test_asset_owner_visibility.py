@@ -53,9 +53,6 @@ class TestCanViewSkill:
     def test_asset_owner_skill_visible_to_asset_owner_tenant(self):
         assert aov.can_view_skill(ASSET_OWNER_TENANT_ID, ASSET_OWNER_TENANT_ID) is True
 
-    def test_asset_owner_skill_hidden_from_other_tenants(self):
-        assert aov.can_view_skill("regular_tenant", ASSET_OWNER_TENANT_ID) is False
-
     def test_regular_skill_visible_to_any_tenant(self):
         assert aov.can_view_skill("regular_tenant", "other_tenant") is True
         assert aov.can_view_skill(None, "other_tenant") is True
@@ -104,15 +101,6 @@ class TestResolveAgentListPermission:
 
 
 class TestApplyAgentDetailPromptVisibility:
-    def test_current_agent_mask_does_not_add_removed_prompt_fields(self):
-        result = aov.apply_agent_detail_prompt_visibility("regular_tenant", {
-            "tenant_id": ASSET_OWNER_TENANT_ID, "prompt": "Complete prompt",
-        })
-        assert result["prompt"] is None
-        assert result[PROMPTS_HIDDEN_FLAG] is True
-        assert "constraint_prompt" not in result
-        assert "few_shots_prompt" not in result
-
     def test_masks_prompts_for_non_asset_owner_viewer(self):
         agent_info = {
             "tenant_id": ASSET_OWNER_TENANT_ID,

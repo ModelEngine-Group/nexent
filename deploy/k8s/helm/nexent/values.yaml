@@ -5,6 +5,8 @@ global:
   webPublicOrigin: ""
   # Kubernetes SYSTEM execution is opt-in.
   sandboxProvider: "kubernetes"
+  # Refuse MCP and A2A dispatch when Runtime cannot verify remote isolation.
+  sandboxRequireRemoteIsolation: false
   # Only for local verification; sandbox Pods stay on the Runtime node.
   sandboxSingleNodeDevelopment: false
   # Confirm only after the target cluster passes the network-policy negative probe.
@@ -61,6 +63,7 @@ global:
     enabled: false
     provider: otlp
     localFileEnabled: true
+    exportTrajectoryContent: false
     trajectoryRootDir: "/mnt/nexent-data/trajectory"
     trajectoryReadEnabled: false
     projectName: "nexent"

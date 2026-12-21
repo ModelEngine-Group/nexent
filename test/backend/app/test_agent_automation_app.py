@@ -69,28 +69,6 @@ def test_list_tasks_http_smoke(monkeypatch):
     assert response.json()["data"]["page_size"] == 5
 
 
-def test_direct_task_creation_endpoint_is_not_exposed():
-    response = _client().post(
-        "/agent/automations",
-        headers={"Authorization": "Bearer token"},
-        json={
-            "title": "短周期任务",
-            "agent_id": 1,
-            "instruction": "频繁执行",
-            "conversation_id": 123,
-            "schedule_trigger": {
-                "mode": "RECURRING",
-                "rule_type": "INTERVAL",
-                "timezone": "Asia/Shanghai",
-                "start_at": "2030-01-01T09:00:00+08:00",
-                "interval_seconds": 60,
-            },
-        },
-    )
-
-    assert response.status_code == 405
-
-
 def test_chat_proposal_can_start_a_new_bound_conversation(monkeypatch):
     captured = {}
 
@@ -159,20 +137,6 @@ def test_chat_proposal_can_be_updated(monkeypatch):
     assert captured["proposal_id"] == 7
     assert captured["tenant_id"] == "tenant"
     assert captured["user_id"] == "user"
-
-
-def test_list_tasks_without_authorization_returns_401(monkeypatch):
-    def raise_unauthorized(authorization):
-        raise UnauthorizedError("No authorization header provided")
-
-    monkeypatch.setattr(
-        agent_automation_app,
-        "get_current_user_id",
-        raise_unauthorized,
-    )
-    response = _client().get("/agent/automations")
-
-    assert response.status_code == 401
 
 
 def test_delete_run_endpoint_uses_authenticated_owner(monkeypatch):

@@ -20,7 +20,10 @@ import {
 import { searchAgentInfo } from "@/services/agentConfigService";
 import { useAgentStore } from "@/stores/agentStore";
 import WorkbenchPage from "@/features/workbench/WorkbenchPage";
-import { conversationService } from "@/services/conversationService";
+import {
+  CONVERSATION_HISTORY_TURN_LIMIT,
+  conversationService,
+} from "@/services/conversationService";
 import { QueryClient } from "@tanstack/react-query";
 import { createConversationDetailLoader } from "@/lib/conversationDetails";
 
@@ -258,7 +261,9 @@ vi.mock("@/features/workbench", async () => {
   };
 });
 vi.mock("@/services/conversationService", () => ({
+  CONVERSATION_HISTORY_TURN_LIMIT: 20,
   conversationService: {
+    getFirstSubmission: vi.fn(),
     getById: vi.fn(),
     getKnowledgeCapabilities: vi.fn(),
     updateWorkbenchConfig: vi.fn(),
@@ -502,7 +507,13 @@ it.each(["pending", "unavailable"])(
         new Error("History unavailable")
       );
     }
-    act(() => before.onServerConversationId("303"));
+    const receipt = deferred<Awaited<ReturnType<typeof conversationService.getFirstSubmission>>>();
+    vi.mocked(conversationService.getFirstSubmission).mockReturnValueOnce(receipt.promise);
+    act(() => {
+      const first = before.firstSubmission;
+      first.acknowledged(first.begin("{}", "Hello", "local-new"), "303", true, vi.fn());
+      before.onServerConversationId("303", "Hello", true);
+    });
     expect(screen.getByRole("textbox", { name: "workbench draft" })).toBe(
       draft
     );
@@ -515,6 +526,16 @@ it.each(["pending", "unavailable"])(
       workbenchConfig: before.workbenchConfig,
       workbenchConfigVersion: 1,
     });
+    // Admission triggers a readiness read, without replacing the live thread.
+    view.items = [{ id: "local-new", remoteId: "303" }];
+    await act(async () => receipt.resolve({
+      conversation_id: 303, run_id: "run", status: "admitted", title: "Hello",
+    }));
+    expect(conversationService.getById).toHaveBeenCalledWith("303", {
+      turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+    });
+    expect(view.props?.runtimeMetadata).toEqual({ owner: "live run" });
+    expect(view.props?.knowledgeScope).toEqual(scope(77));
     view.running = false;
     view.listLoading = true;
     page.rerender(<WorkbenchPage />);
@@ -523,7 +544,7 @@ it.each(["pending", "unavailable"])(
     expect(screen.getByRole("textbox", { name: "workbench draft" })).toBe(
       draft
     );
-    expect(conversationService.getById).not.toHaveBeenCalled();
+    expect(conversationService.getById).toHaveBeenCalledTimes(1);
 
     vi.mocked(conversationService.getById).mockImplementation(async (id) =>
       detail(Number(id))
@@ -539,7 +560,9 @@ it.each(["pending", "unavailable"])(
     await waitFor(() =>
       expect(view.props?.runtimeMetadata).toEqual({ owner: "303" })
     );
-    expect(conversationService.getById).toHaveBeenCalledWith("303");
+    expect(conversationService.getById).toHaveBeenLastCalledWith("303", {
+      turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+    });
     expect(view.props?.knowledgeScope).toEqual(scope(303));
   }
 );
@@ -1011,4 +1034,35 @@ it("AC-D1 forwards the tenant default as an uncontrolled Chat fallback, includin
   page.rerender(<WorkbenchPage />);
   expect(view.props?.selectedModelId).toBe("2");
   expect(view.props?.onModelChange).toBeUndefined();
+});
+
+it("binds workbench stream and history to the scoped panel store", async () => {
+  const { getRuntimePlanStore } = await import("@/lib/planStore");
+  const { restoreHistoricalPlan } =
+    await import("@/app/newchat/adapter/conversation-thread-list-adapter");
+  const page = render(<WorkbenchPage />);
+  const first = getRuntimePlanStore(runtime, "a");
+  await waitFor(() => expect(runConfig().planStore).toBe(first));
+  expect(restoreHistoricalPlan).toHaveBeenCalledWith("101", first, "a");
+  expect(runConfig().enablePlan).toBe(false);
+  const { setHistoricalChatModeListener } =
+    await import("@/app/newchat/adapter/conversation-thread-list-adapter");
+  await act(async () =>
+    vi
+      .mocked(setHistoricalChatModeListener)
+      .mock.calls.at(-1)?.[0]?.("planning")
+  );
+  expect(runConfig().enablePlan).toBe(false);
+  first.set({
+    title: "First",
+    steps: [{ id: "same", title: "A", status: "pending" }],
+  });
+  view.threadId = "b";
+  page.rerender(<WorkbenchPage />);
+  const second = getRuntimePlanStore(runtime, "b");
+  await waitFor(() => expect(runConfig().planStore).toBe(second));
+  expect(restoreHistoricalPlan).toHaveBeenCalledWith("202", second, "b");
+  expect(second).not.toBe(first);
+  first.updateStep("same", "completed");
+  expect(second.data).toBeNull();
 });

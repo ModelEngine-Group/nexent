@@ -1265,9 +1265,17 @@ class TestCreateToolConfigList:
         ), patch(
             'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
             side_effect=lambda skill_id, tenant_id: skills[skill_id],
-        ):
+        ), patch(
+            'management.services.agent.preparation.resource_resolver.query_tools_by_ids',
+            return_value=[{
+                "tool_id": 20, "name": "test_search", "source": "local", "is_available": True,
+                "params": [{"name": "api_key", "default": None}],
+            }],
+        ) as query_tools:
             with pytest.raises(SkillValidationError, match="different values"):
                 _resolve_runtime_tool_records(1, "tenant-1")
+
+        query_tools.assert_called_once_with([20])
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_basic(self):
@@ -1881,35 +1889,6 @@ class TestCreateAgentConfig:
         assert call["deadline"] > 0
         mocks["search_tool"].assert_awaited_once()
         mocks["agent_config"].assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
-        """Managed path should describe the same builtin tools that AgentConfig exposes."""
-        builtin_tools = [
-            types.SimpleNamespace(name="run_skill_script"),
-            types.SimpleNamespace(name="read_skill_md"),
-            types.SimpleNamespace(name="read_skill_config"),
-            types.SimpleNamespace(name="download_from_s3"),
-            types.SimpleNamespace(name="upload_to_s3"),
-        ]
-        with patch(
-            'management.services.agent.preparation.compiler._get_skill_script_tools',
-            return_value=builtin_tools,
-        ):
-            mocks = await self._run_context_manager_case(
-                enable_context_manager=True,
-                template="legacy {{duty}}",
-                prepared_prompt="",
-            )
-
-        context_tools = mocks["build_components"].call_args.kwargs["tools"]
-        agent_tools = mocks["agent_config"].call_args.kwargs["tools"]
-
-        assert "run_skill_script" in context_tools
-        assert "read_skill_md" in context_tools
-        assert "read_skill_config" in context_tools
-        assert "write_skill_file" not in context_tools
-        assert set(context_tools) == {tool.name for tool in agent_tools}
 
     @pytest.mark.asyncio
     async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
@@ -4369,8 +4348,14 @@ class TestAdditionalAgentInfoCoverage:
         mock_tool_config.reset_mock()
         first_tool = MagicMock(name="create_plan")
         first_tool.name = "create_plan"
-        second_tool = MagicMock(name="update_plan_step")
-        second_tool.name = "update_plan_step"
+        first_tool.class_name = "CreatePlanTool"
+        first_tool.source = "mcp"
+        first_tool.usage = first_tool.origin_name = None
+        second_tool = MagicMock(name="update_plan")
+        second_tool.name = "update_plan"
+        second_tool.class_name = "UpdatePlanTool"
+        second_tool.source = "mcp"
+        second_tool.usage = second_tool.origin_name = None
         mock_tool_config.side_effect = [first_tool, second_tool]
 
         try:
@@ -4380,10 +4365,12 @@ class TestAdditionalAgentInfoCoverage:
                 assert mock_tool_config.call_count == 0
 
                 tool_preparation._inject_plan_tools(tools, True)
+                tool_preparation._inject_plan_tools(tools, True)
+                assert mock_tool_config.call_count == 2
         finally:
             mock_tool_config.side_effect = None
 
-        assert [tool.name for tool in tools] == ["create_plan", "update_plan_step"]
+        assert [tool.name for tool in tools] == ["create_plan", "update_plan"]
 
     def test_resolve_runtime_tool_records_rejects_missing_or_unavailable_dependency(self):
         common_patches = (
@@ -5386,7 +5373,12 @@ class TestDispatchProfileHitMetric:
 
 
 @pytest.mark.asyncio
-async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation(mocker):
+@pytest.mark.parametrize(("requested", "authorization"), [
+    (["new"], None),
+    (["attempted-widening"], {"index_names": ["new"]}),
+    ([" "], {"index_names": ["new"]}),
+])
+async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation(mocker, requested, authorization):
     from copy import deepcopy
     from types import SimpleNamespace
 
@@ -5401,9 +5393,21 @@ async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation
     mocker.patch(prefix + "discover_langchain_tools", new_callable=AsyncMock, return_value=[])
     mocker.patch(prefix + "search_agent_info_by_agent_id", return_value={"name": "root"})
     mocker.patch(prefix + "ToolConfig", side_effect=lambda **kwargs: SimpleNamespace(metadata=None, **kwargs))
+    tool_params = {"agents": {"root": {"tools": {"knowledge_base_search": {"index_names": requested}}}}}
+    authorized = {(1, 0): {"knowledge_base_search": authorization}} if authorization is not None else None
+
+    if requested == [" "]:
+        with pytest.raises(tool_preparation.ValidationError, match="index_names must be an array"):
+            await tool_preparation.create_tool_config_list(
+                1, "tenant", "user", runtime_knowledge_tools=runtime, tool_params=tool_params,
+                authorized_knowledge_tools=authorized,
+            )
+        assert runtime == before
+        return
+
     configs = await tool_preparation.create_tool_config_list(
-        1, "tenant", "user", runtime_knowledge_tools=runtime,
-        tool_params={"agents": {"root": {"tools": {"knowledge_base_search": {"index_names": ["new"]}}}}},
+        1, "tenant", "user", runtime_knowledge_tools=runtime, tool_params=tool_params,
+        authorized_knowledge_tools=authorized,
     )
     assert len(configs) == 1
     assert configs[0].params["top_k"] == 8

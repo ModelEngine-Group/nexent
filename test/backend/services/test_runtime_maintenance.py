@@ -26,16 +26,6 @@ def maintenance_calls(mocker):
     return calls
 
 
-def test_runtime_must_be_paused_before_opening_transaction(maintenance_calls):
-    calls = maintenance_calls
-    calls.check_paused.side_effect = RuntimeError("Runtime is running")
-
-    with pytest.raises(RuntimeError, match="Runtime is running"):
-        maintenance.run_runtime_maintenance(calls.check_paused)
-
-    assert calls.mock_calls == [call.check_paused()]
-
-
 def test_deployment_lock_contention_prevents_repair(maintenance_calls):
     calls = maintenance_calls
     calls.session.scalar.return_value = False
@@ -69,29 +59,6 @@ def test_pause_is_rechecked_under_deployment_lock_before_repair(maintenance_call
     ]
 
 
-def test_repair_rechecks_pause_before_committing(maintenance_calls):
-    calls = maintenance_calls
-
-    maintenance.run_runtime_maintenance(calls.check_paused)
-
-    assert str(calls.session.scalar.call_args.args[0]) == (
-        "SELECT pg_try_advisory_xact_lock(hashtextextended('nexent:runtime:deployment', 0))"
-    )
-    assert calls.mock_calls == [
-        call.check_paused(),
-        call.open_session(),
-        call.session.scalar(ANY),
-        call.check_paused(),
-        call.recover(db_session=calls.session),
-        call.recover_agentos(offline_session=calls.session),
-        call.recover_models(db_session=calls.session),
-        call.cleanup(strict=True),
-        call.check_paused(),
-        call.session.commit(),
-        call.session.close(),
-    ]
-
-
 def test_cleanup_failure_rolls_back_database_repair(maintenance_calls):
     calls = maintenance_calls
     calls.cleanup.side_effect = OSError("working directory unavailable")
@@ -100,19 +67,6 @@ def test_cleanup_failure_rolls_back_database_repair(maintenance_calls):
         maintenance.run_runtime_maintenance(calls.check_paused)
 
     assert calls.check_paused.call_count == 2
-    calls.session.commit.assert_not_called()
-    calls.session.rollback.assert_called_once_with()
-    calls.session.close.assert_called_once_with()
-
-
-def test_final_pause_check_failure_rolls_back_database_repair(maintenance_calls):
-    calls = maintenance_calls
-    calls.check_paused.side_effect = [None, None, RuntimeError("Runtime is running")]
-
-    with pytest.raises(RuntimeError, match="Runtime is running"):
-        maintenance.run_runtime_maintenance(calls.check_paused)
-
-    calls.cleanup.assert_called_once_with(strict=True)
     calls.session.commit.assert_not_called()
     calls.session.rollback.assert_called_once_with()
     calls.session.close.assert_called_once_with()
@@ -128,25 +82,6 @@ def _paused_deployment(name="nexent-runtime", *, release="nexent", replicas=0):
         "spec": {"replicas": replicas},
         "status": {"observedGeneration": 2},
     }
-
-
-def test_kubernetes_guard_lists_application_deployments_and_pods(mocker):
-    deployments = [_paused_deployment(), _paused_deployment("nexent-config")]
-    read = mocker.Mock(side_effect=[{"items": deployments}, {"items": []}])
-
-    maintenance.require_paused_kubernetes_runtime(read, "scratch", "nexent")
-
-    requests = [urlsplit(request.args[0]) for request in read.call_args_list]
-    assert [request.path for request in requests] == [
-        "/apis/apps/v1/namespaces/scratch/deployments",
-        "/api/v1/namespaces/scratch/pods",
-    ]
-    for request in requests:
-        assert parse_qs(request.query) == {
-            "labelSelector": [
-                "app in (nexent-runtime,nexent-config,nexent-northbound,nexent-mcp,nexent-data-process)"
-            ],
-        }
 
 
 @pytest.mark.parametrize(

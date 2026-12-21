@@ -13,12 +13,14 @@ from nexent.core.agents.contracts.config import ToolConfig
 from tools.snapshot.analysis import prepare_analysis_tool
 from permission.authorization.knowledge_search import prepare_knowledge_search
 from tools.knowledge.search import MANAGED_KNOWLEDGE_TOOL_CLASSES
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from tools.local.execution import (
     LOCAL_PARAMETER_OVERRIDES_METADATA, LOCAL_SDK_CLASS_NAMES,
     LOCAL_SEARCH_TUNING_FIELDS, LOCAL_SEARCH_TUNING_METADATA,
 )
 from tools.snapshot.mcp import MCP_ARGUMENT_OVERRIDES
 from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID, shared_aidp_parameters
+from permission.authorization.workbench_skills import validate_workbench_overrides
 
 
 def _normalize_tool_params_request(
@@ -72,7 +74,11 @@ def _merge_tool_params(
         merged_params[param["name"]] = param.get("default")
 
     if override_params:
-        merged_params.update(override_params)
+        canonical = knowledge_tool_name(tool_record.get("name"), tool_record.get("class_name"))
+        try:
+            merged_params.update(storage_knowledge_params(canonical, override_params))
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
 
     # Extra params (e.g., internal access control params) always take precedence
     if extra_params:
@@ -112,12 +118,17 @@ def compile_portable_tool_records(
             )
         seen.add(identifier)
         override = overrides.get(name, overrides.get(class_name))
+        if runtime_knowledge_tools is None or class_name not in MANAGED_KNOWLEDGE_TOOL_CLASSES:
+            validate_workbench_overrides(record, override)
         scoped_knowledge = authorized_knowledge_tools is not None and class_name in MANAGED_KNOWLEDGE_TOOL_CLASSES
         if scoped_knowledge:
             grant = authorized_knowledge_tools.get((agent_id, version_no), {}).get(identifier)
             if grant is None:
                 raise ValidationError("Agent knowledge configuration changed while preparing the run")
-            override = {**(override or {}), **grant}
+            try:
+                override = {**(storage_knowledge_params(knowledge_tool_name(name, class_name), override) or {}), **grant}
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
 
         shared_aidp = class_name == "AidpSearchTool"
         independent_aidp = class_name == "IndependentAidpSearchTool"

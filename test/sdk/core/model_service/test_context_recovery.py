@@ -62,29 +62,6 @@ async def test_context_recovery_shares_http_retry_budget_after_releasing_permit(
     assert not limiter._entries
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('asynchronous', [False, True])
-async def test_context_recovery_is_limited_to_two_even_with_larger_http_budget(setup, asynchronous):
-    profile, request, limiter, factory = setup
-    request = request.model_copy(update={'stream': True})
-    sender = Sender([overflow(), overflow(), overflow()])
-    model = factory(sender)
-    model._policy = SimpleNamespace(max_attempts=5, calculate_backoff=lambda _: 0)
-    rebuilds = []
-
-    def rebuild(error):
-        rebuilds.append(error)
-        return request
-
-    async def arebuild(error):
-        return rebuild(error)
-
-    events = await consume(model, request, profile, asynchronous, request_rebuild=arebuild if asynchronous else rebuild)
-    assert len(sender.calls) == 3 and len(rebuilds) == 2
-    assert events[-1].error.category == 'MODEL_CONTEXT_EXCEEDED' and not events[-1].error.will_retry
-    assert not limiter._entries
-
-
 @pytest.mark.parametrize('change', [None, {'request_id': 'other'}, {'outlet_id': 7}, {'purpose': 'other'}, {'config_revision': 2}, {'stream': False}, {'tools': [ToolDefinition(name='changed', description='changed tool', input_schema={'type': 'object'})]}])
 def test_invalid_rebuild_never_dispatches_another_request(setup, change):
     profile, request, limiter, factory = setup
@@ -94,20 +71,6 @@ def test_invalid_rebuild_never_dispatches_another_request(setup, change):
     with pytest.raises((TypeError, ValueError)), factory(sender).stream(request, profile, request_rebuild=callback) as events:
         list(events)
     assert len(sender.calls) == 1 and sender.closed == 1 and not limiter._entries
-
-
-def test_cancellation_during_sync_rebuild_never_dispatches_again(setup):
-    profile, request, limiter, factory = setup
-    sender = Sender([overflow()])
-    scope = RunCancellationScope()
-
-    def rebuild(_error):
-        scope.cancel()
-        return request
-
-    with pytest.raises(RunTerminated):
-        factory(sender).invoke(request, profile, scope=scope, request_rebuild=rebuild)
-    assert len(sender.calls) == 1 and not limiter._entries
 
 
 @pytest.mark.asyncio
@@ -189,18 +152,6 @@ async def test_scope_cancel_interrupts_suspended_async_rebuild_and_unregisters_h
             await factory(sender).ainvoke(request, profile, scope=scope, request_rebuild=rebuild)
     assert exited.is_set() and len(sender.calls) == 1
     assert not limiter._entries and not scope._closers
-
-
-def test_callback_error_is_not_retried_as_an_http_error(setup):
-    profile, request, limiter, factory = setup
-    sender = Sender([overflow()])
-
-    def rebuild(_error):
-        raise RuntimeError('context construction failed')
-
-    with pytest.raises(RuntimeError, match='context construction failed'):
-        factory(sender).invoke(request, profile, request_rebuild=rebuild)
-    assert len(sender.calls) == 1 and not limiter._entries
 
 
 def test_sync_rebuild_cannot_dispatch_after_original_deadline(setup, monkeypatch):

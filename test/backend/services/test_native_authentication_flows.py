@@ -11,6 +11,7 @@ from contracts.errors.exceptions import OAuthProviderError, UnauthorizedError
 from permission.authentication import session as gateway
 from management.db.identity import user_tenant
 from management.services.identity import authentication as auth
+from management.utils import account_passwords
 
 
 @pytest.fixture
@@ -84,11 +85,29 @@ async def test_health_checks_local_account_table(mocker):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("display_name,username", [(" Imported User ", "Imported User"), (None, None), ("  ", None)])
+async def test_current_user_info_exposes_an_available_display_name(mocker, display_name, username):
+    mocker.patch.object(auth, "get_user_tenant_by_user_id", return_value={
+        "tenant_id": "tenant", "user_role": "USER", "user_email": "user@example.com", "display_name": display_name,
+    })
+    mocker.patch.object(auth, "query_group_ids_by_user", return_value=[])
+    session = MagicMock()
+    session.scalar.return_value = False
+    session.query.return_value.filter.return_value.all.return_value = []
+    mocker.patch.object(auth, "get_db_session", return_value=nullcontext(session))
+
+    result = (await auth.get_user_info("user"))["user"]
+
+    assert result.get("username") == username
+    assert result["user_email"] == "user@example.com"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stored", [None, {"password_hash": None}])
 async def test_unknown_or_passwordless_identity_does_dummy_password_work(mocker, stored):
     mocker.patch.object(auth, "get_account_by_email", return_value=stored)
-    create_dummy = mocker.patch.object(auth, "hash_password", return_value="dummy-hash")
-    verify = mocker.patch.object(auth, "verify_password", return_value=False)
+    create_dummy = mocker.patch.object(account_passwords, "hash_password", return_value="dummy-hash")
+    verify = mocker.patch.object(account_passwords, "verify_password", return_value=False)
     with pytest.raises(UnauthorizedError):
         await auth.signin_user("unknown@example.com", "Password123")
     create_dummy.assert_called_once_with("invalid-account-placeholder")
@@ -109,7 +128,7 @@ async def test_asset_owner_signin_checks_feature_before_minting_jwt(mocker):
             "token_version": 0,
         },
     )
-    mocker.patch.object(auth, "verify_password", return_value=True)
+    mocker.patch.object(account_passwords, "verify_password", return_value=True)
     mocker.patch.object(auth, "require_active_account")
     mocker.patch.object(auth, "get_user_tenant_by_user_id", return_value={"user_role": auth.ASSET_OWNER_ROLE})
     enabled = mocker.patch.object(auth, "require_asset_owner_enabled")

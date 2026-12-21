@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from management.db.conversation.repository import get_conversation_list_page
+from management.db.conversation import repository as conversation_repository
 import asyncio
 import json
 import logging
@@ -24,6 +25,7 @@ from contracts.conversation.messages import (
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     MessageRequest,
     MessageUnit,
+    encode_history_cursor,
     normalize_message_annotations,
     parse_message_annotation_unit,
 )
@@ -79,6 +81,7 @@ from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from nexent.core.models.response_text import remove_think_blocks
 from nexent.core.agents.output.native_events import is_runtime_event
 from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
+from infrastructure.workbench_credentials import public_workbench_config
 
 logger = logging.getLogger("conversation_management_service")
 monitoring_manager = get_monitoring_manager()
@@ -475,6 +478,7 @@ def branch_conversation_service(
     user_id: str,
     source_message_id: Optional[int] = None,
     answer_index: Optional[int] = None,
+    first_user_message_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Branch a conversation into a new one up to and including the given turn
@@ -500,6 +504,8 @@ def branch_conversation_service(
             target["source_message_id"] = source_message_id
         if answer_index is not None:
             target["answer_index"] = answer_index
+        if first_user_message_id is not None:
+            target["first_user_message_id"] = first_user_message_id
         conversation_data = branch_conversation(
             conversation_id, turn_index, user_id=user_id, **target
         )
@@ -656,7 +662,7 @@ def update_conversation_knowledge_scope_service(
         from management.services.agent.workbench import assert_workbench_version
 
         assert_workbench_version(conversation, expected_workbench_config_version)
-        next_config = {**canonical, "knowledge_scope": knowledge_scope}
+        next_config = {**public_workbench_config(canonical), "knowledge_scope": knowledge_scope}
         updated = update_conversation_workbench_config_service(
             conversation_id=conversation_id,
             config=next_config,
@@ -876,7 +882,16 @@ def _build_streaming_message(message_records: List[Dict[str, Any]]) -> Optional[
     return None
 
 
-def get_conversation_history_service(conversation_id: int, user_id: str) -> List[Dict[str, Any]]:
+def get_conversation_history_service(
+    conversation_id: int,
+    user_id: str,
+    *,
+    turn_limit: int | None = None,
+    before_turn: int | None = None,
+    after_turn: int | None = None,
+    assistant_message_id: int | None = None,
+    around_message_id: int | None = None,
+) -> List[Dict[str, Any]]:
     """
     Get complete history of specified conversation
 
@@ -889,7 +904,16 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
     """
     try:
         # Get original conversation history data
-        history_data = get_conversation_history(conversation_id, user_id)
+        scope = {}
+        if turn_limit is not None:
+            scope.update(turn_limit=turn_limit, before_turn=before_turn)
+        if after_turn is not None:
+            scope["after_turn"] = after_turn
+        if assistant_message_id is not None:
+            scope["assistant_message_id"] = assistant_message_id
+        if around_message_id is not None:
+            scope["around_message_id"] = around_message_id
+        history_data = get_conversation_history(conversation_id, user_id, **scope)
 
         if not history_data:
             logging.debug(
@@ -1158,10 +1182,23 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
             'message': messages
         }
 
+        if history_data.get("first_turn_pending"):
+            formatted_history["first_turn_pending"] = True
+
         # Add streaming_message if there's an in-progress assistant message
         streaming_message = _build_streaming_message(history_data['message_records'])
         if streaming_message:
             formatted_history['streaming_message'] = streaming_message
+        if around_message_id is not None or (turn_limit is not None and after_turn is None):
+            next_turn = history_data.get("next_before_turn")
+            formatted_history["next_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
+        if around_message_id is not None or after_turn is not None:
+            next_turn = history_data.get("next_after_turn")
+            formatted_history["newer_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
 
         return [formatted_history]
 
@@ -1405,6 +1442,14 @@ def save_skill_files_to_conversation(
             conversation_id,
         )
         return False
+
+
+def list_conversation_questions(conversation_id, user_id, limit, before):
+    return conversation_repository.list_conversation_questions(conversation_id, user_id, limit, before)
+
+
+def get_conversation_question_preview(conversation_id, user_id, message_id):
+    return conversation_repository.get_conversation_question_preview(conversation_id, user_id, message_id)
 
 
 def conversation_history_page(user_id, today_start_ms, week_start_ms, limit, offset, conversation_type, cursor):

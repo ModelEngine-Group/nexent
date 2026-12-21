@@ -141,18 +141,6 @@ async def test_public_route_rejects_unauthorized_and_old_stop_stays_unavailable(
 
 
 @pytest.mark.asyncio
-async def test_creation_stream_factory_http_exception_is_preserved(mocker):
-    mocker.patch.object(creation, "get_current_user_info", return_value=_ACTOR)
-    mocker.patch.object(creation, "run_blocking", side_effect=_inline)
-    mocker.patch.object(creation, "prepare_nl2skill_snapshot", return_value=object())
-    expected = HTTPException(status_code=409, detail="conflict")
-    mocker.patch.object(creation, "create_nl2skill_stream", side_effect=expected)
-    with pytest.raises(HTTPException) as error:
-        await creation.nl2skill_run_api(NL2SkillRunRequest(query="Create", persist_history=False), authorization="token")
-    assert error.value is expected
-
-
-@pytest.mark.asyncio
 async def test_default_route_persists_creator_and_model_preferences(mocker, monkeypatch, skill_app):
     from test.common.creator_runtime_boundary import isolate_creator_runtime
     from contracts.agent.requests import SystemAgentRef

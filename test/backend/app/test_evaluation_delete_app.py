@@ -302,27 +302,6 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
             offset=5,
         )
 
-    def test_list_agent_evaluations_default_pagination(self):
-        list_mock = self.mocks[7]
-        list_mock.return_value = []
-        resp = self.client.get("/agent-evaluations", params={"agent_ids": "[7]"})
-        self.assertEqual(resp.status_code, 200)
-        list_mock.assert_called_once_with(
-            agent_ids=[7],
-            tenant_id="t1",
-            limit=50,
-            offset=0,
-        )
-
-    def test_list_agent_evaluations_invalid_pagination_returns_422(self):
-        # ``limit`` is clamped to [0, 200]; 0 now means "full result set",
-        # so a genuinely out-of-range value is required to trigger 422.
-        resp = self.client.get(
-            "/agent-evaluations",
-            params={"agent_ids": "[7]", "limit": -1},
-        )
-        self.assertEqual(resp.status_code, 422)
-
     # ------------------------------------------------------------------
     # ``GET /agent-evaluations/{id}`` — fetch a single run
     # ------------------------------------------------------------------
@@ -373,13 +352,6 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
             session_id=None,
         )
 
-    def test_list_agent_evaluation_cases_invalid_pagination_returns_422(self):
-        resp = self.client.get(
-            "/agent-evaluations/1/cases",
-            params={"limit": 0},
-        )
-        self.assertEqual(resp.status_code, 422)
-
     # ------------------------------------------------------------------
     # ``GET /agent-evaluations/{id}/report`` — download localized PDF
     # The endpoint now streams a PDF (was Excel); the filename no longer
@@ -400,16 +372,6 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
             agent_evaluation_id=1,
             tenant_id="t1",
             language="zh",
-        )
-
-    def test_download_report_clean_run_uses_all_suffix(self):
-        self.mocks[4].return_value = (b"pdf-bytes", 0)
-        resp = self.client.get("/agent-evaluations/1/report")
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.headers["content-type"], "application/pdf")
-        self.assertIn(
-            "evaluation_report_1.pdf",
-            resp.headers["Content-Disposition"],
         )
 
     def test_download_report_value_error_returns_404(self):

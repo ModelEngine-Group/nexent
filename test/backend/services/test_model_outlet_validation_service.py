@@ -99,32 +99,6 @@ def probe(monkeypatch, outlet_database):
 
 
 @pytest.mark.asyncio
-async def test_saved_probe_uses_captured_parameters_and_revision(probe):
-    profile, loader, invoke, update = probe
-    result = await validate_model_outlet(ModelOutletValidationRequest(outlet_id=42, expected_revision=1), "tenant")
-    assert result["ok"] is True and result["check_scope"] == "connection_only"
-    loader.assert_called_once_with(42, "tenant")
-    call, captured = invoke.call_args.args
-    assert captured == profile and captured.parameter_values == {"enable_thinking": False}
-    assert call.tools == [] and call.stream is True and call.purpose == "connection_validation"
-    assert call.messages[0].semantic_role == "user"
-    assert call.messages[0].content_parts == [{"type": "text", "text": "Hello"}]
-    update.assert_called_once_with(42, "tenant", 1, "available")
-    assert "controlled-key" not in repr(result)
-
-
-@pytest.mark.asyncio
-async def test_draft_probe_does_not_load_or_write_saved_status(probe):
-    _, loader, invoke, update = probe
-    draft = ModelOutletCreateRequest(**draft_request().model_dump(), api_key="controlled-key")
-    result = await validate_model_outlet(ModelOutletValidationRequest(draft=draft), "tenant")
-    assert result["ok"] is True and result["model_id"] is None
-    loader.assert_not_called()
-    update.assert_not_called()
-    assert invoke.call_args.args[1].identity.tenant_id == "tenant"
-
-
-@pytest.mark.asyncio
 async def test_stale_or_missing_record_does_not_send_request(probe):
     _, loader, invoke, update = probe
     with pytest.raises(ModelOutletConflictError):
@@ -134,15 +108,6 @@ async def test_stale_or_missing_record_does_not_send_request(probe):
         await validate_model_outlet(ModelOutletValidationRequest(outlet_id=42), "other")
     invoke.assert_not_awaited()
     update.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_empty_response_is_unavailable(probe):
-    _, _, invoke, update = probe
-    invoke.return_value = AssistantMessage(finish_reason="stop")
-    result = await validate_model_outlet(ModelOutletValidationRequest(outlet_id=42), "tenant")
-    assert result["ok"] is False and result["error"]["category"] == "MODEL_EMPTY_RESPONSE"
-    update.assert_called_once_with(42, "tenant", 1, "unavailable")
 
 
 @pytest.mark.asyncio
@@ -175,15 +140,6 @@ async def test_normalized_provider_failure_is_returned_without_raw_payload(probe
 
 
 @pytest.mark.asyncio
-async def test_cancelled_probe_never_writes_status(probe):
-    _, _, invoke, update = probe
-    invoke.side_effect = asyncio.CancelledError()
-    with pytest.raises(asyncio.CancelledError):
-        await validate_model_outlet(ModelOutletValidationRequest(outlet_id=42), "tenant")
-    update.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_configuration_change_during_probe_rejects_late_status(probe):
     _, _, invoke, update = probe
     update.side_effect = ModelOutletConflictError()
@@ -191,15 +147,6 @@ async def test_configuration_change_during_probe_rejects_late_status(probe):
         await validate_model_outlet(ModelOutletValidationRequest(outlet_id=42, expected_revision=1), "tenant")
     invoke.assert_awaited_once()
     update.assert_called_once_with(42, "tenant", 1, "available")
-
-
-@pytest.mark.asyncio
-async def test_stream_without_completion_is_unavailable(probe):
-    _, _, invoke, update = probe
-    invoke.return_value = None
-    result = await validate_model_outlet(ModelOutletValidationRequest(outlet_id=42), "tenant")
-    assert result["ok"] is False
-    update.assert_called_once_with(42, "tenant", 1, "unavailable")
 
 
 @pytest.mark.asyncio

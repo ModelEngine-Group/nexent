@@ -135,7 +135,7 @@ def api_fixture(monkeypatch):
             yield f"data: {json.dumps(payload)}\n\n"
         return chunks()
 
-    async def forward_conversation_run(payload, user_id, tenant_id):
+    async def forward_conversation_run(payload, user_id, tenant_id, *, metrics_started_ns=None):
         assert (user_id, tenant_id) == ("fixture-owner", "tenant")
         request = AgentRequest.model_validate(payload.request)
         return StreamingResponse(await stream(request, True), media_type="text/event-stream")

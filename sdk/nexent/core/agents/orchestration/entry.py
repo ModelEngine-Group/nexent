@@ -10,11 +10,16 @@ from dataclasses import replace
 from uuid import uuid4
 
 from nexent.consts.mcp_errors import (
-    classify_mcp_failure, describe_exception_leaf, find_mcp_server_url,
-    is_mcp_connection_timeout_error, is_mcp_timeout_error, mcp_failure_message,
+    classify_mcp_failure,
+    describe_exception_leaf,
+    find_mcp_server_url,
+    is_mcp_connection_timeout_error,
+    is_mcp_timeout_error,
+    mcp_failure_message,
 )
 from nexent.core.agents.contracts.adapter import ModelOutputProtocolExhaustedError
 from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.factory import AgentCoreFactory
 from nexent.core.agents.orchestration.execution import (
     _emit_uncertainty_reserve_warning,
     _get_authorized_context_items,
@@ -49,6 +54,7 @@ from nexent.monitor import (
     set_monitoring_capacity_snapshot,
     set_monitoring_context_budget_snapshot,
 )
+from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.agent_fact import AgentRunObservation
 from nexent.monitor.run_timing import RunTiming
 
@@ -212,6 +218,10 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
         current,
         monitoring_run_id=run_id,
         monitoring_root_run_id=run_id,
+        extra_metadata={
+            **(current.extra_metadata or {}),
+            "core_type": recorded_core(AgentCoreFactory.selected_name(agent_run_info)),
+        },
         monitoring_mcp_servers=getattr(agent_run_info, "monitoring_mcp_servers", None) or current.monitoring_mcp_servers,
         monitoring_parent_run_id=None,
         agent_name=current.agent_name or getattr(agent_run_info.agent_config, "name", None),
@@ -231,6 +241,7 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
     agent_run_info.run_timing = timing
     with manager.start_agent_run(metadata, run_timing=timing) as span:
         observation = AgentRunObservation.from_context(get_agent_monitoring_context())
+        failure = None
         try:
             emit_preparation(agent_run_info)
             if local_capture_enabled(manager):
@@ -242,11 +253,16 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
                     app_version=(metadata.extra_metadata or {}).get("app_version"),
                 )
             _agent_run_thread(agent_run_info, observation=observation)
+        except Exception as error:
+            failure = error
+            agent_run_info.attempt_outcome = "failed"
+            raise
         finally:
             try:
                 capture_run_result(
                     manager, span, outcome=getattr(agent_run_info, "attempt_outcome", None),
-                    result=getattr(agent_run_info, "run_result", None),
+                    result=getattr(agent_run_info, "run_result", None), failure=failure,
+                    lang=metadata.language or getattr(getattr(agent_run_info, "observer", None), "lang", "en"),
                 )
             finally:
                 result = timing.finish()
@@ -316,7 +332,20 @@ async def agent_run(
     thread_manager: ThreadManager | None = None,
     execution: ManagedExecution | None = None,
     deferred_run: DeferredAgentRun | None = None,
+    *,
+    batch_size: int | None = None,
 ):
+    """Yield individual messages, or unpaced slices of each available observer snapshot."""
+    if batch_size is not None and (type(batch_size) is not int or batch_size < 1):
+        raise ValueError("batch_size must be a positive integer")
+
+    def drain_messages(messages):
+        if batch_size is None:
+            yield from messages
+        else:
+            for offset in range(0, len(messages), batch_size):
+                yield messages[offset:offset + batch_size]
+
     observer = agent_run_info.observer
     manager = thread_manager or _get_default_agent_thread_manager()
     run_id = getattr(agent_run_info, "workspace_run_id", None)
@@ -357,11 +386,12 @@ async def agent_run(
             # A creator card uses the stop signal to halt the model loop. Drain
             # its owned worker and terminal result instead of cancelling cleanup.
             cached_message = observer.get_cached_message()
-            for message in cached_message:
+            for message in drain_messages(cached_message):
                 yield message
-                if len(cached_message) < 8:
+                if batch_size is None and len(cached_message) < 8:
                     await asyncio.sleep(0.05)
-            await asyncio.sleep(0.1)
+            # Recheck the observer immediately if writing this snapshot took time.
+            await asyncio.sleep(0 if batch_size is not None and cached_message else 0.1)
         worker_finished = True
 
         # Consume the exception so the Future does not emit an unobserved failure.
@@ -376,8 +406,7 @@ async def agent_run(
                 exc_info=True,
             )
 
-        cached_message = observer.get_cached_message()
-        for message in cached_message:
+        for message in drain_messages(observer.get_cached_message()):
             yield message
     finally:
         if not worker_finished and not execution.future.done():

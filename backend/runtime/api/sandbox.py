@@ -53,7 +53,7 @@ async def invoke_tool(request: Request):
     except SandboxCallbackContextError:
         raise HTTPException(status_code=403, detail='Unknown callback context or tool') from None
     except SandboxCallbackPublicError as exc:
-        return JSONResponse(status_code=500, content={'error': exc.public_message})
+        return JSONResponse(status_code=exc.status_code, content={'error': exc.public_message})
     except Exception as exc:
         logger.warning('Unexpected sandbox callback failure: %s', type(exc).__name__)
         return JSONResponse(status_code=500, content={'error': 'Sandbox tool invocation failed'})

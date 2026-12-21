@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from contracts.errors.exceptions import AccountConflictError, ForbiddenError
+from contracts.errors.exceptions import AccountConflictError, ForbiddenError, InvalidUsernameError, UsernameConflictError
 from contracts.access.roles import SPECIAL_ROLES
 from management.utils.account_passwords import hash_password
 from management.db.identity import account
@@ -60,6 +60,34 @@ def test_ambiguous_accounts_are_rejected(session):
     session.execute.return_value.scalars.return_value.all.return_value = [object(), object()]
     with pytest.raises(AccountConflictError, match="Ambiguous"):
         account.get_account("ambiguous", session)
+
+
+@pytest.mark.parametrize("invalid", ["", "   ", "mail@example.com", "line\nfeed", "a" * 101])
+def test_invalid_username_never_takes_a_database_lock(session, invalid):
+    with pytest.raises(InvalidUsernameError, match="USERNAME_INVALID"):
+        account.update_account_username("mine", invalid, db_session=session)
+    session.execute.assert_not_called()
+
+
+def test_username_conflicts_block_creation_and_rename(session, mocker):
+    mocker.patch.object(account, "get_account_by_username", return_value={"user_id": "other"})
+    with pytest.raises(UsernameConflictError):
+        account.create_account("me@example.com", username="Already Used", db_session=session)
+    session.add.assert_not_called()
+    session.reset_mock()
+    with pytest.raises(UsernameConflictError):
+        account.update_account_username("mine", "Already Used", db_session=session)
+    assert all("pg_advisory" in str(call.args[0]) for call in session.execute.call_args_list)
+
+
+def test_rename_accepts_own_casing_and_only_updates_username(session, mocker):
+    lookup = mocker.patch.object(account, "get_account_by_username", return_value={"user_id": "mine"})
+    assert account.update_account_username("mine", "  Name 用户 ", db_session=session) == "Name 用户"
+    lookup.assert_called_once_with("Name 用户", session)
+    statement = compiled(session.execute.call_args.args[0])
+    assert statement.params["username"] == "Name 用户"
+    assert statement.params["user_id_1"] == "mine"
+    assert "password_hash" not in statement.params
 
 
 @pytest.mark.parametrize("email", ["", "a" * 256, "invalid", "a@@example.com", "a @example.com"])
@@ -185,3 +213,28 @@ def test_profile_email_change_normalizes_and_keeps_current_identity(session, moc
     assert query.params["user_roles"] == ["DEV"]
     assert "user_role" not in query.params
     assert query.params["updated_by"] == "actor"
+
+def test_username_index_reads_canonical_keys_and_active_account_owners(session):
+    assert account.username_keys(set(), session) == {}
+    assert account.username_owners(set(), session) == {}
+    session.execute.assert_not_called()
+
+    session.execute.return_value.all.return_value = [("Alice", "alice"), ("用户", "用户")]
+    assert account.username_keys({"用户", "Alice"}, session) == {"Alice": "alice", "用户": "用户"}
+    assert session.execute.call_args.args[1] == {"names": ["Alice", "用户"]}
+
+    session.execute.return_value.all.return_value = [("alice", "owner")]
+    assert account.username_owners({"alice"}, session) == {"alice": "owner"}
+    statement = compiled(session.execute.call_args.args[0])
+    assert statement.params["delete_flag_1"] == "N"
+    assert "lower(nexent.user_account_t.username)" in str(statement)
+
+
+def test_rename_fails_when_account_is_no_longer_available(session, mocker):
+    from contracts.errors.exceptions import UnauthorizedError
+
+    mocker.patch.object(account, "get_account_by_username", return_value=None)
+    session.execute.return_value.rowcount = 0
+    with pytest.raises(UnauthorizedError, match="Account is unavailable"):
+        account.update_account_username("missing", "Available Name", db_session=session)
+    assert compiled(session.execute.call_args.args[0]).params["user_id_1"] == "missing"

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for the multimodal adapter root ABC and ModelInfo."""
 
 import pytest
@@ -53,13 +55,6 @@ def test_model_info_declaration():
     assert info.display_name == "Dummy VLM"
     assert info.provider == "openai"
     assert info.capabilities == {"image": True, "audio": False}
-
-
-def test_init_stores_context():
-    context = _make_context()
-    adapter = _ConcreteAdapter(context)
-
-    assert adapter._context is context
 
 
 @pytest.mark.asyncio

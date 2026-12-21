@@ -14,6 +14,15 @@ BACKEND_ROOT = PROJECT_ROOT / "backend"
 MANAGEMENT_SERVICES = BACKEND_ROOT / "management" / "services"
 
 MIGRATED_MODULES = {
+    'tool/knowledge_options.py',
+    'tool/display_text.py',
+    'skill/shared_tool.py',
+    'skill/official_archive.py',
+    'identity/user_import_workbook.py',
+    'identity/user_import_cache.py',
+    'identity/user_import.py',
+    'identity/password_reset.py',
+    'identity/managed_deletion.py',
     'file/processing/conversion.py',
     'file/processing/isolated.py',
     'file/processing/local_source.py',
@@ -370,6 +379,7 @@ MIGRATED_MODULES = {
     'repository/reviews.py',
     'repository/skill_installations.py',
     'skill/creation.py',
+    'skill/draft_migration.py',
     'skill/files.py',
     'skill/local_config.py',
     'skill/naming.py',

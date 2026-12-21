@@ -22,6 +22,10 @@ _RESERVE_FIELDS = {
     "context.maintenance_target_multiplier": "maintenance_target_multiplier",
 }
 
+CONTEXT_POLICY_KEYS = (
+    CONTEXT_POLICY_KEY, *_RESERVE_FIELDS, CONTEXT_COMPACTION_TRIGGER_RATIO_KEY, LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY,
+)
+
 
 def decode_capacity_reserve_policy(tenant_config: Mapping) -> CapacityReservePolicy:
     """Validate current reserve policy and use the legacy trigger key when needed."""

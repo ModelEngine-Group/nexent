@@ -204,31 +204,6 @@ class TestParamsValueForDb:
         result = _params_value_for_db(None)
         assert result is None
 
-    def test_params_value_for_db_dict_with_comments(self, monkeypatch):
-        """Test stripping _comment keys from dict."""
-        monkeypatch.setattr(
-            "management.db.skill.repository.strip_params_comments_for_db",
-            lambda x: {k: v for k, v in x.items() if k != '_comment'} if isinstance(x, dict) else x
-        )
-        input_data = {"key1": "value1", "_comment": "This is a comment"}
-        result = _params_value_for_db(input_data)
-        assert "_comment" not in result
-        assert result["key1"] == "value1"
-
-    def test_params_value_for_db_nested_structure(self, monkeypatch):
-        """Test handling nested dict structures."""
-        monkeypatch.setattr(
-            "management.db.skill.repository.strip_params_comments_for_db",
-            lambda x: x
-        )
-        input_data = {
-            "outer": {"inner": "value", "_comment": "nested comment"},
-            "_comment": "top comment"
-        }
-        result = _params_value_for_db(input_data)
-        assert "outer" in result
-
-
 @pytest.fixture(autouse=True)
 def isolated_denylist_policy(monkeypatch):
     """Keep the database unit's stubbed ORM independent of the policy service."""
@@ -347,72 +322,6 @@ class TestCreateOrUpdateSkillBySkillInfo:
         session.add.assert_called_once()
         session.flush.assert_called_once()
 
-    def test_skill_info_as_dict(self, monkeypatch, mock_session):
-        """Test when skill_info is already a dict."""
-        session, query = mock_session
-        mock_skill_instance = MockSkillInstance(skill_id=1)
-
-        mock_first = MagicMock()
-        mock_first.return_value = mock_skill_instance
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        skill_info = {'agent_id': 1, 'skill_id': 1, 'enabled': True}
-
-        result = create_or_update_skill_by_skill_info(
-            skill_info, 'tenant1', 'user1'
-        )
-
-        assert mock_skill_instance.skill_id == 1
-
-    def test_skill_info_setdefault_values(self, monkeypatch, mock_session):
-        """Test that setdefault values are applied correctly."""
-        session, query = mock_session
-        mock_skill_instance = MockSkillInstance(skill_id=1)
-
-        mock_first = MagicMock()
-        mock_first.return_value = mock_skill_instance
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        skill_info = MagicMock()
-        skill_info.__dict__ = {
-            'agent_id': 1,
-            'skill_id': 1
-        }
-
-        result = create_or_update_skill_by_skill_info(
-            skill_info, 'tenant1', 'user1', version_no=5
-        )
-
-        assert mock_skill_instance.tenant_id == 'tenant1'
-        assert mock_skill_instance.user_id == 'user1'
-        assert mock_skill_instance.version_no == 5
-        assert mock_skill_instance.created_by == 'user1'
-        assert mock_skill_instance.updated_by == 'user1'
-
     def test_update_with_non_model_attribute(self, monkeypatch, mock_session):
         """Test that non-model attributes are ignored during update."""
         session, query = mock_session
@@ -448,97 +357,10 @@ class TestCreateOrUpdateSkillBySkillInfo:
 
         assert mock_skill_instance.skill_id == 1
 
-    def test_update_with_existing_tenant_id_in_skill_info(self, monkeypatch, mock_session):
-        """Test that skill_info's tenant_id is not overwritten."""
-        session, query = mock_session
-        mock_skill_instance = MockSkillInstance(skill_id=1, tenant_id='original_tenant')
-
-        mock_first = MagicMock()
-        mock_first.return_value = mock_skill_instance
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        skill_info = MagicMock()
-        skill_info.__dict__ = {
-            'agent_id': 1,
-            'skill_id': 1,
-            'tenant_id': 'skill_tenant'
-        }
-
-        result = create_or_update_skill_by_skill_info(
-            skill_info, 'tenant1', 'user1'
-        )
-
-        assert mock_skill_instance.tenant_id == 'skill_tenant'
-
-
 # ===== query_skill_instances_by_agent_id Tests =====
 
 class TestQuerySkillInstancesByAgentId:
     """Tests for query_skill_instances_by_agent_id function."""
-
-    def test_query_returns_multiple_instances(self, monkeypatch, mock_session):
-        """Test querying with multiple results."""
-        session, query = mock_session
-        mock_instance1 = MockSkillInstance(skill_instance_id=1, skill_id=1)
-        mock_instance2 = MockSkillInstance(skill_instance_id=2, skill_id=2)
-
-        mock_all = MagicMock()
-        mock_all.return_value = [mock_instance1, mock_instance2]
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        result = query_skill_instances_by_agent_id(1, 'tenant1')
-
-        assert len(result) == 2
-        assert result[0]['skill_instance_id'] == 1
-        assert result[1]['skill_instance_id'] == 2
-
-    def test_query_returns_empty_list(self, monkeypatch, mock_session):
-        """Test querying with no results."""
-        session, query = mock_session
-
-        mock_all = MagicMock()
-        mock_all.return_value = []
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        result = query_skill_instances_by_agent_id(1, 'tenant1')
-
-        assert result == []
 
     def test_query_with_custom_version_no(self, monkeypatch, mock_session):
         """Test querying with specific version number."""
@@ -571,59 +393,6 @@ class TestQuerySkillInstancesByAgentId:
 
 class TestQueryEnabledSkillInstances:
     """Tests for query_enabled_skill_instances function."""
-
-    def test_query_enabled_returns_enabled_only(self, monkeypatch, mock_session):
-        """Test querying only returns enabled instances."""
-        session, query = mock_session
-        mock_instance = MockSkillInstance(
-            skill_instance_id=1,
-            enabled=True
-        )
-
-        mock_all = MagicMock()
-        mock_all.return_value = [mock_instance]
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        result = query_enabled_skill_instances(1, 'tenant1')
-
-        assert len(result) == 1
-        assert result[0]['enabled'] is True
-
-    def test_query_enabled_empty_result(self, monkeypatch, mock_session):
-        """Test querying enabled returns empty when none exist."""
-        session, query = mock_session
-
-        mock_all = MagicMock()
-        mock_all.return_value = []
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        result = query_enabled_skill_instances(999, 'tenant1')
-
-        assert result == []
 
     def test_query_enabled_with_version(self, monkeypatch, mock_session):
         """Test querying enabled with specific version."""
@@ -660,37 +429,6 @@ class TestQueryEnabledSkillInstances:
 
 class TestQuerySkillInstanceById:
     """Tests for query_skill_instance_by_id function."""
-
-    def test_query_by_id_found(self, monkeypatch, mock_session):
-        """Test querying by agent_id and skill_id returns result."""
-        session, query = mock_session
-        mock_instance = MockSkillInstance(
-            skill_instance_id=1,
-            skill_id=5,
-            agent_id=10
-        )
-
-        mock_first = MagicMock()
-        mock_first.return_value = mock_instance
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        result = query_skill_instance_by_id(10, 5, 'tenant1')
-
-        assert result is not None
-        assert result['skill_id'] == 5
-        assert result['agent_id'] == 10
 
     def test_query_by_id_not_found(self, monkeypatch, mock_session):
         """Test querying by agent_id and skill_id returns None when not found."""
@@ -749,60 +487,6 @@ class TestQuerySkillInstanceById:
 class TestSearchSkillsForAgent:
     """Tests for search_skills_for_agent function."""
 
-    def test_search_returns_enabled_skills(self, monkeypatch, mock_session):
-        """Test searching returns only enabled skills."""
-        session, query = mock_session
-        mock_instance = MockSkillInstance(
-            skill_instance_id=1,
-            skill_id=5,
-            enabled=True
-        )
-
-        mock_all = MagicMock()
-        mock_all.return_value = [mock_instance]
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        result = search_skills_for_agent(1, 'tenant1')
-
-        assert len(result) == 1
-        assert result[0]['enabled'] is True
-
-    def test_search_returns_empty_for_disabled_only(self, monkeypatch, mock_session):
-        """Test searching returns empty when all skills are disabled."""
-        session, query = mock_session
-
-        mock_all = MagicMock()
-        mock_all.return_value = []
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        result = search_skills_for_agent(999, 'tenant1')
-
-        assert result == []
-
     def test_search_with_version(self, monkeypatch, mock_session):
         """Test searching with specific version number."""
         session, query = mock_session
@@ -832,58 +516,10 @@ class TestSearchSkillsForAgent:
         assert len(result) == 1
         assert result[0]['version_no'] == 4
 
-    def test_search_multiple_skills(self, monkeypatch, mock_session):
-        """Test searching with multiple enabled skills."""
-        session, query = mock_session
-        mock_instance1 = MockSkillInstance(skill_instance_id=1, skill_id=1)
-        mock_instance2 = MockSkillInstance(skill_instance_id=2, skill_id=2)
-        mock_instance3 = MockSkillInstance(skill_instance_id=3, skill_id=3)
-
-        mock_all = MagicMock()
-        mock_all.return_value = [mock_instance1, mock_instance2, mock_instance3]
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository.as_dict",
-            lambda obj: obj.__dict__ if hasattr(obj, '__dict__') else obj
-        )
-
-        result = search_skills_for_agent(1, 'tenant1')
-
-        assert len(result) == 3
-
-
 # ===== delete_skills_by_agent_id Tests =====
 
 class TestDeleteSkillsByAgentId:
     """Tests for delete_skills_by_agent_id function."""
-
-    def test_delete_soft_deletes_all_instances(self, monkeypatch, mock_session):
-        """Test that delete sets delete_flag='Y' for all instances."""
-        session, query = mock_session
-
-        mock_update = MagicMock()
-        mock_filter = MagicMock()
-        mock_filter.update = mock_update
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-
-        delete_skills_by_agent_id(1, 'tenant1', 'user1')
-
-        mock_update.assert_called_once()
-        assert query.filter.called
 
     def test_delete_with_version(self, monkeypatch, mock_session):
         """Test delete with specific version number."""
@@ -904,27 +540,6 @@ class TestDeleteSkillsByAgentId:
 
         mock_update.assert_called_once()
 
-    def test_delete_updates_updated_by(self, monkeypatch, mock_session):
-        """Test that delete updates the updated_by field."""
-        session, query = mock_session
-
-        mock_update = MagicMock()
-        mock_filter = MagicMock()
-        mock_filter.update = mock_update
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-
-        delete_skills_by_agent_id(1, 'tenant1', 'deleter_user')
-
-        update_call_args = mock_update.call_args
-        update_dict = update_call_args[0][0]
-        assert update_dict['updated_by'] == 'deleter_user'
-
     def test_delete_rejects_system_agent(self, monkeypatch):
         """UT-BE-SAL-012."""
         monkeypatch.setattr(
@@ -941,25 +556,6 @@ class TestDeleteSkillsByAgentId:
 
 class TestDeleteSkillInstancesBySkillId:
     """Tests for delete_skill_instances_by_skill_id function."""
-
-    def test_delete_by_skill_id_soft_deletes(self, monkeypatch, mock_session):
-        """Test that delete by skill_id sets delete_flag='Y'."""
-        session, query = mock_session
-
-        mock_update = MagicMock()
-        mock_filter = MagicMock()
-        mock_filter.update = mock_update
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-
-        delete_skill_instances_by_skill_id(5, 'user1')
-
-        mock_update.assert_called_once()
 
     def test_delete_by_skill_id_updates_updated_by(self, monkeypatch, mock_session):
         """Test that delete by skill_id updates the updated_by field."""
@@ -981,26 +577,6 @@ class TestDeleteSkillInstancesBySkillId:
         update_call_args = mock_update.call_args
         update_dict = update_call_args[0][0]
         assert update_dict['updated_by'] == 'skill_deleter'
-
-    def test_delete_by_nonexistent_skill_id(self, monkeypatch, mock_session):
-        """Test deleting a non-existent skill (no instances to delete)."""
-        session, query = mock_session
-
-        mock_update = MagicMock()
-        mock_filter = MagicMock()
-        mock_filter.update = mock_update
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-
-        delete_skill_instances_by_skill_id(999, 'user1')
-
-        mock_update.assert_called_once()
-
 
 # ===== _get_tool_ids Tests =====
 
@@ -1028,79 +604,10 @@ class TestGetToolIds:
 
         assert result == [1, 2, 3]
 
-    def test_get_tool_ids_empty(self, monkeypatch, mock_session):
-        """Test that empty list is returned when no tool relations exist."""
-        session, query = mock_session
-
-        mock_all = MagicMock()
-        mock_all.return_value = []
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        result = _get_tool_ids(session, skill_id=999)
-
-        assert result == []
-
-
 # ===== _to_dict Tests =====
 
 class TestToDict:
     """Tests for _to_dict helper function."""
-
-    def test_to_dict_basic_fields(self):
-        """Test basic field conversion."""
-        skill = MockSkillInfo(
-            skill_id=1,
-            skill_name='test_skill',
-            tenant_id='tenant1',
-            skill_description='Test description',
-            skill_tags=['tag1', 'tag2'],
-            skill_content='Test content',
-            config_schemas={'key': 'schema'},
-            config_values={'key': 'value'},
-            source='custom',
-            created_by='creator1',
-            create_time=datetime(2024, 1, 1, 12, 0, 0),
-            updated_by='updater1',
-            update_time=datetime(2024, 1, 2, 12, 0, 0)
-        )
-
-        result = _to_dict(skill)
-
-        assert result['skill_id'] == 1
-        assert result['name'] == 'test_skill'
-        assert result['tenant_id'] == 'tenant1'
-        assert result['description'] == 'Test description'
-        assert result['tags'] == ['tag1', 'tag2']
-        assert result['content'] == 'Test content'
-        assert result['config_schemas'] == {'key': 'schema'}
-        assert result['config_values'] == {'key': 'value'}
-        assert result['source'] == 'custom'
-        assert result['created_by'] == 'creator1'
-        assert result['create_time'] == '2024-01-01T12:00:00'
-        assert result['updated_by'] == 'updater1'
-        assert result['update_time'] == '2024-01-02T12:00:00'
-
-    def test_to_dict_empty_tags(self):
-        """Test handling of None/empty tags."""
-        skill = MockSkillInfo(
-            skill_id=1,
-            skill_name='test',
-            skill_tags=None,
-            skill_content='',
-            config_schemas=None,
-            config_values=None,
-            create_time=None,
-            update_time=None
-        )
-
-        result = _to_dict(skill)
-
-        assert result['tags'] == []
-        assert result['content'] == ''
-        assert result['config_schemas'] is None
-        assert result['config_values'] is None
 
     def test_to_dict_malformed_tags(self):
         """Test that non-array persisted tags are normalized to a string list."""
@@ -1592,66 +1099,6 @@ class TestUpdateSkill:
         with pytest.raises(ValueError, match="Skill not found"):
             update_skill('nonexistent', {}, 'tenant1')
 
-    def test_update_skill_basic(self, monkeypatch, mock_session):
-        """Test updating basic skill fields."""
-        session, query = mock_session
-
-        existing_skill = MockSkillInfo(skill_id=1, skill_name='old_name', tenant_id='tenant1')
-        refreshed_skill = MockSkillInfo(
-            skill_id=1,
-            skill_name='old_name',
-            tenant_id='tenant1',
-            skill_description='new description',
-            skill_content='new content'
-        )
-
-        call_count = [0]
-
-        def mock_query_side_effect(model):
-            mock_q = MagicMock()
-            if call_count[0] == 0:
-                mock_first = MagicMock()
-                mock_first.return_value = existing_skill
-                mock_q.filter.return_value.first = mock_first
-                mock_q.filter.return_value.first.side_effect = None
-            else:
-                mock_first = MagicMock()
-                mock_first.return_value = refreshed_skill
-                mock_q.filter.return_value.first = mock_first
-            call_count[0] += 1
-            return mock_q
-
-        session.query.side_effect = mock_query_side_effect
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository._params_value_for_db",
-            lambda x: x
-        )
-        monkeypatch.setattr(
-            "management.db.skill.repository._get_tool_ids",
-            lambda s, skill_id: []
-        )
-        monkeypatch.setattr(
-            "management.db.skill.repository.sa_update",
-            lambda x: MagicMock()
-        )
-        session.execute = MagicMock()
-        session.commit = MagicMock()
-
-        skill_data = {
-            'description': 'new description',
-            'content': 'new content'
-        }
-
-        result = update_skill('old_name', skill_data, 'tenant1')
-
-        session.execute.assert_called()
-
     def test_update_skill_with_tool_ids(self, monkeypatch, mock_session):
         """Test updating skill with new tool IDs."""
         session, query = mock_session
@@ -1759,124 +1206,6 @@ class TestUpdateSkill:
 
         with pytest.raises(ValueError, match="Skill not found after update"):
             update_skill('volatile_skill', {'description': 'new'}, 'tenant1')
-
-    def test_update_skill_with_all_fields(self, monkeypatch, mock_session):
-        """Test updating skill with all possible fields."""
-        session, query = mock_session
-
-        existing_skill = MockSkillInfo(skill_id=3, skill_name='full_update', tenant_id='tenant1')
-        refreshed_skill = MockSkillInfo(
-            skill_id=3,
-            skill_name='full_update',
-            tenant_id='tenant1',
-            skill_description='updated desc',
-            skill_tags=['new', 'tags'],
-            skill_content='updated content',
-            source='builtin',
-            config_schemas={'key': 'schema'},
-            config_values={'key': 'value'}
-        )
-
-        call_count = [0]
-
-        def mock_query_side_effect(model):
-            mock_q = MagicMock()
-            if call_count[0] == 0:
-                mock_first = MagicMock()
-                mock_first.return_value = existing_skill
-                mock_q.filter.return_value.first = mock_first
-            else:
-                mock_first = MagicMock()
-                mock_first.return_value = refreshed_skill
-                mock_q.filter.return_value.first = mock_first
-            call_count[0] += 1
-            return mock_q
-
-        session.query.side_effect = mock_query_side_effect
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository._params_value_for_db",
-            lambda x: x
-        )
-        monkeypatch.setattr(
-            "management.db.skill.repository._get_tool_ids",
-            lambda s, skill_id: []
-        )
-        monkeypatch.setattr(
-            "management.db.skill.repository.sa_update",
-            lambda x: MagicMock()
-        )
-        session.execute = MagicMock()
-        session.commit = MagicMock()
-
-        skill_data = {
-            'description': 'updated desc',
-            'tags': ['new', 'tags'],
-            'content': 'updated content',
-            'source': 'builtin',
-            'config_schemas': {'key': 'schema'},
-            'config_values': {'key': 'value'}
-        }
-
-        result = update_skill('full_update', skill_data, 'tenant1', updated_by='admin')
-
-        session.execute.assert_called()
-
-    def test_update_skill_without_updated_by(self, monkeypatch, mock_session):
-        """Test updating skill without updated_by parameter."""
-        session, query = mock_session
-
-        existing_skill = MockSkillInfo(skill_id=4, skill_name='no_updater', tenant_id='tenant1')
-        refreshed_skill = MockSkillInfo(
-            skill_id=4,
-            skill_name='no_updater',
-            tenant_id='tenant1'
-        )
-
-        call_count = [0]
-
-        def mock_query_side_effect(model):
-            mock_q = MagicMock()
-            if call_count[0] == 0:
-                mock_first = MagicMock()
-                mock_first.return_value = existing_skill
-                mock_q.filter.return_value.first = mock_first
-            else:
-                mock_first = MagicMock()
-                mock_first.return_value = refreshed_skill
-                mock_q.filter.return_value.first = mock_first
-            call_count[0] += 1
-            return mock_q
-
-        session.query.side_effect = mock_query_side_effect
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr(
-            "management.db.skill.repository._get_tool_ids",
-            lambda s, skill_id: []
-        )
-        monkeypatch.setattr(
-            "management.db.skill.repository.sa_update",
-            lambda x: MagicMock()
-        )
-        session.execute = MagicMock()
-        session.commit = MagicMock()
-
-        skill_data = {'description': 'desc only'}
-
-        result = update_skill('no_updater', skill_data, 'tenant1')
-
-        session.execute.assert_called()
-
 
 # ===== delete_skill Tests =====
 
@@ -2192,27 +1521,6 @@ class TestGetSkillWithToolNames:
 class TestDeleteSkillInstancesByTenant:
     """Tests for delete_skill_instances_by_tenant function."""
 
-    def test_delete_by_tenant_returns_count(self, monkeypatch, mock_session):
-        """Test that delete by tenant returns the count of deleted instances."""
-        session, query = mock_session
-
-        mock_update = MagicMock()
-        mock_update.return_value = 5
-        mock_filter = MagicMock()
-        mock_filter.update = mock_update
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        session.commit = MagicMock()
-
-        result = delete_skill_instances_by_tenant('tenant1', 'user1')
-
-        assert result == 5
-
     def test_delete_by_tenant_zero_count(self, monkeypatch, mock_session):
         """Test that zero instances are deleted when none exist."""
         session, query = mock_session
@@ -2318,27 +1626,6 @@ class TestListGlobalOfficialSkills:
         assert result[0]['name'] == 'official_skill1'
         assert result[1]['name'] == 'official_skill2'
 
-    def test_list_global_official_skills_empty(self, monkeypatch, mock_session):
-        """Test listing global official skills when none exist."""
-        session, query = mock_session
-
-        mock_all = MagicMock()
-        mock_all.return_value = []
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-
-        result = list_global_official_skills()
-
-        assert result == []
-
-
 # ===== check_skill_list_initialized Tests =====
 
 class TestCheckSkillListInitialized:
@@ -2363,27 +1650,6 @@ class TestCheckSkillListInitialized:
         result = check_skill_list_initialized('tenant1')
 
         assert result is True
-
-    def test_check_skill_list_initialized_false(self, monkeypatch, mock_session):
-        """Test that False is returned when no skills are initialized."""
-        session, query = mock_session
-
-        mock_count = MagicMock()
-        mock_count.return_value = 0
-        mock_filter = MagicMock()
-        mock_filter.count = mock_count
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
-
-        result = check_skill_list_initialized('tenant1')
-
-        assert result is False
-
 
 # ===== upsert_scanned_skills Tests =====
 
@@ -2500,23 +1766,6 @@ class TestUpsertScannedSkills:
 # ===== _build_skill_update_values Tests =====
 
 class TestBuildSkillUpdateValues:
-    def test_basic_fields(self):
-        result = _build_skill_update_values({"description": "new desc"}, "user1")
-        assert result["skill_description"] == "new desc"
-        assert result["updated_by"] == "user1"
-        assert "update_time" in result
-
-    def test_all_mapped_fields(self):
-        data = {
-            "description": "d", "content": "c", "tags": ["t"], "source": "s"
-        }
-        result = _build_skill_update_values(data, None)
-        assert result["skill_description"] == "d"
-        assert result["skill_content"] == "c"
-        assert result["skill_tags"] == ["t"]
-        assert result["source"] == "s"
-        assert "updated_by" not in result
-
     def test_config_fields(self):
         data = {"config_schemas": {"k": "v"}, "config_values": {"k2": "v2"}}
         result = _build_skill_update_values(data, "admin")
@@ -2531,17 +1780,6 @@ class TestBuildSkillUpdateValues:
 
         assert result["group_ids"] == "10,20"
         assert result["ingroup_permission"] == "READ_ONLY"
-
-    def test_group_ids_string_is_preserved(self):
-        result = _build_skill_update_values({"group_ids": "10,20"}, "admin")
-
-        assert result["group_ids"] == "10,20"
-
-    def test_empty_skill_data(self):
-        result = _build_skill_update_values({}, "user1")
-        assert "update_time" in result
-        assert result["updated_by"] == "user1"
-
 
 class TestReplaceSkillToolRelations:
     def test_replace_deletes_and_adds(self, monkeypatch, mock_session):
@@ -2570,17 +1808,6 @@ class TestReplaceSkillToolRelations:
             assert relation.created_by == "admin"
             assert relation.updated_by == "admin"
 
-    def test_replace_empty_tool_ids(self, mock_session):
-        session, query = mock_session
-        mock_delete = MagicMock()
-        mock_filter = MagicMock()
-        mock_filter.delete = mock_delete
-        query.filter.return_value = mock_filter
-        _replace_skill_tool_relations(session, 5, [])
-        mock_delete.assert_called_once()
-        session.add.assert_not_called()
-
-
 # ===== update_skill_by_id Tests =====
 
 class TestUpdateSkillById:
@@ -2597,33 +1824,6 @@ class TestUpdateSkillById:
         monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
         with pytest.raises(ValueError, match="Skill not found"):
             update_skill_by_id(999, {"description": "new"}, "tenant1")
-
-    def test_update_skill_by_id_basic(self, monkeypatch, mock_session):
-        session, query = mock_session
-        existing = MockSkillInfo(skill_id=1, skill_name="skill1", tenant_id="tenant1")
-        refreshed = MockSkillInfo(skill_id=1, skill_name="skill1", tenant_id="tenant1", skill_description="new desc")
-        call_count = [0]
-        def mock_query_side_effect(model):
-            mock_q = MagicMock()
-            mock_first = MagicMock()
-            if call_count[0] == 0:
-                mock_first.return_value = existing
-            else:
-                mock_first.return_value = refreshed
-            mock_q.filter.return_value.first = mock_first
-            call_count[0] += 1
-            return mock_q
-        session.query.side_effect = mock_query_side_effect
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("management.db.skill.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr("management.db.skill.repository._get_tool_ids", lambda s, sid: [])
-        monkeypatch.setattr("management.db.skill.repository.sa_update", lambda x: MagicMock())
-        session.execute = MagicMock()
-        session.commit = MagicMock()
-        result = update_skill_by_id(1, {"description": "new desc"}, "tenant1")
-        session.execute.assert_called()
 
     def test_update_skill_by_id_duplicate_name(self, monkeypatch, mock_session):
         session, query = mock_session

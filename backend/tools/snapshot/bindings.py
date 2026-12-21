@@ -5,11 +5,16 @@ from copy import deepcopy
 
 from contracts.errors.exceptions import ValidationError
 
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
+from infrastructure.official_email_skill import EMAIL_OPERATIONS, validate_email_tool_parameters
+from infrastructure.shared_tool_configuration import merge_shared_values
 from tools.skill.execution import merge_skill_tool_parameters
+from permission.authorization.workbench_skills import workbench_tool_params
 
 
 def merge_runtime_tool_records(
-    explicit_tools: list[dict], bound_skill_pairs, read_definitions, *, use_snapshot_definitions: bool = False,
+    explicit_tools: list[dict], bound_skill_pairs, read_definitions, *,
+    use_snapshot_definitions: bool = False, shared_policy=None,
 ) -> list[dict]:
     """Merge enabled tools and skill dependencies with the original precedence rules."""
     explicit_tool_ids = {
@@ -18,13 +23,42 @@ def merge_runtime_tool_records(
         if tool.get("tool_id") is not None
     }
 
-    dependencies: dict[int, list[tuple[str, dict]]] = {}
+    dependencies: dict[int, list[tuple[str, dict, dict, set]]] = {}
+    shared_mounts: dict[int, list[dict]] = {}
     for skill_instance, skill in bound_skill_pairs:
         if not skill:
             continue
-        effective_config = dict(skill.get("config_values") or {})
-        if not use_snapshot_definitions:
-            effective_config.update(skill_instance.get("config_values") or {})
+        if use_snapshot_definitions and (shared := skill.get("shared_tool")):
+            ids = [int(key) for key in shared["operations"]] if "operations" in shared else [shared["tool_id"]]
+            for tool_id in ids:
+                shared_mounts.setdefault(tool_id, []).append(skill)
+            continue
+        if skill_instance and skill_instance.get("uses_shared_tool_config"):
+            tool_ids = skill.get("tool_ids") or []
+            selected = skill_instance.get("selected_tool_ids")
+            if selected is None and len(tool_ids) != 1 or (
+                selected is not None and (not selected or len(selected) != len(set(selected))
+                                          or not set(selected).issubset(tool_ids))
+            ):
+                raise ValidationError("Official Skill requires an enabled shared Tool binding")
+            for tool_id in selected if selected is not None else tool_ids:
+                matching = [tool for tool in explicit_tools if tool.get("tool_id") == tool_id]
+                if len(matching) != 1:
+                    raise ValidationError("Official Skill requires an enabled shared Tool binding")
+                tool, = matching
+                if (tool.get("source") != "local" or tool.get("is_available") is not True
+                        or (skill.get("tenant_id") and skill["tenant_id"] != tool.get("author"))
+                        or (shared_policy and (shared_policy.blocks_skill(skill.get("name"), skill.get("skill_id"))
+                                               or shared_policy.blocks(tool.get("name"), tool_id)))):
+                    raise ValidationError("Official Skill shared Tool is unavailable")
+                merge_shared_values(tool, {}, {})
+                if selected is not None:
+                    if tool.get("name") not in EMAIL_OPERATIONS:
+                        raise ValidationError("Unknown shared email operation")
+                    validate_email_tool_parameters(tool, {})
+            continue
+        defaults = skill.get("config_values") or {}
+        instance = {} if use_snapshot_definitions else skill_instance.get("config_values") or {}
         skill_name = skill.get("name") or str(skill.get("skill_id"))
         for tool_id in skill.get("tool_ids") or []:
             if tool_id in explicit_tool_ids:
@@ -40,16 +74,34 @@ def merge_runtime_tool_records(
             runtime_parameter_names = {
                 param.get("name") for param in runtime_definition.get("params") or []
             }
-            config = {
-                name: value for name, value in effective_config.items()
-                if not use_snapshot_definitions or name in runtime_parameter_names
-            }
-            dependencies.setdefault(tool_id, []).append((skill_name, config))
+            dependencies.setdefault(tool_id, []).append((skill_name, defaults, instance, runtime_parameter_names))
 
-    dependency_values = {
-        tool_id: merge_skill_tool_parameters(tool_id, contributions) for tool_id, contributions in dependencies.items()
-    }
-    implicit_tool_ids = set(dependency_values)
+    if shared_mounts:
+        explicit_by_id = {}
+        for tool in explicit_tools:
+            tool_id = tool.get("tool_id")
+            if tool_id in shared_mounts and tool_id in explicit_by_id:
+                raise ValidationError("Ambiguous shared Tool binding")
+            explicit_by_id[tool_id] = tool
+        mounts = {}
+        for tool_id, skills in shared_mounts.items():
+            definition = next((tool for tool in skills[0]["tool_definitions"] if tool["tool_id"] == tool_id), None)
+            if definition is None:
+                raise ValidationError("Official Workbench Skill Tool definition is missing")
+            base = explicit_by_id.get(tool_id)
+            previous = ({parameter["name"]: parameter["default"] for parameter in base.get("params") or []
+                         if parameter.get("default") is not None} if base is not None else None)
+            values, changes = workbench_tool_params(definition, previous, skills)
+            mounts[tool_id] = {
+                **(base or definition),
+                "params": [{**param, "default": values.get(param["name"], param.get("default"))}
+                           for param in definition.get("params") or []],
+                "workbench_temporary_fields": changes,
+            }
+        explicit_tools = [mounts.get(tool.get("tool_id"), tool) for tool in explicit_tools]
+        explicit_tools.extend(tool for tool_id, tool in mounts.items() if tool_id not in explicit_tool_ids)
+
+    implicit_tool_ids = set(dependencies) - shared_mounts.keys()
     if not implicit_tool_ids:
         return explicit_tools
 
@@ -68,7 +120,21 @@ def merge_runtime_tool_records(
             raise ValidationError(
                 f"Enabled skills require unavailable tool '{tool.get('name') or tool_id}'."
             )
-        configured_values = dependency_values[tool_id]
+        canonical = knowledge_tool_name(tool.get("name"), tool.get("class_name")) if tool.get("source") == "local" else None
+        contributions = []
+        for skill_name, defaults, instance, parameter_names in dependencies[tool_id]:
+            try:
+                config = {
+                    **storage_knowledge_params(canonical, defaults),
+                    **storage_knowledge_params(canonical, instance),
+                }
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+            contributions.append((skill_name, {
+                name: value for name, value in config.items()
+                if not use_snapshot_definitions or name in parameter_names
+            }))
+        configured_values = merge_skill_tool_parameters(tool_id, contributions)
         for param in tool.get("params") or []:
             param_name = param.get("name")
             if param_name in configured_values:
@@ -76,3 +142,11 @@ def merge_runtime_tool_records(
         implicit_tools.append(tool)
 
     return explicit_tools + implicit_tools
+
+
+def merge_workbench_tool_records(explicit_tools: list[dict], skills: list[dict]) -> list[dict]:
+    """Compile one frozen Workbench root's explicit bindings and Skill mounts."""
+    definitions = [tool for skill in skills for tool in skill.get("tool_definitions") or []]
+    return merge_runtime_tool_records(
+        explicit_tools, (({}, skill) for skill in skills), lambda _: definitions, use_snapshot_definitions=True,
+    )

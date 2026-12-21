@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -141,7 +141,7 @@ def test_numeric_stop_signals_legacy_creator_without_http(client, monkeypatch):
 def test_pending_first_turn_stops_without_opening_a_journal(client, monkeypatch):
     def stop_queued(actor, run_id):
         assert (actor, run_id) == (ACTOR, RUN_ID)
-        return True
+        return RUN_ID
 
     stop_run = AsyncMock()
     monkeypatch.setattr(agent_stop, "stop_queued_turn", stop_queued)

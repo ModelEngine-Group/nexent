@@ -157,6 +157,8 @@ spec:
               value: "/mnt/nexent"
             - name: NEXENT_SANDBOX_SINGLE_NODE_DEVELOPMENT
               value: {{ default false $global.sandboxSingleNodeDevelopment | toString | quote }}
+            - name: NEXENT_SANDBOX_REQUIRE_REMOTE_ISOLATION
+              value: {{ default false $global.sandboxRequireRemoteIsolation | toString | quote }}
             - name: NEXENT_SQL_STARTUP_MODE
               value: "wait"
             - name: NEXENT_RECOVERY_MODE
@@ -176,14 +178,12 @@ spec:
             timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
             failureThreshold: {{ .Values.probes.startup.failureThreshold }}
           livenessProbe:
-            httpGet:
-              path: /health/live
+            tcpSocket:
               port: 5014
             initialDelaySeconds: 10
             periodSeconds: 10
           readinessProbe:
-            httpGet:
-              path: /health/ready
+            tcpSocket:
               port: 5014
             initialDelaySeconds: 5
             periodSeconds: 5

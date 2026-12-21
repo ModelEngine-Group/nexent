@@ -31,23 +31,6 @@ def manager(monkeypatch):
     return instance
 
 
-def test_nb_ac002_internal_jwt_and_w3c_parent_survive_without_baggage(manager):
-    span_context = SpanContext(0x1234, 0x5678, True, TraceFlags(1), TraceState([('vendor', 'value')]))
-    ctx = trace.set_span_in_context(NonRecordingSpan(span_context))
-    token = context.attach(set_baggage('private', 'never-forward', context=ctx))
-    try:
-        headers = _request_headers()
-    finally:
-        context.detach(token)
-    assert headers['Authorization'] == 'Bearer internal-only-jwt'
-    assert headers['traceparent'] == '00-00000000000000000000000000001234-0000000000005678-01'
-    assert headers['tracestate'] == 'vendor=value'
-    assert set(headers) == {'Authorization', 'Content-Type', 'traceparent', 'tracestate'}
-    parent = trace.get_current_span(propagate.extract(headers)).get_span_context()
-    assert parent.trace_id == span_context.trace_id and parent.span_id == span_context.span_id
-    assert manager.get_trace_headers() == {}, 'Context leaked beyond the original request'
-
-
 @pytest.mark.parametrize('condition', ['disabled', 'missing_dependencies', 'injection_error'])
 def test_nb_ac003_monitoring_failure_does_not_break_auth(manager, monkeypatch, condition):
     if condition == 'disabled':

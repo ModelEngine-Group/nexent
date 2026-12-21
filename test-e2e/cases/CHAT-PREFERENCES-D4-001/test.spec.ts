@@ -156,19 +156,26 @@ journey("CHAT-PREFERENCES-D4-001", async ({ page, contract }) => {
     },
   );
   await contract.step(contract.expectedIds("steps")[0], async () => {
-    for (const { target, writes, values } of entries) {
+    for (const { target, locale, writes, values } of entries) {
       await openControls(target);
       const toggle = settings(target).getByRole("switch");
       await expect(toggle).not.toBeChecked();
       await expect(settings(target).getByRole("combobox")).toHaveCount(0);
       expect(writes).toEqual([]);
       await toggle.click();
+      await expect.poll(() => values).toEqual({ enable_thinking: true });
+      await settings(target).getByRole("combobox").click();
+      await target.getByText(locale === "zh" ? "低" : "Low", { exact: true }).last().click();
       await expect
         .poll(() => values)
         .toEqual({ enable_thinking: true, reasoning_effort: "low" });
       expect(writes).toEqual([
         {
-          parameter_values: { enable_thinking: true, reasoning_effort: "low" },
+          parameter_values: { enable_thinking: true },
+          delete_parameters: [],
+        },
+        {
+          parameter_values: { reasoning_effort: "low" },
           delete_parameters: [],
         },
       ]);
@@ -187,7 +194,7 @@ journey("CHAT-PREFERENCES-D4-001", async ({ page, contract }) => {
       await expect(
         target
           .getByText(
-            locale === "zh" ? /依赖其他参数/ : /depends on other parameters/,
+            locale === "zh" ? /需要其他参数配合/ : /depends on another setting/,
           )
           .first(),
       ).toBeVisible();
@@ -206,7 +213,7 @@ journey("CHAT-PREFERENCES-D4-001", async ({ page, contract }) => {
       await temperature.press("Tab");
       await expect(
         target
-          .getByText(locale === "zh" ? /固定/ : /cannot be overridden/)
+          .getByText(locale === "zh" ? /固定/ : /fixes the value of/)
           .first(),
       ).toBeVisible();
       expect(values).toEqual({
@@ -237,7 +244,7 @@ journey("CHAT-PREFERENCES-D4-001", async ({ page, contract }) => {
     await contract.assertion(id, async () => {
       for (const { state, writes, values } of entries) {
         expect(state.requests).toEqual([]);
-        expect(writes).toHaveLength(3);
+        expect(writes).toHaveLength(4);
         expect(values).toEqual({
           enable_thinking: true,
           reasoning_effort: "low",

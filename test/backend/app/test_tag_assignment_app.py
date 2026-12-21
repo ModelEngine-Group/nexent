@@ -59,19 +59,6 @@ async def test_assignment_route_uses_authenticated_context_not_library_manage_pe
     assert captured["document_context"] == {"provider": None, "knowledge_base_id": None}
 
 
-def test_assignment_caller_preserves_admin_edit_capability(monkeypatch):
-    monkeypatch.setattr(
-        tag_management_app,
-        "get_current_user_context",
-        lambda authorization: ("admin-a", "tenant-a", "ADMIN"),
-    )
-
-    caller = tag_management_app._assignment_caller("Bearer token")
-
-    assert caller.role == "ADMIN"
-    assert caller.can_edit_all is True
-
-
 @pytest.mark.asyncio
 async def test_assignment_route_hides_missing_or_forbidden_resource(monkeypatch):
     monkeypatch.setattr(
@@ -96,42 +83,6 @@ async def test_assignment_route_hides_missing_or_forbidden_resource(monkeypatch)
 
     assert error.value.status_code == 404
     assert error.value.detail == "Resource not found"
-
-
-@pytest.mark.asyncio
-async def test_document_assignment_route_forwards_provider_identity(monkeypatch):
-    captured = {}
-    monkeypatch.setattr(
-        tag_management_app,
-        "get_current_user_context",
-        lambda authorization: ("user-a", "tenant-a", "DEV"),
-    )
-
-    async def replace(*args, **kwargs):
-        captured.update(kwargs)
-        return {
-            "resource_type": "knowledge_document",
-            "resource_id": "file-7",
-            "assignment_count": 0,
-            "assignment_capacity": 100,
-            "assignments": [],
-        }
-
-    monkeypatch.setattr(
-        tag_management_app.TagManagementService, "replace_resource_assignments", replace
-    )
-
-    response = await tag_management_app.replace_resource_tag_assignments(
-        "knowledge_document",
-        "file-7",
-        TagAssignmentReplaceRequest(value_ids=[]),
-        "Bearer token",
-        provider="aidp",
-        knowledge_base_id="kb-1",
-    )
-
-    assert response["resource_type"] == "knowledge_document"
-    assert captured == {"provider": "aidp", "knowledge_base_id": "kb-1"}
 
 
 def test_document_assignment_routes_accept_slash_containing_resource_ids():

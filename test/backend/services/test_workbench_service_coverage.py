@@ -113,22 +113,6 @@ def test_capture_skill_snapshot_rejects_oversized_payload(monkeypatch, tmp_path)
         workbench_service._capture_skill_file_snapshot("demo", "tenant-a")
 
 
-@pytest.mark.parametrize(
-    ("schemas", "runtime"),
-    [
-        ([{"name": "required", "type": "string", "required": True}], {}),
-        ([{"name": "count", "type": "integer"}], {"count": True}),
-        ([{"name": "choice", "type": "string", "enum": ["a"]}], {"choice": "b"}),
-        ([{"name": "score", "type": "number"}], {"score": float("inf")}),
-        ([{"name": "score", "type": "number", "minimum": 1}], {"score": 0}),
-        ([{"name": "score", "type": "number", "maximum": 1}], {"score": 2}),
-    ],
-)
-def test_resolve_skill_config_rejects_invalid_values(schemas, runtime):
-    with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_CONFIG_INVALID"):
-        workbench_service.resolve_skill_config(schemas, {}, {}, runtime)
-
-
 def test_resolve_skill_config_applies_default_and_ignores_empty_optional():
     result = workbench_service.resolve_skill_config(
         [

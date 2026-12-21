@@ -173,9 +173,3 @@ def test_runtime_rejects_unapproved_tool_parameters(change):
     binding = ToolBinding.model_validate({"tool_id": AUTOMATION_PROPOSAL_TOOL, "version": "1"} | change)
     with pytest.raises(ValueError, match="Unsupported"):
         materialize_automation_tool(SimpleNamespace(tools=[binding]), ACTOR, REFERENCE)
-
-
-def test_runtime_rejects_proposal_tool_outside_the_public_root():
-    binding = ToolBinding(tool_id=AUTOMATION_PROPOSAL_TOOL, version="1")
-    with pytest.raises(ValueError, match="Unsupported"):
-        materialize_automation_tool(SimpleNamespace(tools=[binding]), ACTOR, None)

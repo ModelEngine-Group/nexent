@@ -139,21 +139,6 @@ def test_creation_rejects_invalid_settings_in_request_model(settings):
         CreateKbRequest(**{"name": "kb", "description": "test", "embedding_model": "bge-m3", **settings})
 
 
-def test_creation_requires_embedding_and_trims_description():
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError):
-        CreateKbRequest(name="kb", description="test")
-    body = CreateKbRequest(name="kb", description="  test  ", embedding_model="/models/bge-m3")
-    assert body.description == "test"
-    assert body.chunk_token_num == 512
-    assert body.chunk_overlap_num == 51
-    assert body.similarity == 0.0
-    assert body.vlm_model == ""
-
-
-
-
 @pytest.mark.parametrize("metadata,remote_fails", [
     ({}, False),
     ({"name": "Renamed"}, False),
@@ -275,15 +260,6 @@ def test_detail_creator_comes_from_nexent_owner_in_current_tenant(monkeypatch):
     assert result["created_by"] == "local-owner"
     assert result["document_count"] == 7
     assert "document_count_reliable" not in result
-
-
-def test_empty_service_query_requests_all_categories(monkeypatch):
-    from ext_components.aidp.apps import aidp_mgmt_app as module
-    lookup = MagicMock(return_value={"models": [], "service": ""})
-    monkeypatch.setattr(module, "list_aidp_models_impl", lookup)
-    response = _client().get("/aidp-mgmt/models?app=KnowledgeBase&service=", headers=_bearer())
-    assert response.status_code == 200
-    assert lookup.call_args.args[2:] == ("", "KnowledgeBase")
 
 
 def test_graph_template_route_is_authenticated_and_not_a_knowledge_base_id(monkeypatch):

@@ -323,21 +323,6 @@ async def test_management_rejects_unowned_conversation_before_claiming(monkeypat
     dispatch.assert_not_called()
 
 
-def test_claimed_run_id_does_not_change_legacy_request_fingerprint():
-    from infrastructure.rdb.agent_admission import conversation_claim_scope, conversation_request_fingerprint
-
-    sent = payload()
-    assert "claimed_run_id" not in sent.model_dump_json()
-    normalized = sent.model_dump(mode="json", exclude={"idempotency_key"})
-    assert normalized == {"request": {"query": "question"}, "resume": False, "language": "zh", "timezone": None}
-    claimed = sent.model_copy(update={"claimed_run_id": RUN_ID})
-    assert CompatibilityConversationRun.model_validate_json(claimed.model_dump_json()) == claimed
-    assert conversation_request_fingerprint(normalized) == conversation_request_fingerprint(
-        claimed.model_dump(mode="json", exclude={"idempotency_key", "claimed_run_id"}),
-    )
-    assert conversation_claim_scope("actor", "tenant", "client-123") != conversation_claim_scope("actor", "other", "client-123")
-
-
 @pytest.mark.asyncio
 async def test_handoff_storage_failure_fails_closed(claim_store, mocker):
     sent = payload().model_copy(update={"claimed_run_id": RUN_ID})

@@ -2,6 +2,7 @@
 """Prove query ownership and independent operations resource lifetimes."""
 
 import ast
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -16,7 +17,7 @@ def test_runtime_has_no_query_routes_or_projection_workers():
     assert "trajectory_router" not in source
     assert "SummaryWorker" not in source
     assert "StatisticsWorker" not in source
-    assert "ops." not in source
+    assert not re.search(r"\bops\.", source)
     assert "local_trajectory_processor.start(" in source
 
 
@@ -28,7 +29,7 @@ def test_query_implementations_belong_to_operations():
     source = (
         ROOT / "backend/runtime/execution/trajectory_capture.py"
     ).read_text()
-    assert "ops." not in source
+    assert not re.search(r"\bops\.", source)
     assert "maintenance_store=maintenance" not in source
 
 
@@ -129,6 +130,13 @@ def test_enabled_ops_serves_private_queries_on_existing_api_prefix(
         assert response.headers["cache-control"] == "private,no-store"
         if expected == 200:
             assert response.json()["data"] == {"items": [], "total": 0}
+            multi = client.get(
+                "/api/trajectory/records?view=conversation&status=error&status=success&model=a%2Cb&model=c%2Bd"
+            )
+            assert multi.status_code == 200
+            assert records.call_args.args[2]["status"] == ["error", "success"]
+            assert records.call_args.args[2]["model"] == ["a,b", "c+d"]
+            assert client.get("/api/trajectory/records?status=invalid&status=success").status_code == 422
             assert records.call_args.args[0] is service
             assert records.call_args.args[1].tenant_id == "tenant"
             assert records.call_args.args[1].role == ("SU" if "SU" in role else "OPS")
@@ -144,6 +152,7 @@ def test_enabled_ops_serves_private_queries_on_existing_api_prefix(
 
 def test_runtime_capture_has_no_periodic_maintenance(tmp_path, mocker):
     from contracts.constants import environment as config
+
     from runtime.execution.trajectory_capture import create_local_processor
 
     mocker.patch("infrastructure.rdb.trajectory.repository.ExecutionRepository")

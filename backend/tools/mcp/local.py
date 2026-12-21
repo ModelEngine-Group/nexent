@@ -3,6 +3,7 @@
 from fastmcp import FastMCP
 
 from backend.tools.mcp.nl2agent.server import nl2agent_mcp_service
+from backend.tools.mcp.nl2agent.plan_mcp_service import plan_mcp_service
 from tools.nl2agent.tool_config import NL2A_MCP_TOOL_NAMES
 
 LOCAL_MCP_TOOL_NAME_OVERRIDES = {
@@ -26,3 +27,5 @@ async def demo_tool(para_1: str, para_2: int) -> str:
     print("tool is called successfully")
     print(para_1, para_2)
     return "success"
+
+local_mcp_service.mount(plan_mcp_service, plan_mcp_service.name)

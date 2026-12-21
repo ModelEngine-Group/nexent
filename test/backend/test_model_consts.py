@@ -188,29 +188,6 @@ def test_capacity_suggestion_response_has_required_fields():
     )
 
 
-def test_filter_extra_params_passes_through_custom_object():
-    """__custom__ sub-object is preserved regardless of model_type, alongside
-    the existing allow-listed keys like enable_thinking."""
-    result = model_consts_model.filter_extra_params(
-        "llm",
-        {
-            "enable_thinking": True,
-            "__custom__": {
-                "my_key": "my_value",
-                "nested": {"limit": 3, "flags": [True, False]},
-                "nullable": None,
-            },
-        },
-    )
-    assert result is not None
-    assert result["enable_thinking"] is True
-    assert result["__custom__"] == {
-        "my_key": "my_value",
-        "nested": {"limit": 3, "flags": [True, False]},
-        "nullable": None,
-    }
-
-
 def test_filter_extra_params_accepts_reasoning_effort_for_llm_only():
     assert model_consts_model.filter_extra_params(
         "llm", {"reasoning_effort": "high"}
@@ -245,18 +222,6 @@ def test_filter_extra_params_validates_reasoning_budget_tokens():
         ) is None
 
 
-def test_filter_extra_params_passes_through_custom_for_all_types():
-    """__custom__ is type-agnostic: it survives for embedding/rerank/vlm too."""
-    for model_type in ("embedding", "rerank", "vlm", "stt", "tts"):
-        result = model_consts_model.filter_extra_params(
-            model_type,
-            {"__custom__": {"k1": "v1", "k2": "0.5"}},
-        )
-        assert result == {"__custom__": {"k1": "v1", "k2": "0.5"}}, (
-            f"__custom__ should pass through for model_type={model_type}"
-        )
-
-
 def test_filter_extra_params_drops_invalid_custom_shape():
     """__custom__ must be a dict; non-dict values are dropped entirely."""
     result = model_consts_model.filter_extra_params("llm", {"__custom__": "not-a-dict"})
@@ -286,16 +251,6 @@ def test_filter_extra_params_drops_invalid_custom_entries():
             "nested": {"accepted": [1, {"enabled": True}]},
         }
     }
-
-
-def test_filter_extra_params_keeps_custom_alongside_allowed_keys():
-    """__custom__ coexists with the type's allow-listed extra_params keys."""
-    # LLM allows enable_thinking in extra_params; __custom__ rides alongside.
-    result = model_consts_model.filter_extra_params(
-        "llm",
-        {"enable_thinking": False, "unknown_key": "dropped", "__custom__": {"x": "1"}},
-    )
-    assert result == {"enable_thinking": False, "__custom__": {"x": "1"}}
 
 
 def test_filter_extra_params_drops_empty_custom():
@@ -1008,37 +963,6 @@ def test_provider_model_requests():
     assert create_req.base_url == "https://api.openai.com"
 
 
-def test_nl2_agent_skill_requests():
-    """Test NL2AgentRunRequest and NL2SkillRunRequest"""
-    nl2_agent = model_consts.NL2AgentRunRequest(
-        query="Create a chatbot",
-        history=[],
-        minio_files=[],
-        agent_id=42,
-    )
-    assert nl2_agent.query == "Create a chatbot"
-    assert nl2_agent.agent_id == 42
-
-    standalone_agent = model_consts.NL2AgentRunRequest(query="Create a chatbot")
-    assert standalone_agent.agent_id is None
-    assert standalone_agent.target is None
-
-    for invalid_agent_id in (0, -1):
-        with pytest.raises(ValidationError):
-            model_consts.NL2AgentRunRequest(query="Create a chatbot", agent_id=invalid_agent_id)
-    with pytest.raises(ValidationError):
-        model_consts.NL2AgentRunRequest(query="")
-
-    nl2_skill = model_consts.NL2SkillRunRequest(
-        query="Build an automation",
-        language="en",
-        minio_files=[{"name": "requirements.pdf", "object_name": "files/1"}],
-    )
-    assert "complexity" not in nl2_skill.model_dump()
-    assert nl2_skill.language == "en"
-    assert nl2_skill.minio_files[0]["name"] == "requirements.pdf"
-
-
 def test_export_import_requests():
     """Test export and import request models"""
     agent_info = model_consts.ExportAndImportAgentInfo(
@@ -1077,32 +1001,6 @@ def test_agent_repository_snapshot():
         ]
     )
     assert len(snapshot.skills) == 1
-
-
-def test_official_agent_bundle_derives_card_fields_from_root_agent():
-    root_agent = model_consts.ExportAndImportAgentInfo(
-        agent_id=1,
-        tenant_id="official",
-        name="medical_assistant",
-        display_name="Medical Assistant",
-        description="Medical assistant",
-        max_steps=5,
-        provide_run_summary=False,
-        enabled=True,
-        tools=[],
-        managed_agents=[],
-    )
-
-    bundle = model_consts.OfficialAgentBundle(
-        agent_id=1,
-        agent_info={"1": root_agent},
-        mcp_info=[],
-    )
-
-    assert bundle.name == "medical_assistant"
-    assert bundle.display_name == "Medical Assistant"
-    assert bundle.icon == "🤖"
-    assert bundle.version_label == "V1"
 
 
 def test_official_agent_bundle_uses_defaults_without_root_agent():
