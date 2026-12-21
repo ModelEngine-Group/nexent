@@ -11,13 +11,13 @@ from contracts.errors.exceptions import AppException, RuntimeUpstreamError
 import adapters.jiuwen_sdk_adapter as adapter
 import asyncio
 import json
+import threading
 import uuid
 from collections import defaultdict
 from datetime import datetime
 from statistics import mean
 
-from contracts.constants.constants import MAX_TURNS_PER_SESSION
-from management.db.evaluation.runs import create_agent_evaluation_cases, get_agent_evaluation, list_agent_evaluation_cases, update_agent_evaluation_case_result, update_agent_evaluation_status
+from management.db.evaluation.runs import agent_evaluation_exists, create_agent_evaluation_cases, get_agent_evaluation, list_agent_evaluation_cases, touch_agent_evaluation, update_agent_evaluation_case_result, update_agent_evaluation_status
 from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
 from management.db.evaluation.sets import get_evaluation_set_cases_all, materialize_virtual_evaluation_set_for_run
@@ -28,6 +28,10 @@ from management.services.evaluation.dispatch import EvaluationSubmissionError
 from management.clients.model import invoke_chat_messages, invoke_chat_prompt_in_worker
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from nexent.core.concurrency import run_blocking
+
+# Refresh interval for the run heartbeat while cases execute.  Kept well below
+# the maintenance reaper's stale threshold so active runs are never reaped.
+EVALUATION_HEARTBEAT_INTERVAL_SECONDS = 60
 
 # Reason recorded for every evaluator when the agent produced no final answer.
 
@@ -224,7 +228,7 @@ def _execute_single_case(
     judge_system_prompt: str,
     context_window: int = 4096,
     history: list[dict[str, Any]] | None = None,
-) -> tuple[float, str, list[dict] | None]:
+) -> tuple[float, str, list[dict] | None, str]:
     """Run a single evaluation case end-to-end and persist the result.
 
     Pipeline
@@ -243,9 +247,10 @@ def _execute_single_case(
        column type is JSONB – ``json.dumps(score)`` before would store a
        JSON *string* inside JSONB and break every ``isinstance(score, dict)``
        downstream;  that bug is explicitly documented here to prevent regressions.
-    5. Return ``(average_score, answer_text, events)`` — the average is
-       consumed by the run-iteration wrapper for multi-turn session history
-       and final overall score.
+    5. Return ``(average_score, answer_text, events, pass_status)`` — the
+       average is consumed by the run-iteration wrapper for multi-turn session
+       history and final overall score, and the verdict feeds the run-level
+       pass/fail counters so they match per-case pass decisions.
 
     Logging strategy: DEBUG logs only for per-case success (INFO-level would
     blow up at 1000+ case runs) and a full exception trace with structured
@@ -321,7 +326,7 @@ def _execute_single_case(
             len(thresholds),
             len(answer_text or ""),
         )
-        return avg, answer_text, events
+        return avg, answer_text, events, pass_status
 
     except Exception as exc:
         # Structured error log so we can group by tenant / run / case in
@@ -353,7 +358,7 @@ def _execute_single_case(
             error_message=friendly_msg,
             updated_by=user_id,
         )
-        return 0.0, "", []
+        return 0.0, "", [], EvalPassStatus.FAIL
 
 
 def _setup_no_set_and_execute(
@@ -524,6 +529,28 @@ def _group_cases_by_session(all_cases: list[dict]) -> dict[str, list[dict]]:
     return sessions
 
 
+def _heartbeat_loop(
+    stop_event: threading.Event,
+    agent_evaluation_id: int,
+    tenant_id: str,
+    interval: float | None = None,
+) -> None:
+    """Refresh the run's ``update_time`` periodically until stopped or deleted."""
+    wait_seconds = (
+        EVALUATION_HEARTBEAT_INTERVAL_SECONDS if interval is None else interval
+    )
+    while not stop_event.wait(wait_seconds):
+        try:
+            if not touch_agent_evaluation(
+                agent_evaluation_id=agent_evaluation_id, tenant_id=tenant_id
+            ):
+                return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Evaluation heartbeat failed run_id=%s: %r", agent_evaluation_id, exc
+            )
+
+
 def execute_agent_evaluation_run(
     tenant_id: str,
     user_id: str,
@@ -571,56 +598,73 @@ def execute_agent_evaluation_run(
         sessions = _group_cases_by_session(all_cases)
 
         scores: list[float] = []
+        pass_count = 0
+        fail_count = 0
         done_count = 0
 
-        for sid, session_cases in sorted(sessions.items()):
-            if len(session_cases) > MAX_TURNS_PER_SESSION:
-                logger.warning(
-                    "Session %s has %d turns, exceeding max %d — truncating",
-                    sid,
-                    len(session_cases),
-                    MAX_TURNS_PER_SESSION,
-                )
-                session_cases = session_cases[:MAX_TURNS_PER_SESSION]
-            session_cases.sort(key=lambda c: c.get("turn_order", 0))
-            history: list[dict[str, Any]] = []
-            for c in session_cases:
-                case_score, answer_text, _events = _execute_single_case(
-                    tenant_id=tenant_id,
-                    user_id=user_id,
-                    agent_id=agent_id,
-                    agent_version_no=agent_version_no,
-                    case=c,
-                    run=run,
-                    judge_model_id=judge_model_id,
-                    evaluators=evaluators,
-                    judge_system_prompt=judge_system_prompt,
-                    context_window=context_window,
-                    history=history if history else None,
-                )
-                scores.append(case_score)
-                # Build conversation history for subsequent turns in this session
-                inputs = c.get("inputs") or {}
-                query = inputs.get("query", "")
-                history.append({"role": "user", "content": query})
-                history.append({"role": "assistant", "content": answer_text})
-                done_count += 1
-                update_agent_evaluation_status(
-                    agent_evaluation_id=agent_evaluation_id,
-                    tenant_id=tenant_id,
-                    status=EvalRunStatus.RUNNING,
-                    updated_by=user_id,
-                    progress_done=done_count,
-                    expected_status=EvalRunStatus.RUNNING,
-                )
+        heartbeat_stop = threading.Event()
+        heartbeat_thread = threading.Thread(
+            target=_heartbeat_loop,
+            args=(heartbeat_stop, agent_evaluation_id, tenant_id),
+            name=f"evaluation-heartbeat-{agent_evaluation_id}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
+        try:
+            for sid in sorted(sessions):
+                session_cases = sessions[sid]
+                # Authoring already caps sessions at MAX_TURNS_PER_SESSION; any
+                # legacy over-limit session is executed in full instead of
+                # silently dropping turns.
+                session_cases.sort(key=lambda c: c.get("turn_order", 0))
+                history: list[dict[str, Any]] = []
+                for c in session_cases:
+                    if not agent_evaluation_exists(
+                        agent_evaluation_id=agent_evaluation_id,
+                        tenant_id=tenant_id,
+                    ):
+                        logger.info(
+                            "Evaluation run %s was deleted; stopping execution",
+                            agent_evaluation_id,
+                        )
+                        return
+                    case_score, answer_text, _events, case_pass_status = _execute_single_case(
+                        tenant_id=tenant_id,
+                        user_id=user_id,
+                        agent_id=agent_id,
+                        agent_version_no=agent_version_no,
+                        case=c,
+                        run=run,
+                        judge_model_id=judge_model_id,
+                        evaluators=evaluators,
+                        judge_system_prompt=judge_system_prompt,
+                        context_window=context_window,
+                        history=history if history else None,
+                    )
+                    scores.append(case_score)
+                    if case_pass_status == EvalPassStatus.PASS:
+                        pass_count += 1
+                    else:
+                        fail_count += 1
+                    # Build conversation history for subsequent turns in this session
+                    inputs = c.get("inputs") or {}
+                    query = inputs.get("query", "")
+                    history.append({"role": "user", "content": query})
+                    history.append({"role": "assistant", "content": answer_text})
+                    done_count += 1
+                    update_agent_evaluation_status(
+                        agent_evaluation_id=agent_evaluation_id,
+                        tenant_id=tenant_id,
+                        status=EvalRunStatus.RUNNING,
+                        updated_by=user_id,
+                        progress_done=done_count,
+                        expected_status=EvalRunStatus.RUNNING,
+                    )
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=5)
 
         overall = float(mean(scores)) if scores else 0.0
-        # pass_count here is a best-effort aggregate of per-case pass decisions
-        # already written to the DB in _execute_single_case (which already uses
-        # per-evaluator pass_threshold).  Using the per-case score average with
-        # DEFAULT_PASS_THRESHOLD is consistent with run-level UI display while
-        # not double-counting evaluators.
-        pass_count = sum(1 for s in scores if s >= DEFAULT_PASS_THRESHOLD)
         update_agent_evaluation_status(
             agent_evaluation_id=agent_evaluation_id,
             tenant_id=tenant_id,
@@ -629,7 +673,7 @@ def execute_agent_evaluation_run(
             score_overall=overall,
             progress_done=done_count,
             pass_count=pass_count,
-            fail_count=len(scores) - pass_count,
+            fail_count=fail_count,
             expected_status=EvalRunStatus.RUNNING,
         )
     except Exception as exc:

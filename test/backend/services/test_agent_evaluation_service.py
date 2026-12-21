@@ -11,6 +11,7 @@ import sys
 import types
 import importlib
 import json
+import threading
 from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -812,6 +813,8 @@ def _wire_full_db_module(service_module):
     bind_import_attribute(service_module, 'list_agent_evaluations_by_agent', MagicMock(return_value=[{'id': 1}]))
     bind_import_attribute(service_module, 'update_agent_evaluation_case_result', MagicMock())
     bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+    bind_import_attribute(service_module, 'agent_evaluation_exists', MagicMock(return_value=True))
+    bind_import_attribute(service_module, 'touch_agent_evaluation', MagicMock(return_value=True))
     bind_import_attribute(service_module, 'get_evaluation_set_cases_all', MagicMock(return_value=[{'evaluation_set_case_id': 1, 'inputs': {'query': 'q1'}, 'label': {'answer': 'a1'}}, {'evaluation_set_case_id': 2, 'inputs': {'query': 'q2'}, 'label': {'answer': 'a2'}}, {'evaluation_set_case_id': 3, 'inputs': {'query': 'q3'}, 'label': {'answer': 'a3'}}]))
     bind_import_attribute(service_module, 'resolve_latest_published_version_no', MagicMock(return_value=7))
     bind_import_attribute(service_module, 'prepare_agent_run', MagicMock())
@@ -2268,8 +2271,9 @@ def test_execute_run_without_configured_evaluators_marks_failed(service_module):
     assert "evaluator" in (last.kwargs.get("error_message") or "").lower()
 
 
-def test_execute_run_truncates_overlong_session(service_module):
-    limit = service_module.MAX_TURNS_PER_SESSION
+def test_execute_run_keeps_all_turns_beyond_session_limit(service_module):
+    """Legacy sessions above MAX_TURNS_PER_SESSION execute in full, never truncated."""
+    limit = _consts_limits_module.MAX_TURNS_PER_SESSION
     cases = [
         {
             **_make_exec_case(i),
@@ -2285,7 +2289,144 @@ def test_execute_run_truncates_overlong_session(service_module):
         for c in service_module.update_agent_evaluation_case_result.call_args_list
         if c.kwargs.get("status") == service_module.EvalCaseStatus.COMPLETED
     ]
-    assert len(completed) == limit
+    assert len(completed) == len(cases)
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == service_module.EvalRunStatus.COMPLETED
+    assert final.kwargs["progress_done"] == len(cases)
+
+
+def test_execute_run_pass_fail_counts_follow_case_verdicts(service_module):
+    """Run pass/fail counters must match per-case verdicts under custom thresholds."""
+    cases = [_make_exec_case(1), _make_exec_case(2)]
+    scorer = _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(
+        service_module,
+        "get_evaluator",
+        MagicMock(
+            return_value={
+                "evaluator_id": 1,
+                "name": "eval-a",
+                "status": "PUBLISHED",
+                "pass_threshold": 0.9,
+            }
+        ),
+    )
+    scorer.side_effect = [
+        ({"eval-a": 0.8}, {"eval-a": "below threshold"}),
+        ({"eval-a": 0.95}, {"eval-a": "ok"}),
+    ]
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == service_module.EvalRunStatus.COMPLETED
+    assert final.kwargs["pass_count"] == 1
+    assert final.kwargs["fail_count"] == 1
+
+
+def test_execute_run_stops_before_next_case_when_deleted(service_module):
+    """Deleting a RUNNING run stops the worker before the next case starts."""
+    cases = [_make_exec_case(1), _make_exec_case(2)]
+    scorer = _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(
+        service_module,
+        "agent_evaluation_exists",
+        MagicMock(side_effect=[True, False]),
+    )
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    assert scorer.call_count == 1
+    terminal_statuses = [
+        c.kwargs.get("status")
+        for c in service_module.update_agent_evaluation_status.call_args_list
+        if c.kwargs.get("status")
+        in (service_module.EvalRunStatus.COMPLETED, service_module.EvalRunStatus.FAILED)
+    ]
+    assert terminal_statuses == []
+
+
+def test_heartbeat_loop_refreshes_until_stopped(service_module):
+    stop = threading.Event()
+    calls = []
+
+    def fake_touch(agent_evaluation_id, tenant_id):
+        calls.append((agent_evaluation_id, tenant_id))
+        if len(calls) >= 3:
+            stop.set()
+        return True
+
+    bind_import_attribute(service_module, "touch_agent_evaluation", fake_touch)
+    thread = threading.Thread(
+        target=service_module._heartbeat_loop,
+        args=(stop, 50, "t1", 0.005),
+        daemon=True,
+    )
+    thread.start()
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert len(calls) >= 3
+    assert calls[0] == (50, "t1")
+
+
+def test_heartbeat_loop_stops_when_run_deleted(service_module):
+    touch = MagicMock(return_value=False)
+    bind_import_attribute(service_module, "touch_agent_evaluation", touch)
+
+    service_module._heartbeat_loop(threading.Event(), 50, "t1", 0.001)
+
+    assert touch.call_count == 1
+
+
+def test_heartbeat_loop_survives_touch_errors(service_module):
+    stop = threading.Event()
+    calls = []
+
+    def flaky_touch(agent_evaluation_id, tenant_id):
+        calls.append((agent_evaluation_id, tenant_id))
+        if len(calls) >= 2:
+            stop.set()
+            return True
+        raise RuntimeError("db blip")
+
+    bind_import_attribute(service_module, "touch_agent_evaluation", flaky_touch)
+    thread = threading.Thread(
+        target=service_module._heartbeat_loop,
+        args=(stop, 50, "t1", 0.001),
+        daemon=True,
+    )
+    thread.start()
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert len(calls) >= 2
+
+
+def test_execute_run_heartbeats_while_cases_execute(service_module):
+    """The worker thread must be heartbeating for the whole case loop."""
+    cases = [_make_exec_case(1)]
+    _wire_executor_dependencies(service_module, cases)
+    events = []
+    started = threading.Event()
+
+    def fake_heartbeat(stop_event, agent_evaluation_id, tenant_id):
+        events.append(("start", agent_evaluation_id, tenant_id))
+        started.set()
+        stop_event.wait(5)
+        events.append(("stop",))
+
+    async def _fake_agent(**_):
+        assert started.wait(2)
+        return "agent-said-X", []
+
+    bind_import_attribute(service_module, "_heartbeat_loop", fake_heartbeat)
+    bind_import_attribute(service_module, "_run_agent_to_final_answer", _fake_agent)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    assert events[0] == ("start", 50, "t1")
+    assert events[-1] == ("stop",)
 
 
 # ---------------------------------------------------------------------------

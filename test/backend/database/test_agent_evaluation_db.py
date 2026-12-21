@@ -1005,3 +1005,60 @@ class TestStartupRecovery:
             {"agent_evaluation_id": 10}
         ]
         as_dict.assert_called_once_with(rows[0])
+
+
+class TestRunLivenessHelpers:
+    def _query(self, session, *, updated=1, first=None):
+        query = MagicMock(name="query")
+        query.filter.return_value = query
+        query.update.return_value = updated
+        query.first.return_value = first
+        session.query.return_value = query
+        return query
+
+    def test_touch_refreshes_update_time_of_running_run(self, session_factory):
+        from management.db.evaluation import runs as agent_evaluation_db
+
+        session, _ = session_factory
+        query = self._query(session, updated=1)
+
+        assert agent_evaluation_db.touch_agent_evaluation(7, "t1") is True
+        updates = query.update.call_args.args[0]
+        assert str(updates["update_time"]) == "now()"
+        filters = {c.left.key: c.right.value for c in query.filter.call_args.args}
+        assert filters == {
+            "agent_evaluation_id": 7,
+            "tenant_id": "t1",
+            "status": "RUNNING",
+            "delete_flag": "N",
+        }
+
+    def test_touch_returns_false_when_no_row_updated(self, session_factory):
+        from management.db.evaluation import runs as agent_evaluation_db
+
+        session, _ = session_factory
+        self._query(session, updated=0)
+
+        assert agent_evaluation_db.touch_agent_evaluation(7, "t1") is False
+
+    def test_exists_true_for_existing_non_deleted_run(self, session_factory):
+        from management.db.evaluation import runs as agent_evaluation_db
+
+        session, _ = session_factory
+        query = self._query(session, first=(7,))
+
+        assert agent_evaluation_db.agent_evaluation_exists(7, "t1") is True
+        filters = {c.left.key: c.right.value for c in query.filter.call_args.args}
+        assert filters == {
+            "agent_evaluation_id": 7,
+            "tenant_id": "t1",
+            "delete_flag": "N",
+        }
+
+    def test_exists_false_when_run_missing(self, session_factory):
+        from management.db.evaluation import runs as agent_evaluation_db
+
+        session, _ = session_factory
+        self._query(session, first=None)
+
+        assert agent_evaluation_db.agent_evaluation_exists(7, "t1") is False

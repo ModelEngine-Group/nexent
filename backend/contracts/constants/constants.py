@@ -89,7 +89,8 @@ RUN_RETENTION_DAYS = 30
 # Evaluation sets
 MAX_EVALUATION_SETS = 50
 MAX_CASES_PER_SET = 2000
-MAX_TURNS_PER_SESSION = 10
+# Maximum turns per multi-turn session, shared by set authoring and generation prompts.
+MAX_TURNS_PER_SESSION = 100
 SET_NAME_MIN_LEN = 2
 SET_NAME_MAX_LEN = 64
 # Case content
