@@ -2,6 +2,8 @@
 
 import dayjs, { type Dayjs } from "dayjs";
 
+import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
+
 /** Validate the original JSON value before Day.js can normalize invalid dates. */
 export function validMetadataDate(raw: string | number) {
   if (typeof raw === "number")
@@ -41,9 +43,9 @@ export const parseAidpMetadataDate = (value: unknown): Dayjs | null => {
   return parsed.isValid() ? parsed : null;
 };
 
-/** Canonical date string shared by display, DatePicker and save. */
+/** Empty metadata must stay empty when editing a chunk. */
 export const formatAidpMetadataDate = (value: unknown): string =>
-  parseAidpMetadataDate(value)?.format("YYYY-MM-DD") ?? "";
+  formatAidpDateTime(value, "");
 
 /** Format a metadata value according to its ontology field type. */
 export const formatAidpMetadataValue = (

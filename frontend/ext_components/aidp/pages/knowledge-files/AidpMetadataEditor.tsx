@@ -39,7 +39,15 @@ export function parseMetadataValue(
   raw: unknown
 ) {
   if (raw == null || String(raw).trim() === "") return "";
-  if (field.field_type === "date") return formatAidpMetadataDate(raw);
+  if (field.field_type === "date") {
+    // Editing another field must not rewrite valid date strings or epoch seconds.
+    if (
+      (typeof raw === "number" || typeof raw === "string") &&
+      validMetadataDate(raw)
+    )
+      return raw;
+    return formatAidpMetadataDate(raw);
+  }
   if (field.field_type !== "number") return String(raw);
   const number = Number(raw);
   return Number.isFinite(number) &&

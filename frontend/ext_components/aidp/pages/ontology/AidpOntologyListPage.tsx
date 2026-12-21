@@ -35,7 +35,7 @@ import {
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import { formatAidpDate } from "@/ext_components/aidp/shared/utils/aidpTime";
+import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import { aidpKnowledgeVisualTheme } from "@/ext_components/aidp/shared/styles/aidpKnowledgeVisualTheme";
@@ -314,14 +314,14 @@ const AidpOntologyListPage: React.FC = () => {
       dataIndex: "create_time",
       key: "create_time",
       render: (value: AidpOntologyDomain["create_time"]) =>
-        formatAidpDate(value),
+        formatAidpDateTime(value),
     }),
     makeColumn("update_time", {
       title: t("aidpKnowledge.ontologyDomainColumnUpdateTime"),
       dataIndex: "update_time",
       key: "update_time",
       render: (value: string | number | null | undefined) =>
-        formatAidpDate(value),
+        formatAidpDateTime(value),
     }),
   ];
 
@@ -415,13 +415,13 @@ const AidpOntologyListPage: React.FC = () => {
         <span className={styles.cardUpdated}>
           <ClockCircleOutlined />
           {t("aidpKnowledge.ontologyCardCreatedAt", {
-            time: formatAidpDate(domain.create_time),
+            time: formatAidpDateTime(domain.create_time),
           })}
         </span>
         <span className={styles.cardUpdated}>
           <ClockCircleOutlined />
           {t("aidpKnowledge.ontologyCardUpdatedAt", {
-            time: formatAidpDate(domain.update_time),
+            time: formatAidpDateTime(domain.update_time),
           })}
         </span>
       </div>
