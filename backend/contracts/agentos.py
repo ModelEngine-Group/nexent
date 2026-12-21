@@ -4,6 +4,11 @@
 from enum import Enum
 from typing import Annotated, Literal
 
+from nexent.core.ext_components.aidp.metadata_filter import (
+    AIDP_FILTER_CONDITIONS_MAX,
+    AidpMetadataCondition,
+    AidpMetadataFilterMatch,
+)
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, PositiveInt, field_validator, model_serializer, model_validator
 
 from contracts.model import WorkbenchGenerationConfig
@@ -438,16 +443,11 @@ class SkillDerivedLocalToolBinding(LocalToolBinding):
     tool_id: PositiveInt
 
 
-class ScopedSharedAidpFileNameCondition(RunSpecModel):
-    operator: Literal["contains", "is", "starts_with", "ends_with"] = "contains"
-    value: str = Field(min_length=1, max_length=256)
-
-
 class ScopedSharedAidpMetadataFilter(RunSpecModel):
     enabled: bool = False
-    match: Literal["all", "any"] = "all"
-    conditions: list[ScopedSharedAidpFileNameCondition] = Field(
-        default_factory=list, max_length=20
+    match: AidpMetadataFilterMatch = "all"
+    conditions: list[AidpMetadataCondition] = Field(
+        default_factory=list, max_length=AIDP_FILTER_CONDITIONS_MAX
     )
 
 

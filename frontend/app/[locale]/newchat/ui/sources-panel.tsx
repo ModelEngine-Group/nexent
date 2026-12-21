@@ -2,6 +2,7 @@
 
 "use client";
 
+import { SourceTraceGraphs } from "./source-trace-graphs";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import {
   memo,
@@ -121,6 +122,7 @@ export interface SourcesPanelProps {
   citationContext?: string;
   /** Changes for every citation click, including repeated clicks on one marker. */
   selectionToken?: object;
+  toolSources?: boolean;
   className?: string;
   onClose: () => void;
 }
@@ -140,6 +142,7 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
   selectedCitationKey,
   citationContext,
   selectionToken,
+  toolSources,
   className,
   onClose,
 }) => {
@@ -197,6 +200,27 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
     scrollRef.current?.scrollTo?.({ top: 0 });
   };
 
+  useEffect(() => {
+    const list = scrollRef.current;
+    if (!open || !list || !selectedCitationKey) return;
+    let height = list.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const shrank = list.clientHeight < height;
+      height = list.clientHeight;
+      if (!shrank) return;
+      const item = list.querySelector('[data-citation-selected="true"]');
+      if (!item) return;
+      const bounds = list.getBoundingClientRect(),
+        card = item.getBoundingClientRect();
+      if (card.top >= bounds.bottom || card.bottom <= bounds.top) {
+        list.scrollTop +=
+          card.top - bounds.top - Math.max(0, height - card.height) / 2;
+      }
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [open, selectedCitationKey]);
+
   if (!open) return null;
 
   const showSources = activeTab === "sources";
@@ -239,6 +263,16 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
           <XIcon className="size-4" />
         </Button>
       </header>
+
+      {messageId && (
+        <SourceTraceGraphs
+          key={messageId}
+          messageId={messageId}
+          selectedCitationKey={selectedCitationKey}
+          selectionToken={selectionToken}
+          toolSources={toolSources}
+        />
+      )}
 
       {images.length > 0 && (
         <div
