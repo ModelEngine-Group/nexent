@@ -3,9 +3,7 @@
 import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
 import { getAuthHeaders } from "@/lib/auth";
 import type {
-  TrialInput,
   OnlineRequest,
-  TrialResult,
   CandidateInput,
   DiagnosisRequest,
   DiagnosisHistoryRow,
@@ -127,11 +125,6 @@ export const evolutionService = {
       ...(action === "draft" && includeScript && { include_script: true }),
     }),
   candidate: (id: number) => request<EvolutionCandidate>(routes.candidate(id)),
-  trial: (c: EvolutionCandidate, input: TrialInput) =>
-    request<{ baseline: TrialResult; candidate: TrialResult }>(
-      routes.candidate(c.candidate_id, "trial"),
-      { ...input, content_digest: c.content_digest }
-    ),
   candidateAction: (
     candidate: EvolutionCandidate,
     action: "revisions" | "validate" | "approve" | "publish" | "reject",

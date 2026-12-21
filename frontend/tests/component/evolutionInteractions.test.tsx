@@ -65,7 +65,6 @@ const api = vi.hoisted(() => ({
   preview: vi.fn(),
   start: vi.fn(),
   candidate: vi.fn(),
-  trial: vi.fn(),
   candidateAction: vi.fn(),
   updateOpinion: vi.fn(),
   sets: vi.fn(),
@@ -1199,60 +1198,73 @@ it("shows rates only for complete baseline comparisons and links authorized sour
   expect(screen.queryByText("partialValidation")).toBeNull();
   expect(screen.getByText(/lookup/)).toBeVisible();
 });
-it("opens an authorized candidate trial separately from live chat", async () => {
-  api.canAccessRoute.mockReturnValue(true);
-  api.candidate.mockResolvedValue({
-    task_id: 5,
-    candidate_id: 14,
-    content_digest: "sha",
-    actions: ["trial"],
-    delta: changes[0],
-    cumulative_diff: [changes[0]],
-  });
-  mount(<TaskView id={5} />);
-  fireEvent.click(await screen.findByText("tryCandidate"));
-  await waitFor(() => expect(screen.getByText("trialHint")).toBeVisible());
-  expect(button("runTrial")).toBeDisabled();
-  expect(api.candidateAction).not.toHaveBeenCalled();
-});
+it.each(["DRAFT", "VALIDATED", "APPROVED"])(
+  "hides trials and live chat before publication (%s)",
+  async (status) => {
+    api.canAccessRoute.mockReturnValue(true);
+    api.candidate.mockResolvedValue({
+      task_id: 5,
+      candidate_id: 14,
+      status,
+      actions: status === "APPROVED" ? ["publish"] : ["trial"],
+      delta: changes[0],
+      cumulative_diff: [changes[0]],
+    });
+    mount(<TaskView id={5} />);
+    const artifact = await screen.findByText("viewArtifact");
+    expect(screen.queryByText("tryCandidate")).toBeNull();
+    expect(screen.queryByRole("link", { name: "goChat" })).toBeNull();
+    fireEvent.click(artifact);
+    const panel = within(await screen.findByRole("dialog"));
+    expect(panel.queryByText("trial")).toBeNull();
+    expect(panel.queryByText("tryCandidate")).toBeNull();
+    expect(api.candidateAction).not.toHaveBeenCalled();
+  }
+);
 
-it("keeps trial results outside the validation and approval flow", async () => {
-  const sample = {
-    agent_runs: 1,
-    model_calls: 2,
-    duration_ms: 30,
-    tools: ["lookup"],
-  };
-  api.trial.mockResolvedValue({
-    baseline: { ...sample, answer: "old answer" },
-    candidate: { ...sample, answer: "new answer" },
-  });
-  api.candidate.mockResolvedValue({
-    task_id: 5,
-    candidate_id: 14,
-    content_digest: "sha",
-    delta: changes[0],
-    cumulative_diff: [changes[0]],
-    actions: ["trial"],
-    status: "DRAFT",
-  });
-  mount(<Artifacts id={5} onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByText("trial"));
-  expect(button("runTrial")).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("trialQuery"), {
-    target: { value: "rate?" },
-  });
-  fireEvent.click(button("runTrial"));
-  await waitFor(() => expect(screen.getByText("new answer")).toBeVisible(), {
-    timeout: 5000,
-  });
-  expect(screen.getByText("old answer")).toBeVisible();
-  expect(api.trial).toHaveBeenCalledWith(
-    expect.objectContaining({ candidate_id: 14 }),
-    expect.objectContaining({ inputs: { query: "rate?" } })
-  );
-  expect(api.candidateAction).not.toHaveBeenCalled();
-});
+it.each([
+  [true, 7, "/newchat?agent_id=3"],
+  [false, 8, null],
+] as const)(
+  "uses the live agent after release, including rollback (access %s)",
+  async (allowed, current, href) => {
+    api.canAccessRoute.mockReturnValue(allowed);
+    api.task.mockResolvedValue({
+      ...task,
+      display_status: "published",
+      production_version: current,
+      release: { agent_version_no: 8 },
+    });
+    mount(<TaskView id={5} />);
+    await screen.findByText("test");
+    const link = screen.queryByRole("link", { name: "goChat" });
+    if (href) expect(link).toHaveAttribute("href", href);
+    else expect(link).toBeNull();
+  }
+);
+
+it.each([true, false])(
+  "requires a successful workbench mount for chat (mounted %s)",
+  async (mounted) => {
+    api.canAccessRoute.mockReturnValue(true);
+    api.task.mockResolvedValue({
+      ...task,
+      kind: "online",
+      display_status: mounted ? "mounted" : "unbound",
+      release: mounted
+        ? { workbench_version: 4 }
+        : { skill_id: 9, reason: "workbench_changed" },
+      source_summary: { conversation_id: 81, workbench_version: 3 },
+    });
+    mount(<TaskView id={5} />);
+    await screen.findByText("test");
+    const link = screen.queryByRole("link", { name: "goChat" });
+    if (mounted)
+      expect(link).toHaveAttribute("href", "/workbench?conversation_id=81");
+    else expect(link).toBeNull();
+  }
+);
+
 it("never fetches a historical candidate when the display id is absent", async () => {
   api.task.mockResolvedValue({ ...task, display_candidate_id: null });
   mount(<Artifacts id={5} candidateId={11} onClose={vi.fn()} />);

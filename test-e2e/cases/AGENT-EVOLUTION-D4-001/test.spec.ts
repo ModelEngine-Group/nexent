@@ -367,7 +367,7 @@ sys.stdout.buffer.write(output.getvalue())`,
             ? ["publish"]
             : []
           : status === "VALIDATED"
-            ? ["approve", "reject"]
+            ? ["trial", "approve", "reject"]
             : [];
     return {
       candidate_id: cid,
@@ -1166,11 +1166,9 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(page.getByText(/先核对币种|修改已授权对象|应用到哪里/)).toHaveCount(0);
         const change = page.getByRole("button", {name:/工具说明.*查询流水/});
         const chat = page.getByRole("link", { name: "去对话" });
-        await expect(chat).toHaveAttribute("href", /newchat\?agent_id=12$/);
-        await expect(chat).toBeVisible();
-        await expect(chat).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(chat).toHaveCount(0);
+        await expect(btn(/试用候选版本|^试跑$/)).toHaveCount(0);
         await expect(page.getByRole("columnheader", { name: "优化前" })).not.toHaveCSS("padding-left", "0px");
-        await expect(page.getByText("当前线上版本", { exact: true })).toBeVisible();
         await expect(page.getByText(/离线演进 ·/)).toHaveCount(0);
         await expect(change).toHaveAttribute("aria-expanded","true");
         await expect(page.getByText("按分返回金额",{exact:true})).toBeVisible();
@@ -1179,6 +1177,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(page.getByText("按分返回金额",{exact:true})).toBeHidden();
         await press("去审核");
         await expect(tool()).toBeVisible();
+        await expect(btn(/试用候选版本|^试跑$/)).toHaveCount(0);
         await expect(btn("晋升 C2")).toBeVisible();
         await expect(btn(/^C[1-3]|查看修订/)).toHaveCount(0);
         await expect(page.getByRole("dialog").getByText("业务 Prompt",{exact:true})).toBeVisible();
@@ -1226,6 +1225,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         expect(released.size).toBe(0);
         await page.reload();
         await press("去发布");
+        await expect(page.getByRole("link", { name: "去对话", includeHidden: true })).toHaveCount(0);
         await expect(btn("发布新版")).toBeVisible();
         await expect(btn(/^C[1-3]/)).toHaveCount(0);
         await press("发布新版");
@@ -1233,6 +1233,11 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect.poll(() => released.get(81)).toBe(8);
         await checkOnly();
         await press("关闭");
+        const liveChat = page.getByRole("link", { name: "去对话" });
+        await expect(liveChat).toHaveAttribute("href", /newchat\?agent_id=12$/);
+        await expect(liveChat).toBeVisible();
+        await expect(liveChat).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(page.getByText("当前线上版本", { exact: true })).toBeVisible();
         await page.getByRole("link", { name: "查看线上执行" }).click();
         await expect(page).toHaveURL(/agent_id=12.*agent_version_no=8/);
         assertions.push("release");

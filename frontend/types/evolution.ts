@@ -407,18 +407,6 @@ export type CaseGroups = Record<
   "positive" | "varied_input" | "negative" | "regression",
   number[]
 >;
-export interface TrialInput {
-  inputs: { query: string; attachment_refs?: string[] };
-  history?: { query: string; answer: string; attachment_refs?: string[] }[];
-}
-export interface TrialResult {
-  answer: string;
-  agent_runs: number;
-  model_calls: number;
-  tools: string[];
-  duration_ms: number;
-  execution_id: string;
-}
 export interface PrivateCase {
   inputs: TraceCase["inputs"];
   label: { answer?: string; requirements?: string[] };

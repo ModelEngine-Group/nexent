@@ -56,7 +56,6 @@ import {
   CaseInput,
   useSetCases,
 } from "./Inputs";
-import { Trial } from "./Trial";
 import { TraceTaskEditor } from "./TraceImport";
 import { TracePicker, sourceName } from "./TracePicker";
 import { Diff, Verification } from "./Evidence";
@@ -645,7 +644,6 @@ export function CandidateActions({
   const submit = (payload: CandidateInput) => request.mutate(payload);
   return (
     <Space wrap>
-      {allows("trial") && <Trial candidate={c} />}
       {allows("reject") && (
         <Button
           type="text"

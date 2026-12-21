@@ -39,7 +39,6 @@ import type {
   TaskAction,
   TaskRow,
 } from "@/types/evolution";
-import { Trial } from "./Trial";
 import { Artifacts } from "./Artifacts";
 import {
   Diff,
@@ -281,15 +280,13 @@ function TaskDetail({
       ? t.agent_id
       : undefined;
   const source = t.source_summary;
-  const workbench = destination
-    ? destination.kind === "workbench_mount"
-    : source?.workbench_version != null && !version;
+  const workbench = !!release?.workbench_version;
   const conversation = destination?.conversation_id ?? source?.conversation_id;
   const chat = workbench
     ? access.workbench &&
       conversation &&
       "/workbench?conversation_id=" + conversation
-    : access.chat && agentId && "/newchat?agent_id=" + agentId;
+    : !!version && access.chat && agentId && "/newchat?agent_id=" + agentId;
   const diagnosis =
     a?.diagnosis || t.suggestion?.summary || t.suggestion?.title;
   const continuation =
@@ -320,13 +317,6 @@ function TaskDetail({
           <TaskBadge task={t} />
         </Space>
         <Space wrap>
-          {c?.actions?.includes("trial") && !release && (
-            <Trial
-              key={c.content_digest}
-              candidate={c}
-              label={e("tryCandidate")}
-            />
-          )}
           {!!chat && (
             <Space>
               {!workbench && (
