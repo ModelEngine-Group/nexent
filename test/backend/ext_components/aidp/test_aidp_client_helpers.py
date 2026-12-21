@@ -62,6 +62,19 @@ def test_error_diagnostics_are_not_displayed(client, message):
     assert module._response_error(_response(500, json_body={"message": message})).reason is None
 
 
+def test_validation_errors_keep_only_nonempty_messages_and_paths(client):
+    module, _ = client
+    detail = [
+        None,
+        {"msg": {"info": "not a message"}},
+        {"msg": "  ", "input": "ignored"},
+        {"loc": ["body", "properties", 0, "value"], "msg": " Too long ", "input": "private"},
+        {"msg": "Missing name", "ctx": {"extra": "private"}},
+    ]
+    error = module._response_error(_response(422, json_body={"detail": detail}))
+    assert error.reason == "body.properties.0.value: Too long; Missing name"
+
+
 def test_request_json_success_and_empty(client):
     module, http = client
     http.request.return_value = _response(200, json_body={"ok": True})

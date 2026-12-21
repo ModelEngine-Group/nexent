@@ -1777,6 +1777,27 @@ class TestUploadAidpDocsImpl:
             ],
         }
 
+    def test_upload_preserves_bilingual_detail_without_file_errors(self, aidp_service_module, mock_file):
+        request = httpx.Request("POST", "http://127.0.0.1:30081/upload")
+        response = httpx.Response(
+            409,
+            request=request,
+            json={"detail": {"reason_zh": "解析任务进行中", "reason_en": "Parsing in progress"}},
+        )
+        error = httpx.HTTPStatusError("conflict", request=request, response=response)
+        _setup_mock_client(aidp_service_module, method="post", side_effect=error)
+
+        with pytest.raises(AppException) as exc_info:
+            aidp_service_module.upload_aidp_docs_impl(
+                server_url="http://127.0.0.1:30081",
+                api_key="jwt-token",
+                kds_id="kb-1",
+                files=[mock_file],
+            )
+
+        assert exc_info.value.message == "解析任务进行中"
+        assert exc_info.value.details == {"upstream_status": 409, "upstream_reason": "解析任务进行中"}
+
     def test_service_error_uses_bounded_plain_text_reason(self, aidp_service_module, mock_file):
         request = httpx.Request("POST", "http://127.0.0.1:30081/upload")
         response = httpx.Response(
