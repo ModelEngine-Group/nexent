@@ -46,22 +46,42 @@ async function items<T>(url: string) {
     : (response.items ?? response.data ?? []);
 }
 
+async function* reportPages(run: number, signal: AbortSignal) {
+  const url = API_ENDPOINTS.agentEvaluations.cases(run);
+  let offset = 0;
+  while (!signal.aborted) {
+    const { data } = await request<{
+      data: { items: AgentEvaluationCase[]; total: number };
+    }>(url + "?limit=200&offset=" + offset, undefined, signal);
+    yield data.items;
+    offset += data.items.length;
+    if (!data.items.length || offset >= data.total) break;
+  }
+}
+
 export const evolutionService = {
   async diagnosisCase(run: number, id: number, signal: AbortSignal) {
-    const url = API_ENDPOINTS.agentEvaluations.cases(run);
-    let offset = 0;
-    while (!signal.aborted) {
-      const { data } = await request<{
-        data: { items: AgentEvaluationCase[]; total: number };
-      }>(url + "?limit=200&offset=" + offset, undefined, signal);
-      const row = data.items.find(
-        (item) => item.agent_evaluation_case_id === id
-      );
+    for await (const rows of reportPages(run, signal)) {
+      const row = rows.find((item) => item.agent_evaluation_case_id === id);
       if (row) return row;
-      offset += data.items.length;
-      if (!data.items.length || offset >= data.total) break;
     }
     throw new Error("case_unavailable");
+  },
+  async reportAnswers(run: number, signal: AbortSignal) {
+    const answers = new Map<
+      number,
+      { question: string; expected?: string; answer?: string }
+    >();
+    for await (const rows of reportPages(run, signal)) {
+      for (const row of rows) {
+        answers.set(row.evaluation_set_case_id, {
+          question: row.inputs.query,
+          expected: row.label?.answer,
+          answer: row.predict?.answer,
+        });
+      }
+    }
+    return answers;
   },
   diagnosisHistory(
     page: number,

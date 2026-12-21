@@ -527,8 +527,6 @@ export function Diagnosis() {
   const t = useEvolutionText();
   const qc = useQueryClient();
   const [step, setStep] = useState<StepReference>();
-  const [closed, setClosed] = useState(false);
-  const [editing, setEditing] = useState(false);
   const saved = state.report;
   const evaluation = state.sources.some((s) => "agent_evaluation_id" in s);
   const names = new Map(
@@ -548,7 +546,10 @@ export function Diagnosis() {
       return [
         key,
         [
-          item?.title || entry?.title || readable(item?.question).slice(0, 40),
+          item?.title ||
+            entry?.title ||
+            state.retryTitles.get(source) ||
+            readable(item?.question).slice(0, 40),
           t("diagnosis." + kind) + " " + (i + 1),
           entry?.startedAt && new Date(entry.startedAt).toLocaleString(),
         ]
@@ -568,16 +569,7 @@ export function Diagnosis() {
   function open(id: number) {
     setStep(undefined);
     launch(undefined);
-    setEditing(false);
-    setClosed(false);
     void state.openHistory(id);
-  }
-  function close() {
-    setClosed(true);
-    setStep(undefined);
-    launch(undefined);
-    setEditing(false);
-    state.select([]);
   }
   const heading =
     saved &&
@@ -585,26 +577,15 @@ export function Diagnosis() {
       (saved.items[0]?.findings[0] &&
         readable(saved.items[0].findings[0].phenomenon)) ||
       t("diagnosis.title"));
-  const actions = !!state.sources.length && (
+  const actions = !saved && !!state.sources.length && (
     <Flex align="center" gap="small">
       {access.observe && state.origin && (
         <Button size="small" onClick={() => router.push("/observability")}>
           {t("returnList")}
         </Button>
       )}
-      {saved && (
-        <Dropdown
-          trigger={["click"]}
-          menu={{
-            items: [{ key: "again", label: t("diagnosis.again") }],
-            onClick: () => setEditing(true),
-          }}
-        >
-          <Button size="small">{t("diagnosis.more")}</Button>
-        </Dropdown>
-      )}
-      <Button size="small" type="text" disabled={state.loading} onClick={close}>
-        {t("diagnosis.close")}
+      <Button size="small" disabled={state.loading} onClick={state.cancel}>
+        {t("cancel")}
       </Button>
     </Flex>
   );
@@ -614,9 +595,7 @@ export function Diagnosis() {
         key={state.scope}
         active={state.opening ?? saved?.history_id}
         disabled={state.loading && !state.opening}
-        auto={
-          !closed && !state.sources.length && !state.loading && !state.error
-        }
+        auto={!state.sources.length && !state.loading && !state.error}
         open={open}
       />
       <section className="flex min-h-0 min-w-0 flex-col gap-3 max-md:max-h-[85dvh]">
@@ -625,7 +604,7 @@ export function Diagnosis() {
         )}
         {state.opening ? (
           <Spin />
-        ) : saved && !editing ? (
+        ) : saved ? (
           <>
             <Flex align="start" justify="space-between" wrap gap="small">
               <div className="min-w-0 flex-1">
@@ -651,7 +630,17 @@ export function Diagnosis() {
                     .join(" · ")}
                 </Typography.Text>
               </div>
-              {actions}
+              {saved.items.some((item) => item.status === "failed") && (
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setStep(undefined);
+                    state.retryFailed();
+                  }}
+                >
+                  {t("diagnosis.again")}
+                </Button>
+              )}
             </Flex>
             <DiagnosisResults
               key={saved.history_id}
@@ -689,12 +678,15 @@ export function Diagnosis() {
                       <Tag
                         className="!flex !items-center !justify-between !whitespace-normal !p-2"
                         key={sourceName(source)}
-                        closable
+                        closable={!state.loading}
                         onClose={() =>
-                          state.select(
-                            state.sources.filter((_, j) => j !== i),
-                            state.origin
-                          )
+                          state.sources.length === 1
+                            ? state.cancel()
+                            : state.edit({
+                                sources: state.sources.filter(
+                                  (_, j) => j !== i
+                                ),
+                              })
                         }
                       >
                         {titles.get(sourceName(source))}
@@ -715,7 +707,6 @@ export function Diagnosis() {
                       loading={state.loading}
                       onClick={() => {
                         setStep(undefined);
-                        setEditing(false);
                         void state.start().then(() =>
                           qc.invalidateQueries({
                             queryKey: ["diagnosisHistory", ...access.scope],
@@ -723,7 +714,7 @@ export function Diagnosis() {
                         );
                       }}
                     >
-                      {t(state.report ? "diagnosis.again" : "diagnosis.start")}
+                      {t(state.error ? "diagnosis.again" : "diagnosis.start")}
                     </Button>
                     {!evaluation && (
                       <Checkbox
@@ -741,10 +732,6 @@ export function Diagnosis() {
                 </Flex>
               )}
             </Card>
-
-            {editing && saved && (
-              <Button onClick={() => setEditing(false)}>{t("cancel")}</Button>
-            )}
           </>
         )}
       </section>

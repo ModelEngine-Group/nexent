@@ -22,6 +22,8 @@ function initial(scope: string) {
     origin: undefined as TrajectoryListState | undefined,
     report: null as DiagnosisReport | null,
     opening: undefined as number | undefined,
+    lastViewed: undefined as number | undefined,
+    retryTitles: new Map<DiagnosisSource, string>(),
     loading: false,
     error: false,
   };
@@ -34,7 +36,29 @@ function useInvestigation(scope: string) {
   useEffect(() => () => pending.current?.abort(), [scope]);
   function select(sources: DiagnosisSource[], origin?: TrajectoryListState) {
     pending.current?.abort();
-    set({ ...initial(scope), sources, origin });
+    set({ ...initial(scope), sources, origin, lastViewed: state.lastViewed });
+  }
+  function cancel() {
+    if (state.lastViewed) void openHistory(state.lastViewed);
+    else select([]);
+  }
+  function retryFailed() {
+    const failed = state.report?.items.filter(
+      (item) => item.status === "failed"
+    );
+    if (failed?.length)
+      edit({
+        sources: failed.map((item) => item.source),
+        retryTitles: new Map(
+          failed.map((item) => [
+            item.source,
+            item.title || item.question?.slice(0, 40) || "",
+          ])
+        ),
+        selected: [],
+        report: null,
+        origin: undefined,
+      });
   }
   function edit(patch: Partial<typeof state>) {
     set((previous) =>
@@ -53,6 +77,7 @@ function useInvestigation(scope: string) {
           ...initial(scope),
           ...saved.request,
           deep: saved.request.mode === "deep",
+          lastViewed: id,
           report: { ...saved.report, history_id: id },
         });
     } catch {
@@ -79,13 +104,14 @@ function useInvestigation(scope: string) {
         },
         request.signal
       );
-      if (!request.signal.aborted) edit({ report, loading: false });
+      if (!request.signal.aborted)
+        edit({ report, lastViewed: report.history_id, loading: false });
     } catch {
       if (!request.signal.aborted)
         edit({ error: true, loading: false, opening: undefined });
     }
   }
-  return { ...state, select, edit, start, openHistory };
+  return { ...state, select, edit, start, openHistory, cancel, retryFailed };
 }
 
 const Investigation = createContext<ReturnType<typeof useInvestigation> | null>(

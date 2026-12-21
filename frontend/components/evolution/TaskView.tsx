@@ -39,11 +39,11 @@ import type {
   TaskAction,
   TaskRow,
 } from "@/types/evolution";
+import { Trial } from "./Trial";
 import { Artifacts } from "./Artifacts";
 import {
   Diff,
   ChangeComparison,
-  ValidationDetails,
   Report,
   Verification,
   ReleaseInfo,
@@ -320,6 +320,13 @@ function TaskDetail({
           <TaskBadge task={t} />
         </Space>
         <Space wrap>
+          {c?.actions?.includes("trial") && !release && (
+            <Trial
+              key={c.content_digest}
+              candidate={c}
+              label={e("tryCandidate")}
+            />
+          )}
           {!!chat && (
             <Space>
               {!workbench && (
@@ -544,7 +551,6 @@ function TaskDetail({
               reason={c?.reason}
               reportId={a?.report_evaluation_id}
             />
-            <ValidationDetails validation={validation} />
             {release && <ReleaseInfo release={release} source={source} />}
             <Space wrap>
               {access.agents && !!agentId && !!version && (
@@ -625,6 +631,7 @@ function TaskDetail({
             access.evaluation &&
             reportId &&
             reportId !== a?.report_evaluation_id &&
+            reportId !== validation?.baseline?.report_evaluation_id &&
             ![validation?.target, validation?.full, validation?.joint].some(
               (stage) => stage?.report_evaluation_id === reportId
             );

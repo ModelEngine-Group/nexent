@@ -189,12 +189,15 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByText("正式验证还需目标题和独立对照题。")).toBeVisible();
     await expect(page.getByRole("button",{name:"生成演进草稿"})).toBeEnabled();
     await page.getByRole("button",{name:"取消",exact:true}).click();
-    await page.getByRole("button", { name: "关闭并清空" }).click();
+    await expect(page.getByRole("button", { name: /更多操作|关闭并清空/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "重新分析" }).click();
+    await expect(page.getByText("分析来源 (1)")).toBeVisible();
+    await expect(page.getByText(/Audit1/).first()).toBeVisible();
+    await expect(page.getByText("服务超时")).toHaveCount(0);
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(page.getByText("已选问题 0")).toBeVisible();
     await expect(page.getByRole("button", { name: "开始分析" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "返回可观测中心" })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "从评测报告选择" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "从可观测中心选择" })).toBeVisible();
-    await expect(page.getByText("服务超时")).toHaveCount(0);
     await page.getByRole("button",{name:/查看报告/}).click();
     await expect(page.getByText("服务超时").first()).toBeVisible();
     await expect(page.getByText("分析来源", {exact:false})).toHaveCount(0);
@@ -224,6 +227,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByRole("link", { name: /演进失败/ })).toHaveAttribute("href", /evolution\/44$/);
     await page.getByText("实际回答").first().click();
     await expect(page.getByRole("link", { name: /未改善|演进失败/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /更多操作|关闭并清空|重新分析/ })).toHaveCount(0);
     await expect(page.getByText("member_harness")).toHaveCount(0);
     const local = await page.evaluate(() => new Date("2026-12-18T02:54:33Z").toLocaleString());
     await expect(page.getByText(local, {exact:false})).toBeVisible();

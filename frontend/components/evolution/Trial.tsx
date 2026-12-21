@@ -10,7 +10,13 @@ import {
 import { evolutionService } from "@/services/evolutionService";
 import type { EvolutionCandidate, TrialInput } from "@/types/evolution";
 
-export function Trial({ candidate }: { candidate: EvolutionCandidate }) {
+export function Trial({
+  candidate,
+  label,
+}: {
+  candidate: EvolutionCandidate;
+  label?: string;
+}) {
   const [open, show] = useState(false);
   const e = useEvolutionText();
   const fail = useEvolutionError();
@@ -41,12 +47,14 @@ export function Trial({ candidate }: { candidate: EvolutionCandidate }) {
   };
   return (
     <>
-      <Button onClick={() => show(true)}>{e("trial")}</Button>
+      <Button type={label ? "primary" : "default"} onClick={() => show(true)}>
+        {label ?? e("trial")}
+      </Button>
       {open && (
         <Modal
           open
           width={820}
-          title={e("trial")}
+          title={label ?? e("trial")}
           onCancel={() => show(false)}
           footer={null}
         >

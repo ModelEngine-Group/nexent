@@ -57,6 +57,7 @@ const api = vi.hoisted(() => ({
   diagnosisHistory: vi.fn(),
   diagnosisDetail: vi.fn(),
   diagnosisCase: vi.fn(),
+  reportAnswers: vi.fn(),
   tracePreview: vi.fn(),
   traceImport: vi.fn(),
   push: vi.fn(),
@@ -235,6 +236,7 @@ beforeEach(() => {
   api.analyze.mockClear();
   api.diagnosisHistory.mockReset().mockResolvedValue({ total: 0, items: [] });
   api.diagnosisDetail.mockReset();
+  api.reportAnswers.mockReset();
   api.diagnosisCase.mockReset().mockResolvedValue({
     inputs: { query: "Look up delivery fee" },
     predict: { answer: "30" },
@@ -379,14 +381,91 @@ it("compares full results to the starting version and keeps screening separate",
       }}
     />
   );
-  const stages = screen.getAllByRole("group");
-  expect(within(stages[0]).getByText("full_eval")).toBeVisible();
-  expect(stages[0]).toHaveTextContent("33.3% → 100%");
-  expect(stages[0]).toHaveTextContent("1/3 → 3/3");
-  expect(stages[0]).toHaveTextContent("improvedCases2");
-  expect(stages[0]).toHaveTextContent("regressedCases0");
-  expect(within(stages[1]).getByText("target_eval")).toBeVisible();
-  expect(stages[1]).toHaveTextContent("0% → 100%");
+  const result = screen.getByRole("table", { name: "effect" });
+  expect(result).toHaveTextContent("33.3%100%+66.7 pointsUnit");
+  expect(result).toHaveTextContent("1/33/3+2");
+  expect(screen.getByText("improvements 2")).toBeVisible();
+  expect(screen.getByText("regressions 0")).toBeVisible();
+  expect(screen.getByText("unchanged 1")).toBeVisible();
+  expect(screen.queryByText("target_eval")).toBeNull();
+  expect(screen.queryByText("full_eval")).toBeNull();
+});
+
+it("never presents screening alone as an overall improvement", () => {
+  mount(<Verification overview validation={{ target: full, ...full }} />);
+  expect(screen.getByText("partialValidation")).toBeVisible();
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
+it.each([true, false])(
+  "pairs frozen answers by case only on expansion and with report access %s",
+  async (allowed) => {
+    api.canAccessRoute.mockReturnValue(allowed);
+    api.reportAnswers.mockImplementation(
+      async (id: number) =>
+        new Map(
+          id === 80
+            ? [
+                [42, { answer: "old B" }],
+                [41, { answer: "old A" }],
+              ]
+            : [
+                [
+                  41,
+                  { question: "Shipping?", expected: "zero", answer: "new A" },
+                ],
+              ]
+        )
+    );
+    mount(
+      <Verification
+        overview
+        validation={{
+          ...validation,
+          baseline: { total: 3, score: 0.5, report_evaluation_id: 80 },
+          from_baseline: { ...full, score: 1 },
+          case_changes: [{ case_id: 41, before: 0, after: 1, passed: true }],
+        }}
+      />
+    );
+    expect(api.reportAnswers).not.toHaveBeenCalled();
+    expect(screen.queryByText("report #81")).toBeNull();
+    expect(screen.getByText("meanScore").parentElement).toHaveTextContent(
+      "0.51+0.5"
+    );
+    fireEvent.click(screen.getByText("compareCases"));
+    expect(await screen.findByText("0 → 1")).toBeVisible();
+    if (allowed) {
+      const row = (await screen.findByText("Shipping?")).closest("tr");
+      expect(row).toHaveTextContent("zeroold Anew A");
+      expect(row).not.toHaveTextContent("old B");
+      expect(screen.getByText("report #80").closest("a")).toHaveAttribute(
+        "href",
+        "/evaluation/80"
+      );
+      expect(screen.getByText("report #82").closest("a")).toHaveAttribute(
+        "href",
+        "/evaluation/82"
+      );
+    } else {
+      expect(screen.queryByRole("link")).toBeNull();
+      expect(api.reportAnswers).not.toHaveBeenCalled();
+    }
+  }
+);
+
+it("does not compute a change from a smaller joint control group", () => {
+  mount(<Verification overview validation={{ joint: full }} />);
+  expect(screen.getByText("incompleteComparison")).toBeVisible();
+  expect(screen.queryByText("66.7%")).toBeNull();
+});
+
+it("does not show a result as an overall gain when there are no measurements", () => {
+  mount(
+    <Verification overview validation={{ full: { total: 0, passed: 0 } }} />
+  );
+  expect(screen.getByText("incompleteComparison")).toBeVisible();
+  expect(screen.queryByRole("table")).toBeNull();
 });
 
 it("does not infer a pass rate or comparison when data is incomplete", () => {
@@ -1120,6 +1199,23 @@ it("shows rates only for complete baseline comparisons and links authorized sour
   expect(screen.queryByText("partialValidation")).toBeNull();
   expect(screen.getByText(/lookup/)).toBeVisible();
 });
+it("opens an authorized candidate trial separately from live chat", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.candidate.mockResolvedValue({
+    task_id: 5,
+    candidate_id: 14,
+    content_digest: "sha",
+    actions: ["trial"],
+    delta: changes[0],
+    cumulative_diff: [changes[0]],
+  });
+  mount(<TaskView id={5} />);
+  fireEvent.click(await screen.findByText("tryCandidate"));
+  await waitFor(() => expect(screen.getByText("trialHint")).toBeVisible());
+  expect(button("runTrial")).toBeDisabled();
+  expect(api.candidateAction).not.toHaveBeenCalled();
+});
+
 it("keeps trial results outside the validation and approval flow", async () => {
   const sample = {
     agent_runs: 1,
@@ -1787,6 +1883,52 @@ it.each([true, false])(
   }
 );
 
+it("returns to the last viewed report when cancelling new sources and retries only failures", async () => {
+  const saved = savedReport();
+  const source = saved.request.sources[0];
+  api.diagnosisDetail.mockResolvedValue({
+    ...saved,
+    report: {
+      ...saved.report,
+      items: [
+        {
+          ...saved.report.items[0],
+          status: "failed",
+          source,
+          findings: [],
+          missing: ["analysis_failed"],
+        },
+      ],
+      groups: [],
+    },
+  });
+  api.diagnosisHistory.mockResolvedValue({
+    items: [{ history_id: 3, title: "Fees", summary: { failed: 1 } }],
+    total: 1,
+  });
+  mount(
+    <DiagnosisProvider scope="owner">
+      <Investigation />
+    </DiagnosisProvider>
+  );
+  await screen.findByText("diagnosis.again");
+  fireEvent.click(screen.getByText("passed case"));
+  fireEvent.click(button("cancel"));
+  await screen.findByText("diagnosis.again");
+  expect(api.diagnosisDetail).toHaveBeenCalledTimes(2);
+  expect(api.analyze).not.toHaveBeenCalled();
+  fireEvent.click(button("diagnosis.again"));
+  expect(screen.queryByText("diagnosis.analysis_failed")).toBeNull();
+  api.analyze.mockResolvedValue(saved.report);
+  fireEvent.click(button("diagnosis.start"));
+  await waitFor(() =>
+    expect(api.analyze).toHaveBeenCalledWith(
+      expect.objectContaining({ sources: [source] }),
+      expect.any(AbortSignal)
+    )
+  );
+});
+
 it("keeps diagnosis separate from task creation and clears private results on identity change", async () => {
   api.canAccessRoute.mockReturnValue(false);
   api.analyze.mockResolvedValue({
@@ -1817,6 +1959,9 @@ it("keeps diagnosis separate from task creation and clears private results on id
   expect(
     await screen.findByText("diagnosis.evaluation_material")
   ).toBeVisible();
+  expect(screen.queryByText("diagnosis.again")).toBeNull();
+  expect(screen.queryByText("diagnosis.close")).toBeNull();
+  expect(screen.queryByText("diagnosis.more")).toBeNull();
   expect(api.analyze).toHaveBeenCalledTimes(1);
   expect(api.start).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("switch tenant"));

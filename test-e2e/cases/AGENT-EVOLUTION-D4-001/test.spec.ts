@@ -704,8 +704,12 @@ sys.stdout.buffer.write(output.getvalue())`,
     if (!comparing) {
       await expect(page.getByRole("group", { name: "评测范围", exact: true })).toHaveCount(0);
       await expect(page.getByText("未覆盖 1 条", { exact: true })).toHaveCount(partial ? 1 : 0);
-      await expect(page.getByText(partial ? "0% → 100%" : "50% → 100%", { exact: true })).toBeVisible();
-      await expect(page.getByText(partial ? "0/1 → 1/1" : "1/2 → 2/2", { exact: true })).toBeVisible();
+      const result = page.getByRole("table", { name: "优化效果" });
+      await expect(result.getByRole("row").filter({ hasText: "通过率" })).toHaveText(
+        partial ? "通过率0%100%+100 个百分点" : "通过率50%100%+50 个百分点");
+      await expect(result.getByRole("row").filter({ hasText: /^通过题数/ })).toHaveText(
+        partial ? "通过题数0/11/1+1" : "通过题数1/22/2+1");
+      await expect(page.getByRole("group", { name: "目标初筛" })).toHaveCount(0);
       return;
     }
     const host = page.getByRole("dialog");
@@ -1145,7 +1149,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(chat).toHaveAttribute("href", /newchat\?agent_id=12$/);
         await expect(chat).toBeVisible();
         await expect(chat).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-        await expect(page.getByRole("group", { name: "验证结果", exact: true })).not.toHaveCSS("padding-left", "0px");
+        await expect(page.getByRole("columnheader", { name: "优化前" })).not.toHaveCSS("padding-left", "0px");
         await expect(page.getByText("当前线上版本", { exact: true })).toBeVisible();
         await expect(page.getByText(/离线演进 ·/)).toHaveCount(0);
         await expect(change).toHaveAttribute("aria-expanded","true");

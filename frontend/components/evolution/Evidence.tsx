@@ -11,6 +11,7 @@ import {
   Space,
 } from "antd";
 import Link from "next/link";
+import { OptimizationResults } from "./OptimizationResults";
 import {
   useEvolutionAccess,
   useEvolutionText,
@@ -326,9 +327,7 @@ export function Verification({
   const e = useEvolutionText();
   // A staged report repeats its final stage in the top-level summary.
   const stages: [string, StageSummary][] = [];
-  // Task results and per-case scores compare against the same starting version.
-  const cumulative = overview && v?.from_baseline;
-  if (v?.full) stages.push(["full_eval", cumulative || v.full]);
+  if (v?.full) stages.push(["full_eval", v.full]);
   if (v?.target) stages.push(["target_eval", v.target]);
   if (v?.joint) stages.push(["joint", v.joint]);
   if (
@@ -340,7 +339,9 @@ export function Verification({
   const declined = reviewRejected(candidateStatus, v?.reason);
   const reasons = new Set([v?.reason, reason]);
   const extraReport =
-    reportId && !stages.some(([, s]) => s.report_evaluation_id === reportId);
+    reportId &&
+    (!overview || reportId !== v?.baseline?.report_evaluation_id) &&
+    !stages.some(([, s]) => s.report_evaluation_id === reportId);
   if (!stages.length && !v?.reason && !reason && !reportId) return null;
   const stage = (s: StageSummary, label: string) => (
     <Flex
@@ -358,12 +359,7 @@ export function Verification({
             (s.after_passed ?? s.passed) != null &&
             !!s.total && (
               <Typography.Text type="secondary" className="text-xs">
-                {e(
-                  label === "full_eval" && cumulative
-                    ? "baseline"
-                    : "comparisonVersion"
-                )}{" "}
-                → {e("candidate")}
+                {e("comparisonVersion")} → {e("candidate")}
               </Typography.Text>
             )}
         </Space>
@@ -415,7 +411,11 @@ export function Verification({
             )
         )
       )}
-      {stages.map(([key, value]) => stage(value, key))}
+      {overview && v && stages.length ? (
+        <OptimizationResults validation={v} />
+      ) : (
+        stages.map(([key, value]) => stage(value, key))
+      )}
       {extraReport && <Report id={reportId} />}
     </Flex>
   );
