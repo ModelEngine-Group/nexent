@@ -237,7 +237,7 @@ def _ast_literal_eval(node: ast.AST) -> Any:
         elts = [_ast_literal_eval(e) for e in node.elts]
         return list(elts) if isinstance(node, ast.List) else tuple(elts)
     if isinstance(node, ast.Dict):
-        return {_ast_literal_eval(k): _ast_literal_eval(v) for k, v in node.keys}
+        return {_ast_literal_eval(k): _ast_literal_eval(v) for k, v in zip(node.keys, node.values)}
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
         val = _ast_literal_eval(node.operand)
         if isinstance(val, (int, float)):
