@@ -67,6 +67,7 @@ const AidpBatchMetadataDeleteModal: React.FC<
   return (
     <Modal
       open={open}
+      afterClose={() => setSelected(new Set())}
       centered
       width={608}
       destroyOnHidden

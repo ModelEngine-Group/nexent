@@ -78,10 +78,16 @@ def test_kb_metadata_uses_the_dedicated_document_count_endpoint(mock_aidp_server
     headers = {"Authorization": "Bearer mock-aidp-key"}
     kb_path = "/KnowledgeBase/Tenants/aidp/KnowledgeBases"
 
-    listed = client.get(kb_path, headers=headers).json()["value"][0]
+    listed = client.get(kb_path, params={"keyword": "测试知识库"}, headers=headers).json()["value"][0]
     detail = client.get(f"{kb_path}/kb-1", headers=headers).json()
     count = client.post(f"{kb_path}/kb-1/KnowledgeFiles/Count", headers=headers)
 
+    assert listed["bind_lib_id"] == detail["bind_lib_id"] == 0
+    assert listed["bind_lib_type"] == detail["bind_lib_type"] == "none"
+    server._ONTOLOGY_BINDINGS.append({"kds_id": "kb-1", "od_id": "25"})
+    bound = client.get(kb_path, params={"keyword": "测试知识库"}, headers=headers).json()["value"][0]
+    assert bound["bind_lib_id"] == "25"
+    assert bound["bind_lib_type"] == "ontology"
     assert "document_count" not in listed
     assert "document_count" not in detail
     assert "update_time" not in detail
@@ -487,6 +493,32 @@ def test_history_total_count_is_page_local(mock_aidp_server):
     assert len(second["value"]) == 1 and second["total_count"] == 1
     assert first["total_record_count"] == second["total_record_count"] == 3
     assert first["next_link"] is not None and second["next_link"] is not None
+
+
+def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
+    server = mock_aidp_server
+    server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "Demo"}
+    server._DOCUMENTS_BY_KB["kb-1"] = [
+        {"file_uuid": str(index), "status": status, "first_upload_time": time.time()}
+        for index, status in enumerate([3, 5, "GRAPHFAILED"])
+    ]
+    response = TestClient(server.app).post(
+        "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles/History",
+        headers={"Authorization": "Bearer mock-aidp-key"},
+        json={"dir_path": "/aidp/knowledge/kb-1", "page": 1, "page_size": 1},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["value"]) == 1
+    assert body["failed_record_count"] == 1
+    assert body["graph_failed_record_count"] == 2
+    client = TestClient(server.app)
+    base = "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles"
+    headers = {"Authorization": "Bearer mock-aidp-key"}
+    retry = client.post(f"{base}/Retry", headers=headers, json={
+        "retry_file_info": [{"file_uuid": "2", "only_retry_graph": True}]
+    })
+    assert retry.json()["summary"]["success"] == 1
 
 
 def test_history_total_record_count_is_computed_before_status_filter(mock_aidp_server):
@@ -1318,3 +1350,209 @@ def test_batch_metadata_null_deletes_and_tags_overwrite(mock_aidp_server):
         json={"od_id": 1, "chunk_id_list": [1]},
     )
     assert missing_payload.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Triple management and filtered edge reads
+# ---------------------------------------------------------------------------
+
+_GRAPH_HEADERS = {"Authorization": "Bearer mock-aidp-key"}
+
+
+def _graph_url(kds_id: str, suffix: str) -> str:
+    return f"/KnowledgeBase/Tenants/aidp/KnowledgeBases/{kds_id}/{suffix}"
+
+
+def _kg_url(path: str) -> str:
+    return _graph_url("aidp-kb-faq", f"KnowledgeGraph/{path}")
+
+
+def test_graph_add_and_delete_terminology_triple(mock_aidp_server):
+    server = mock_aidp_server
+    client = TestClient(server.app)
+    item = {
+        "source": {"term": "测试事项"},
+        "relation": "办理部门",
+        "target": {"term": "测试部门"},
+    }
+
+    added = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Add"),
+        json={"type": "terminology", "items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert added["success"] is True
+    assert added["data"]["add_count"] == 1
+
+    edges = client.post(
+        _kg_url("Edges"),
+        json={"relation_filter": {"relation": "办理部门", "is_terminology": True}},
+        headers=_GRAPH_HEADERS,
+    ).json()["edges"]
+    assert any(
+        row["head"]["name"] == "测试事项"
+        and row["edge"]["relation"] == "办理部门"
+        and row["tail"]["name"] == "测试部门"
+        for row in edges
+    )
+
+    deleted = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Delete"),
+        json={"type": "terminology", "items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert deleted["data"]["deleted_count"] == 1
+
+    deleted_again = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Delete"),
+        json={"type": "terminology", "items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert deleted_again["data"]["deleted_count"] == 0
+
+
+def test_graph_alias_lifecycle_and_pagination(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+    base = _graph_url("aidp-kb-faq", "Triples")
+    alias = {"entity": "City Hall", "standard": "市政务服务中心"}
+
+    def post(action, payload):
+        return client.post(f"{base}/{action}", headers=_GRAPH_HEADERS, json=payload)
+
+    add = {"source": {"term": alias["standard"], "term_code": "007"},
+           "target": {"alias": alias["entity"]}, "group_id": "009"}
+    assert post("Add", {"type": "alias", "items": [add]}).json()["success"]
+    row, = client.post(_kg_url("Edges"), headers=_GRAPH_HEADERS, json={
+        "relation_filter": {"relation": "alias_of", "entity_name": alias["entity"]},
+    }).json()["edges"]
+    assert row["tail"]["attrs"]["term_code"] == "007" and row["edge"]["attrs"]["group_id"] == "009"
+    query = "AliasMappings/Query"
+    assert not post(query, {"term": "  "}).json()["success"]
+    assert post(query, {"entity": "City Hall", "limit_offset": -1}).status_code == 422
+    assert post("Delete", {"items": [add]}).status_code == 422
+    assert post("Delete", {"type": "alias", "items": [add]}).status_code == 422
+    filters = {"entity": "City Hall", "confirmed": True}
+    data = post(query, dict(filters, limit_count=0)).json()["data"]
+    assert data == {"mappings": [], "total": 1}
+    assert post(query, dict(filters, limit_offset=1)).json()["data"]["mappings"] == []
+    assert post(query, dict(filters, confirmed=False)).json()["data"]["mappings"] == []
+    assert post("AliasMappings", dict(alias, action="edit")).status_code == 422
+    assert post("AliasMappings", {"action": "edit", "items": [dict(alias, new_standard="居民身份证")]}).json()["success"]
+    alias["standard"] = "居民身份证"
+    assert post(query, filters).json()["data"]["mappings"][0]["standard"] == alias["standard"]
+    assert post("AliasMappings", {"action": "confirm", "items": [alias]}).json()["success"]
+    assert post("AliasMappings", {"action": "reject", "items": [alias]}).json()["success"]
+    assert post(query, filters).json()["data"]["total"] == 0
+
+
+def test_graph_alias_requires_an_existing_standard_term(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Add"),
+        json={
+            "type": "alias",
+            "items": [
+                {"source": {"term": "不存在的术语"}, "target": {"alias": "简称"}}
+            ],
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    assert response["success"] is False
+    assert response["error_code"] == 40007
+
+
+def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    def read(filters, offset=0):
+        return client.post(_kg_url("Edges"), headers=_GRAPH_HEADERS, json={
+            "relation_filter": filters, "contains_count": True, "edge_limit_count": 1, "edge_limit_begin": offset,
+        }).json()
+
+    terms = read({"is_terminology": True, "relation": {"ne": "alias_of"}})
+    assert terms["total_count"] == 1 and terms["edges"][0]["edge"]["relation"] == "办理"
+    aliases = read({"relation": "alias_of"})
+    assert aliases["total_count"] == 2
+    mapping, = aliases["edges"]
+    head, tail = mapping["head"], mapping["tail"]
+    assert head["id"].startswith("entity:") and head["name"] == "服务中心"
+    assert tail["name"] == "市政务服务中心"
+    assert mapping["edge"]["attrs"]["is_confirmed"] is True
+    selected = client.post(_kg_url("Edges"), headers=_GRAPH_HEADERS, json={
+        "relation_filter": {"relation": "alias_of"}, "head_node_id": head["id"], "tail_node_id": tail["id"],
+    }).json()
+    assert selected == {"edges": [mapping]}
+    assert read({"relation": "alias_of", "entity_name": head["name"], "standard_name": tail["name"]}) == {
+        "edges": [mapping], "total_count": 1,
+    }
+    pending = read({"relation": "alias_of", "is_confirmed": False})
+    assert pending["total_count"] == 1 and pending["edges"][0]["edge"]["attrs"]["confirm_source"] is None
+    assert pending["edges"] == read({"relation": "alias_of"}, offset=1)["edges"]
+    assert read({"is_terminology": False})["total_count"] == 1
+
+
+def test_graph_disabled_kb_returns_a_business_error_not_a_fake_empty_graph(
+    mock_aidp_server,
+):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _graph_url("aidp-kb-product", "KnowledgeGraph/Edges"),
+        json={},
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    assert response["success"] is False
+    assert response["error_code"] == 40402
+
+
+def test_fusion_filters_user_metadata_and_filename_before_recall(mock_aidp_server):
+    server = mock_aidp_server
+    server._DOCUMENT_CHUNKS_BY_KB[_CHUNK_KB] = [
+        {"chunk_id": index, "file_name": filename, "chunk_text": "UPS",
+         "metadata_json": {"area": "west", "count": count, "day": "2026-12-18"}}
+        for index, filename, count in [(1, "UPS", 1), (2, "other", 0), (3, "UPS", 0.0)]
+    ]
+    response = _fusion(
+        server, kds_list=[_CHUNK_KB], query="UPS", search_method="vector_search",
+        hybrid_search_config=_hybrid(), topk=10,
+        metadata_condition={"logical_operator": "and", "conditions": [
+            {"name": "original_file_name", "comparison_operator": "is", "value": "UPS"},
+            {"name": "area", "comparison_operator": "in", "value": ["west", "east"]},
+            {"name": "count", "comparison_operator": "=", "value": 0},
+            {"name": "count", "comparison_operator": "not empty"},
+            {"name": "day", "comparison_operator": "after", "value": "2026-12-18"},
+            {"name": "day", "comparison_operator": "before", "value": "2026-12-19"},
+        ]},
+    )
+    assert response.status_code == 200, response.text
+    assert [item["id"] for item in response.json()["result"]] == [3]
+
+
+def test_graph_metadata_filter_preserves_only_matching_chunk_nodes(mock_aidp_server, monkeypatch):
+    server = mock_aidp_server
+    kb = "aidp-kb-faq"
+    monkeypatch.setattr(server, "_retrieval_chunks_for_kb", lambda _: [
+        {"id": i, "title": f"Doc{i}", "text": "UPS", "metadata": {"dept": dept},
+         "retrieval_sources": ["graph_search", "vector_search"]}
+        for i, dept in enumerate(["B", "b", "", None], 1)
+    ])
+    for method in ("graph_search", "vector_search|full_text_search|graph_search"):
+        for op, value, expected in [("is", "B", {1}), ("not in", ["B"], {2}), ("is", "C", set())]:
+            response = _fusion(
+                server, kds_list=[kb], query="UPS", search_method=method, topk=10,
+                graph_search_config={"with_logic_chain": True},
+                **({"hybrid_search_config": _hybrid()} if "|" in method else {}),
+                metadata_condition={"conditions": [{"name": "dept", "comparison_operator": op, "value": value}]},
+            )
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert {hit["id"] for hit in body["result"]} == expected
+            if not expected:
+                assert body["trace_graph"] is None
+            else:
+                assert {edge["target"] for edge in body["trace_graph"]["edges"]} == {
+                    f"original_text:{i}" for i in expected
+                }

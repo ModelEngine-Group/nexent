@@ -11,17 +11,25 @@ import type {
   TrajectoryFilters,
 } from "@/types/trajectory";
 
+type DirectoryFilterProps = { filters: TrajectoryFilters } & (
+  | {
+      facet: Exclude<TrajectoryFacet, "models">;
+      value?: string;
+      onChange: (option?: DirectoryOption) => void;
+    }
+  | {
+      facet: "models";
+      value?: string[];
+      onChange: (models: string[]) => void;
+    }
+);
+
 export function DirectoryFilter({
   facet,
   filters,
   value,
   onChange,
-}: {
-  facet: TrajectoryFacet;
-  filters: TrajectoryFilters;
-  value?: string;
-  onChange: (option?: DirectoryOption) => void;
-}) {
+}: DirectoryFilterProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -52,12 +60,14 @@ export function DirectoryFilter({
     return [
       ...new Map(
         items.map((option) => [
-          JSON.stringify([option.tenant_id, option.id]),
+          facet === "models"
+            ? option.id
+            : JSON.stringify([option.tenant_id, option.id]),
           option,
         ])
       ).values(),
     ];
-  }, [keyword, recent, query.data]);
+  }, [facet, keyword, recent, query.data]);
   const selected = options.find((option) => option.id === value);
   const displayName = (option: DirectoryOption) =>
     facet === "models"
@@ -69,6 +79,13 @@ export function DirectoryFilter({
   return (
     <Select
       className="trajectory-directory"
+      mode={facet === "models" ? "multiple" : undefined}
+      maxTagCount={facet === "models" ? 1 : undefined}
+      maxTagTextLength={facet === "models" ? 24 : undefined}
+      style={facet === "models" ? { width: "min(300px, 75vw)" } : undefined}
+      getPopupContainer={
+        facet === "models" ? (trigger) => trigger.parentElement! : undefined
+      }
       aria-label={t(`trajectory.${facet}`)}
       placeholder={t(`trajectory.all.${facet}`)}
       allowClear
@@ -78,20 +95,29 @@ export function DirectoryFilter({
         searchValue: search,
       }}
       value={
-        value
-          ? {
-              value: selected
-                ? JSON.stringify([selected.tenant_id, selected.id])
-                : value,
-              label: selected
-                ? displayName(selected)
-                : t("trajectory.unnamedOption"),
-            }
-          : undefined
+        facet === "models"
+          ? (value ?? []).map((id) => ({ value: id, label: id }))
+          : value
+            ? {
+                value: selected
+                  ? JSON.stringify([selected.tenant_id, selected.id])
+                  : value,
+                label: selected
+                  ? displayName(selected)
+                  : t("trajectory.unnamedOption"),
+              }
+            : undefined
       }
       labelInValue
       onOpenChange={setOpen}
       onChange={(entry) => {
+        setSearch("");
+        setKeyword("");
+        if (facet === "models") {
+          onChange(Array.isArray(entry) ? entry.map((item) => item.value) : []);
+          return;
+        }
+        if (Array.isArray(entry)) return;
         const option = options.find(
           (item) => JSON.stringify([item.tenant_id, item.id]) === entry?.value
         );
@@ -105,12 +131,13 @@ export function DirectoryFilter({
               ),
             ].slice(0, 5)
           );
-        setSearch("");
-        setKeyword("");
         onChange(option);
       }}
       options={options.map((option) => ({
-        value: JSON.stringify([option.tenant_id, option.id]),
+        value:
+          facet === "models"
+            ? option.id
+            : JSON.stringify([option.tenant_id, option.id]),
         label: (
           <div className="py-1">
             <div>{displayName(option)}</div>

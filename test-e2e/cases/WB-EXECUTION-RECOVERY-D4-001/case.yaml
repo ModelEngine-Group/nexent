@@ -16,8 +16,10 @@ case:
   test_data: {profile: mock}
   steps:
   - order: 1
-    action: Type an unsent execution draft, leave Workbench, return and reload; then start a new conversation.
-    expected: The draft restores without overwriting newer input and the new conversation remains isolated.
+    action: Type an unsent draft, leave Workbench, return, reload and start a new conversation. In an existing conversation,
+      clear a draft restored after a connection reset, reload, then submit again and reload during admission.
+    expected: The draft restores without overwriting newer input and stays isolated. Explicitly cleared text stays deleted.
+      An unconfirmed submission survives reload until history confirms it.
   - order: 2
     action: Open a running execution with three code actions, leave and resume with compact replay, then complete and reload.
     expected: All code records and final output are visible before reload, duration is unchanged and no new execution starts.

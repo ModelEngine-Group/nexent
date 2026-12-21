@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { SourceIcon, SourceTitle } from "./sources";
+import { useToolDisplayNames } from "@/hooks/agent/useToolDisplayNames";
 
 const statusIconMap: Record<string, typeof LoaderIcon> = {
   running: LoaderIcon,
@@ -214,6 +215,7 @@ function ToolFallbackSearchContent({
   searchContent?: ToolSearchSource[];
 }) {
   const { open } = useSourcesPanelActions();
+  const messageId = useAuiState((s) => s.message.id);
   const content = useAuiState((s) => s.message.content) as readonly {
     type?: string;
     text?: unknown;
@@ -267,7 +269,7 @@ function ToolFallbackSearchContent({
                 className="inline-flex"
                 onClick={() =>
                   open({
-                    messageId: "tool-search",
+                    messageId,
                     groupId: `tool-search-${index}`,
                     sources: numberedSources,
                     images: [],
@@ -300,6 +302,8 @@ const ToolFallbackImpl = ({
 }: ToolCallMessagePartProps & {
   searchContent?: ToolSearchSource[];
 }) => {
+  const resolveToolName = useToolDisplayNames();
+  const displayToolName = resolveToolName(toolName);
   const hasErrorDetail =
     status?.type === "incomplete" &&
     status.reason === "error" &&
@@ -326,7 +330,7 @@ const ToolFallbackImpl = ({
 
   return (
     <ToolFallbackRoot>
-      <ToolFallbackTrigger toolName={toolName} status={displayStatus} />
+      <ToolFallbackTrigger toolName={displayToolName} status={displayStatus} />
       {!isCancelled && (
         <ToolFallbackContent>
           <ToolFallbackArgs argsText={argsText} />

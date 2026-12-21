@@ -14,6 +14,8 @@ export interface Group {
   created_at?: string;
   updated_at?: string;
   user_count?: number;
+  /** Distinct members of the group and all its descendants (backend roll-up). */
+  subtree_user_count?: number;
   parent_group_id?: number | null;
   group_path?: string | null;
 }
@@ -82,6 +84,60 @@ export interface BatchDeleteGroupsResult {
   requested_count: number;
 }
 
+/**
+ * Authoritative server-side impact of a cascade delete (read-only preview).
+ *
+ * The server collects the whole active subtrees of the requested roots with
+ * the same de-duplicated union the delete itself uses, so these numbers are
+ * the actual deletion scope, not an estimate from a possibly stale local tree.
+ */
+export interface GroupDeleteImpact {
+  /** De-duplicated active roots that would be deleted. */
+  selected_count: number;
+  /** Groups below the selected roots that would be deleted with them. */
+  descendant_count: number;
+  /** Active membership rows of the whole subtree, counted per binding. */
+  member_binding_count: number;
+  /**
+   * Every group the cascade removes (roots included), in the same stable order
+   * the delete reports. Older backends omit it; callers then fall back to the
+   * counts. Comparing this set catches a scope change even when the counts coincide.
+   */
+  group_ids?: number[];
+  /** Names of the selected roots, shallowest first. */
+  group_names: string[];
+  /** Up to 8 descendant names, shallowest first. */
+  descendant_names: string[];
+  /** Up to 5 member display names sampled from the subtree. */
+  member_names: string[];
+}
+
+/**
+ * Whether two previews describe the same deletion scope.
+ *
+ * The binding count must match, and — when both previews carry the group ID
+ * list — the exact set of groups must match too: moving an empty child out and
+ * another empty child in leaves the counts identical while the deletion set
+ * differs, which the IDs catch and the counts cannot. Previews without the ID
+ * list (older backends) fall back to the descendant count.
+ */
+export function isSameDeletionScope(
+  a: GroupDeleteImpact,
+  b: GroupDeleteImpact
+): boolean {
+  if (a.member_binding_count !== b.member_binding_count) return false;
+  if (a.group_ids && b.group_ids) {
+    const setA = new Set(a.group_ids);
+    const setB = new Set(b.group_ids);
+    if (setA.size !== setB.size) return false;
+    for (const id of setA) {
+      if (!setB.has(id)) return false;
+    }
+    return true;
+  }
+  return a.descendant_count === b.descendant_count;
+}
+
 /** Per-group outcome of a batch move; failures carry the backend reason. */
 export interface BatchMoveGroupsResult {
   moved: { group_id: number; updated_count: number }[];
@@ -93,13 +149,18 @@ export interface BatchMoveGroupsResult {
 /**
  * Structured delete rejection (HTTP 400) carrying the backend reason payload
  * so the UI can localize the message instead of parsing a detail string.
+ *
+ * `reason` keeps the historical primary-blocker rule (HAS_CHILDREN wins).
+ * `childCount`/`memberCount`/`memberNames` carry the full picture when the
+ * backend reports both blockers at once; older backends omit childCount.
  */
 export class GroupDeleteRejectionError extends ApiError {
   constructor(
     public reason: GroupDeleteRejectionReason,
     message: string,
     public memberCount?: number,
-    public memberNames?: string[]
+    public memberNames?: string[],
+    public childCount?: number
   ) {
     super(400, message);
     this.name = "GroupDeleteRejectionError";
@@ -107,8 +168,25 @@ export class GroupDeleteRejectionError extends ApiError {
 }
 
 /**
+ * Structured scope conflict (HTTP 409) raised when the cascade's collected
+ * targets differ from the scope the caller confirmed. The dialog refreshes its
+ * preview and asks for a fresh confirmation instead of treating this as a failure.
+ */
+export class GroupDeleteScopeChangedError extends ApiError {
+  constructor(
+    message: string,
+    public groupIds?: number[],
+    public memberBindingCount?: number
+  ) {
+    super(409, message);
+    this.name = "GroupDeleteScopeChangedError";
+  }
+}
+
+/**
  * Fetch the full group tree of a tenant as a flat list ordered by creation
- * time; each row carries parent_group_id, group_path and direct user_count.
+ * time; each row carries parent_group_id, group_path, direct user_count and
+ * the deduplicated subtree_user_count.
  */
 export async function fetchGroupTree(tenantId: string): Promise<Group[]> {
   try {
@@ -308,6 +386,9 @@ export async function deleteGroup(groupId: number): Promise<void> {
             ? payload.member_names.filter(
                 (name): name is string => typeof name === "string"
               )
+            : undefined,
+          typeof payload?.child_count === "number"
+            ? payload.child_count
             : undefined
         );
       }
@@ -397,6 +478,14 @@ export async function removeUserFromGroup(
   }
 }
 
+/** Optional confirmed scope sent with a cascade delete so the server can refuse a changed scope. */
+export interface BatchDeleteGroupsOptions {
+  /** The whole subtree group IDs (roots included) the caller confirmed. */
+  expectedGroupIds?: number[];
+  /** The member binding count the caller confirmed. */
+  expectedMemberBindingCount?: number;
+}
+
 /**
  * Delete several groups at once, cascading into their whole active subtrees.
  *
@@ -404,12 +493,67 @@ export async function removeUserFromGroup(
  * children or members: the caller explicitly asked for a cascade, so
  * descendants are removed and their memberships unbound in one transaction.
  * The response lists every removed group so the UI can state exactly what went.
+ *
+ * When the caller passes the scope it confirmed, the server re-validates it
+ * under the tenant lock; a changed scope surfaces as GroupDeleteScopeChangedError
+ * (HTTP 409) so the dialog can refresh and re-confirm rather than fail.
  */
 export async function batchDeleteGroups(
-  groupIds: number[]
+  groupIds: number[],
+  options?: BatchDeleteGroupsOptions
 ): Promise<BatchDeleteGroupsResult> {
   try {
+    const body: Record<string, unknown> = { group_ids: groupIds };
+    if (options?.expectedGroupIds !== undefined) {
+      body.expected_group_ids = options.expectedGroupIds;
+    }
+    if (options?.expectedMemberBindingCount !== undefined) {
+      body.expected_member_binding_count = options.expectedMemberBindingCount;
+    }
     const response = await fetchWithAuth(API_ENDPOINTS.groups.batchDelete, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+
+    const result = await response.json();
+    return result.data;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      const payload = error.payload;
+      if (payload?.reason === "SCOPE_CHANGED") {
+        throw new GroupDeleteScopeChangedError(
+          typeof payload?.message === "string"
+            ? payload.message
+            : error.message,
+          Array.isArray(payload?.group_ids)
+            ? payload.group_ids.filter(
+                (id): id is number => typeof id === "number"
+              )
+            : undefined,
+          typeof payload?.member_binding_count === "number"
+            ? payload.member_binding_count
+            : undefined
+        );
+      }
+      throw error;
+    }
+    throw new ApiError(500, "Failed to delete groups");
+  }
+}
+
+/**
+ * Preview the cascade impact of deleting several groups without deleting.
+ *
+ * Read-only and authoritative: the server counts the whole active subtrees
+ * and their member bindings. Confirmation dialogs use it on open and again
+ * immediately before executing, so a stale local tree never understates the
+ * scope an administrator confirms.
+ */
+export async function previewGroupsDeletion(
+  groupIds: number[]
+): Promise<GroupDeleteImpact> {
+  try {
+    const response = await fetchWithAuth(API_ENDPOINTS.groups.deleteImpact, {
       method: "POST",
       body: JSON.stringify({ group_ids: groupIds }),
     });
@@ -420,7 +564,7 @@ export async function batchDeleteGroups(
     if (error instanceof ApiError) {
       throw error;
     }
-    throw new ApiError(500, "Failed to delete groups");
+    throw new ApiError(500, "Failed to preview group deletion impact");
   }
 }
 

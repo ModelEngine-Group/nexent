@@ -15,8 +15,7 @@ from pydantic import Field
 from pydantic.fields import FieldInfo
 from smolagents.tools import Tool
 
-from .constants import AIDP_SEARCH_TOOL_NAME
-
+from ....utils.http_client_manager import http_client_manager
 from ...utils.observer import MessageObserver, ProcessType
 from ...utils.pydantic_utils import unwrap_field_info
 from ...utils.tools_common_message import (
@@ -24,19 +23,23 @@ from ...utils.tools_common_message import (
     ToolCategory,
     ToolSign,
     build_knowledge_search_response,
+    accept_legacy_knowledge_arguments,
+    knowledge_search_inputs,
+    parse_knowledge_indices,
+    validate_knowledge_query,
     resolve_knowledge_search_scope,
 )
-from ....utils.http_client_manager import http_client_manager
-from .retrieval_client import AidpRetrievalError, post_retrieval
+from . import metadata_filter as metadata_filter_rules
+from .constants import AIDP_SEARCH_TOOL_NAME
+from .retrieval_client import AidpRetrievalError, FusionSearchResponse, post_fusion_search
 from .retrieval_config import (
     ALL_CHANNELS,
     CONFIG_KEYS,
     DEFAULTS,
-    active_channels,
     build_payload,
     validate_config,
 )
-from . import metadata_filter as metadata_filter_rules
+from .trace_graph import compact_trace_graph, emit_trace_graph
 
 
 logger = logging.getLogger("aidp_search_tool")
@@ -114,19 +117,7 @@ class AidpSearchTool(Tool):
         "按已配置的向量、全文、图谱或组合方式检索 AIDP 知识库，返回可引用的文本、表格和图片结果。"
     )
 
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query string.",
-            "description_zh": "搜索查询词",
-        },
-        "kds_list": {
-            "type": "array",
-            "description": "The list of knowledge base IDs (kds_id) to search. If not provided, uses the kds_list from tool configuration.",
-            "description_zh": "要检索的知识库 ID 列表，如不提供则使用工具配置中的 kds_list",
-            "nullable": True,
-        },
-    }
+    inputs = knowledge_search_inputs()
 
     init_param_descriptions = {
         "server_url": {
@@ -415,18 +406,16 @@ class AidpSearchTool(Tool):
         )
 
     def _process_records(self, records: List[Dict[str, Any]]):
-        """Convert raw response records into dual-channel messages and return
-        ``(search_results_return, images_url)``."""
+        """Convert all provider-selected records into UI messages, model results and image URLs."""
         search_results_json: List[Dict[str, Any]] = []
         search_results_return: List[Dict[str, Any]] = []
         images_url: List[str] = []
 
-        chunks = records[: self.top_k]
         citation_start = (
-            self.observer.reserve_citations(self.tool_sign, len(chunks))
+            self.observer.reserve_citations(self.tool_sign, len(records))
             if self.observer else self.record_ops
         )
-        for idx, chunk in enumerate(chunks):
+        for idx, chunk in enumerate(records):
             msg = self._build_chunk_message(chunk, idx, citation_start)
             ui_result = msg.to_dict()
             ui_result["text"] = _HTML_IMAGE_TAG_PATTERN.sub("", ui_result["text"])
@@ -521,9 +510,9 @@ class AidpSearchTool(Tool):
         query: str,
         kds_list: List[str],
         metadata_condition: Optional[Dict[str, Any]] = None,
-    ):
+    ) -> FusionSearchResponse:
         """Retrieve records through the shared transport and response boundary."""
-        return post_retrieval(
+        return post_fusion_search(
             self._http_client, self._build_retrieve_url(), self.api_key,
             self._build_retrieve_payload(query.strip(), kds_list, metadata_condition),
         )
@@ -652,6 +641,8 @@ class AidpSearchTool(Tool):
         unavailable_scope: List[str],
         fallback_to_all: bool,
         scope_was_specified: bool,
+        *,
+        trace_graph: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Serialize search results with display names in the model-facing notice."""
         return build_knowledge_search_response(
@@ -661,17 +652,17 @@ class AidpSearchTool(Tool):
             self._convert_to_kds_names(unavailable_scope),
             fallback_to_all,
             scope_was_specified,
+            trace_graph=trace_graph,
         )
 
-    def forward(
-        self,
-        query: str,
-        kds_list: Optional[List[str]] = None,
-    ) -> str:
-        if not query or not query.strip():
-            raise ValueError("query is required and must be a non-empty string")
-
-        scope = self._resolve_search_scope(kds_list)
+    @accept_legacy_knowledge_arguments(scope_alias="kds_list", positional_scope=1)
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        if index_names is not None:
+            index_names = parse_knowledge_indices(index_names)
+            if len(index_names) > _MAX_KDS:
+                raise ValueError(f"index_names supports up to {_MAX_KDS} knowledge bases")
+        scope = self._resolve_search_scope(index_names)
         search_kds_list = scope.used_scope
 
         logger.info(
@@ -695,48 +686,24 @@ class AidpSearchTool(Tool):
                 scope.scope_was_specified,
             )
 
-        metadata_condition = None
-        if self.metadata_filter.get("enabled"):
-            if "graph_search" in active_channels(self.search_method):
-                # Graph retrieval does not consume metadata_condition. The
-                # conversation filter is ignored for graph-enabled methods so
-                # the retrieval still runs; the assistant UI hides the filter
-                # entry for these Agents.
-                logger.info(
-                    "AIDP metadata filter ignored because graph retrieval is enabled"
-                )
-            else:
-                metadata_condition = metadata_filter_rules.build_metadata_condition(
-                    self.metadata_filter
-                )
+        metadata_condition = metadata_filter_rules.build_metadata_condition(self.metadata_filter)
 
         self._emit_running_prompt(query)
 
-        records = self._execute_request(query, search_kds_list, metadata_condition)
-
-        if not records:
-            logger.info(
-                "AIDP search returned no results for query '%s' in kds_list=%s",
-                query,
-                search_kds_list,
-            )
-            return self._build_scope_response(
-                [],
-                search_kds_list,
-                scope.permission_denied_scope,
-                scope.unavailable_scope,
-                scope.fallback_to_all,
-                scope.scope_was_specified,
-            )
-
-        search_results_json, search_results_return, images_url = self._process_records(records)
-        self.record_ops += len(search_results_return)
-        self._emit_results(search_results_json, images_url)
+        response = self._execute_request(query, search_kds_list, metadata_condition)
+        trace_graph = compact_trace_graph(response.trace_graph)
+        model_results = []
+        if response.records:
+            ui_results, model_results, images_url = self._process_records(response.records)
+            self.record_ops += len(model_results)
+            self._emit_results(ui_results, images_url)
+        emit_trace_graph(self.observer, trace_graph, model_results, query.strip())
         return self._build_scope_response(
-            search_results_return,
+            model_results,
             search_kds_list,
             scope.permission_denied_scope,
             scope.unavailable_scope,
             scope.fallback_to_all,
             scope.scope_was_specified,
+            trace_graph=trace_graph,
         )

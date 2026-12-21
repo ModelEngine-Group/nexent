@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-743-rows",
+  "revision": "generated-765-rows",
   "routes": [
     {
       "method": "GET",
@@ -1307,6 +1307,72 @@
       "target": "management",
       "source": "backend/ext_components/aidp/apps/aidp_folder_routes.py",
       "route_id": "route-80176a45743fb231",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/alias-mappings",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_triple_routes.py",
+      "route_id": "route-f723b6b6afc4a093",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/triples",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_triple_routes.py",
+      "route_id": "route-3aaa9f5dcb3e103c",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/triples/delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_triple_routes.py",
+      "route_id": "route-b620f3591386970e",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/triples/export",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_triple_routes.py",
+      "route_id": "route-ba7cd11eefa84246",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/triples/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_triple_routes.py",
+      "route_id": "route-edd9522a9c696b69",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/triples/query",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_triple_routes.py",
+      "route_id": "route-08960035e1a29c1b",
       "credential_kinds": [
         "session"
       ]
@@ -2803,6 +2869,17 @@
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-eface6816ec7e9a9",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/groups/delete-impact",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-ddcf083a66150e6b",
       "credential_kinds": [
         "session"
       ]
@@ -6369,6 +6446,28 @@
     },
     {
       "method": "PUT",
+      "path": "/api/tool/display_text",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/tool/tool_config.py",
+      "route_id": "route-c10a0aacc590480e",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/tool/knowledge-options",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/tool/tool_config.py",
+      "route_id": "route-16c82239c0e62ac5",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
       "path": "/api/tool/labels",
       "transport": "http",
       "target": "management",
@@ -6396,6 +6495,17 @@
       "target": "management",
       "source": "backend/management/api/tool/tool_config.py",
       "route_id": "route-362c6042c348aabe",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool/managed_display_text",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/tool/tool_config.py",
+      "route_id": "route-84f88bc67e58acb8",
       "credential_kinds": [
         "session"
       ]
@@ -6959,6 +7069,105 @@
       ]
     },
     {
+      "method": "PUT",
+      "path": "/api/user/username",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user_management.py",
+      "route_id": "route-01f8a93eb1073e72",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/batch-delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-8949c14f30d23624",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/batch-delete/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-14fd45dd378492f3",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/import/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-c74c632d2d008cbd",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/import/template",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-33d7985c3fc1ce7e",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/users/import/{batch_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-cf98b61288a76a40",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/import/{batch_id}/execute",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-4f3a8a3267ff4074",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/import/{batch_id}/problems",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-f3d3f7333439056c",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/import/{batch_id}/result",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-68558455dea772ad",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/users/list",
       "transport": "http",
@@ -6998,6 +7207,39 @@
       "target": "management",
       "source": "backend/management/api/identity/user.py",
       "route_id": "web-user-assignable-roles",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/{user_id}/password-reset",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-476461ab02e100ed",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/{user_id}/password-reset/generate",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-8d2d26655ab79a5a",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/{user_id}/password-reset/verify",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-cdd88dfe7b1dac4a",
       "credential_kinds": [
         "session"
       ]

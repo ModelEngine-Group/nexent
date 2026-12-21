@@ -30,7 +30,7 @@ def test_max_step_summary_rejects_non_text_output(output):
         ),
         (
             "<tool_call>{}</tool_call>",
-            ProtocolErrorReason.UNSUPPORTED_OR_TAG_ONLY_OUTPUT,
+            ProtocolErrorReason.PROVIDER_TOOL_MARKUP,
         ),
         ("<|python_tag|>{}", ProtocolErrorReason.MALFORMED_ACTION),
         (

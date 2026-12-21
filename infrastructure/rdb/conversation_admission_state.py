@@ -14,7 +14,7 @@ from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.conversation import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    AppException, AutomationNotFoundError, ConversationNotFoundError, RuntimeMetadataVersionConflict,
+    AppException, AutomationNotFoundError, ConversationNotFoundError, FirstTurnPendingError, RuntimeMetadataVersionConflict,
     WorkbenchConfigVersionConflict, WorkbenchError,
 )
 from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
@@ -26,6 +26,7 @@ from infrastructure.rdb.conversation_message_write import (
 )
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
+from infrastructure.workbench_credentials import public_workbench_config
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 
 
@@ -75,6 +76,25 @@ def next_message_index_in_session(session, conversation_id):
         ConversationMessage.conversation_id == conversation_id, ConversationMessage.delete_flag == "N",
     ))
     return 0 if last is None else 2 * (last // 2 + 1)
+
+
+def first_turn_pending(conversation_id: int):
+    """SQL predicate for an owned conversation between the first receipt and confirmation."""
+    admission = ConversationRunAdmission
+    return select(1).where(
+        admission.conversation_id == conversation_id,
+        admission.delete_flag == "N",
+        or_(
+            admission.status.in_(("first_queued", "first_preparing")),
+            (admission.status == "dispatching") & admission.prepared_user_turn["first_submission"].as_boolean().is_(True),
+        ),
+    ).exists()
+
+
+def require_configuration_ready(session, conversation_id: int) -> None:
+    """Check after locking the conversation. Staging locks the admission first, so never lock it here."""
+    if session.scalar(select(first_turn_pending(conversation_id))) is True:
+        raise FirstTurnPendingError()
 
 
 def pending_prepared_turn(*conditions):
@@ -129,10 +149,12 @@ def close_prepared_turn(
     } if (row.prepared_assistant_id is not None
           and ("omitted_user_query" in memory_context or "memory_turn_time" in memory_context)
           and memory_context.get("memory_agent_id") is not None) else None
-    if row.status == "rejected" and memory_context.get("first_submission") and error_code is not None:
+    if row.status == "rejected" and memory_context.get("first_submission"):
+        # Staging committed model and knowledge choices. Runtime metadata requires admission.
         row.prepared_user_turn = {
             "first_user_message_id": memory_context.get("source_user_message_id"),
-            "first_error_code": error_code,
+            "configuration_saved": True,
+            **({"first_error_code": error_code} if error_code is not None else {}),
         }
     row.prepared_automation_context = None
     row.prepared_message_index = None
@@ -390,7 +412,7 @@ def require_metadata_version(conversation: ConversationRecord, expected: int) ->
 def require_workbench_version(conversation: ConversationRecord, expected: int, config: dict) -> None:
     current = conversation.workbench_config_version or 0
     if current != expected:
-        raise WorkbenchConfigVersionConflict(current, deepcopy(conversation.workbench_config))
+        raise WorkbenchConfigVersionConflict(current, public_workbench_config(conversation.workbench_config))
     assert_workbench_topology(conversation, config)
 
 

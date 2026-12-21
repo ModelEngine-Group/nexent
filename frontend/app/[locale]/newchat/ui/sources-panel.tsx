@@ -2,6 +2,8 @@
 
 "use client";
 
+import { SourceTraceGraphs } from "./source-trace-graphs";
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import {
   memo,
   useEffect,
@@ -120,6 +122,7 @@ export interface SourcesPanelProps {
   citationContext?: string;
   /** Changes for every citation click, including repeated clicks on one marker. */
   selectionToken?: object;
+  toolSources?: boolean;
   className?: string;
   onClose: () => void;
 }
@@ -139,6 +142,7 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
   selectedCitationKey,
   citationContext,
   selectionToken,
+  toolSources,
   className,
   onClose,
 }) => {
@@ -196,6 +200,27 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
     scrollRef.current?.scrollTo?.({ top: 0 });
   };
 
+  useEffect(() => {
+    const list = scrollRef.current;
+    if (!open || !list || !selectedCitationKey) return;
+    let height = list.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const shrank = list.clientHeight < height;
+      height = list.clientHeight;
+      if (!shrank) return;
+      const item = list.querySelector('[data-citation-selected="true"]');
+      if (!item) return;
+      const bounds = list.getBoundingClientRect(),
+        card = item.getBoundingClientRect();
+      if (card.top >= bounds.bottom || card.bottom <= bounds.top) {
+        list.scrollTop +=
+          card.top - bounds.top - Math.max(0, height - card.height) / 2;
+      }
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [open, selectedCitationKey]);
+
   if (!open) return null;
 
   const showSources = activeTab === "sources";
@@ -238,6 +263,16 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
           <XIcon className="size-4" />
         </Button>
       </header>
+
+      {messageId && (
+        <SourceTraceGraphs
+          key={messageId}
+          messageId={messageId}
+          selectedCitationKey={selectedCitationKey}
+          selectionToken={selectionToken}
+          toolSources={toolSources}
+        />
+      )}
 
       {images.length > 0 && (
         <div
@@ -493,6 +528,7 @@ const SourceListItem = memo(function SourceListItem({
   const itemRef = useRef<HTMLLIElement>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const { aidpPocMode } = useDeployment();
   const isAidp = isAidpSource(item);
   const sourceLabel = getSourceLabel(item, {
     knowledgeBase: t("chat.sources.knowledgeBase"),
@@ -596,7 +632,7 @@ const SourceListItem = memo(function SourceListItem({
     [citationContext, retrievalHighlightTerms, item.text, selected]
   );
   const previewUrl = isAidp
-    ? aidpFileIdentity
+    ? aidpPocMode && aidpFileIdentity
       ? aidpKnowledgeService.getPreviewUrl(
           aidpFileIdentity.kdsId,
           aidpFileIdentity.fileUuid
@@ -609,6 +645,23 @@ const SourceListItem = memo(function SourceListItem({
       );
 
   if (item.sourceType === "document") {
+    const documentContent = (
+      <>
+        <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <SourceCardBody
+            title={
+              <span className="block min-w-0 flex-1 wrap-break-word text-sm font-medium text-foreground group-hover:underline">
+                {item.title || item.filename || t("chat.sources.document")}
+              </span>
+            }
+            item={item}
+            selected={selected}
+            highlightTerms={highlightTerms}
+          />
+        </div>
+      </>
+    );
     return (
       <li
         ref={itemRef}
@@ -617,32 +670,26 @@ const SourceListItem = memo(function SourceListItem({
         className={cn("rounded-lg border p-3", selectedClassName)}
       >
         <div className="flex items-start gap-2 text-left text-sm">
-          <button
-            type="button"
-            onClick={() =>
-              previewUrl &&
-              window.open(previewUrl, "_blank", "noopener,noreferrer")
-            }
-            disabled={!previewUrl}
-            className="group flex min-w-0 flex-1 items-start gap-2 text-left transition-colors hover:text-primary disabled:cursor-default disabled:hover:text-foreground"
-            aria-label={t("chat.sources.preview", {
-              name: item.filename || item.title || t("chat.sources.document"),
-            })}
-          >
-            <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 flex-1">
-              <SourceCardBody
-                title={
-                  <span className="block min-w-0 flex-1 wrap-break-word text-sm font-medium text-foreground group-hover:underline">
-                    {item.title || item.filename || t("chat.sources.document")}
-                  </span>
-                }
-                item={item}
-                selected={selected}
-                highlightTerms={highlightTerms}
-              />
+          {isAidp && !previewUrl ? (
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              {documentContent}
             </div>
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                previewUrl &&
+                window.open(previewUrl, "_blank", "noopener,noreferrer")
+              }
+              disabled={!previewUrl}
+              className="group flex min-w-0 flex-1 items-start gap-2 text-left transition-colors hover:text-primary disabled:cursor-default disabled:hover:text-foreground"
+              aria-label={t("chat.sources.preview", {
+                name: item.filename || item.title || t("chat.sources.document"),
+              })}
+            >
+              {documentContent}
+            </button>
+          )}
           {(!isAidp || aidpFileIdentity) && (
             <button
               type="button"

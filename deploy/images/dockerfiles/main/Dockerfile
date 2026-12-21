@@ -121,11 +121,13 @@ COPY frontend/public/locales/en/custom.json /opt/frontend/public/locales/en/
 ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
+COPY deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql /opt/deploy/sql/migrations/
 COPY deploy/common/run-sql-migrations.sh /opt/nexent/scripts/
 RUN chmod +x /opt/nexent/scripts/run-sql-migrations.sh
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/management /opt/backend/management
+COPY backend/scripts/migrate_official_skill_drafts.py /opt/backend/scripts/
 COPY backend/contracts /opt/backend/contracts
 COPY backend/configs /opt/backend/configs
 COPY backend/permissions /opt/backend/permissions
@@ -159,6 +161,9 @@ ENV NEXENT_SQL_STARTUP_MODE=off
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/runtime /opt/backend/runtime
+# Runtime invokes the same local plan operations without Management imports.
+COPY backend/tool_collection/mcp/plan_tools.py /opt/backend/tool_collection/mcp/
+COPY backend/tool_collection/mcp/plan_policy.py /opt/backend/tool_collection/mcp/
 COPY backend/memory_provider_plugins /opt/backend/memory_provider_plugins
 COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
 COPY backend/contracts /opt/backend/contracts

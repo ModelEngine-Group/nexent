@@ -58,7 +58,7 @@ from infrastructure.redis.workbench_debug_grant import (
     WorkbenchDebugGrantUnavailable,
     open_workbench_debug_grant,
 )
-from infrastructure.workbench_plan import resolve_runtime_workbench_plan
+from infrastructure.workbench_plan import read_shared_workbench_records, resolve_runtime_workbench_plan
 
 
 @dataclass(frozen=True)
@@ -103,9 +103,11 @@ def compile_debug_snapshot(request: AgentRequest, payload: CompatibilityConversa
         root = plan.root.identity
         agent = plan.root.published_snapshot
         if workbench.knowledge_scope is not None:
+            records = read_shared_workbench_records(plan, actor.tenant_id)
             knowledge = resolve_runtime_workbench_knowledge(
                 workbench.knowledge_scope, root.agent_id, root.version_no, tenant_id=actor.tenant_id,
                 user_id=actor.user_id, request_tool_params=request.tool_params,
+                **({"runtime_records": records} if records is not None else {}),
             )
     metadata, _ = _metadata(request, {}, policy=agent)
     _validate_debug_preferences(request, actor, (agent.get("model_params_override") or {}) if plan is None else {})

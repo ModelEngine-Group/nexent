@@ -28,7 +28,7 @@ case:
       citeIndex=1/toolSign=''b''）的固定消息数据。'
     expected: 组合 key 精确匹配各自来源，a1 与 b1 互不混淆并返回对应 SearchSource。
   - order: 2
-    action: 断言 findCiteSource 使用 getCitationKey({citeIndex, toolSign}) 精确匹配 a1、b1 各自唯一来源，不因 citeIndex 相同而互相混淆。
+    action: 断言 findMessageSource 使用 getCitationKey({citeIndex, toolSign}) 精确匹配 a1、b1 各自唯一来源，不因 citeIndex 相同而互相混淆。
     expected: 纯数字旧角标回退匹配到相等 citeIndex 来源，历史会话保持可读。
   - order: 3
     action: 注入纯数字旧角标 [[1]] 的历史消息（source 仅含 citeIndex、无 toolSign），断言回退到 /^\d+$/ 分支按 citeIndex 精确匹配，角标仍解析到对应来源。
@@ -39,13 +39,13 @@ case:
   - order: 5
     action: 关闭 ENABLE_CITATION_CLICK_HIGHLIGHT 时点击 a1 角标，断言 selectedCitationKey 仍为组合 key（a1），面板选中并滚动到对应来源卡，citationContext
       为 undefined。
-    expected: retrievalHighlightTerms/publishedDate 透传无丢失；匹配不到来源时 loading 正确且无未处理异常。
+    expected: retrievalHighlightTerms/publishedDate 透传无丢失，未匹配角标隐藏且无未处理异常。
   - order: 6
     action: 断言 resolveCiteSources/toPanelSource 将 source 的 retrievalHighlightTerms 与 publishedDate 原样透传至面板来源项。
-    expected: retrievalHighlightTerms/publishedDate 透传无丢失；匹配不到来源时 loading 正确且无未处理异常。
+    expected: retrievalHighlightTerms/publishedDate 透传无丢失，未匹配角标隐藏且无未处理异常。
   - order: 7
-    action: 对匹配不到来源的角标断言 loading 状态正确、不抛出未处理异常。
-    expected: retrievalHighlightTerms/publishedDate 透传无丢失；匹配不到来源时 loading 正确且无未处理异常。
+    action: 渲染只有同编号异工具来源的角标，再补齐匹配来源并点击角标。
+    expected: 未匹配时无占位角标，不打开面板且无未处理异常。来源补齐后角标可点击，面板选中正确的来源。
   - order: 8
     action: 注入同名 AIDP 多切片且 metadata 含零、false、数组、嵌套对象的来源，点击各自引用并检查面板和属性悬浮内容；无 metadata 时检查没有空区域。
     expected: 每条命中的原始 metadata、searchType 与技术引用完整透传；提供方显示 AIDP 而业务 source 原值保留；属性可通过悬浮、聚焦和点击访问，操作不触发文件预览。
@@ -60,7 +60,7 @@ case:
   - 纯数字旧角标回退匹配到相等 citeIndex 来源，历史会话保持可读。
   - 开启句级高亮时 citationContext 返回角标前一句完整 scope 文本，且不跨段落/跨表格单元扩展。
   - 高亮开启与关闭情况下点击角标均能用 selectedCitationKey 选中并滚动到来源。
-  - retrievalHighlightTerms/publishedDate 透传无丢失；匹配不到来源时 loading 正确且无未处理异常。
+  - retrievalHighlightTerms/publishedDate 透传无丢失，未匹配角标隐藏且无未处理异常，匹配后可点击并选中对应来源。
   - metadata 和技术引用按命中完整透传，原始 key/value 可访问，提供方与业务 source 分开且空 metadata 无区域。
   - AIDP 引用来源不提供下载动作；本地附件回归通过，跨消息下载状态与错误隔离，同消息引用操作不重挂载卡片。
   - 图片参与回答统一编号；正文、提示和标签页编号与身份不变；无编号图片按实际身份合并，切换消息无旧图片残留。
@@ -77,7 +77,7 @@ case:
     steps: [4, 5]
     expected_results: [3, 4]
   - id: AC-03
-    description: Existing source fields and unmatched markers remain readable.
+    description: Preserve source fields and hide unresolved markers until a matching source is available.
     steps: [6, 7]
     expected_results: [5]
   - id: AC-04
@@ -108,4 +108,4 @@ case:
   - 纯数字旧角标回退匹配到相等 citeIndex 来源，历史会话保持可读。
   - 开启句级高亮时 citationContext 返回角标前一句完整 scope 文本，且不跨段落/跨表格单元扩展。
   - 高亮开启与关闭情况下点击角标均能用 selectedCitationKey 选中并滚动到来源。
-  - retrievalHighlightTerms/publishedDate 透传无丢失；匹配不到来源时 loading 正确且无未处理异常。
+  - retrievalHighlightTerms/publishedDate 透传无丢失，未匹配角标隐藏且无未处理异常，匹配后可点击并选中对应来源。

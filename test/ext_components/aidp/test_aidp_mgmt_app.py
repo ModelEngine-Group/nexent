@@ -281,3 +281,216 @@ _install_module_stubs = capture_module_stubs(_modules_before_stubs)
 @pytest.fixture(autouse=True)
 def _isolated_imports(monkeypatch):
     _install_module_stubs(monkeypatch)
+
+
+class TestAidpGraphRoutes:
+    """Graph routes proxy to the graph service with KB READ / EDIT checks."""
+
+    def test_excel_routes_permissions_and_round_trip(self, monkeypatch):
+        required = []
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission",
+                            lambda *args, **kwargs: required.append(kwargs["required"]))
+        client = _client()
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        items = [{"source": {"term": "Power", "term_code": "0008"}, "target": {"alias": "UPS"}, "group_id": "02"}]
+        response = client.post(base + "/export", headers=_bearer(), json={
+            "group": "mappings", "scope": "rows", "items": items,
+        })
+        assert response.status_code == 200
+        assert response.headers["content-disposition"].endswith('.xlsx"')
+        preview = client.post(base + "/preview?group=mappings", headers=_bearer(),
+                              files={"file": ("sample.xlsx", response.content)})
+        assert preview.status_code == 200
+        assert preview.json()["items"] == items
+        assert required == ["READ", "EDIT"]
+        for body in [{"group": "ordinary", "scope": "all"}, {"group": "terminology", "scope": "rows"}]:
+            assert client.post(base + "/export", headers=_bearer(), json=body).status_code == 422
+
+    def test_full_export_streams_rows_without_optional_fields(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        rows = [{"source": {"term": "Power"}, "target": {"alias": "UPS"}}]
+        read = MagicMock(return_value=iter(rows))
+        monkeypatch.setattr(module.spreadsheet, "iter_export_items", read)
+        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
+        response = _client().post(base + "/export", headers=_bearer(), json={"group": "mappings", "scope": "all"})
+        assert response.status_code == 200
+        read.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", "mappings")
+        assert module.spreadsheet.preview_workbook("mappings", response.content)["items"] == rows
+
+    def test_self_link_is_rejected_before_delete(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        delete = MagicMock()
+        monkeypatch.setattr(module.graph, "delete_graph_triples_impl", delete)
+        term = {"term": "Power"}
+        result = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/delete", headers=_bearer(),
+            json={"items": [{"source": term, "relation": "contains", "target": term}]},
+        )
+        assert result.status_code == 422
+        delete.assert_not_called()
+
+    def test_excel_rejects_non_xlsx_and_checks_access_before_processing(self, monkeypatch):
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        client = _client()
+        body = {"group": "terminology", "scope": "all"}
+        check = MagicMock()
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", check)
+        build = MagicMock()
+        from ext_components.aidp.apps import aidp_triple_routes
+
+        monkeypatch.setattr(aidp_triple_routes.spreadsheet, "build_workbook", build)
+        assert client.post(base + "/export", json=body).status_code == 401
+        response = client.post(base + "/preview?group=terminology", headers=_bearer(),
+                               files={"file": ("triples.json", b"{}")})
+        assert response.status_code == 400
+        from contracts.errors.codes import ErrorCode
+        from contracts.errors.exceptions import AppException
+
+        check.side_effect = AppException(ErrorCode.COMMON_FORBIDDEN, "Denied")
+        assert client.post(base + "/export", headers=_bearer(), json=body).status_code == 403
+        assert client.post(base + "/preview?group=mappings", headers=_bearer(),
+                           files={"file": ("rows.xlsx", b"")}).status_code == 403
+        build.assert_not_called()
+
+    @pytest.mark.parametrize("options", [{}, {"is_import": True}])
+    def test_add_triples_route_requires_edit_and_delegates(self, monkeypatch, options):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        lookup = MagicMock(return_value={"status": "success", "added_count": 1})
+        required = []
+        monkeypatch.setattr(module.graph, "add_graph_triples_impl", lookup)
+        monkeypatch.setattr(
+            module.perms,
+            "require_permission",
+            lambda *args, **kwargs: required.append(kwargs.get("required")),
+        )
+        items = [
+            {
+                "source": {"term": "企业开办"},
+                "relation": "办理部门",
+                "target": {"term": "市场监督管理局"},
+            }
+        ]
+
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples",
+            headers=_bearer(),
+            json={"type": "terminology", "items": items, **options},
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json()["added_count"] == 1
+        lookup.assert_called_once_with(
+            SERVER_URL, API_KEY, "kb-1", "terminology", items, is_import=options.get("is_import", False)
+        )
+        assert required == ["EDIT"]
+
+    def test_triple_query_route_requires_read_and_forwards_paging(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"ordinary": [], "total_edge_count": 0})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "query_graph_triples_impl", lookup)
+        body = {"group": "ordinary", "page": 4, "page_size": 100}
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/query", headers=_bearer(), json=body,
+        )
+        assert response.status_code == 200 and response.json()["total_edge_count"] == 0
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="READ")
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", **body)
+
+    def test_upstream_reason_and_language_reach_the_http_boundary(self, monkeypatch):
+        from ext_components.aidp.services import aidp_client
+
+        http = MagicMock()
+        http.request.return_value = httpx.Response(
+            400, json={"error": {"code": 1600, "message": "standard term not found"}},
+            request=httpx.Request("POST", SERVER_URL),
+        )
+        monkeypatch.setattr(aidp_client.http_client_manager, "get_sync_client", lambda **kwargs: http)
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", MagicMock())
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples",
+            headers={**_bearer(), "Accept-Language": "zh-CN"},
+            json={"type": "alias", "items": [{"source": {"term": "Power"}, "target": {"alias": "UPS"}}]},
+        )
+        assert response.is_error
+        assert response.json()["message"] == "standard term not found"
+        assert response.json()["details"]["upstream_code"] == 1600
+        assert http.request.call_count == 1
+        assert http.request.call_args.kwargs["headers"]["Accept-Language"] == "zh-CN"
+
+    @pytest.mark.parametrize("path,body", [
+        ("triples/query", {}),
+        ("triples/query", {"group": "mappings", "is_confirmed": False}),
+        ("triples/query", {"group": "ordinary", "relation": "uses"}),
+        ("triples/query", {"group": "ordinary", "page_size": 1001}),
+        ("triples/delete", {"items": []}),
+        ("triples/delete", {"type": "terminology", "items": [
+            {"source": {"term": "A"}, "relation": "contains", "target": {"term": "B"}},
+        ]}),
+        ("triples/delete", {"items": [
+            {"source": {"term": "A"}, "relation": "alias_of", "target": {"term": "B"}},
+        ]}),
+        ("triples", {"type": "alias", "items": [{"source": {"term": "A"}, "target": {"alias": " A "}}]}),
+        ("triples", {"type": "terminology", "items": [{"source": {"term": "A"}, "target": {"alias": "B"}}]}),
+        ("alias-mappings", {"action": "reject", "entity": "A", "standard": "B"}),
+        ("alias-mappings", {"action": "confirm", "items": [{"entity": "A", "standard": "B"}]}),
+        ("alias-mappings", {"action": "edit", "items": [{"entity": "A", "standard": "B"}]}),
+    ])
+    def test_invalid_triple_requests(self, path, body):
+        response = _client().post("/aidp-mgmt/knowledge-bases/kb-1/graph/" + path, headers=_bearer(), json=body)
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize("action", ["edit", "reject"])
+    @pytest.mark.parametrize("suffix", ["", "甲" * 201], ids=["short", "long"])
+    def test_alias_route_requires_edit(self, monkeypatch, action, suffix):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"status": "success", "action": action})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "update_graph_alias_mapping_impl", lookup)
+        item = {"entity": "UPS" + suffix, "standard": "Power" + suffix}
+        if action == "edit":
+            item["new_standard"] = "Backup" + suffix
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings", headers=_bearer(),
+            json={"action": action, "items": [item]},
+        )
+        assert response.status_code == 200
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", action, [item])
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="EDIT")
+
+    def test_delete_accepts_items_only_and_preserves_zero(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"deleted_count": 0})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "delete_graph_triples_impl", lookup)
+        items = [{"source": {"term": "A"}, "relation": "uses", "target": {"term": "B"}}]
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/delete", headers=_bearer(), json={"items": items},
+        )
+        assert response.status_code == 200 and response.json()["deleted_count"] == 0
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="EDIT")
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", items)
+
+    def test_mutations_have_one_batch_limit(self):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+        from pydantic import ValidationError
+
+        term = {"source": {"term": "A"}, "relation": "uses", "target": {"term": "B"}}
+        for model, data, item in [
+            (module.GraphAddTriplesRequest, {"type": "terminology"}, term),
+            (module.GraphDeleteTriplesRequest, {}, term),
+            (module.GraphAliasMappingRequest, {"action": "reject"}, {"entity": "A", "standard": "B"}),
+        ]:
+            assert len(model(**data, items=[item] * 1500).items) == 1500
+            with pytest.raises(ValidationError):
+                model(**data, items=[item] * 1501)

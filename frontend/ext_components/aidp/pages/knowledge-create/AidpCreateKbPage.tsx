@@ -262,9 +262,8 @@ const AidpCreateKbPage: React.FC = () => {
     submittingRef.current = true;
     setValidating(true);
     try {
-      // Step 0 fields are unmounted on step 1. Its values were validated by
-      // goNext() before leaving step 0, so read the preserved store directly
-      // instead of validating fields that are no longer mounted.
+      // Direct creation skips goNext. On step 1 the validated fields are unmounted.
+      if (step === 0) await form.validateFields();
       const values = form.getFieldsValue(true);
       const permission = isUser
         ? "PRIVATE"
@@ -341,8 +340,9 @@ const AidpCreateKbPage: React.FC = () => {
       if (createdId) openCreatedKb(createdId);
     } catch (error) {
       if (scrollToFirstAidpFormError(form, error, { defer: true })) {
-        const fields = (error as { errorFields: { name: (string | number)[] }[] })
-          .errorFields;
+        const fields = (
+          error as { errorFields: { name: (string | number)[] }[] }
+        ).errorFields;
         setInvalidFields(fields.map((field) => String(field.name[0])));
         return;
       }

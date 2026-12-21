@@ -25,10 +25,6 @@ def make_tool(**overrides):
     return IndependentAidpSearchTool(**params)
 
 
-def test_query_and_optional_kds_list_are_exposed_to_the_model():
-    assert set(IndependentAidpSearchTool.inputs) == {"query", "kds_list"}
-
-
 def test_default_tenant_and_fixed_kds_payload():
     tool = make_tool()
     payload = tool._payload("question")
@@ -58,7 +54,7 @@ def test_retries_transient_status_and_uses_bearer(monkeypatch):
     tool._http_client.post.side_effect = responses
     monkeypatch.setattr(retrieval_client.time, "sleep", lambda _: None)
 
-    assert tool._execute_request("question") == []
+    assert tool._execute_request("question").records == []
     assert tool._http_client.post.call_count == 2
     assert tool._http_client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer secret-key"
 
@@ -74,30 +70,44 @@ def test_invalid_response_shape_is_rejected():
 
 
 @pytest.mark.parametrize(
-    ("requested", "expected_used", "expected_ignored", "fallback"),
+    ("requested", "expected_used", "expected_ignored", "rejected"),
     [
         (["kb-1", "kb-2"], ["kb-1", "kb-2"], [], False),
         (["kb-1", "kb-missing"], ["kb-1"], ["kb-missing"], False),
-        (["kb-missing"], ["kb-1", "kb-2"], ["kb-missing"], True),
+        (["kb-missing"], [], ["kb-missing"], True),
     ],
 )
-def test_forward_corrects_requested_scope(requested, expected_used, expected_ignored, fallback):
+def test_forward_corrects_requested_scope(requested, expected_used, expected_ignored, rejected):
     tool = make_tool(kds_list=["kb-1", "kb-2"])
-    tool._execute_request = MagicMock(return_value=[])
+    tool._execute_request = MagicMock(return_value=retrieval_client.FusionSearchResponse([]))
 
     response = json.loads(tool.forward("question", kds_list=requested))
+    assert tool.kds_list == ["kb-1", "kb-2"]
 
-    tool._execute_request.assert_called_once_with("question", expected_used)
+    if expected_used:
+        tool._execute_request.assert_called_once_with("question", expected_used)
+    else:
+        tool._execute_request.assert_not_called()
     if expected_ignored:
         assert "not configured or unavailable" in response["notice"]
         for ignored_kb in expected_ignored:
             assert ignored_kb in response["notice"]
-        if fallback:
-            assert "broadened to all available configured knowledge bases" in response["notice"]
+        if rejected:
+            assert "search was not executed" in response["notice"]
         else:
             assert "remaining available knowledge bases" in response["notice"]
     else:
         assert "Search was executed in the requested knowledge bases" in response["notice"]
+
+
+def test_forward_rejects_more_than_ten_indices_before_retrieval(mocker):
+    tool = make_tool()
+    retrieve = mocker.patch.object(tool, "_execute_request")
+
+    with pytest.raises(ValueError, match="index_names supports up to 10"):
+        tool.forward("question", index_names=[f"kb-{number}" for number in range(11)])
+
+    retrieve.assert_not_called()
 
 
 def test_parse_kds_list_json_string_and_validation():
@@ -200,14 +210,14 @@ def test_process_records_text_chunk_and_failed_builder():
 def test_forward_emits_messages_with_observer():
     tool = make_tool(observer=MagicMock())
     tool._execute_request = MagicMock(
-        return_value=[{"chunk_type": "text", "text": "content", "score": 0.8}]
+        return_value=retrieval_client.FusionSearchResponse([{"chunk_type": "text", "text": "content", "score": 0.8}])
     )
 
     result = json.loads(tool.forward("question"))
 
     assert result["results"][0]["text"] == "content"
     assert tool.record_ops == 2
-    tool.observer.add_message.call_count >= 2
+    assert tool.observer.add_message.call_count >= 2
 
 
 def test_forward_emits_picture_messages_for_images():
@@ -216,13 +226,13 @@ def test_forward_emits_picture_messages_for_images():
         image_url_builder=lambda path: f"/proxy/{path}",
     )
     tool._execute_request = MagicMock(
-        return_value=[{
+        return_value=retrieval_client.FusionSearchResponse([{
             "chunk_type": "image",
             "title": "d",
             "text": "x",
             "file_url": "kb-1/p.png",
             "score": 0.5,
-        }]
+        }])
     )
 
     tool.forward("question")

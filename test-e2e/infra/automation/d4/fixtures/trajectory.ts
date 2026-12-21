@@ -82,6 +82,7 @@ export async function installTrajectoryFixture(
     failCleanupContinuation: false,
     cleanupEmpty: false,
     multiRound: false,
+    shortRoundCount: 0,
     segmentCount: 1,
     schedules: {} as Record<
       string,
@@ -139,7 +140,12 @@ export async function installTrajectoryFixture(
     model: kind === "model" ? "DeepSeek" : null,
     user: "Owner",
     user_id: "owner",
-    attributes: {},
+    attributes:
+      id === "root" || id === "storage"
+        ? { "nexent.core_type": "jiuwen" }
+        : id === "security"
+          ? { "nexent.core_type": "smolagents" }
+          : {},
     source: { trace_id: "native", span_id: id, export_seq: "1" },
     input: body("private preview", false),
     output: body("retention_days: 30"),
@@ -309,7 +315,12 @@ export async function installTrajectoryFixture(
       const owner = url.searchParams.get("target_user_id");
       const recordedRow = {
         ...row,
-        ...(state.multiRound ? { round_count: 2, execution_count: 2 } : {}),
+        ...(state.multiRound || state.shortRoundCount
+          ? {
+              round_count: state.shortRoundCount || 2,
+              execution_count: state.shortRoundCount || 2,
+            }
+          : {}),
         ...(owner === "alternate-owner"
           ? { user_id: owner, user_name: "Alternate Owner" }
           : {}),
@@ -387,6 +398,16 @@ export async function installTrajectoryFixture(
               coverage: { complete: true },
             },
           };
+      if (facet === "models") {
+        data = {
+          items: ["DeepSeek", "Qwen,Plus"].map((id) => ({
+            id,
+            name: id,
+            tenant_id: "tenant",
+          })),
+          next_cursor: null,
+        };
+      }
       if (facet === "users" && facetSearch) {
         data = {
           items: [
@@ -400,6 +421,63 @@ export async function installTrajectoryFixture(
           next_cursor: null,
         };
       }
+    } else if (
+      state.shortRoundCount &&
+      /\/trajectory\/conversations\/[^/]+(?:\/snapshot)?$/.test(path)
+    ) {
+      state.reads.push(url);
+      const snapshot = path.endsWith("/snapshot");
+      const round = Number(
+        snapshot
+          ? url.searchParams.get("trajectory_id")
+          : url.searchParams.get("cursor") || 1,
+      );
+      const empty = round % 2 === 0;
+      const root = {
+        ...makeNode("root", null, "agent", `Round ${round}`),
+        input: body(`Question ${round}`),
+        direct_child_count: 0,
+        model_call_count: 0,
+        tool_call_count: 0,
+      };
+      data = snapshot
+        ? {
+            snapshot_id: `snapshot-${round}`,
+            trajectory_id: String(round),
+            conversation_id: row.conversation_id,
+            nodes: empty ? [] : [root],
+            context_nodes: [],
+            root_node_id: empty ? null : root.id,
+            next_cursor: null,
+            coverage: { complete: !empty },
+            scope: {
+              kind: "execution",
+              complete: true,
+              aggregates: "execution_subtree",
+            },
+          }
+        : {
+            snapshot_id: "conversation-snapshot",
+            conversation_id: row.conversation_id,
+            availability: "available",
+            coverage: { complete: false },
+            active_execution_count: 0,
+            executions: [
+              {
+                trajectory_id: String(round),
+                round_no: round,
+                turn_no: round,
+                root_agent_id: row.root_agent_id,
+                root_agent_version_no: row.root_agent_version_no,
+                root_agent_version_name: null,
+                matches_filters: true,
+                availability: empty ? "partial" : "available",
+                business_status: empty ? "failed" : "completed",
+              },
+            ],
+            next_cursor:
+              round < state.shortRoundCount ? String(round + 1) : null,
+          };
     } else if (/\/trajectory\/conversations\/[^/]+$/.test(path)) {
       state.reads.push(url);
       const archived = path.endsWith(`/${archivedConversationId}`);

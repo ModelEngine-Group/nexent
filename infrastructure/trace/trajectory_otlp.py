@@ -7,7 +7,7 @@ import base64
 import math
 from collections.abc import Mapping, Sequence
 
-from nexent.monitor.local_content import local_content_value
+from nexent.monitor.local_content import is_credential_field, local_content_value
 
 LOCAL_PREFIX = "nexent.local."
 
@@ -33,7 +33,12 @@ def any_value(value):
 
 
 def attributes(values):
-    return [{"key": key, "value": any_value(value)} for key, value in sorted(values.items()) if value is not None]
+    # Check names before OTLP converts them into ordinary string values in KeyValue entries.
+    return [
+        {"key": key, "value": any_value(value)}
+        for key, value in sorted(values.items())
+        if value is not None and not is_credential_field(key.rsplit(".", 1)[-1])
+    ]
 
 
 def span_request(span, *, local_attributes=None):

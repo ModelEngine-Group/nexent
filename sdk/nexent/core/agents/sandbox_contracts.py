@@ -18,6 +18,10 @@ class SandboxBackendUnavailableError(RuntimeError):
     """The selected backend is not implemented; local fallback is forbidden."""
 
 
+class SandboxWorkspaceError(RuntimeError):
+    """Workspace preflight failed before the agent could execute any code."""
+
+
 class SandboxGenerationChangedError(RuntimeError):
     """A borrowed connection no longer represents its original container."""
 

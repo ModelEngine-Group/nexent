@@ -18,6 +18,27 @@ beforeEach(() => {
 });
 
 describe("trajectory HTTP adapter", () => {
+  it("preserves repeated filters and literal punctuation in model names", async () => {
+    await trajectoryService.records({
+      view: "conversation",
+      status: ["success", "cancelled"],
+      model: ["a,b", "model + /?"],
+    });
+    const params = new URL(String(request.mock.calls[0][0]), "http://localhost")
+      .searchParams;
+    expect(params.getAll("status")).toEqual(["success", "cancelled"]);
+    expect(params.getAll("model")).toEqual(["a,b", "model + /?"]);
+    request.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: 0, data: { items: [] } }))
+    );
+    await trajectoryService.records({ status: [], model: [] });
+    const cleared = new URL(
+      String(request.mock.calls[1][0]),
+      "http://localhost"
+    ).searchParams;
+    expect(cleared.has("status") || cleared.has("model")).toBe(false);
+  });
+
   it("uses tenant-scoped GET and PUT for the cleanup policy with cancellation", async () => {
     const signal = new AbortController().signal;
     await trajectoryService.cleanupSchedule("tenant + ?", signal);
