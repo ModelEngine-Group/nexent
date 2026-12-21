@@ -56,6 +56,7 @@ const api = vi.hoisted(() => ({
   analyze: vi.fn(),
   diagnosisHistory: vi.fn(),
   diagnosisDetail: vi.fn(),
+  diagnosisCase: vi.fn(),
   tracePreview: vi.fn(),
   traceImport: vi.fn(),
   push: vi.fn(),
@@ -234,6 +235,10 @@ beforeEach(() => {
   api.analyze.mockClear();
   api.diagnosisHistory.mockReset().mockResolvedValue({ total: 0, items: [] });
   api.diagnosisDetail.mockReset();
+  api.diagnosisCase.mockReset().mockResolvedValue({
+    inputs: { query: "Look up delivery fee" },
+    predict: { answer: "30" },
+  });
   api.candidateAction.mockReset().mockResolvedValue({});
   api.task.mockResolvedValue(task);
   api.candidate.mockClear().mockImplementation(async (id: number) => ({
@@ -929,6 +934,11 @@ it("links to the approved destination when a new workbench skill ships to anothe
       "href",
       expect.stringContaining("/agents/44?versions=1")
     )
+  );
+  expect(screen.queryByText("destination")).toBeNull();
+  expect(screen.getByRole("link", { name: "goChat" })).toHaveAttribute(
+    "href",
+    "/newchat?agent_id=44"
   );
   expect(screen.getByRole("link", { name: "production" })).toHaveAttribute(
     "href",
@@ -1792,6 +1802,7 @@ function savedReport() {
         status: "findings" as const,
         segments: [],
         missing: [],
+        question: "Delivery fee " + (i + 1),
         answer: JSON.stringify({ answer: "30" }),
         reference: "50",
         findings: [
@@ -1939,15 +1950,24 @@ it("opens recent history, keeps page and scroll, groups duplicate problems and s
   fireEvent.click(screen.getByLabelText("boxes"));
   expect(screen.getByLabelText("size")).toBeDisabled();
   expect(screen.getByText("diagnosis.affected 2")).toBeVisible();
+  expect(screen.queryByText(/diagnosis.sources/)).toBeNull();
+  expect(screen.getAllByText("diagnosis.actual")).toHaveLength(4);
+  expect(screen.getAllByText("diagnosis.expected")).toHaveLength(4);
+  expect(screen.getAllByText("diagnosis.cause")).toHaveLength(3);
   for (const index of [2, 4]) {
-    const source = button("diagnosis.cases " + index);
-    const record = document.getElementById(
-      source.getAttribute("aria-controls")!
-    )!;
-    expect(record).not.toHaveAttribute("open");
-    fireEvent.click(source);
-    expect(record).toHaveAttribute("open");
-    expect(record.querySelector("summary")).toHaveFocus();
+    expect(screen.getByText("Delivery fee " + index)).toBeVisible();
+    fireEvent.click(screen.getAllByText(/diagnosis.evidence ·/)[index - 1]);
+    const drawer = await screen.findByRole("dialog");
+    expect(
+      await within(drawer).findByText("Look up delivery fee")
+    ).toBeVisible();
+    expect(api.diagnosisCase).toHaveBeenLastCalledWith(
+      5,
+      index,
+      expect.anything()
+    );
+    fireEvent.click(within(drawer).getByRole("button", { name: /close/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByLabelText("boxes")).toBeChecked();
   }
   expect(screen.getByText("traceStart").closest("button")).toBeEnabled();
@@ -2199,7 +2219,18 @@ it("shows localized rules for a legacy English diagnosis in Chinese without chan
   });
   mount(<TaskView id={5} />);
   expect(await screen.findByText("previousRule")).toBeVisible();
-  expect(screen.getByText("proposedRule")).toBeVisible();
+  expect(
+    screen.queryByText(
+      /Group the invoice amounts|The old skill|Separate currencies|destination/
+    )
+  ).toBeNull();
+  const change = screen.getByText("content");
+  expect(screen.queryByText("after")).toBeNull();
+  fireEvent.click(change);
+  expect(await screen.findByText("before")).toBeVisible();
+  expect(screen.getByText("after").parentElement).toHaveTextContent(
+    "按币种分别汇总"
+  );
   const raw = screen.getByText(/The invoice rule mixes currencies/);
   expect(raw).not.toBeVisible();
   expect(screen.queryByText(/instruction/)).toBeNull();

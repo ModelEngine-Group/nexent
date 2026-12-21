@@ -15,7 +15,7 @@ import {
   Typography,
 } from "antd";
 import Link from "next/link";
-import { ChevronRight, GitCompare } from "lucide-react";
+import { MessageSquare, GitCompare } from "lucide-react";
 import {
   inProgress,
   useEvolutionAccess,
@@ -43,6 +43,8 @@ import type {
 import { Artifacts } from "./Artifacts";
 import {
   Diff,
+  ChangeComparison,
+  ValidationDetails,
   Report,
   Verification,
   ReleaseInfo,
@@ -203,62 +205,36 @@ function HistoryDelta({ id, task }: { id: number; task: EvolutionTask }) {
   ) : null;
 }
 
-function TaskExplanation({
-  lines,
-  excerpt,
-  label,
+function OriginalDiagnosis({
+  text,
+  before,
 }: {
-  lines: [string, string | undefined][];
-  excerpt?: Change["before"];
-  label: string;
+  text: string;
+  before?: Change["before"];
 }) {
   const e = useEvolutionText();
   const { locale } = useEvolutionAccess();
-  const original = lines.filter(([, value]) => value);
-  if (!original.length) return null;
-  const foreign = (text?: string) =>
-    locale === "zh" &&
-    !!text &&
-    /[a-z]{3}/i.test(text) &&
-    !/[一-龥]/.test(text);
-  const render = ([key, value]: [string, string | undefined]) => (
-    <div key={key}>
-      {e(key)} · {value}
-    </div>
-  );
-  const untranslated = original.filter(([, value]) => foreign(value));
-  const rule =
-    typeof excerpt === "string" && /[一-龥]/.test(excerpt)
-      ? excerpt.trim()
-      : "";
+  if (locale !== "zh" || !/[a-z]{3}/i.test(text) || /[一-龥]/.test(text))
+    return <div className="whitespace-pre-wrap break-words">{text}</div>;
   return (
     <>
-      {original.filter(([, value]) => !foreign(value)).map(render)}
-      {!!untranslated.length && (
-        <>
-          {rule && (
-            <div>
-              <strong>{e(label)}</strong>
-              <Typography.Paragraph
-                className="!mb-0 whitespace-pre-wrap break-words"
-                ellipsis={{
-                  rows: 4,
-                  expandable: true,
-                  symbol: e("expandRule"),
-                }}
-              >
-                {rule}
-              </Typography.Paragraph>
-            </div>
-          )}
-          <details>
-            <summary className="cursor-pointer text-[var(--color-brand)]">
-              {e("viewOriginalExplanation")}
-            </summary>
-            {untranslated.map(render)}
-          </details>
-        </>
+      {typeof before === "string" && /[一-龥]/.test(before) && (
+        <div>
+          <strong>{e("previousRule")}</strong>
+          <Typography.Paragraph
+            className="!mb-0 whitespace-pre-wrap break-words"
+            ellipsis={{ rows: 4, expandable: true, symbol: e("expandRule") }}
+          >
+            {before}
+          </Typography.Paragraph>
+        </div>
       )}
+      <details>
+        <summary className="cursor-pointer text-[var(--color-brand)]">
+          {e("viewOriginalExplanation")}
+        </summary>
+        <p>{text}</p>
+      </details>
     </>
   );
 }
@@ -302,6 +278,34 @@ function TaskDetail({
       ? t.agent_id
       : undefined;
   const source = t.source_summary;
+  const workbench = destination
+    ? destination.kind === "workbench_mount"
+    : source?.workbench_version != null && !version;
+  const conversation = destination?.conversation_id ?? source?.conversation_id;
+  const chat = workbench
+    ? access.workbench &&
+      conversation &&
+      "/workbench?conversation_id=" + conversation
+    : access.chat && agentId && "/newchat?agent_id=" + agentId;
+  const diagnosis =
+    a?.diagnosis || t.suggestion?.summary || t.suggestion?.title;
+  const continuation =
+    t.suggestion?.kind === "offline" &&
+    !!t.suggestion.findings?.length &&
+    access.observe &&
+    source?.conversation_id &&
+    source.assistant_message_id &&
+    source.reply_revision
+      ? {
+          findings: t.suggestion.findings,
+          record: {
+            conversation_id: source.conversation_id,
+            assistant_message_id: source.assistant_message_id,
+            reply_revision: source.reply_revision,
+            feedback_revision: source.feedback_revision ?? 0,
+          },
+        }
+      : undefined;
   const rebuild = t.kind === "offline" && t.stop_reason === "runtime_mismatch";
   return (
     <Flex vertical gap={16}>
@@ -327,6 +331,16 @@ function TaskDetail({
           </div>
         </div>
         <Space wrap>
+          {!!chat && (
+            <Link
+              href={chat}
+              title={workbench ? e("openWorkbench") : e("chatLive")}
+              className="inline-flex items-center gap-1 text-[var(--color-brand)]"
+            >
+              <MessageSquare size={15} />
+              {e("goChat")}
+            </Link>
+          )}
           <TaskButtons task={t} />
           {t.kind === "offline" &&
             (rebuild || ["CANCELLED", "NO_IMPROVEMENT"].includes(t.status)) && (
@@ -386,173 +400,125 @@ function TaskDetail({
             }
           />
         )}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {(diagnosis || continuation) && (
         <Card title={e("question")} size="small">
           <Flex vertical gap={8}>
-            {t.suggestion && (
+            {diagnosis && (
+              <OriginalDiagnosis
+                text={diagnosis}
+                before={
+                  c?.delta?.component !== "skill_script" &&
+                  !c?.delta?.restricted
+                    ? c?.delta?.before
+                    : undefined
+                }
+              />
+            )}
+            {continuation && (
               <>
-                {t.suggestion.title && t.suggestion.title !== t.title && (
-                  <strong>{t.suggestion.title}</strong>
-                )}
-                {t.suggestion.summary && (
-                  <Typography.Paragraph
-                    className="!mb-0"
-                    ellipsis={{
-                      rows: 3,
-                      expandable: true,
-                      symbol: e("showMore"),
-                    }}
-                  >
-                    {t.suggestion.summary}
-                  </Typography.Paragraph>
-                )}
-                {t.suggestion.kind === "offline" &&
-                  t.suggestion.findings?.length &&
-                  access.observe &&
-                  source?.conversation_id &&
-                  source.assistant_message_id &&
-                  source.reply_revision && (
-                    <>
-                      <Button onClick={() => setOffline(true)}>
-                        {e("offlineContinue")}
-                      </Button>
-                      {offline && (
-                        <StartTask
-                          onClose={() => setOffline(false)}
-                          seed={{
-                            title: t.title,
-                            objective: t.objective,
-                            agent_id: t.agent_id,
-                            agent_version_no: t.agent_version_no,
-                            trace_sources: [
-                              {
-                                conversation_id: source.conversation_id,
-                                assistant_message_id:
-                                  source.assistant_message_id,
-                                reply_revision: source.reply_revision,
-                                feedback_revision:
-                                  source.feedback_revision ?? 0,
-                              },
-                            ],
-                            issues: t.suggestion.findings.map(
+                <Button onClick={() => setOffline(true)}>
+                  {e("offlineContinue")}
+                </Button>
+                {offline && (
+                  <StartTask
+                    onClose={() => setOffline(false)}
+                    seed={{
+                      title: t.title,
+                      objective: t.objective,
+                      agent_id: t.agent_id,
+                      agent_version_no: t.agent_version_no,
+                      trace_sources: [continuation.record],
+                      issues: continuation.findings.map(
+                        ({
+                          cause,
+                          expected,
+                          verification,
+                          evidence,
+                          counterevidence,
+                        }) => {
+                          const refs = (items: typeof evidence) =>
+                            items.map(
                               ({
-                                cause,
-                                expected,
-                                verification,
-                                evidence,
-                                counterevidence,
-                              }) => {
-                                const refs = (items: typeof evidence) =>
-                                  items.map(
-                                    ({
-                                      trajectory_id,
-                                      node_id,
-                                      span_id,
-                                      trace_id,
-                                    }) => ({
-                                      trajectory_id,
-                                      node_id,
-                                      span_id,
-                                      trace_id,
-                                    })
-                                  );
-                                return {
-                                  cause,
-                                  expected,
-                                  verification,
-                                  evidence: refs(evidence),
-                                  counterevidence: refs(counterevidence),
-                                };
-                              }
-                            ),
-                          }}
-                        />
-                      )}
-                    </>
-                  )}
+                                trajectory_id,
+                                node_id,
+                                span_id,
+                                trace_id,
+                              }) => ({
+                                trajectory_id,
+                                node_id,
+                                span_id,
+                                trace_id,
+                              })
+                            );
+                          return {
+                            cause,
+                            expected,
+                            verification,
+                            evidence: refs(evidence),
+                            counterevidence: refs(counterevidence),
+                          };
+                        }
+                      ),
+                    }}
+                  />
+                )}
               </>
             )}
-            {t.scope_mode && (
-              <Space wrap>
-                {e(t.scope_mode)} ·{" "}
-                {t.resolved_components?.map((k) => (
-                  <Tag key={k}>{e(k)}</Tag>
-                ))}
-              </Space>
-            )}
-            {a?.actual_answer && (
-              <div>
-                {e("answer")} · {a.actual_answer}
-              </div>
-            )}
-            {a?.expected_answer && (
-              <div>
-                {e("expected")} · {a.expected_answer}
-              </div>
-            )}
-            <TaskExplanation
-              label="previousRule"
-              excerpt={
-                c?.delta?.component !== "skill_script"
-                  ? c?.delta?.before
-                  : undefined
-              }
-              lines={[
-                ["diagnosis", a?.diagnosis],
-                ["recommendation", a?.recommended_action],
-              ]}
-            />
-            {!t.stop_reason && <DiagnosticGaps gaps={a?.gaps} />}
           </Flex>
         </Card>
-        <Card title={e("changes")} size="small" loading={current.isLoading}>
+      )}
+      {!t.stop_reason && <DiagnosticGaps gaps={a?.gaps} />}
+      <Card title={e("changes")} size="small" loading={current.isLoading}>
+        {c?.cumulative_diff.length ? (
+          <Collapse
+            key={c.candidate_id}
+            size="small"
+            items={c.cumulative_diff.map((d) => ({
+              key: changeKey(d),
+              label: (
+                <Space wrap>
+                  <strong>{e(d.component)}</strong>
+                  <Typography.Text type="secondary">
+                    {d.name ||
+                      (!d.restricted &&
+                        typeof d.after === "object" &&
+                        d.after?.name) ||
+                      d.field_path}
+                    {d.component.startsWith("tool_") &&
+                      d.component !== "tool_description" &&
+                      d.name &&
+                      " · " + d.field_path}
+                  </Typography.Text>
+                </Space>
+              ),
+              children: (
+                <Flex vertical gap={8}>
+                  <ChangeComparison
+                    change={d}
+                    left={e("before")}
+                    right={e("after")}
+                  />
+                  <Button
+                    className="self-end"
+                    type="link"
+                    size="small"
+                    onClick={() => setOpen({ key: artifactKey(d) })}
+                  >
+                    {e("viewArtifact")}
+                  </Button>
+                </Flex>
+              ),
+            }))}
+          />
+        ) : (
+          <Typography.Text type="secondary">
+            {e(current.error ? "restricted" : "noChange")}
+          </Typography.Text>
+        )}
+      </Card>
+      {!!(validation || c?.reason || a?.report_evaluation_id || release) && (
+        <Card title={e("effect")} size="small">
           <Flex vertical gap={8}>
-            <TaskExplanation
-              label="proposedRule"
-              excerpt={
-                c?.delta?.component !== "skill_script"
-                  ? c?.delta?.after
-                  : undefined
-              }
-              lines={[
-                [
-                  "rationale",
-                  a?.rationale !== t.suggestion?.summary
-                    ? a?.rationale
-                    : undefined,
-                ],
-                [
-                  "outcome",
-                  a?.expected_behavior !== t.suggestion?.summary
-                    ? a?.expected_behavior
-                    : undefined,
-                ],
-              ]}
-            />
-            {c?.cumulative_diff.map((d) => (
-              <button
-                key={changeKey(d)}
-                className="flex cursor-pointer items-center justify-between gap-4 rounded border border-[var(--color-border)] p-3 text-left hover:bg-[var(--color-hover)]"
-                onClick={() => setOpen({ key: artifactKey(d) })}
-              >
-                <strong>{e(d.component)}</strong>
-                <span>
-                  {d.name ||
-                    (typeof d.after === "object" && d.after?.name) ||
-                    d.field_path}
-                </span>
-                <ChevronRight size={16} />
-              </button>
-            ))}
-            {!c && (
-              <Typography.Text type="secondary">
-                {e(current.error ? "restricted" : "noChange")}
-              </Typography.Text>
-            )}
-          </Flex>
-        </Card>
-        {!!(validation || c?.reason || a?.report_evaluation_id) && (
-          <Card title={e("effect")} size="small">
             {validation?.rule_warning && (
               <Alert
                 type="warning"
@@ -567,43 +533,15 @@ function TaskDetail({
               reason={c?.reason}
               reportId={a?.report_evaluation_id}
             />
-          </Card>
-        )}
-        <Card
-          title={e("destination")}
-          size="small"
-          className={
-            !(validation || c?.reason || a?.report_evaluation_id)
-              ? "md:col-span-2"
-              : undefined
-          }
-        >
-          <Flex vertical gap={8}>
-            {version && (
-              <strong>
-                {e("publishedAt")} v{version}
-              </strong>
-            )}
-            {t.production_version != null && agentId === t.agent_id && (
-              <div>
-                {e("live")} v{t.production_version}
-              </div>
-            )}
-            {c?.approved_target && (
-              <div>
-                {e(c.approved_target.kind)} #
-                {c.approved_target.agent_id ??
-                  c.approved_target.conversation_id}
-              </div>
-            )}
-            <ReleaseInfo release={release} source={source} />
+            <ValidationDetails validation={validation} />
+            {release && <ReleaseInfo release={release} source={source} />}
             <Space wrap>
-              {access.agents && !!agentId && (
+              {access.agents && !!agentId && !!version && (
                 <Link href={"/agents/" + agentId + "?versions=1"}>
                   {e("versions")}
                 </Link>
               )}
-              {access.observe && !!agentId && version && (
+              {access.observe && !!agentId && !!version && (
                 <Link
                   href={
                     "/observability?replies=1&agent_id=" +
@@ -628,7 +566,7 @@ function TaskDetail({
             </Space>
           </Flex>
         </Card>
-      </div>
+      )}
       <Space wrap size={16}>
         <strong>{e("history")}</strong>
         {t.consumed_runs != null &&

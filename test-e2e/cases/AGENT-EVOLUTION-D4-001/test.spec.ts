@@ -308,6 +308,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         report_evaluation_id: cid + 100,
         component: d.component,
         diagnosis_category: "control",
+        diagnosis: "错误地合并了多币种金额",
         recommended_action: "先核对币种",
         rationale: "修改已授权对象",
         expected_behavior: "按币种分别汇总",
@@ -1132,6 +1133,14 @@ sys.stdout.buffer.write(output.getvalue())`,
         await press("关闭");
         await expect(page).toHaveURL(/pending_only=true/);
         await page.getByRole("link", { name: "月报优先诊断" }).click();
+        await expect(page.getByText(/错误地合并了多币种金额/)).toBeVisible();
+        await expect(page.getByText(/先核对币种|修改已授权对象|应用到哪里/)).toHaveCount(0);
+        await expect(page.getByRole("link",{name:"去对话"})).toHaveAttribute("href", /newchat\?agent_id=12$/);
+        const change = page.getByRole("button", {name:/工具说明.*查询流水/});
+        await expect(change).toHaveAttribute("aria-expanded","false");
+        await change.click();
+        await expect(page.getByText("按分返回金额",{exact:true})).toBeVisible();
+        await change.click();
         await press("去审核");
         await expect(tool()).toBeVisible();
         await expect(btn("晋升 C2")).toBeVisible();

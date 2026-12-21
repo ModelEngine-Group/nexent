@@ -197,7 +197,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByText("服务超时")).toHaveCount(0);
     await page.getByRole("button",{name:/查看报告/}).click();
     await expect(page.getByText("服务超时").first()).toBeVisible();
-    await page.getByText("查看原始记录与依据").first().click();
+    await expect(page.getByText("分析来源", {exact:false})).toHaveCount(0);
     await expect(page.getByRole("button", { name: /查看依据.*查询/ }).first()).toBeVisible();
     await expect(page.getByText("技术详情")).toHaveCount(0);
     await expect(page.getByText("更多分析与验证建议")).toHaveCount(0);
@@ -222,15 +222,19 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await page.getByRole("button", { name: "历史任务" }).click();
     await expect(page.getByRole("link", { name: /未改善/ })).toHaveAttribute("href", /evolution\/45$/);
     await expect(page.getByRole("link", { name: /演进失败/ })).toHaveAttribute("href", /evolution\/44$/);
-    await page.getByText("实际结果").first().click();
+    await page.getByText("实际回答").first().click();
     await expect(page.getByRole("link", { name: /未改善|演进失败/ })).toHaveCount(0);
     await expect(page.getByText("member_harness")).toHaveCount(0);
     const local = await page.evaluate(() => new Date("2026-12-18T02:54:33Z").toLocaleString());
     await expect(page.getByText(local, {exact:false})).toBeVisible();
-    await expect(page.getByText("实际结果").first()).toBeVisible();
+    for (const name of ["用户问题", "实际回答", "预期结果", "失败原因"]) {
+      await expect(page.getByText(name, {exact:true})).toHaveCount(2);
+    }
+    await expect(page.getByText("第2题",{exact:true})).toHaveCount(1);
+    await expect(page.getByText("基数错误",{exact:true})).toBeVisible();
+    await expect(page.getByText(/分析来源/)).toHaveCount(0);
     await page.getByRole("checkbox",{name:"门槛错误"}).check();
-    await page.getByRole("button",{name:/第2题 · 评测题 2/}).click();
-    await expect(page.getByText("输入 · 第2题")).toBeVisible();
+    await expect(page.getByRole("button",{name:/查看依据.*评测题/})).toHaveCount(2);
     await expect(page.getByRole("checkbox",{name:"门槛错误"})).toBeChecked();
     await page.getByRole("checkbox",{name:"基数错误"}).check();
     await expect(page.getByText("已选问题 2")).toBeVisible();

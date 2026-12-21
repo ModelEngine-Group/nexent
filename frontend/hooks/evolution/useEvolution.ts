@@ -33,6 +33,7 @@ export function useEvolutionAccess() {
       isAuthzReady &&
       canAccessRoute("/observability") &&
       hasRole(user, "SU", "OPS"),
+    chat: isAuthzReady && canAccessRoute("/newchat"),
     agents: isAuthzReady && canAccessRoute("/agents"),
     skills: isAuthzReady && canAccessRoute("/resource-space"),
     workbench: isAuthzReady && canAccessRoute("/workbench"),

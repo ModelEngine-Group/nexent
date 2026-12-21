@@ -101,14 +101,16 @@ export function Step(props: { reference: StepReference; close: () => void }) {
 }
 
 type Item = DiagnosisReport["items"][number];
-function Source({
+function RecordComparison({
   item,
-  index,
+  issue,
+  ids,
   title,
   locate,
 }: {
   item: Item;
-  index: number;
+  issue?: DiagnosisFinding;
+  ids: string[];
   title?: string;
   locate: (ref: StepReference) => void;
 }) {
@@ -116,72 +118,86 @@ function Source({
   const label = (key: string) => t("diagnosis." + key);
   const access = useEvolutionAccess();
   const evaluation = "agent_evaluation_id" in item.source;
+  const question = readable(item.question);
+  const answer = readable(item.answer);
+  const expected = readable(item.reference) || readable(issue?.expected);
   return (
-    <div className="min-w-0 break-words rounded-base border border-[var(--color-border)] p-3">
-      <Flex wrap gap="small" align="center">
-        <strong>
-          {title ||
-            item.title ||
-            (evaluation ? label("caseLabel") : label("session")) +
-              " " +
-              (index + 1)}
-        </strong>
-        <Tag>{label(item.status)}</Tag>
-        {item.missing.map((m) => (
-          <Typography.Text key={m}>
-            {[
-              "evaluation_material",
-              "execution_steps",
-              "incomplete_capture",
-              "analysis_failed",
-              "invalid_conclusion",
-              "inconsistent_conclusion",
-              "invalid_inspection",
-              "unknown_configuration",
-              "unknown_evidence",
-              "missing_evidence_required",
-              "source_unavailable",
-            ].includes(m)
-              ? label(m)
-              : m}
-          </Typography.Text>
-        ))}
-      </Flex>
-      {item.findings.length > 0 && (
-        <details id={"diagnosis-record-" + index} className="mt-2">
-          <summary className="cursor-pointer text-[var(--color-brand)]">
-            {label("original")}
-          </summary>
-          {item.question && (
-            <p>
-              {label("input")} · {readable(item.question)}
-            </p>
-          )}
-          {item.answer && (
-            <p>
-              {label("output")} · {readable(item.answer)}
-            </p>
-          )}
-          {item.findings.flatMap((issue) =>
-            [issue.evidence, issue.counterevidence].map((refs, k) =>
-              refs.map((ref, i) => (
-                <Button
-                  key={[issue.id, k, i].join("-")}
-                  size="small"
-                  type="link"
-                  disabled={evaluation ? !access.evaluation : !access.observe}
-                  onClick={() => locate(ref)}
-                >
-                  {label(k ? "counterevidence" : "evidence")} ·{" "}
-                  {ref.name || label("caseLabel")} {i + 1}{" "}
-                  {ref.recovered_by && label("recovered")}
-                </Button>
-              ))
-            )
-          )}
-        </details>
+    <Flex vertical gap={8} className="min-w-0 break-words">
+      {!question && (item.title || title) && (
+        <strong>{item.title || title}</strong>
       )}
-    </div>
+      {question && (
+        <div className="flex items-baseline gap-3">
+          <strong className="shrink-0">{label("question")}</strong>
+          <span className="whitespace-pre-wrap">{question}</span>
+        </div>
+      )}
+      {issue && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="min-w-0 rounded-base bg-[var(--color-error-subtler)] px-3 py-2">
+            <strong className="text-[var(--color-error)]">
+              {label("actual")}
+            </strong>
+            <p className="mt-1 whitespace-pre-wrap">
+              {answer || label("notRecorded")}
+            </p>
+          </div>
+          <div className="min-w-0 rounded-base bg-[var(--color-success-subtler)] px-3 py-2">
+            <strong className="text-[var(--color-success-bold)]">
+              {label("expected")}
+            </strong>
+            <p className="mt-1 whitespace-pre-wrap">
+              {expected || label("notRecorded")}
+            </p>
+          </div>
+        </div>
+      )}
+      {(!issue || !!item.missing.length) && (
+        <Flex wrap gap="small">
+          {!issue && <Tag>{label(item.status)}</Tag>}
+          {item.missing.map((m) => (
+            <Typography.Text key={m}>
+              {[
+                "evaluation_material",
+                "execution_steps",
+                "incomplete_capture",
+                "analysis_failed",
+                "invalid_conclusion",
+                "inconsistent_conclusion",
+                "invalid_inspection",
+                "unknown_configuration",
+                "unknown_evidence",
+                "missing_evidence_required",
+                "source_unavailable",
+              ].includes(m)
+                ? label(m)
+                : m}
+            </Typography.Text>
+          ))}
+        </Flex>
+      )}
+      {item.findings
+        .filter((f) => ids.includes(f.id))
+        .flatMap((finding) =>
+          [finding.evidence, finding.counterevidence].flatMap((refs, k) =>
+            refs.map((ref, i) => (
+              <Button
+                key={[finding.id, k, i].join("-")}
+                className="self-start !px-0"
+                size="small"
+                type="link"
+                disabled={evaluation ? !access.evaluation : !access.observe}
+                onClick={() => locate(ref)}
+              >
+                {label(k ? "counterevidence" : "evidence")} ·{" "}
+                {ref.name || label(evaluation ? "caseLabel" : "executions")}
+                {refs.length > 1 && " " + (i + 1)}
+                {ref.recovered_by && " · " + label("recovered")}
+              </Button>
+            ))
+          )
+        )}
+    </Flex>
   );
 }
 
@@ -281,32 +297,13 @@ export function DiagnosisResults({
     onSelect(ids.every((id) => selected.includes(id)) ? [] : ids);
   }
   const data = report.items;
-  function sourceButton(item: Item, title?: string) {
-    const id = "diagnosis-record-" + data.indexOf(item);
-    return (
-      <button
-        key={id}
-        type="button"
-        aria-controls={id}
-        className="cursor-pointer text-start text-[var(--color-brand)] hover:underline"
-        onClick={() => {
-          const record = document.getElementById(id) as HTMLDetailsElement;
-          record.open = true;
-          record.querySelector("summary")?.focus({ preventScroll: true });
-          record.scrollIntoView({ block: "nearest" });
-        }}
-      >
-        {title}
-      </button>
-    );
-  }
   const affected = data.filter((item) => item.findings.length).length;
   const withoutFindings = data.filter(
     (item) => item.status === "no_findings"
   ).length;
   return (
     <>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pe-1">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pe-1 [&>*]:shrink-0">
         <Flex wrap gap="small" align="center">
           <strong>{label("conclusion")}</strong>
           {all.length ? (
@@ -350,18 +347,20 @@ export function DiagnosisResults({
         {!access.center && all.length > 0 && (
           <Alert type="info" title={label("readOnly")} />
         )}
-        {all.map(({ issue, items, ids, target: key, tasks }) => {
+        {all.map(({ issue, items, ids, target: key, tasks }, index) => {
           const checked = chosen.some((g) => g.issue === issue);
           const mixed = !!target && key !== target;
           const title = summary(issue, items[0], zh);
-          const translated = title !== readable(issue.phenomenon);
-          const reason = report.evaluation ? "" : readable(issue.cause);
-          const result = readable(items[0].answer);
+          const phenomenon = readable(issue.phenomenon);
+          // Evaluation cause is a category code. Its business explanation is in the summary.
+          const evaluation = "agent_evaluation_id" in items[0].source;
+          const reason = evaluation
+            ? phenomenon
+            : [
+                ...new Set([phenomenon, readable(issue.cause)].filter(Boolean)),
+              ].join("\n");
           const proposal =
-            issue.suggestion || (report.evaluation && issue.verification);
-          const issueTargets = items.map((it) =>
-            titles?.get(sourceName(it.source))
-          );
+            issue.suggestion || (evaluation && issue.verification);
           const name =
             items[0].agent_name ||
             (report.agents?.length === 1 ? report.agents[0] : "");
@@ -375,9 +374,10 @@ export function DiagnosisResults({
               }}
             >
               <Flex vertical gap={8}>
-                <Flex justify="space-between" align="start" gap="small" wrap>
+                <Flex justify="space-between" align="center" gap="small" wrap>
                   <Checkbox
                     className="min-w-0 flex-1"
+                    aria-label={title}
                     disabled={!access.center || !!issue.blocked || mixed}
                     checked={checked}
                     onChange={() =>
@@ -388,26 +388,21 @@ export function DiagnosisResults({
                       )
                     }
                   >
-                    <strong>{title}</strong>
+                    <strong>
+                      {label("issue")} {index + 1}
+                    </strong>
+                    {targets.length > 1 && (
+                      <span className="ms-2 text-[var(--color-text-secondary)]">
+                        {[
+                          name,
+                          issue.agent_version_no &&
+                            "v" + issue.agent_version_no,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    )}
                   </Checkbox>
-                  {issue.blocked ? (
-                    <Tag>{label(issue.blocked)}</Tag>
-                  ) : !tasks.length ? (
-                    <Tag>{label("pending")}</Tag>
-                  ) : null}
-                  {access.center && tasks.length > 0 && (
-                    <TaskLinks tasks={tasks} />
-                  )}
-                </Flex>
-                <Flex gap="small" wrap align="center">
-                  <Typography.Text type="secondary">
-                    {[
-                      name,
-                      issue.agent_version_no && "v" + issue.agent_version_no,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Typography.Text>
                   {targets.length > 1 && !issue.blocked && !mixed && (
                     <Button
                       type="link"
@@ -417,55 +412,37 @@ export function DiagnosisResults({
                       {label("allVersion")}
                     </Button>
                   )}
-                  {items.length === 1 && result && (
-                    <span>
-                      {label("actual")} <strong>{result.slice(0, 150)}</strong>
-                    </span>
-                  )}
-                  {(issue.expected ||
-                    (items.length === 1 && items[0].reference)) && (
-                    <span>
-                      {label("expected")}{" "}
-                      <strong>
-                        {readable(issue.expected || items[0].reference).slice(
-                          0,
-                          200
-                        )}
-                      </strong>
-                    </span>
+                  {issue.blocked ? (
+                    <Tag>{label(issue.blocked)}</Tag>
+                  ) : !tasks.length ? (
+                    <Tag>{label("pending")}</Tag>
+                  ) : null}
+                  {access.center && tasks.length > 0 && (
+                    <TaskLinks tasks={tasks} />
                   )}
                 </Flex>
-                {items.length > 1 &&
-                  items.map(
-                    (item, index) =>
-                      (item.answer || item.reference) && (
-                        <div key={sourceName(item.source)}>
-                          {sourceButton(item, issueTargets[index])}
-                          {" · "}
-                          {item.answer && (
-                            <span>
-                              {label("actual")}{" "}
-                              {readable(item.answer).slice(0, 150)}
-                            </span>
-                          )}
-                          {item.reference && (
-                            <span>
-                              {" · "}
-                              {label("expected")}{" "}
-                              {readable(item.reference).slice(0, 150)}
-                            </span>
-                          )}
-                        </div>
-                      )
-                  )}
-                {reason && (
+                {items.map((item) => (
+                  <RecordComparison
+                    key={sourceName(item.source)}
+                    item={item}
+                    issue={issue}
+                    ids={ids}
+                    title={titles?.get(sourceName(item.source))}
+                    locate={onLocate}
+                  />
+                ))}
+                <div className="border-t border-[var(--color-border)] pt-2">
+                  <strong>{label("cause")}</strong>
+                  <p className="mt-1 whitespace-pre-wrap">
+                    {reason || label("notRecorded")}
+                  </p>
+                </div>
+                {proposal && title === phenomenon && (
                   <div>
-                    <strong>{label("cause")}</strong>　{reason}
-                  </div>
-                )}
-                {proposal && !translated && (
-                  <div>
-                    <strong>{label("suggestion")}</strong>　{readable(proposal)}
+                    <strong>{label("suggestion")}</strong>
+                    <p className="mt-1 whitespace-pre-wrap">
+                      {readable(proposal)}
+                    </p>
                   </div>
                 )}
                 {issue.blocked === "manual" && (
@@ -473,30 +450,22 @@ export function DiagnosisResults({
                     {label("manualReason")}
                   </Typography.Text>
                 )}
-                <Flex wrap gap={6}>
-                  {issueTargets.map((title, j) =>
-                    items.length > 1 && (items[j].answer || items[j].reference)
-                      ? null
-                      : sourceButton(items[j], title)
-                  )}
-                </Flex>
               </Flex>
             </Card>
           );
         })}
-        <strong className="block">
-          {label("sources")} ({data.length})
-        </strong>
-        {data.map((item, i) => (
-          <div key={sourceName(item.source)}>
-            <Source
-              item={item}
-              index={i}
-              title={titles?.get(sourceName(item.source))}
-              locate={onLocate}
-            />
-          </div>
-        ))}
+        {data
+          .filter((item) => !item.findings.length)
+          .map((item) => (
+            <Card key={sourceName(item.source)} size="small">
+              <RecordComparison
+                item={item}
+                ids={[]}
+                title={titles?.get(sourceName(item.source))}
+                locate={onLocate}
+              />
+            </Card>
+          ))}
       </div>
       <Flex
         align="center"

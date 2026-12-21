@@ -1,6 +1,15 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { Alert, Card, Descriptions, Flex, Tag, Typography, Space } from "antd";
+import {
+  Alert,
+  Card,
+  Collapse,
+  Descriptions,
+  Flex,
+  Tag,
+  Typography,
+  Space,
+} from "antd";
 import Link from "next/link";
 import {
   useEvolutionAccess,
@@ -120,6 +129,51 @@ export function ReleaseInfo({
           </Link>
         )}
       </Space>
+    </Flex>
+  );
+}
+
+export function ValidationDetails({
+  validation: v,
+}: {
+  validation?: Validation;
+}) {
+  const e = useEvolutionText();
+  if (!v?.case_changes?.length && !v?.evidence?.length) return null;
+  return (
+    <Flex vertical gap={8}>
+      {!!v?.case_changes?.length && (
+        <Collapse
+          size="small"
+          items={[
+            {
+              key: "cases",
+              label: e("caseScores"),
+              children: v.case_changes.map((x) => (
+                <div key={x.case_id}>
+                  #{x.case_id} · {x.before ?? "—"} → {x.after ?? "—"}{" "}
+                  <Tag>
+                    {x.passed == null
+                      ? "—"
+                      : e(x.passed ? "passed" : "notPassed")}
+                  </Tag>
+                </div>
+              )),
+            },
+          ]}
+        />
+      )}
+      {!!v?.evidence?.length && (
+        <Collapse
+          items={[
+            {
+              key: "evidence",
+              label: e("evidence"),
+              children: <CaseEvidence rows={v.evidence} />,
+            },
+          ]}
+        />
+      )}
     </Flex>
   );
 }
@@ -423,39 +477,51 @@ export function Diff({
               </Space>
             }
           >
-            {d.component === "new_skill" && d.before == null ? (
-              <VersionValue
-                value={d.restricted ? undefined : d.after}
-                other={d.before}
-                side="new"
-              />
-            ) : (
-              <div className="grid grid-cols-2 gap-4">
-                <div className="min-w-0">
-                  <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
-                    {left}
-                  </div>
-                  <VersionValue
-                    value={d.restricted ? undefined : d.before}
-                    other={d.after}
-                    side="old"
-                  />
-                </div>
-                <div className="min-w-0 border-l border-[var(--color-border)] pl-4">
-                  <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
-                    {right}
-                  </div>
-                  <VersionValue
-                    value={d.restricted ? undefined : d.after}
-                    other={d.before}
-                    side="new"
-                  />
-                </div>
-              </div>
-            )}
+            <ChangeComparison change={d} left={left} right={right} />
           </Card>
         );
       })}
     </Flex>
+  );
+}
+
+export function ChangeComparison({
+  change: d,
+  left,
+  right,
+}: {
+  change: Change;
+  left: string;
+  right: string;
+}) {
+  return d.component === "new_skill" && d.before == null ? (
+    <VersionValue
+      value={d.restricted ? undefined : d.after}
+      other={d.before}
+      side="new"
+    />
+  ) : (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="min-w-0">
+        <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
+          {left}
+        </div>
+        <VersionValue
+          value={d.restricted ? undefined : d.before}
+          other={d.after}
+          side="old"
+        />
+      </div>
+      <div className="min-w-0 border-[var(--color-border)] md:border-l md:pl-4">
+        <div className="mb-2 text-xs text-[var(--color-text-secondary)]">
+          {right}
+        </div>
+        <VersionValue
+          value={d.restricted ? undefined : d.after}
+          other={d.before}
+          side="new"
+        />
+      </div>
+    </div>
   );
 }

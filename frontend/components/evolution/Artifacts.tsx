@@ -20,7 +20,7 @@ import { artifactKey, changeKey } from "@/lib/evolution";
 import { CandidateActions } from "./CandidateActions";
 import {
   Diff,
-  CaseEvidence,
+  ValidationDetails,
   Verification,
   ReleaseInfo,
   EvaluationScope,
@@ -184,40 +184,9 @@ export function Artifacts(props: ArtifactProps) {
                 {v.from_baseline.improvements?.length ?? "—"} ·{" "}
                 {e("regressions")} {v.from_baseline.regressions?.length ?? "—"}
               </span>
-              {!!v.case_changes?.length && (
-                <Collapse
-                  size="small"
-                  items={[
-                    {
-                      key: "cases",
-                      label: e("caseScores"),
-                      children: v.case_changes.map((x) => (
-                        <div key={x.case_id}>
-                          #{x.case_id} · {x.before ?? "—"} → {x.after ?? "—"}{" "}
-                          <Tag>
-                            {x.passed == null
-                              ? "—"
-                              : e(x.passed ? "passed" : "notPassed")}
-                          </Tag>
-                        </div>
-                      )),
-                    },
-                  ]}
-                />
-              )}
             </Flex>
           )}
-          {!!v?.evidence?.length && (
-            <Collapse
-              items={[
-                {
-                  key: "evidence",
-                  label: e("evidence"),
-                  children: <CaseEvidence rows={v.evidence} />,
-                },
-              ]}
-            />
-          )}
+          <ValidationDetails validation={v} />
           <ReleaseInfo
             release={c.release ?? t.release}
             source={t.source_summary}
