@@ -212,6 +212,29 @@ def _compute_case_average_score(score: Any) -> float:
     return sum(vals) / len(vals) if vals else 0.0
 
 
+def _summarize_judge_failures(score: Any, reason: Any) -> str:
+    """Summarize judge-evaluation failures (``None`` scores) for the case row.
+
+    ``_call_one_llm_evaluator`` records a failed judge evaluation as a ``None``
+    score with a ``"Judge evaluation failed: ..."`` reason.  This helper turns
+    those entries into one explicit ``error_message`` (``"<name> (<reason>)"``
+    per failed evaluator) so a broken judge can be told apart from a genuinely
+    low score.  Returns an empty string when every evaluator produced a
+    numeric score.  The message is clamped to keep the row write small.
+    """
+    if not isinstance(score, dict):
+        return ""
+    reason_map = reason if isinstance(reason, dict) else {}
+    failed = [
+        f"{name} ({reason_map.get(name, 'judge produced no score')})"
+        for name, value in score.items()
+        if value is None
+    ]
+    if not failed:
+        return ""
+    return ("Judge evaluation failed: " + "; ".join(failed))[:2000]
+
+
 def _execute_single_case(
     tenant_id: str,
     user_id: str,
@@ -238,12 +261,16 @@ def _execute_single_case(
        rows already loaded for this run (one-time map per case, zero DB calls
        here).  Names missing from the map fall back to ``DEFAULT_PASS_THRESHOLD``
        inside ``_is_all_pass``.
-    4. Write COMPLETED + score + pass_status + predict + reason back to the
+    4. Judge-failure guard: when any LLM judge failed to produce a usable
+       verdict (``None`` score), write the case FAILED with an explicit
+       ``error_message`` instead of a fake zero-score COMPLETED row that is
+       indistinguishable from a poor answer.
+    5. Write COMPLETED + score + pass_status + predict + reason back to the
        case row.  The score dict is passed RAW to SQLAlchemy because the
        column type is JSONB – ``json.dumps(score)`` before would store a
        JSON *string* inside JSONB and break every ``isinstance(score, dict)``
        downstream;  that bug is explicitly documented here to prevent regressions.
-    5. Return ``(average_score, answer_text, events)`` — the average is
+    6. Return ``(average_score, answer_text, events)`` — the average is
        consumed by the run-iteration wrapper for multi-turn session history
        and final overall score.
 
@@ -293,6 +320,33 @@ def _execute_single_case(
         # ``_build_evaluator_thresholds`` so the same map can be reused by the
         # analysis-report path).
         thresholds = _build_evaluator_thresholds(evaluators)
+
+        judge_failure = _summarize_judge_failures(score, reason)
+        if judge_failure:
+            # A failed judge (None score) leaves the case without a
+            # trustworthy verdict; the row must say WHY it failed instead of
+            # storing a silent zero that reads as a bad answer.
+            logger.warning(
+                "Evaluation case judge failure run_id=%s case_id=%s tenant=%s agent_id=%s judge_model=%s: %s",
+                run.get("agent_evaluation_id"),
+                case_id,
+                tenant_id,
+                agent_id,
+                judge_model_id,
+                judge_failure,
+            )
+            update_agent_evaluation_case_result(
+                agent_evaluation_case_id=case_id,
+                tenant_id=tenant_id,
+                status=EvalCaseStatus.FAILED,
+                predict=predict,
+                score=score,
+                pass_status=EvalPassStatus.FAIL,
+                error_message=judge_failure,
+                reason=str(json.dumps(reason) if isinstance(reason, dict) else reason),
+                updated_by=user_id,
+            )
+            return 0.0, answer_text, events
 
         # CRITICAL: do NOT json.dumps(score).  agent_evaluation_case_t.score
         # is JSONB and SQLAlchemy serialises Python dicts for us.  Pre-

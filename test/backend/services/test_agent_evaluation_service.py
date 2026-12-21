@@ -1251,6 +1251,36 @@ def test_execute_agent_evaluation_run_case_exception_marks_failed(service_module
     assert len(failed_updates) == 2
 
 
+def test_execute_agent_evaluation_run_judge_failure_marks_case_failed(service_module):
+    """A None (judge-failure) score must write a FAILED case row naming the
+    broken judge, not a zero-score COMPLETED row that reads as a bad answer."""
+    from contracts.evaluation import EvalPassStatus
+
+    cases = [_make_exec_case(1)]
+    scorer = _wire_executor_dependencies(service_module, cases)
+    scorer.return_value = (
+        {"eval-a": None},
+        {"eval-a": "Judge evaluation failed: no JSON object found in response"},
+    )
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    failed_updates = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed_updates) == 1
+    kwargs = failed_updates[0].kwargs
+    assert kwargs["pass_status"] == EvalPassStatus.FAIL
+    assert kwargs["score"] == {"eval-a": None}
+    assert "eval-a" in kwargs["error_message"]
+    assert "no JSON object found in response" in kwargs["error_message"]
+    # The judge failed, but the run itself still finishes.
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == "COMPLETED"
+
+
 def test_execute_agent_evaluation_run_top_level_error_marks_run_failed(service_module):
     """An exception raised before the loop starts must transition the run FAILED."""
     _wire_full_db_module(service_module)
@@ -1325,17 +1355,19 @@ class TestGenerateFriendlyErrorMessage:
 
 # ---------------------------------------------------------------------------
 # ``_call_one_llm_evaluator`` — defensive parsing of judge LLM responses.
-# Empty / invalid JSON / non-object / bad score must yield a 0-score result
-# instead of letting json.loads blow up the whole case run.
+# A reply that yields no usable verdict (empty, no JSON object, missing or
+# invalid score, out-of-range score) records a judge-evaluation *failure*:
+# score None + a "Judge evaluation failed: ..." reason, instead of a fake
+# zero that is indistinguishable from a genuinely bad answer.
 # ---------------------------------------------------------------------------
 
 
-def _call_evaluator(service_module, response):
+def _call_evaluator(service_module, response, ev=None):
     bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value=response))
     bind_import_attribute(service_module, '_build_evaluator_prompt', MagicMock(return_value='prompt'))
     return service_module._call_one_llm_evaluator(
         eid=1,
-        ev={"name": "judge-a"},
+        ev=ev or {"name": "judge-a"},
         judge_system_prompt="sys",
         tenant_id="t1",
         query="q",
@@ -1354,29 +1386,74 @@ def test_call_one_llm_evaluator_happy_path(service_module):
     assert result == (1, "judge-a", 0.8, "ok")
 
 
-def test_call_one_llm_evaluator_empty_response_returns_zero(service_module):
+def test_call_one_llm_evaluator_recovers_fenced_json(service_module):
+    fenced = "Here you go:\n```json\n{\"score\": 0.7, \"reason\": \"ok\"}\n```\nhope it helps"
+    assert _call_evaluator(service_module, fenced) == (1, "judge-a", 0.7, "ok")
+
+
+def test_call_one_llm_evaluator_recovers_prose_wrapped_json(service_module):
+    prose = 'Result: {"score": 0.9, "reason": "good"} — done.'
+    assert _call_evaluator(service_module, prose) == (1, "judge-a", 0.9, "good")
+
+
+def test_call_one_llm_evaluator_accepts_numeric_string_score(service_module):
+    # Backward compatibility: a quoted numeric score still converts.
+    assert _call_evaluator(service_module, '{"score": "0.8"}') == (1, "judge-a", 0.8, "")
+
+
+def test_call_one_llm_evaluator_empty_response_fails(service_module):
     for response in (None, "", "   "):
         result = _call_evaluator(service_module, response)
-        assert result[:3] == (1, "judge-a", 0.0)
+        assert result[:3] == (1, "judge-a", None)
+        assert result[3].startswith("Judge evaluation failed:")
         assert "empty response" in result[3]
 
 
-def test_call_one_llm_evaluator_invalid_json_returns_zero(service_module):
-    result = _call_evaluator(service_module, "not json")
-    assert result[:3] == (1, "judge-a", 0.0)
-    assert "invalid JSON" in result[3]
+def test_call_one_llm_evaluator_no_json_object_fails(service_module):
+    for response in ("not json", "[1, 2]", '{"score": 0.5', '{"score": "broken'):
+        result = _call_evaluator(service_module, response)
+        assert result[:3] == (1, "judge-a", None)
+        assert result[3].startswith("Judge evaluation failed:")
+        assert "no JSON object" in result[3]
 
 
-def test_call_one_llm_evaluator_non_object_returns_zero(service_module):
-    result = _call_evaluator(service_module, "[1, 2]")
-    assert result[:3] == (1, "judge-a", 0.0)
-    assert "not a JSON object" in result[3]
+def test_call_one_llm_evaluator_missing_score_field_fails(service_module):
+    result = _call_evaluator(service_module, '{"reason": "forgot the score"}')
+    assert result[:3] == (1, "judge-a", None)
+    assert "no 'score' field" in result[3]
 
 
-def test_call_one_llm_evaluator_non_numeric_score_returns_zero(service_module):
-    for payload in ('{"score": "high"}', '{"score": null}'):
+def test_call_one_llm_evaluator_non_numeric_score_fails(service_module):
+    for payload in ('{"score": "high"}', '{"score": null}', '{"score": true}'):
         result = _call_evaluator(service_module, payload)
-        assert result == (1, "judge-a", 0.0, "")
+        assert result[:3] == (1, "judge-a", None)
+        assert result[3].startswith("Judge evaluation failed:")
+
+
+def test_call_one_llm_evaluator_non_finite_score_fails(service_module):
+    for payload in ('{"score": NaN}', '{"score": Infinity}', '{"score": -Infinity}'):
+        result = _call_evaluator(service_module, payload)
+        assert result[:3] == (1, "judge-a", None)
+        assert "not a finite number" in result[3]
+
+
+def test_call_one_llm_evaluator_out_of_range_score_fails(service_module):
+    result = _call_evaluator(service_module, '{"score": 95, "reason": "ok"}')
+    assert result[:3] == (1, "judge-a", None)
+    assert "outside evaluator range [0.0, 1.0]" in result[3]
+
+
+def test_call_one_llm_evaluator_range_bounds_are_inclusive(service_module):
+    assert _call_evaluator(service_module, '{"score": 1.0}') == (1, "judge-a", 1.0, "")
+    assert _call_evaluator(service_module, '{"score": 0}') == (1, "judge-a", 0.0, "")
+
+
+def test_call_one_llm_evaluator_custom_evaluator_range(service_module):
+    ev = {"name": "judge-100", "score_range_min": 0, "score_range_max": 100}
+    assert _call_evaluator(service_module, '{"score": 90}', ev=ev) == (1, "judge-100", 90.0, "")
+    out = _call_evaluator(service_module, '{"score": 105}', ev=ev)
+    assert out[:3] == (1, "judge-100", None)
+    assert "outside evaluator range [0.0, 100.0]" in out[3]
 
 
 # ---------------------------------------------------------------------------
@@ -1449,6 +1526,20 @@ class TestValidateCodeEvaluator:
         monkeypatch.setitem(sys.modules, "inspect", _FakeInspect())
         # Must not raise even though the signature cannot be introspected.
         service_module.validate_code_evaluator(_valid_evaluator_code())
+
+
+def test_run_code_evaluators_non_finite_score_is_evaluator_error(service_module):
+    """A code evaluator returning NaN must degrade to an evaluator error
+    instead of crashing the JSONB case write."""
+    code = (
+        "def evaluate(query, expected, actual, runtime_events, **kwargs):\n"
+        "    return {'score': float('nan'), 'reason': 'nan'}\n"
+    )
+    scores, reasons = service_module._run_code_evaluators(
+        {1: {"name": "code-eval", "code": code}}, "q", "e", "a", []
+    )
+    assert scores == {"code-eval": 0.0}
+    assert "not a finite number" in reasons["code-eval"]
 
 
 # ---------------------------------------------------------------------------
@@ -2374,11 +2465,11 @@ class TestGenerateAnalysisReportImpl:
         bind_import_attribute(service_module, 'list_agent_evaluation_cases', MagicMock(return_value={'items': [{'agent_evaluation_case_id': 1, 'pass_status': 'pass', 'score': {'judge-a': 0.9}, 'reason': '{}', 'inputs': {'query': 'q1'}, 'predict': {'answer': 'a1'}}, {'agent_evaluation_case_id': 2, 'pass_status': 'fail', 'score': {'judge-a': 0.3}, 'reason': '{"judge-a": "bad"}', 'inputs': {'query': 'q2'}, 'predict': {'answer': 'a2'}}]}))
         bind_import_attribute(service_module, 'get_evaluator', MagicMock(return_value={'name': 'judge-a', 'pass_threshold': 0.8}))
         bind_import_attribute(service_module, 'load_prompt', MagicMock(return_value={'SYSTEM_PROMPT': 'sp'}))
-        bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='{"summary": "ok", "failures": []}'))
+        bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='{"summary": "ok", "top_issues": [], "suggestions": []}'))
         result = service_module.generate_analysis_report_impl(1, "t1", user_id="u1")
         assert result["summary"] == "ok"
         service_module.update_agent_evaluation_analysis_report.assert_called_once_with(
-            1, "t1", {"summary": "ok", "failures": []}
+            1, "t1", {"summary": "ok", "top_issues": [], "suggestions": []}
         )
 
     def test_llm_failure_raises(self, service_module):

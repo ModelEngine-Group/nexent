@@ -8,6 +8,7 @@ from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.constants.constants import MAX_FAILURE_EXAMPLES
 from contracts.evaluation import EvalPassStatus, EvalRunStatus
 from contracts.errors.exceptions import AppException
+from infrastructure.evaluation_scoring import _extract_json_object
 from management.db.evaluation.runs import get_agent_evaluation, list_agent_evaluation_cases, update_agent_evaluation_analysis_report
 from management.db.evaluation.evaluator import get_evaluator
 from management.services.evaluation.common import (
@@ -142,9 +143,12 @@ def _call_analysis_llm_and_parse(
 ) -> dict:
     """Call the analysis LLM and parse the JSON response.
 
-    Raises ``AppException`` with ``AGENT_EVALUATION_ANALYSIS_FAILED`` if the
-    parsed response is not a dict; the caller is responsible for catching
-    and logging the underlying ``Exception`` for observability.
+    Analysis models occasionally wrap the requested JSON object in markdown
+    fences or prose despite the prompt, so the reply goes through the shared
+    tolerant extraction instead of a bare ``json.loads``.  Raises
+    ``AppException`` with ``AGENT_EVALUATION_ANALYSIS_FAILED`` if no JSON
+    object can be recovered; the caller is responsible for catching and
+    logging the underlying ``Exception`` for observability.
     """
     response = invoke_chat_prompt_in_worker(
         model_id=int(run["judge_model_id"]),
@@ -153,9 +157,53 @@ def _call_analysis_llm_and_parse(
         user_id=user_id,
         tenant_id=tenant_id,
     )
-    data = json.loads(response) if isinstance(response, str) else response
+    data = _extract_json_object(response) if isinstance(response, str) else response
     if not isinstance(data, dict):
         raise AppException(ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED)
+    return data
+
+
+def _validate_analysis_report_payload(data: Any) -> dict:
+    """Validate the analysis-report structure before it is persisted.
+
+    The report contract (``analyze_report.yaml`` prompt) is
+    ``{"top_issues": [{"severity", "problem", "detail", "fix"}],
+    "summary": str, "suggestions": [{"action"}]}``.  Malformed shapes used to
+    be stored unvalidated and crashed the run detail page on render; anything
+    that does not match the contract now raises ``AppException`` naming the
+    offending field, so nothing invalid reaches the ``analysis_report`` JSONB
+    column.  ``severity`` / ``detail`` / ``fix`` are content-only fields and
+    stay optional — a missing one degrades rendering, it does not break it.
+    """
+    if not isinstance(data, dict):
+        raise AppException(
+            ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
+            "Analysis report must be a JSON object",
+        )
+    summary = data.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        raise AppException(
+            ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
+            "Analysis report field 'summary' must be a non-empty string",
+        )
+    for field, required_key in (("top_issues", "problem"), ("suggestions", "action")):
+        items = data.get(field)
+        if not isinstance(items, list):
+            raise AppException(
+                ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
+                f"Analysis report field '{field}' must be a list",
+            )
+        for item in items:
+            if not isinstance(item, dict):
+                raise AppException(
+                    ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
+                    f"Analysis report field '{field}' must contain objects",
+                )
+            if not str(item.get(required_key) or "").strip():
+                raise AppException(
+                    ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
+                    f"Analysis report '{field}' entries require a non-empty '{required_key}'",
+                )
     return data
 
 
@@ -279,6 +327,11 @@ def generate_analysis_report_impl(
         logger.exception("Analysis generation stack trace: %s", exc)
         raise AppException(ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED)
 
+    # Structure gate: refuse to persist a report the detail page cannot render.
+    # This check sits OUTSIDE the except above on purpose — its controlled
+    # "Analysis report ..." messages must reach the API verbatim instead of
+    # being collapsed into the generic analysis-failed code.
+    data = _validate_analysis_report_payload(data)
     update_agent_evaluation_analysis_report(agent_evaluation_id, tenant_id, data)
     # Single summary INFO log per regeneration.
     evaluator_count_in_thresholds = len(thresholds)
