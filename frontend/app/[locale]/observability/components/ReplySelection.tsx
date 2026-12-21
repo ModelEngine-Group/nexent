@@ -370,6 +370,7 @@ export function useReplySelection(
   ) => (
     <ConversationRounds
       {...selection}
+      row={row}
       rounds={conversationRounds(row)}
       page={roundPage}
       changePage={changePage}

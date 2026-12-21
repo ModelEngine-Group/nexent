@@ -92,6 +92,23 @@ describe("trajectory HTTP adapter", () => {
     });
     expect(options).toMatchObject({ signal, cache: "no-store" });
   });
+  it("requests the current execution IDs together with the tenant, owner and abort signal", async () => {
+    const signal = new AbortController().signal;
+    await trajectoryService.roundInputs(record, ["run-1", "run-2"], signal);
+    const [url, options] = request.mock.calls[0];
+    const parsed = new URL(String(url), "http://localhost");
+    expect(parsed.pathname).toContain(record.conversation_id);
+    expect(parsed.searchParams.getAll("trajectory_ids")).toEqual([
+      "run-1",
+      "run-2",
+    ]);
+    expect(Object.fromEntries(parsed.searchParams)).toMatchObject({
+      include: "round_inputs",
+      tenant_id: "tenant",
+      target_user_id: "owner",
+    });
+    expect(options).toMatchObject({ signal, cache: "no-store" });
+  });
   it("uses the execution directory's own cursor and forwards cancellation", async () => {
     const signal = new AbortController().signal;
     await trajectoryService.conversation(

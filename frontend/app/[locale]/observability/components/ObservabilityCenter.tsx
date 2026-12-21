@@ -676,7 +676,8 @@ export function ObservabilityCenter({ user }: { user: User }) {
             showExpandColumn: false,
             rowExpandable: (r) =>
               !!r.matched_replies?.length || !!r.independent_executions?.length,
-            expandedRowRender: (row) =>
+            expandedRowRender: (row, _index, _indent, expanded) =>
+              expanded &&
               selection.renderRows(
                 row,
                 (source) => {

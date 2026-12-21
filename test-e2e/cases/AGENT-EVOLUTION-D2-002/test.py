@@ -144,7 +144,7 @@ def http(monkeypatch):
         monkeypatch.setattr(sets, "config_thread_manager", manager)
         try:
             with TestClient(app) as client:
-                yield SimpleNamespace(client=client, start=start, wakeups=wakeups, archive_reads=archive_reads)
+                yield SimpleNamespace(client=client, start=start, wakeups=wakeups, archive_reads=archive_reads, service=service)
         finally:
             asyncio.run(manager.shutdown(timeout=3))
             assert original == {p: p.read_bytes() for p in folder.iterdir()}
@@ -370,7 +370,7 @@ def test_evolution_reply_review_and_import(http):
         _rate(http, mid, None)
 
 
-def test_evolution_reply_segment_filters_and_task_preview(http):
+def test_evolution_reply_segment_filters_and_task_preview(http, monkeypatch):
     _rate(http, 833, "Y")
     _rate(http, 835, "N")
     before_preview = list(http.wakeups)
@@ -378,6 +378,8 @@ def test_evolution_reply_segment_filters_and_task_preview(http):
         runs = session.scalars(select(TrajectoryExecution).where(
             TrajectoryExecution.conversation_id == 61
         ).order_by(TrajectoryExecution.turn_no)).all()
+        runs[0].models, runs[0].duration_ms, runs[0].total_tokens = ["model-A"], 0, 0
+        runs[1].models, runs[1].duration_ms, runs[1].total_tokens = ["model-B", "model-C"], 2310, 1504
         runs[0].status = "error"
         runs[1].agent_version_no = 8
         runs[2].agent_id = 43
@@ -386,6 +388,7 @@ def test_evolution_reply_segment_filters_and_task_preview(http):
         tid = str(uuid.uuid4())
         session.add(TrajectoryExecution(trajectory_id=tid, source_run_id=uuid.uuid4().hex, conversation_id=61,
                                         turn_no=5, agent_id=42, agent_version_no=0, status="success",
+                                        models=["standalone"], duration_ms=790, total_tokens=55,
                                         started_at=http.start + timedelta(minutes=5), created_by="owner"))
     scoped = dict(conversation_id="61", agent_id="42")
     assert _records(http, **scoped, agent_version_no=8, reply_status="error")["total"] == 0
@@ -396,6 +399,10 @@ def test_evolution_reply_segment_filters_and_task_preview(http):
     row, = result["items"]
     assert row["status"] == "success" and row["root_agent_version_no"] == 0
     reply, = row["matched_replies"]
+    assert reply["question_preview"] == ASK
+    assert [(s["models"], s["duration_ms"], s["total_tokens"]) for s in reply["segments"]] == [
+        (["model-A"], 0, 0), (["model-B", "model-C"], 2310, 1504),
+    ]
     assert reply["source"]["assistant_message_id"] == 833
     assert [(s["agent_version_no"], s["status"]) for s in reply["segments"]] == [(7, "error"), (8, "success")]
     assert _records(http, **scoped, agent_version_no=7, reply_status="error", opinion="Y")["matched_reply_count"] == 1
@@ -403,6 +410,20 @@ def test_evolution_reply_segment_filters_and_task_preview(http):
     assert independent["matched_reply_count"] == 0 and independent["total"] == 1
     execution, = independent["items"][0]["independent_executions"]
     assert execution["trajectory_id"] == tid and "assistant_message_id" not in execution
+    assert (execution["models"], execution["duration_ms"], execution["total_tokens"]) == (["standalone"], 790, 55)
+    assert not http.archive_reads
+    run = {"trajectory_id": tid, "publication_no": 1, "capture_state": "ready",
+           "confirmed_sha256": "test", "source_message_id": "832"}
+    manifest = {"runs": [run], "cleanup_version": 0, "publication_no": 1}
+    monkeypatch.setattr(http.service.archive, "manifest", lambda row: manifest)
+    path = "/trajectory/conversations/61"
+    params = {"include": "round_inputs", "trajectory_ids": [tid]}
+    preview_row, = _request(http, "GET", path, params=params)["data"]["items"]
+    assert preview_row["question_preview"] == ASK and preview_row["trajectory_id"] == tid
+    run["source_message_id"] = "838"  # Another conversation owned by the same user.
+    assert _request(http, "GET", path, params=params)["data"]["items"][0]["question_preview"] is None
+    _request(http, "GET", path, params=params, actor="dev", status=403)
+    _request(http, "GET", path, params={**params, "trajectory_ids": [tid] * 11}, status=422)
     assert _records(http, **scoped, agent_version_no=0, opinion="none")["total"] == 0
     assert _records(http, **scoped, opinion="none", has_comment=False)["matched_reply_count"] == 1
     later = dict(reply["source"], assistant_message_id=835)

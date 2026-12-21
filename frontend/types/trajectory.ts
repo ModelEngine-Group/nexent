@@ -257,6 +257,12 @@ export interface CleanupResult {
   done: boolean;
 }
 
+export interface RoundInputPreview {
+  trajectory_id: string;
+  question_preview?: string | null;
+  input_preview?: string | null;
+}
+
 export interface TrajectoryExecution {
   source?: Source;
   core_type?: "smolagents" | "jiuwen" | null;

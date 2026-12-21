@@ -22,10 +22,16 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     name: "查询",
   };
   const feedbackWrites: string[] = [];
+  const inputPages: string[][] = [];
+  const independentId = (i: number) =>
+    execution.trajectory_id.slice(0, -2) + String(i + 2).padStart(2, "0");
   const longReplies = Array.from({ length: 11 }, (_, index) => {
     const turn = index === 10 ? 12 : index + 1;
     const segments = (turn === 10 ? [10, 11] : [turn]).map((n) => ({
-      trajectory_id: "report-run-" + n,
+      trajectory_id: "f0000000-0000-4000-8000-" + String(n).padStart(12, "0"),
+      models: n === 1 ? ["DeepSeek-V3", "Qwen3"] : ["DeepSeek-V3"],
+      duration_ms: n === 1 ? 1250 : n === 2 ? 0 : n * 342,
+      total_tokens: n === 1 ? 302 : n === 2 ? 0 : n * 135,
       turn_no: n,
       status: n === 10 ? "error" : "success",
       agent_id: "42",
@@ -165,7 +171,10 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
                 independent_executions: first
                   ? []
                   : Array.from({length: 11}, (_, i) => ({
-                      trajectory_id: i ? "independent-" + i : execution.trajectory_id,
+                      trajectory_id: independentId(i),
+                      models: ["Qwen3"],
+                      duration_ms: 2350,
+                      total_tokens: 120 + i,
                       turn_no: i + 3,
                       status: "error",
                       agent_id: "42",
@@ -212,6 +221,18 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
               })),
             },
           });
+        }
+        if (path.endsWith("/trajectory/conversations/62") && url.searchParams.get("include") === "round_inputs") {
+          expect(url.searchParams.get("tenant_id")).toBe("tenant");
+          expect(url.searchParams.get("target_user_id")).toBe("owner");
+          const ids = url.searchParams.getAll("trajectory_ids");
+          inputPages.push(ids);
+          return ok({ items: [...ids].reverse().map((id) => ({
+            trajectory_id: id,
+            question_preview: id === execution.trajectory_id ? "订单回款还有哪些未到账？"
+              : id === independentId(10) ? "把未到账订单按地区汇总" : null,
+            input_preview: id === independentId(1) ? JSON.stringify({ query: "列出逾期超过一周的订单" }) : null,
+          })) });
         }
         if (path.endsWith("/trajectory/conversations/62/snapshot")) {
           snapshots.push(url);
@@ -328,6 +349,29 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     const mainHeader=page.getByRole("columnheader",{name:"智能体 / 会话",exact:true});
     expect(await headings.nth(1).evaluate(headerStyle)).toEqual(await mainHeader.evaluate(headerStyle));
     const tenth=group.locator(".round-entry").nth(9);
+    for (const name of ["版本", "模型", "执行耗时", "总 Token"]) {
+      await expect(group.getByRole("columnheader", { name, exact: true })).toBeVisible();
+    }
+    const rows = group.locator(".round-entry");
+    const firstRow = rows.first();
+    await expect(firstRow.locator(".round-question")).toContainText("汇总十一月的销售额");
+    await expect(firstRow.locator(".round-version")).toHaveText("V7");
+    const statusStyle = (el: Element) => {
+      const css = getComputedStyle(el);
+      return [css.color, css.backgroundColor, css.borderColor, css.borderRadius, css.fontSize, css.padding];
+    };
+    const success = firstRow.locator(".exec-result .trajectory-status.is-success");
+    await expect(success.locator("svg")).toBeVisible();
+    expect(await success.evaluate(statusStyle)).toEqual(
+      await page.locator(".trajectory-table .trajectory-status.is-success").first().evaluate(statusStyle)
+    );
+    await expect(tenth.locator(".exec-result .trajectory-status.is-error svg")).toBeVisible();
+    await expect(firstRow.locator(".round-models")).toHaveText("DeepSeek-V3, Qwen3");
+    await expect(firstRow.locator(".round-duration")).toHaveText("1.25 s");
+    await expect(firstRow.locator(".round-tokens")).toHaveText("302");
+    await expect(rows.nth(1).locator(".round-duration")).toHaveText("0 s");
+    await expect(rows.nth(1).locator(".round-tokens")).toHaveText("0");
+    expect(inputPages).toHaveLength(0);
     await expect(tenth.locator(".round-rating")).toContainText("踩");
     await expect(tenth.locator(".round-comment")).toContainText("请核对明细");
     await thisPage.check();
@@ -389,10 +433,20 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await checkbox("核对原问题").check();
     await page.locator(".ant-pagination-item-2").click();
     await button("展开记录").click();
+    await expect(firstRow.locator(".round-question")).toHaveText("订单回款还有哪些未到账？");
+    await expect(rows.nth(1).locator(".round-question")).toHaveText("列出逾期超过一周的订单");
+    await expect(rows.nth(2).locator(".round-question")).toHaveText("未记录问题");
+    await expect(firstRow.locator(".round-version")).toHaveText("草稿");
+    await expect(firstRow.locator(".round-models")).toHaveText("Qwen3");
+    await expect(firstRow.locator(".round-duration")).toHaveText("2.35 s");
+    await expect(firstRow.locator(".round-tokens")).toHaveText("120");
+    expect(inputPages).toEqual([Array.from({ length: 10 }, (_, i) => independentId(i))]);
     await checkbox("独立执行 3").check();
     await expect(checkbox("全选赞")).toBeDisabled();
     await inner.locator(".ant-pagination-item-2").click();
     await expect(checkbox("独立执行 13")).toBeVisible();
+    await expect(firstRow.locator(".round-question")).toHaveText("把未到账订单按地区汇总");
+    expect(inputPages[1]).toEqual([independentId(10)]);
     const count = filters.length;
     await page.getByRole("button", {name: /收起筛选/}).click();
     await expect(bar.getByRole("combobox")).toHaveCount(3);

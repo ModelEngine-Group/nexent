@@ -4,7 +4,7 @@ module: CHAT-TRAJECTORY
 case:
   case_id: CHAT-TRAJECTORY-DIAGNOSIS-D4-001
   feature_id: CHAT-TRAJECTORY
-  requirement_ids: [CHAT-TRAJECTORY-ROUND-HEADER-20261221, CHAT-TRAJECTORY-ROUNDS-20261221, CHAT-TRAJECTORY-SEARCH-20261221, CHAT-TRAJECTORY-DIAGNOSIS-V34]
+  requirement_ids: [CHAT-TRAJECTORY-ROUND-DETAIL-20261221, CHAT-TRAJECTORY-ROUND-HEADER-20261221, CHAT-TRAJECTORY-ROUNDS-20261221, CHAT-TRAJECTORY-SEARCH-20261221, CHAT-TRAJECTORY-DIAGNOSIS-V34]
   business_rule_ids: [TRJ-RULE-003, TRJ-RULE-005]
   title: 跨页选择回复和独立执行后从诊断返回准确的原步骤
   type: E2E
@@ -13,7 +13,7 @@ case:
   automation: automated
   source:
     spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
-    acceptance_criteria: [AC-040, AC-041, AC-054, AC-SEARCH-02, AC-ROUNDS-01, AC-ROUNDS-02, AC-ROUND-HEADER]
+    acceptance_criteria: [AC-040, AC-041, AC-054, AC-SEARCH-02, AC-ROUNDS-01, AC-ROUNDS-02, AC-ROUND-HEADER, AC-DETAIL-02]
   execution:
     profiles:
     - name: mock
@@ -27,7 +27,7 @@ case:
   steps:
   - order: 1
     action: 检查桌面与窄屏默认筛选，输入会话名称回车，再从建议精确选择。对照主表与执行记录表头，在首列全选和取消当页，核对评价、评论、单页和半选状态。检查长会话底部分页、跳转、跨页勾选赞踩、仅看已选、整条问答与逐轮取消、已选预览，清除后展开更多筛选，切换执行状态，跨页勾选并收起。
-    expected: 表头样式一致，评价和评论独立展示，全选仅改变本页可用轮次。每页最多 10 轮，赞踩跨页选择不改评价，选择去重，诊断返回保留内页。名称查询与精确选择互斥。回复命中数仅在限定回复条件后出现，收起后仍可查看条件，跨页勾选不变。
+    expected: 问题取关联用户输入，版本列不显示智能体编号，状态与主表一致，指标按执行展示。表头样式一致，评价和评论独立展示，全选仅改变本页可用轮次。每页最多 10 轮，赞踩跨页选择不改评价，选择去重，诊断返回保留内页。名称查询与精确选择互斥。回复命中数仅在限定回复条件后出现，收起后仍可查看条件，跨页勾选不变。
   - order: 2
     action: 进入诊断，手动开始分析并勾选问题，查看证据再回到报告和原列表，清除条件。
     expected: 只传来源编号，按原始执行和节点取快照，返回时保留问题与列表选择，改筛选后清空。
@@ -53,3 +53,4 @@ case:
   - {id: AC-ROUNDS-01, description: 会话内按轮次排序及底部分页，诊断返回恢复内页。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}
   - {id: AC-ROUNDS-02, description: 逐轮、整条和跨页按赞踩选择，预览并核对实际来源。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}
   - {id: AC-ROUND-HEADER, description: 表头首列常驻当页全选，评价与评论独立展示。, steps: [1], expected_results: [1], forbidden_side_effects: [1]}
+  - {id: AC-DETAIL-02, description: 核对来源问题和单次执行指标。, steps: [1], expected_results: [1], forbidden_side_effects: [1]}

@@ -10,7 +10,11 @@ import {
   Tooltip,
   type TableColumnsType,
 } from "antd";
-import dayjs from "dayjs";
+import { useQuery } from "@tanstack/react-query";
+import { formatMetric, formatTraceTime, recordKey } from "@/lib/trajectory";
+import { trajectoryService } from "@/services/trajectoryService";
+import type { TrajectoryRecord } from "@/types/trajectory";
+import { TrajectoryStatus, userInputPreview } from "./TrajectoryPresentation";
 import { useTranslation } from "react-i18next";
 import { useEvolutionText } from "@/hooks/evolution/useEvolution";
 import {
@@ -30,6 +34,7 @@ interface SelectionProps {
   toggle: (rounds: TrajectoryRound[], checked: boolean) => void;
 }
 interface Props extends SelectionProps {
+  row: TrajectoryRecord;
   rounds: TrajectoryRound[];
   page: number;
   changePage: (page: number) => void;
@@ -64,6 +69,7 @@ export function RoundCheckbox({
 }
 
 export function ConversationRounds({
+  row,
   rounds,
   page,
   changePage,
@@ -88,7 +94,24 @@ export function ConversationRounds({
   const start = (current - 1) * ROUND_PAGE_SIZE;
   const subset = visible.slice(start, start + ROUND_PAGE_SIZE);
   const paged = visible.length > ROUND_PAGE_SIZE;
-  const standalone = rounds.every((item) => !item.reply);
+  const missing = subset.flatMap(({ segment, reply, enabled }) =>
+    enabled && segment && !reply?.question_preview?.trim()
+      ? [segment.trajectory_id]
+      : []
+  );
+  const inputs = useQuery({
+    queryKey: ["trajectory-round-inputs", recordKey(row), missing],
+    enabled: missing.length > 0,
+    queryFn: ({ signal }) =>
+      trajectoryService.roundInputs(row, missing, signal),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const previews = new Map(
+    inputs.data?.items?.map((item) => [item.trajectory_id, item])
+  );
   const renderedReplies = new Set<string>();
   const go = (value: number) => {
     if (onlySelected) setSelectedPage(value);
@@ -105,7 +128,7 @@ export function ConversationRounds({
     });
   };
   const pageRows = subset.map((item) => {
-    const { reply, segment } = item;
+    const { reply, segment, enabled } = item;
     const replyKey = reply && sourceKey(reply.source);
     const first = !!replyKey && !renderedReplies.has(replyKey);
     if (replyKey) renderedReplies.add(replyKey);
@@ -115,7 +138,16 @@ export function ConversationRounds({
           number: segment.turn_no,
         })
       : e("wholeReply");
-    const question = reply?.question_preview || name;
+    const preview = segment && previews.get(segment.trajectory_id);
+    const question =
+      reply?.question_preview?.trim() ||
+      preview?.question_preview?.trim() ||
+      userInputPreview(preview?.input_preview) ||
+      (enabled && segment && inputs.isFetching
+        ? e("questionLoading")
+        : enabled && segment && inputs.isError
+          ? e("questionLoadFailed")
+          : e("questionMissing"));
     return { ...item, first, multi, name, question };
   });
   type Row = (typeof pageRows)[number];
@@ -149,7 +181,7 @@ export function ConversationRounds({
       key: "turn",
       title: e("roundColumn"),
       className: "round-cell",
-      width: 92,
+      width: 76,
       render: (_, { enabled, source, segment }) =>
         segment ? (
           <button
@@ -174,7 +206,7 @@ export function ConversationRounds({
           <div className="round-prompt">
             <button
               className="prompt-open"
-              aria-label={first ? question : name}
+              aria-label={first || !reply ? question : name}
               disabled={!reply && !enabled}
               onClick={() => open(reply?.source ?? source)}
             >
@@ -200,38 +232,80 @@ export function ConversationRounds({
       },
     },
     {
-      key: "agent",
-      title: e("agentVersion"),
-      className: "round-agent",
-      width: 125,
-      render: (_, { segment, reply }) => (
-        <div className="exec-agent">
-          <span>#{segment?.agent_id ?? reply?.root_agent_id ?? "?"}</span>
-          <AgentVersion
-            version={
-              segment ? segment.agent_version_no : reply?.agent_version_no
+      key: "version",
+      title: e("roundVersion"),
+      className: "round-version",
+      width: 68,
+      render: (_, { segment, reply }) => {
+        const version = segment
+          ? segment.agent_version_no
+          : reply?.agent_version_no;
+        return (
+          <span
+            className={
+              "trajectory-version-tag" + (version === 0 ? " is-draft" : "")
             }
-          />
-        </div>
-      ),
+          >
+            <AgentVersion version={version} />
+          </span>
+        );
+      },
     },
     {
       key: "status",
-      title: e("replyStatus"),
+      title: t("trajectory.status"),
       className: "exec-result",
-      width: 120,
+      width: 94,
       render: (_, { segment }) =>
-        segment ? (
-          <Tag>{t("trajectory.availability." + segment.status)}</Tag>
+        segment ? <TrajectoryStatus status={segment.status} /> : "—",
+    },
+    {
+      key: "models",
+      title: t("trajectory.models"),
+      width: "10%",
+      onCell: () => ({
+        className: "round-models",
+        "data-label": t("trajectory.models"),
+      }),
+      render: (_, { segment }) => {
+        const models = segment?.models?.join(", ");
+        return models ? (
+          <Tooltip title={models}>
+            <span className="trajectory-record-model">{models}</span>
+          </Tooltip>
         ) : (
           "—"
-        ),
+        );
+      },
+    },
+    {
+      key: "duration",
+      title: e("roundDuration"),
+      width: 88,
+      onCell: () => ({
+        className: "round-duration",
+        "data-label": e("roundDuration"),
+      }),
+      render: (_, { segment }) =>
+        segment?.duration_ms == null
+          ? "—"
+          : formatMetric(segment.duration_ms / 1000) + " s",
+    },
+    {
+      key: "tokens",
+      title: t("trajectory.totalTokens"),
+      width: 96,
+      onCell: () => ({
+        className: "round-tokens",
+        "data-label": t("trajectory.totalTokens"),
+      }),
+      render: (_, { segment }) => formatMetric(segment?.total_tokens, 0),
     },
     {
       key: "opinion",
       title: e("opinion"),
       onCell: () => ({ "data-label": e("opinion"), className: "round-rating" }),
-      width: 94,
+      width: 78,
       render: (_, { reply }) => {
         if (!reply) return "—";
         const flag = reply.opinion_flag;
@@ -253,7 +327,7 @@ export function ConversationRounds({
         "data-label": e("comment"),
         className: "round-comment",
       }),
-      width: "15%",
+      width: "8%",
       render: (_, { reply }) => {
         const comment = reply?.comment_preview?.trim();
         if (!comment) return reply?.has_comment ? e("hasComment") : "—";
@@ -268,14 +342,12 @@ export function ConversationRounds({
       key: "time",
       title: e("executionTime"),
       className: "round-time",
-      width: 178,
+      width: 160,
       render: (_, { segment, reply }) => {
         const date = segment?.started_at ?? reply?.started_at;
         return (
           <div className="exec-time">
-            <span>
-              {date ? dayjs(date).format("YYYY-MM-DD HH:mm:ss") : "—"}
-            </span>
+            <span>{formatTraceTime(date)}</span>
             {reply && (
               <small>
                 #{reply.source.assistant_message_id} ·{" "}
@@ -290,7 +362,7 @@ export function ConversationRounds({
       key: "trajectory",
       title: e("trajectoryId"),
       className: "round-id",
-      width: standalone ? "24%" : "15%",
+      width: "clamp(116px, 25cqi - 212px, 302px)",
       render: (_, { segment, enabled, source }) => {
         const id = segment?.trajectory_id;
         return id ? (
@@ -303,7 +375,7 @@ export function ConversationRounds({
             >
               <code>
                 <span className="id-compact">
-                  {id.length > 16 ? id.slice(0, 8) + "…" + id.slice(-6) : id}
+                  {id.length > 12 ? id.slice(0, 6) + "…" + id.slice(-5) : id}
                 </span>
                 <span className="id-full">{id}</span>
               </code>
@@ -318,7 +390,7 @@ export function ConversationRounds({
   return (
     <section
       ref={panel}
-      className={"trajectory-rounds" + (standalone ? " only-independent" : "")}
+      className="trajectory-rounds"
       aria-label={e("executionRecords")}
     >
       <div className="round-nav">
@@ -340,6 +412,14 @@ export function ConversationRounds({
             {e("onlyChosenRounds")}
           </label>
         </div>
+        {inputs.isError && (
+          <button
+            className="trajectory-link"
+            onClick={() => void inputs.refetch()}
+          >
+            {e("retryQuestions")}
+          </button>
+        )}
         <div className="rating-controls">
           {paged && <small>{e("acrossPages")}</small>}
           {(["Y", "N"] as const).map((flag) => {

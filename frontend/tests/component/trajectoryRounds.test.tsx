@@ -1,8 +1,16 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useState } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { useState, type ReactNode } from "react";
+import {
+  fireEvent,
+  render as renderView,
+  screen,
+  within,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { trajectoryService } from "@/services/trajectoryService";
+import { expect, it, vi, beforeEach } from "vitest";
 import { ConversationRounds } from "@/app/observability/components/ConversationRounds";
 import { sourceKey } from "@/lib/evolution";
 import {
@@ -15,6 +23,21 @@ import type { MatchedReply, TraceSegment } from "@/types/evolution";
 import type { TrajectoryListState } from "@/types/trajectory";
 import { record } from "./trajectoryFixtures";
 
+vi.mock("@/services/trajectoryService", () => ({
+  trajectoryService: { roundInputs: vi.fn() },
+}));
+const roundInputs = vi.mocked(trajectoryService.roundInputs);
+beforeEach(() => {
+  roundInputs.mockReset().mockResolvedValue({ items: [] });
+});
+function render(view: ReactNode) {
+  const client = new QueryClient();
+  return renderView(view, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (k: string, p?: { number?: number }) =>
@@ -31,6 +54,9 @@ function segment(n: number, status = "success"): TraceSegment {
     turn_no: n,
     trajectory_id: "run-" + n,
     status,
+    models: n === 1 ? ["Model A", "Model B"] : [],
+    duration_ms: n === 1 ? 1250 : n === 2 ? 0 : null,
+    total_tokens: n === 1 ? 302 : n === 2 ? 0 : null,
     agent_id: "3",
     agent_version_no: 0,
     started_at: "2026-12-21T01:00:00Z",
@@ -125,6 +151,7 @@ function Fixture({ size = 12, initial = 1, busy = false, open = vi.fn() }) {
   const [chosen, setChosen] = useState<TrajectoryListState["chosen"]>([]);
   return (
     <ConversationRounds
+      row={base}
       rounds={rounds.slice(0, size)}
       selected={keys(chosen)}
       toggle={(items, checked) =>
@@ -147,8 +174,11 @@ it("keeps select-page in the first header on short conversations and toggles ava
   expect(headers.slice(1).map((node) => node.textContent)).toEqual([
     "roundColumn",
     "questionAnswer",
-    "agentVersion",
-    "replyStatus",
+    "roundVersion",
+    "trajectory.status",
+    "trajectory.models",
+    "roundDuration",
+    "trajectory.totalTokens",
     "opinion",
     "comment",
     "executionTime",
@@ -181,6 +211,7 @@ it("renders comments independently of ratings and does not invent feedback for s
   });
   const { container } = render(
     <ConversationRounds
+      row={base}
       rounds={list}
       page={1}
       changePage={vi.fn()}
@@ -259,6 +290,7 @@ it("disables unavailable and pending selections and keeps feedback unavailable f
   ).toBe(true);
   rerender(
     <ConversationRounds
+      row={base}
       rounds={conversationRounds({
         ...base,
         matched_replies: [],
@@ -281,4 +313,61 @@ it("disables unavailable and pending selections and keeps feedback unavailable f
     })
   ).toBeDisabled();
   expect(screen.getByRole("button", { name: "run-1" })).toBeDisabled();
+});
+
+it("binds question previews by execution ID, keeping actual zero metrics distinct from missing data", async () => {
+  roundInputs.mockResolvedValueOnce({
+    items: [
+      {
+        trajectory_id: "run-3",
+        input_preview: JSON.stringify({ query: "归档里的问题" }),
+      },
+      { trajectory_id: "run-2", question_preview: "第二轮的原问题" },
+      { trajectory_id: "run-1", question_preview: "Other message" },
+    ],
+  });
+  const { container } = render(<Fixture size={4} />);
+  await screen.findByText("第二轮的原问题");
+  const rows = container.querySelectorAll(".round-entry");
+  expect(roundInputs).toHaveBeenCalledTimes(1);
+  expect(roundInputs).toHaveBeenCalledWith(
+    base,
+    ["run-2", "run-3", "run-4"],
+    expect.any(AbortSignal)
+  );
+  expect(rows[0]).toHaveTextContent("Question 1");
+  expect(rows[0]).not.toHaveTextContent("Other message");
+  expect(rows[1]).toHaveTextContent("第二轮的原问题");
+  expect(rows[2]).toHaveTextContent("归档里的问题");
+  expect(rows[3]).toHaveTextContent("questionMissing");
+  expect(rows[0].querySelector(".round-version")).toHaveTextContent(
+    "trajectory.draftVersion"
+  );
+  expect(rows[0].querySelector(".round-version")).not.toHaveTextContent("#3");
+  expect(rows[0].querySelector(".trajectory-status")).toHaveClass("is-success");
+  expect(rows[0].querySelector(".round-models")).toHaveTextContent(
+    "Model A, Model B"
+  );
+  expect(rows[0].querySelector(".round-duration")).toHaveTextContent("1.25 s");
+  expect(rows[0].querySelector(".round-tokens")).toHaveTextContent("302");
+  expect(rows[1].querySelector(".round-duration")).toHaveTextContent("0 s");
+  expect(rows[1].querySelector(".round-tokens")).toHaveTextContent("0");
+  for (const selector of [".round-duration", ".round-models", ".round-tokens"])
+    expect(rows[2].querySelector(selector)).toHaveTextContent("—");
+});
+it("keeps missing input explicit on failure and cancels pending lookups on page changes", async () => {
+  roundInputs
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  const { container } = render(<Fixture />);
+  const retry = await screen.findByRole("button", { name: "retryQuestions" });
+  const rows = container.querySelectorAll(".round-entry");
+  expect(rows[0]).toHaveTextContent("Question 1");
+  expect(rows[1]).toHaveTextContent("questionLoadFailed");
+  fireEvent.click(retry);
+  await waitFor(() => expect(roundInputs).toHaveBeenCalledTimes(2));
+  const signal = roundInputs.mock.calls[1][2]!;
+  fireEvent.click(container.querySelector(".ant-pagination-item-2 a")!);
+  await waitFor(() => expect(signal.aborted).toBe(true));
+  expect(roundInputs).toHaveBeenCalledTimes(2);
 });

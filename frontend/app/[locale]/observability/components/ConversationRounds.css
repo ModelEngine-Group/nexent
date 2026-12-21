@@ -21,8 +21,7 @@
   .round-nav-left,
   .rating-controls,
   .round-pages,
-  .round-prompt,
-  .exec-agent {
+  .round-prompt {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -118,8 +117,13 @@
   .prompt-open span {
     color: var(--color-brand);
     font-weight: 500;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
-  .prompt-open span,
   .prompt-open small,
   .round-comment .comment-text,
   .exec-id code {
@@ -139,7 +143,16 @@
   .round-prompt .ant-checkbox-wrapper-disabled {
     color: var(--color-text-disabled);
   }
-  .exec-agent {
+  .round-models .trajectory-record-model {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    font-size: inherit;
+  }
+  .round-duration,
+  .round-tokens {
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
   .ant-tag {
@@ -179,8 +192,8 @@
 .trajectory-selection-preview small {
   color: var(--color-text-secondary);
 }
-@container trajectory-list (min-width:1251px) {
-  .trajectory-rounds.only-independent {
+@container trajectory-list (min-width:2050px) {
+  .trajectory-rounds {
     .id-compact {
       display: none;
     }
@@ -189,7 +202,7 @@
     }
   }
 }
-@container trajectory-list (max-width:1250px) {
+@container trajectory-list (max-width:1450px) {
   .trajectory-rounds {
     padding-inline: 14px;
     .round-prompt {
@@ -202,13 +215,16 @@
     .exec-time {
       font-size: 12px;
     }
-    .execution-table col:nth-child(7),
-    .execution-table col:nth-child(9) {
-      width: 12% !important;
+    .execution-table .ant-table-tbody > tr > td.ant-table-cell,
+    .execution-table .ant-table-thead > tr > th.ant-table-cell {
+      padding-inline: 8px;
+    }
+    .execution-table .ant-table-thead > tr > th.ant-table-cell {
+      white-space: normal;
     }
   }
 }
-@container trajectory-list (max-width:1050px) {
+@container trajectory-list (max-width:1150px) {
   .trajectory-rounds {
     padding: 8px;
     .round-nav,
@@ -274,7 +290,7 @@
       .round-cell {
         grid-area: 1 / 2;
       }
-      .round-agent {
+      .round-version {
         grid-area: 1 / 3;
       }
       .exec-result {
@@ -283,17 +299,30 @@
       .round-question {
         grid-area: 2 / 1 / 3 / 5;
       }
-      .round-rating {
+      .round-models {
         grid-area: 3 / 1 / 4 / 5;
       }
-      .round-comment {
+      .round-models .trajectory-record-model {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .round-duration {
         grid-area: 4 / 1 / 5 / 5;
       }
-      .round-time {
+      .round-tokens {
         grid-area: 5 / 1 / 6 / 5;
       }
-      .round-id {
+      .round-rating {
         grid-area: 6 / 1 / 7 / 5;
+      }
+      .round-comment {
+        grid-area: 7 / 1 / 8 / 5;
+      }
+      .round-time {
+        grid-area: 8 / 1 / 9 / 5;
+      }
+      .round-id {
+        grid-area: 9 / 1 / 10 / 5;
       }
       .round-prompt,
       .prompt-open {

@@ -5,6 +5,7 @@ case:
   case_id: AGENT-EVOLUTION-D2-002
   feature_id: MGMT-AGENT-EVOLUTION
   requirement_ids:
+  - CHAT-TRAJECTORY-ROUND-DETAIL-20261221
   - CHAT-TRAJECTORY-SEARCH-20261221
   - MGMT-AGENT-EVOLUTION-V29
   - CHAT-REPLY-FEEDBACK-V34
@@ -45,7 +46,7 @@ case:
     expected: 旧路径和 sources 结构保留，操作标记为 deprecated。均返回 HTTP 422、code 160601 和 details.reason=manual_online_retired，提示改走离线流程。
   - order: 6
     action: 让同一回复先失败再换版本成功。组合查询版本、执行状态和评价，并预览同会话后续问题的任务输入。
-    expected: 条件只匹配同一次执行与对应的回复，返回全部段，独立执行不伪造回复。任务预览含授权上文，原回答不作为预期。
+    expected: 分段与独立执行均携带各自模型、耗时和总 Token，问题只关联授权来源。条件只匹配同一次执行与对应的回复，返回全部段，独立执行不伪造回复。任务预览含授权上文，原回答不作为预期。
   - order: 7
     action: 按会话名称、部分 ID 和含特殊符号的名称分页搜索，再按会话 ID 精确查询。
     expected: 授权范围内先过滤再分页，匹配回复数和会话数覆盖全部命中项，统计快照不变。
@@ -61,6 +62,7 @@ case:
   source:
     spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
     acceptance_criteria:
+    - AC-DETAIL-01
     - AC-011
     - AC-SEARCH-01
     - AC-048
@@ -117,3 +119,4 @@ case:
   - {id: AC-043, description: 预览可重复执行的问题及前文，保护原始记录。, steps: [6], expected_results: [4], forbidden_side_effects: [1, 2]}
   - {id: AC-048, description: 撤回产生一条新修订通知，过期反馈拒绝写入且不重复通知。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}
   - {id: AC-SEARCH-01, description: 会话名称或 ID 搜索只返回授权匹配项，先过滤再分页。, steps: [7], expected_results: [2], forbidden_side_effects: [2]}
+  - {id: AC-DETAIL-01, description: 核对来源问题和单次执行指标。, steps: [6], expected_results: [4], forbidden_side_effects: [2]}

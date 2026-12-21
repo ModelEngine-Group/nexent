@@ -19,6 +19,9 @@ export interface ExecutionSource {
 }
 export type TraceSource = Source | ExecutionSource;
 export interface TraceSegment {
+  models?: string[];
+  duration_ms?: number | null;
+  total_tokens?: number | null;
   trajectory_id: string;
   turn_no: number;
   agent_id: string | null;

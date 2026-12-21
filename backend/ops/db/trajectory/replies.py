@@ -26,7 +26,8 @@ SEGMENTS = """
 SEGMENT_JSON = """
     jsonb_build_object('trajectory_id', b.trajectory_id, 'turn_no', b.turn_no,
                        'agent_id', CAST(b.agent_id AS text), 'agent_version_no', b.agent_version_no,
-                       'status', b.status, 'started_at', b.started_at)
+                       'status', b.status, 'started_at', b.started_at,
+                       'models', b.models, 'duration_ms', b.duration_ms, 'total_tokens', b.total_tokens)
 """
 REPLY_FILTERS = {
     "opinion": "coalesce(m.opinion_flag,'none') = :opinion",
