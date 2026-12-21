@@ -2,6 +2,7 @@
 """Prove query ownership and independent operations resource lifetimes."""
 
 import ast
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -16,7 +17,7 @@ def test_runtime_has_no_query_routes_or_projection_workers():
     assert "trajectory_router" not in source
     assert "SummaryWorker" not in source
     assert "StatisticsWorker" not in source
-    assert "ops." not in source
+    assert not re.search(r"\bops\.", source)
     assert "local_trajectory_processor.start(" in source
 
 
@@ -28,7 +29,7 @@ def test_query_implementations_belong_to_operations():
     source = (
         ROOT / "infrastructure/trace/trajectory_runtime.py"
     ).read_text()
-    assert "ops." not in source
+    assert not re.search(r"\bops\.", source)
     assert "maintenance_store=maintenance" not in source
 
 

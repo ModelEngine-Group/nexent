@@ -58,7 +58,12 @@ export function useConversationModelThreadKey(
 ) {
   const shared = useContext(ModelControlsContext);
   const localId = threadId ?? "new";
-  if (!shared) return localId;
+  // Initialization can assign a temporary remote ID between selection and send.
+  if (
+    !shared ||
+    remoteId?.startsWith("agent-draft:") ||
+    remoteId?.startsWith("workbench-draft:")
+  ) return localId;
   const identity = remoteId || localId;
   return shared.threadBindings[identity] ?? identity;
 }

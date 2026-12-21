@@ -21,10 +21,11 @@ from infrastructure.rdb.conversation_admission_state import (
     reject_unconfirmed_turn,
 )
 from nexent.core.concurrency import run_blocking
+from runtime.agentos.conversation_preparation import first_turn_error_code
 from runtime.agentos.resume import stop_run
 
 
-async def _discard_unbound_run(reference, actor):
+async def _discard_unbound_run(reference, actor, *, error_code=None):
     try:
         await stop_run(AgentStop(**reference.model_dump(), prevent_start=True), actor)
     except HTTPException as exc:
@@ -32,7 +33,7 @@ async def _discard_unbound_run(reference, actor):
             raise
     await run_blocking(
         "agentos-reject-unbound-turn", reject_unconfirmed_turn, reference, actor.user_id, actor.tenant_id,
-        lane="control-io", owner="runtime",
+        lane="control-io", owner="runtime", **({"error_code": error_code} if error_code else {}),
     )
 
 
@@ -52,7 +53,7 @@ async def _confirm(reference, actor):
             lane="control-io", owner="runtime",
         )
     except (PreparedTurnConflict, RuntimeMetadataVersionConflict, WorkbenchConfigVersionConflict, WorkbenchError) as exc:
-        await _discard_unbound_run(reference, actor)
+        await _discard_unbound_run(reference, actor, error_code=first_turn_error_code(exc))
         if isinstance(exc, RuntimeMetadataVersionConflict):
             raise AppException(ErrorCode.CHAT_METADATA_VERSION_CONFLICT,
                                details={"current_version": exc.current_version}) from exc

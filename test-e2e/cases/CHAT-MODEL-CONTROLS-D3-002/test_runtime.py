@@ -134,31 +134,33 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
             time.sleep(0.02)
         assert runtime.provider.wire and runtime.runs
         old_run = runtime.runs[-1]
-        # The actual runtime consumes this same cooperative cancellation scope.
-        if old_run.cancellation_scope is not None:
-            old_run.cancellation_scope.cancel()
-        else:
-            old_run.stop_event.set()
         if path == "/api/agent/run":
             with runtime.storage["sessions"]() as session:
                 stop_id = session.scalar(select(ConversationRecord.conversation_id).order_by(ConversationRecord.conversation_id.desc()).limit(1))
             stopped = runtime.client.get(f"/api/agent/stop/{stop_id}", headers={"Authorization": "Bearer fixture-creator"})
             assert stopped.status_code == 200
+            assert stopped.json()["cancellation_requested"]
+            assert old_run.stop_event.wait(timeout=8), "Native worker did not receive cancellation"
+            # Prepared runs drain the physical worker before persisting the terminal event.
+            # Release the delayed response only after the stop signal reaches the worker.
+            runtime.provider.release.set()
         else:
             # Ephemeral stream disconnect cancels this real managed execution.
+            if old_run.cancellation_scope is not None:
+                old_run.cancellation_scope.cancel()
+            else:
+                old_run.stop_event.set()
             old_run.thread_manager.cancel(old_run.thread_execution_id, reason="Case-owned client cancellation",
                                           wait_timeout=0, mark_stuck_on_timeout=False)
         # Wait for the terminal stream/persistence boundary, as the client does
-        # before regenerating the same saved user turn. The provider stays delayed.
+        # before regenerating the same saved user turn.
         deadline = time.monotonic() + 8
         while not old.done() and time.monotonic() < deadline:
             time.sleep(0.02)
         assert old.done(), "Canceled stream did not reach its persistence boundary"
         runtime.provider.delay = False
         if path == "/api/agent/run":
-            # Native Agent admission retains its slot until the physical worker
-            # drains. Preserve that guard; defer consuming its old SSE until C.
-            runtime.provider.release.set()
+            # Defer consuming the old SSE until C, but verify that admission is free.
             finished, _ = wait([old_run.thread_future], timeout=10)
             assert finished
             from runtime.executions import agent_run_manager
