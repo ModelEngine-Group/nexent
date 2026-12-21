@@ -94,6 +94,18 @@ def test_diagnosis_access(monkeypatch):
         other = {"Authorization": "owner"}
         page = client.get(history, headers=mine).json()
         assert page["total"] == 2 and "private" not in str(page)
+        assert all(row["create_time"].endswith("+00:00") for row in page["items"])
+        assert client.get(history, params={"source": "reply"}, headers=mine).json()["total"] == 1
+        assert client.get(history, params={"source": "evaluation"}, headers=mine).json()["total"] == 0
+        search = dict(source="reply", result="no_findings", agent="TEST", keyword="private question")
+        matched = client.get(history, params=search, headers=mine).json()
+        assert matched["total"] == 1 and matched["items"][0]["history_id"] == answer.json()["history_id"]
+        assert "private" not in str(matched)
+        assert client.get(history, params=dict(search, result="failed"), headers=mine).json()["total"] == 0
+        end = page["items"][-1]["create_time"]
+        assert client.get(history, params={"until": end}, headers=mine).json()["total"] == 0
+        assert client.get(history, params={"since": end}, headers=mine).json()["total"] == 2
+        assert client.get(history, params={"since": "2026-12-10T00:00"}, headers=mine).status_code == 422
         assert client.get(history, headers=other).json()["total"] == 0
         path = f"{history}/{answer.json()['history_id']}"
         assert client.get(path, headers=other).status_code == 404
@@ -102,6 +114,9 @@ def test_diagnosis_access(monkeypatch):
         assert reads == [[tid], [tid], [tid]] and not calls
         monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)
         assert client.get(path, headers=mine).status_code == 403
+        assert client.get(history, params=search, headers=mine).json()["total"] == 0
+        denied = client.get(history, headers=mine).json()["items"]
+        assert all(r["unavailable"] and "title" not in r and "agents" not in r for r in denied)
         monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", True)
 
         from management.services.evolution import runner

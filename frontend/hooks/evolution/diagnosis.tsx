@@ -21,6 +21,7 @@ function initial(scope: string) {
     selected: [] as string[],
     origin: undefined as TrajectoryListState | undefined,
     report: null as DiagnosisReport | null,
+    opening: undefined as number | undefined,
     loading: false,
     error: false,
   };
@@ -44,17 +45,19 @@ function useInvestigation(scope: string) {
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
-    edit({ loading: true, error: false });
+    set({ ...initial(scope), opening: id, loading: true });
     try {
       const saved = await evolutionService.diagnosisDetail(id, request.signal);
       if (!request.signal.aborted)
         set({
           ...initial(scope),
           ...saved.request,
+          deep: saved.request.mode === "deep",
           report: { ...saved.report, history_id: id },
         });
     } catch {
-      if (!request.signal.aborted) edit({ error: true, loading: false });
+      if (!request.signal.aborted)
+        edit({ error: true, loading: false, opening: undefined });
     }
   }
   async function start() {
@@ -78,7 +81,8 @@ function useInvestigation(scope: string) {
       );
       if (!request.signal.aborted) edit({ report, loading: false });
     } catch {
-      if (!request.signal.aborted) edit({ error: true, loading: false });
+      if (!request.signal.aborted)
+        edit({ error: true, loading: false, opening: undefined });
     }
   }
   return { ...state, select, edit, start, openHistory };

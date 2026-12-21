@@ -433,26 +433,36 @@ def test_planner_refuses_unregistered_or_ambiguous_targets():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("extra", [False, True])
 async def test_native_script_action_uses_parent_and_only_imports_authorized_file(monkeypatch, tmp_path, extra):
-    from openjiuwen.rsi.harness_rsi.member_optimizer.action_executor import MemberActionExecutorAgent
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from openjiuwen.rsi.harness_rsi.member_optimizer import action_executor as native
     from management.services.evolution.jiuwen import edit_script
 
     guide = dict(fields()[1], skill_id=2)
     script = dict(guide, component="skill_script", field_path="scripts/main.py", value="print(1)")
     called = []
 
-    async def execute(self, work, action, *args):
-        assert action.action_type == "modify_skill"
-        assert action.target_path == "skills/sort/scripts/main.py"
-        path = work / action.target_path
-        assert path.read_text() == "print(2)"
-        body = path.parents[1] / "SKILL.md"
-        assert "parent body" in body.read_text()
-        path.write_text("print(3)")
-        if extra:
-            body.write_text("unauthorized")
-        return {"status": "succeeded"}
+    def factory(workspace, declared_write_paths, extra_rails, **kwargs):
+        assert declared_write_paths == ["skills/sort/scripts/main.py"]
+        path = workspace / declared_write_paths[0]
 
-    monkeypatch.setattr(MemberActionExecutorAgent, "execute_action", execute)
+        async def invoke(inputs, **kwargs):
+            assert inputs["_host_max_iterations"] <= 12
+            assert path.read_text() == "print(2)"
+            body = path.parents[1] / "SKILL.md"
+            assert "parent body" in body.read_text()
+            path.write_text("print(3)")
+            if extra:
+                body.write_text("unauthorized")
+            ctx = SimpleNamespace(inputs=SimpleNamespace(tools=["read"]), extra={},
+                                  context=SimpleNamespace(add_messages=AsyncMock()))
+            await extra_rails[0].before_model_call(ctx)
+            assert not ctx.inputs.tools and ctx.extra["_finalizing_max_iterations"]
+            return '{"status":"succeeded","errors":[]}'
+
+        return SimpleNamespace(card=None, invoke=invoke)
+
+    monkeypatch.setattr(native, "create_action_execution_agent", factory)
     edit = edit_script(tmp_path, script, [dict(script, after="print(2)"), dict(guide, after="parent body")],
                        {"diagnosis_fields": [guide, script]}, "config", "edit", "behavior", lambda: called.append(1))
     if extra:

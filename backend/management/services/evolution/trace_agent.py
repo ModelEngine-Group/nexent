@@ -26,10 +26,11 @@ read {"inspect":["E1","E2"]} of relevant listed steps and their recorded configu
 {"status":"findings|no_findings|insufficient_evidence","missing":[],"findings":[{"phenomenon":"observed fact",
 "impact":"effect on answer","cause":"possible cause","alternative":"other explanation and counterevidence",
 "expected":"expected behavior","verification":"test","evidence":["E1"],"counterevidence":[],"missing":[],
-"owner":"responsible party"}]}. Use only supplied step IDs. No finding without evidence. Distinguish new
+"owner":"agent|platform|external|human"}]}. Use only supplied step IDs. No finding without evidence. Distinguish new
 feedback from original requirements. Examine successful recovery, paging, parameter changes and justified
-rechecks. Incomplete or truncated results cannot establish repetition. For external failures identify
-the responsible party. Do not propose edits in free text. Only after inspection, if a recorded configuration
+rechecks. Incomplete or truncated results cannot establish repetition. For logging gaps or infrastructure problems use owner platform, for upstream failures external,
+for a correctable agent decision agent. Keep phenomenon a short business title in the user language.
+Include observed and expected outcomes in impact and expected. Do not propose edits in free text. Only after inspection, if a recorded configuration
 caused a problem, optionally add "configuration":"E1","suggestion":"change and why" to that finding.
 Earlier turns, if provided, are authorized conversation context only, never proof of model input or
 steps in this execution. Use them to check follow-up requirements, quantities and calculations.

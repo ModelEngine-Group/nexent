@@ -220,9 +220,26 @@ async def resolve(request, user, tenant):
     agent, tools, _ = query_agent_snapshot(request.agent_id, tenant, request.agent_version_no)
     if not agent or agent["tenant_id"] != tenant or agent.get("agent_origin") == "SYSTEM":
         fail("invalid_root_agent")
+    selected = []
+    if request.diagnosis:
+        from management.services.evolution.diagnosis_history import selection
+
+        run, selected = selection(request, user, tenant)
+        if isinstance(request, TraceInput):
+            sources = [s.model_dump(mode="json") for s in request.trace_sources]
+            if sources != [item["source"] for item in _selected_items(selected)]:
+                fail("invalid_case_selection")
+            if not run:
+                _verify_trace_issues(request, selected)
+                selected = []
+        elif (not run or run["agent_evaluation_id"] != request.source_evaluation_id
+              or {i.get("evaluation_set_case_id") for i, _ in selected} != set(request.focus_case_ids)):
+            fail("source_evaluation_mismatch")
     if isinstance(request, TraceInput):
-        return await trace_plan(request, agent, tools, user, tenant)
+        return await trace_plan(request, agent, tools, user, tenant, selected)
     cases, settings, reasons = load_evaluation(request, tenant)
+    if selected:
+        settings["issues"] = _evaluation_issues(selected)
     settings.update(
         agent_name=agent.get("display_name") or agent["name"],
         policy={"min_gain": 0.05, "max_regression": 0.05},
@@ -269,7 +286,36 @@ def matching_rule(request, tenant):
     return None
 
 
-async def trace_plan(request, agent, tools, user, tenant):
+def _selected_items(selected):
+    # Findings are returned in original item order, even for a selection spanning multiple cases.
+    previous = None
+    for item, _ in selected:
+        if item is not previous:
+            yield item
+            previous = item
+
+
+def _evaluation_issues(selected):
+    # Keep case labels in the scoring path. The generator receives only the diagnosis.
+    return [dict(case_id=i.get("evaluation_set_case_id"), cause=f["phenomenon"],
+                 expected=f.get("expected") or f["verification"], verification=f["verification"],
+                 evidence=f["evidence"]) for i, f in selected]
+
+
+def _verify_trace_issues(request, selected):
+    if len(request.issues) != len(selected):
+        fail("invalid_case_selection")
+    for issue, (_, finding) in zip(request.issues, selected, strict=True):
+        for key in ("cause", "expected", "verification"):
+            if getattr(issue, key) != finding[key]:
+                fail("invalid_case_selection")
+        for key in ("evidence", "counterevidence"):
+            saved = [{k: ref[k] for k in ("trajectory_id", "node_id", "trace_id", "span_id")} for ref in finding[key]]
+            if [ref.model_dump() for ref in getattr(issue, key)] != saved:
+                fail("unknown_evidence")
+
+
+async def trace_plan(request, agent, tools, user, tenant, evaluation=()):
     from contracts.agentos import EvaluationAgentRun
     from management.services.agent.preparation.evaluation_snapshot import prepare_evaluation_snapshot
     from management.services.evolution.attribution import _load
@@ -277,7 +323,7 @@ async def trace_plan(request, agent, tools, user, tenant):
     if query_current_version_no(request.agent_id, tenant) != request.agent_version_no:
         conflict("agent_version_changed")
     sources, steps, roots = [], {}, set()
-    for source in request.trace_sources:
+    for source in (() if evaluation else request.trace_sources):
         record = await _load(source, user, tenant)
         sources.append(record["source"])
         for node in record["nodes"]:
@@ -285,7 +331,7 @@ async def trace_plan(request, agent, tools, user, tenant):
             steps[identity] = dict(node, conversation_id=source.conversation_id)
             if node["root"]:
                 roots.add(str(node["agent_id"]))
-    if str(request.agent_id) not in roots:
+    if not evaluation and str(request.agent_id) not in roots:
         fail("invalid_root_agent")
     evidence = {}
     for issue in request.issues:
@@ -353,7 +399,7 @@ async def trace_plan(request, agent, tools, user, tenant):
 
     targets = [field for field in fields if supported(field)]
     missing = []
-    matched = matching_rule(request, tenant)
+    matched = None if evaluation else matching_rule(request, tenant)
     if matched:
         request = request.model_copy(update={"primary_evaluator_id": matched["evaluator_id"]})
     if not request.primary_evaluator_id:
@@ -366,4 +412,11 @@ async def trace_plan(request, agent, tools, user, tenant):
                     validation_missing=missing, trace_sources=sources,
                     matched_rule=matched["name"] if matched else None,
                     policy={"min_gain": 0.05, "max_regression": 0.05})
+    if evaluation:
+        settings.update(
+            trace_sources=[], issues=_evaluation_issues(evaluation),
+            evidence=[dict(item["source"], input=item["question"], output=item["answer"])
+                      for item in _selected_items(evaluation)],
+            source_evaluation_id=evaluation[0][0]["source"]["agent_evaluation_id"],
+        )
     return compile_plan(request, [], targets, settings)

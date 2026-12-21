@@ -13,6 +13,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { vi, expect, it, beforeEach } from "vitest";
 import { Diagnosis } from "@/components/evolution/Diagnosis";
+import { selectedSeed, readable } from "@/lib/diagnosis";
+import { formRequest } from "@/lib/evolution";
 import { DiagnosisProvider, useDiagnosis } from "@/hooks/evolution/diagnosis";
 import EvolutionPage from "@/app/evolution/page";
 import { TraceActions } from "@/app/observability/components/ReplySelection";
@@ -51,6 +53,8 @@ vi.mock("@assistant-ui/react", async (importOriginal) => ({
 
 const api = vi.hoisted(() => ({
   analyze: vi.fn(),
+  diagnosisHistory: vi.fn(),
+  diagnosisDetail: vi.fn(),
   tracePreview: vi.fn(),
   traceImport: vi.fn(),
   push: vi.fn(),
@@ -225,6 +229,9 @@ const task = {
 };
 beforeEach(() => {
   api.canAccessRoute.mockReturnValue(false);
+  api.analyze.mockClear();
+  api.diagnosisHistory.mockReset().mockResolvedValue({ total: 0, items: [] });
+  api.diagnosisDetail.mockReset();
   api.candidateAction.mockReset().mockResolvedValue({});
   api.task.mockResolvedValue(task);
   api.candidate.mockClear().mockImplementation(async (id: number) => ({
@@ -1755,6 +1762,131 @@ it("keeps diagnosis separate from task creation and clears private results on id
   fireEvent.click(screen.getByText("switch tenant"));
   expect(screen.queryByText("diagnosis.evaluation_material")).toBeNull();
   expect(screen.queryByText("diagnosis.start")).toBeNull();
+});
+
+function savedReport() {
+  const sources = [1, 2, 3, 4].map((id) => ({
+    agent_evaluation_id: 5,
+    agent_evaluation_case_id: id,
+  }));
+  return {
+    request: { sources, objective: "", mode: "auto" },
+    report: {
+      history_id: 3,
+      title: "Fees",
+      counts: { cases: 4 },
+      method: "jiuwen_rsi" as const,
+      groups: [],
+      evaluation: {
+        agent_evaluation_id: 5,
+        evaluation_set_id: null,
+        agent_id: 6,
+        agent_version_no: 1,
+        status: "COMPLETED",
+        evaluator_config: { no_set_mode: true, evaluator_ids: [] },
+      },
+      items: sources.map((source, i) => ({
+        source,
+        status: "findings" as const,
+        segments: [],
+        missing: [],
+        answer: JSON.stringify({ answer: "30" }),
+        reference: "50",
+        findings: [
+          {
+            id: String(i),
+            agent_id: 6,
+            agent_version_no: i === 3 ? 2 : 1,
+            phenomenon: ["boxes", "boxes", "logs", "size"][i],
+            cause: "member_harness",
+            expected: "",
+            impact: "high",
+            alternative: "",
+            verification: "Count boxes",
+            missing: [],
+            evidence: [source],
+            counterevidence: [],
+            blocked: i === 2 ? ("manual" as const) : undefined,
+          },
+        ],
+      })),
+    },
+  };
+}
+
+it("uses a private draft for unlinked cases, without putting reference labels into the objective", () => {
+  const { report, request } = savedReport();
+  const seed = selectedSeed(report, ["0", "1"], "Fees", "");
+  expect(formRequest(seed)).toMatchObject({
+    agent_id: 6,
+    agent_version_no: 1,
+    diagnosis: { history_id: 3, finding_ids: ["0", "1"] },
+    trace_sources: request.sources.slice(0, 2),
+    objective: "Count boxes",
+  });
+  expect(seed).not.toHaveProperty("source_evaluation_id");
+  expect(formRequest({ ...seed, diagnosis: undefined })).toBeNull();
+  expect(readable(report.items[0].answer)).toBe("30");
+});
+
+it("opens recent history, keeps page and scroll, groups duplicate problems and separates versions", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.diagnosisHistory.mockImplementation(async (page: number) => ({
+    total: 25,
+    items: [
+      {
+        history_id: page,
+        title: "Batch " + page,
+        create_time: "2026-12-18T02:54:33Z",
+        summary: { cases: 4, findings: 4 },
+      },
+    ],
+  }));
+  api.diagnosisDetail.mockImplementation(async () => savedReport());
+  mount(
+    <DiagnosisProvider scope="owner">
+      <Diagnosis />
+    </DiagnosisProvider>
+  );
+  expect(await screen.findByLabelText("boxes")).toBeEnabled();
+  expect(screen.getByLabelText("logs")).toBeDisabled();
+  expect(screen.getByText("traceStart").closest("button")).toBeDisabled();
+  expect(screen.queryByText("member_harness")).toBeNull();
+  fireEvent.click(screen.getByLabelText("boxes"));
+  expect(screen.getByLabelText("size")).toBeDisabled();
+  expect(screen.getByText("diagnosis.affected 2")).toBeVisible();
+  expect(screen.getByText("traceStart").closest("button")).toBeEnabled();
+  fireEvent.click(screen.getByText("clear"));
+  expect(screen.getByLabelText("size")).toBeEnabled();
+  fireEvent.click(within(screen.getByTitle("3")).getByRole("button"));
+  const row = (await screen.findByText("Batch 3")).closest("button")!;
+  const list = row.parentElement!.parentElement!;
+  list.scrollTop = 65;
+  fireEvent.click(row);
+  await waitFor(() =>
+    expect(api.diagnosisDetail).toHaveBeenLastCalledWith(3, expect.anything())
+  );
+  expect(await screen.findByLabelText("boxes")).not.toBeChecked();
+  expect(list.scrollTop).toBe(65);
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(api.diagnosisHistory.mock.calls.map(([page]) => page)).toEqual([1, 3]);
+  expect(api.analyze).not.toHaveBeenCalled();
+}, 15000);
+
+it("disables problem selection and explains read-only access", async () => {
+  api.diagnosisHistory.mockResolvedValue({
+    total: 1,
+    items: [{ history_id: 3, summary: { cases: 4 } }],
+  });
+  api.diagnosisDetail.mockResolvedValue(savedReport());
+  mount(
+    <DiagnosisProvider scope="owner">
+      <Diagnosis />
+    </DiagnosisProvider>
+  );
+  expect(await screen.findByText("diagnosis.readOnly")).toBeVisible();
+  expect(checkbox("boxes")).toBeDisabled();
+  expect(button("traceStart")).toBeDisabled();
 });
 
 it("opens a read-only diagnosis with mixed sources without starting analysis or importing", async () => {

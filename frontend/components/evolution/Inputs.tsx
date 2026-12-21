@@ -149,7 +149,7 @@ export function EvaluationInputs({
           {!hideSet && <SetInput {...props} />}
           {focusSelector}
         </Flex>
-        {!value.trace_sources && focusSelector && (
+        {!value.trace_sources && !value.diagnosis && focusSelector && (
           <span className="text-body-1 text-[var(--color-text-secondary)]">
             {e("focusHint")}
           </span>

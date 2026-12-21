@@ -166,6 +166,35 @@ async def test_evolution_algorithm_native(monkeypatch, skill):
         assert any("editable_fields" in str(req["messages"]) for req in state.requests)
 
 
+@pytest.mark.asyncio
+async def test_evolution_algorithm_script(tmp_path, monkeypatch):
+    target = "skills/billing/scripts/total.py"
+    field = dict(SKILL, component="skill_script", field_path="scripts/total.py", value="print(1)")
+    updated = "print(2)"
+
+    def answer(request):
+        if not request.get("tools"):
+            return json.dumps(dict(status="succeeded", changed_files=[target], errors=[])), []
+        if sum(m["role"] == "tool" for m in request["messages"]) == 1:
+            return "", [("write_file", {"file_path": target, "content": updated})]
+        return "", [("read_file", {"file_path": target})]
+
+    state = SimpleNamespace(requests=[], core="native", answer=answer)
+    server = await asyncio.start_server(lambda r, w: _respond(r, w, state), "127.0.0.1", 0)
+    async with server:
+        endpoint = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+        monkeypatch.setattr(jiuwen, "get_model_by_model_id",
+                            lambda *_: dict(base_url=endpoint, model_name="fixture", api_key="fixture"))
+        ref = jiuwen.model_config(tmp_path / "model.json", {"model_id": 1}, TENANT)
+        result = await asyncio.wait_for(jiuwen.edit_script(
+            tmp_path, field, [], {"diagnosis_fields": [SKILL, field]}, ref, "Change the total",
+            "Recalculate the fee", lambda: None,
+        ), timeout=30)
+        assert result[:2] == (field, updated)
+        edits = [r for r in state.requests if "Current Declared File Contents" in str(r["messages"])]
+        assert [bool(req.get("tools")) for req in edits] == [True, True, False]
+
+
 def report(*vector, required=True):
     return {
         "status": "VALID",

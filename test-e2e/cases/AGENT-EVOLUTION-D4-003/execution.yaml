@@ -12,6 +12,8 @@ preparation:
 notes: One Playwright context owns mock HTTP responses and browser state. No deployed writes. Release routes and cookies at
   cleanup.
 acceptance_bindings:
+  AC-032:
+  - AGENT-EVOLUTION-D4-003
   AC-031:
   - AGENT-EVOLUTION-D4-003
   AC-053:

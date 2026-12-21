@@ -219,6 +219,10 @@ def export_batch(root, snapshot, rows, changes):
         # CaseReader exposes evaluation.reason to diagnosis, but has no objective slot.
         reason = row["reason"]
         evidence = {"evaluator_reason": reason}
+        if snapshot.get("diagnosis") and row["case_id"] in snapshot["focus_case_ids"]:
+            selected = [issue for issue in snapshot["issues"] if issue.get("case_id") == row["case_id"]]
+            if selected:
+                evidence["selected_findings"] = selected
         if snapshot.get("objective"):
             evidence["business_objective"] = snapshot["objective"]
         process = [s["reason"] for s in row.get("scores", []) if s.get("process_metrics") and s["reason"] != reason]
@@ -596,7 +600,7 @@ async def dispatch(root, actions, files, snapshot, changes, ref, behavior, user,
 
 
 async def edit_script(root, field, changes, snapshot, ref, description, behavior, on_call):
-    from openjiuwen.rsi.harness_rsi.member_optimizer.action_executor import MemberActionExecutorAgent
+    from management.services.evolution.script_editor import edit
     from openjiuwen.rsi.harness_rsi.member_optimizer.plugin_manifest import prepare_plugin_registries
     from openjiuwen.rsi.harness_rsi.member_optimizer.schema import MemberOptimizationAction
 
@@ -621,11 +625,8 @@ async def edit_script(root, field, changes, snapshot, ref, description, behavior
                     "Do not run code or change the guide. " + description,
         rationale=behavior, expected_effect=behavior,
     )
-    editor = MemberActionExecutorAgent(model_config_ref=ref)
     on_call()
-    outcome = await editor.execute_action(work, action, behavior, [], [])
-    if outcome["status"] != "succeeded":
-        raise ValueError("script_edit_failed")
+    await edit(work, action, behavior, ref)
     after = contents(work)
     changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} - {"skills/skills.yaml"}
     if not changed:

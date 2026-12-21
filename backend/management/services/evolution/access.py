@@ -10,7 +10,8 @@ APPROVED = {"APPROVED", "PUBLISHED"}
 
 def authorized(task, user):
     """Online tasks are private to the requester. Automatic tasks belong to the conversation owner."""
-    if getattr(task, "snapshot", {}).get("origin") == "trace" and task.created_by != user:
+    snapshot = getattr(task, "snapshot", {}) or {}
+    if (snapshot.get("origin") == "trace" or snapshot.get("diagnosis")) and task.created_by != user:
         raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND)
     if task.kind == "online":
         if task.created_by != user:

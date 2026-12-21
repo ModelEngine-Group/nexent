@@ -8,6 +8,8 @@ import type {
   TrialResult,
   CandidateInput,
   DiagnosisRequest,
+  DiagnosisHistoryRow,
+  DiagnosisFilters,
   DiagnosisReport,
   EvolutionCandidate,
   EvolutionTask,
@@ -61,19 +63,23 @@ export const evolutionService = {
     }
     throw new Error("case_unavailable");
   },
-  diagnosisHistory: (page: number, signal: AbortSignal) =>
-    request<{
-      total: number;
-      items: {
-        history_id: number;
-        create_time: string;
-        summary: Record<string, number>;
-      }[];
-    }>(
-      routes.diagnosisHistory + "?limit=10&offset=" + (page - 1) * 10,
+  diagnosisHistory(
+    page: number,
+    signal: AbortSignal,
+    filters: DiagnosisFilters
+  ) {
+    const params = new URLSearchParams({
+      limit: "10",
+      offset: String((page - 1) * 10),
+    });
+    for (const [key, value] of Object.entries(filters))
+      if (value) params.set(key, value);
+    return request<{ total: number; items: DiagnosisHistoryRow[] }>(
+      routes.diagnosisHistory + "?" + params,
       undefined,
       signal
-    ),
+    );
+  },
   diagnosisDetail: (id: number, signal: AbortSignal) =>
     request<{ request: DiagnosisRequest; report: DiagnosisReport }>(
       routes.diagnosisHistory + "/" + id,

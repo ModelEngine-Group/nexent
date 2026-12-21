@@ -34,6 +34,8 @@ def persist_snapshot(tenant, snapshot):
         return result
     if snapshot.get("origin") == "trace":
         result["issue_bundle_ref"] = put(tenant, "trace", {k: result.pop(k) for k in ("issues", "evidence")})
+    if snapshot.get("diagnosis") and snapshot.get("origin") == "evaluation":
+        result["issue_bundle_ref"] = put(tenant, "diagnosis", {"issues": result.pop("issues")})
     for key, fields in (
         ("dataset_ref", ("cases",)),
         ("evaluator_bundle_ref", ("evaluators",)),

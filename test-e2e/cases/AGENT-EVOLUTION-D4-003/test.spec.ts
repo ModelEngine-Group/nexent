@@ -15,6 +15,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
   const issue = {
     id: "1.1",
     phenomenon: "首次查询失败",
+    agent_id:42, agent_version_no:7,
     cause: "服务超时",
     impact: "已恢复",
     alternative: "网络中断",
@@ -25,6 +26,20 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     ],
     counterevidence: [],
     missing: [],
+  };
+  const cases=[21,22].map(id=>({agent_evaluation_id:10,agent_evaluation_case_id:id}));
+  const evaluation={
+    request:{sources:cases,mode:"auto",objective:""},
+    report:{history_id:2,title:"免邮门槛",create_time:"2026-12-18T02:54:33Z",
+      agents:["Audit0"], method:"jiuwen_rsi",counts:{cases:2},groups:[],
+      evaluation:{agent_id:42,agent_version_no:7,status:"COMPLETED",agent_evaluation_id:10,
+        evaluation_set_id:8,evaluator_config:{evaluator_ids:[4,5]}},
+      tasks:{"1.1":[{task_id:46,status:"VALIDATED"}]},
+      items:cases.map((source,i)=>({source, evaluation_set_case_id:101+i, status:"findings",missing:[],segments:[],
+        question:"第"+(i+1)+"题",answer:"10",reference:"0",
+        findings:[{...issue,id:(i+1)+".1",phenomenon:["门槛错误","基数错误"][i],cause:"member_harness",
+          expected:"",verification:"重新计算",evidence:[source]}]}))
+    }
   };
   await contract.precondition(
     contract.expectedIds("preconditions")[0],
@@ -39,7 +54,7 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
         if(path==="/api/agent/published_list") return route.fulfill({json:{items:[{agent_id:42,name:"Audit0"}]}});
         if(path==="/api/evolution/tasks/preview"){
           previews.push(req.postDataJSON());
-          return route.fulfill({json:{can_start:true,reasons:[],validation_missing:["target_and_control"],resolved_components:["prompt"],component_options:[{component:"prompt",available:true,target_count:1}],config_digest:"preview"}});
+          return route.fulfill({json:{can_start:true,reasons:[],validation_missing:req.postDataJSON().trace_sources?["target_and_control"]:[],resolved_components:["prompt"],component_options:[{component:"prompt",available:true,target_count:1}],config_digest:"preview"}});
         }
         if (
           [
@@ -67,8 +82,11 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
               },
             },
           });
+        if(path.endsWith("/attribution/history/2"))return route.fulfill({json:evaluation});
+        if(path.endsWith("/attribution/history") && new URL(req.url()).searchParams.get("keyword")==="免邮")
+          return route.fulfill({json:{total:1,items:[{history_id:2,title:"免邮门槛",create_time:evaluation.report.create_time,summary:{cases:2,findings:2}}]}});
         if (path.endsWith("/attribution/history"))
-          return route.fulfill({json: {total: saved ? 1 : 0,items: saved ? [{ history_id:1,create_time:"2026-12-18T12:00:00",summary:{executions:2,failed:1,findings:1}}] : []}});
+          return route.fulfill({json: {total: saved ? 1 : 0,items: saved ? [{ history_id:1,create_time:"2026-12-18T12:00:00Z",summary:{executions:2,failed:1,findings:1}}] : []}});
         if (path.endsWith("/attribution/history/1"))
           return route.fulfill({json:saved});
         const stats = {mean_ms:10,p50_ms:10,p90_ms:10,p99_ms:10,sample_count:2};
@@ -161,18 +179,17 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     expect(writes).toEqual([]);
     await page.getByRole("button", { name: "开始分析" }).click();
     await expect(page.getByText("未能完成调查，请重试")).toBeVisible();
-    await page.getByText("服务超时").first().click();
+    await expect(page.getByText("服务超时").first()).toBeVisible();
     await page.getByRole("checkbox", { name: "首次查询失败" }).check();
     await expect(page.getByText("已选问题 1")).toBeVisible();
     expect(page.url()).not.toContain("a0000000");
   });
   await contract.step(contract.expectedIds("steps")[1],async()=>{
-    await page.getByRole("button",{name:"从已选问题发起优化"}).click();
+    await page.getByRole("button",{name:"发起离线演进"}).click();
     await expect(page.getByText("正式验证还需目标题和独立对照题。")).toBeVisible();
+    await expect(page.getByRole("button",{name:"生成演进草稿"})).toBeEnabled();
     await page.getByRole("button",{name:"取消",exact:true}).click();
     await page.getByRole("button", { name: "关闭并清空" }).click();
-  });
-  await contract.assertion(contract.expectedIds("assertions")[0], async () => {
     await expect(page.getByRole("button", { name: "开始分析" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "返回可观测中心" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "从评测报告选择" })).toBeVisible();
@@ -183,10 +200,35 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByText(/总耗时.*500/).first()).not.toBeVisible();
     await page.getByText("技术详情").first().click();
     await expect(page.getByText(/总耗时.*500/).first()).toBeVisible();
+  });
+  await contract.step(contract.expectedIds("steps")[2],async()=>{
+    await page.getByPlaceholder("搜索原始问题、标题或原因").fill("免邮");
+    await page.getByRole("button",{name:/免邮门槛/}).click();
+    await expect(page.getByRole("link",{name:/验证通过/})).toHaveAttribute("href",/evolution\/46$/);
+    await expect(page.getByText("member_harness")).toHaveCount(0);
+    const local = await page.evaluate(() => new Date("2026-12-18T02:54:33Z").toLocaleString());
+    await expect(page.getByText(local, {exact:false})).toBeVisible();
+    await expect(page.getByText("实际结果").first()).toBeVisible();
+    await page.getByRole("checkbox",{name:"门槛错误"}).check();
+    await page.getByRole("checkbox",{name:"基数错误"}).check();
+    await expect(page.getByText("已选问题 2")).toBeVisible();
+    await page.getByRole("button",{name:"发起离线演进"}).click();
+    await expect(page.getByRole("button",{name:"启动演进",exact:true})).toBeEnabled();
+    await page.getByRole("button",{name:"取消",exact:true}).click();
+  });
+  await contract.assertion(contract.expectedIds("assertions")[0], async () => {
+    expect(writes).toEqual(["/api/attribution/analyze"]);
+    await expect(page.getByPlaceholder("搜索原始问题、标题或原因")).toHaveValue("免邮");
+  });
+  await contract.assertion(contract.expectedIds("assertions")[1], async () => {
+    expect(previews[0]).toMatchObject({agent_id:42,agent_version_no:7,diagnosis:{history_id:1,finding_ids:["1.1"]},trace_sources:[sources[0]],issues:[expect.objectContaining({cause:issue.cause,evidence:[{trajectory_id:sources[0].trajectory_id,node_id:"lookup",span_id:"span",trace_id:"trace"}]})]});
     expect(writes).toEqual(["/api/attribution/analyze"]);
   });
-  await contract.assertion(contract.expectedIds("assertions")[1],async()=>{
-    expect(previews).toEqual([expect.objectContaining({agent_id:42,agent_version_no:7,trace_sources:[sources[0]],issues:[expect.objectContaining({cause:issue.cause,evidence:[{trajectory_id:sources[0].trajectory_id,node_id:"lookup",span_id:"span",trace_id:"trace"}]})]})]);
+  await contract.assertion(contract.expectedIds("assertions")[2], async () => {
+    expect(previews).toHaveLength(2);
+    expect(previews[1]).toMatchObject({agent_id:42,agent_version_no:7,source_evaluation_id:10,evaluation_set_id:8,focus_case_ids:[101,102],
+      primary_evaluator_id:4,required_evaluator_ids:[5],diagnosis:{history_id:2,finding_ids:["1.1","2.1"]}});
+    expect(previews[1]).not.toHaveProperty("case_ids");
     expect(writes).toEqual(["/api/attribution/analyze"]);
   });
 });

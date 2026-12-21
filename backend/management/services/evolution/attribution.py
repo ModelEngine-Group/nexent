@@ -13,7 +13,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.reply_trace import ReplySource, StrictBody
 from management.services.conversation.reply_trace import load_execution, load_reply_trace
-from management.services.evolution.trace_agent import INVALID_CONCLUSIONS, analyze_trace
+from management.services.evolution.trace_agent import INVALID_CONCLUSIONS, _excerpt, analyze_trace
 from nexent.core.concurrency import run_blocking
 
 logger = logging.getLogger(__name__)
@@ -72,31 +72,38 @@ def authorize_history(snapshot, user, tenant):
 
     sources = Analysis.model_validate(snapshot["request"]).sources
     items = snapshot["report"]["items"]
+    records = []
     if isinstance(sources[0], Evaluation):
-        get_agent_evaluation(sources[0].agent_evaluation_id, tenant)
+        run = get_agent_evaluation(sources[0].agent_evaluation_id, tenant)
         for source, item in zip(sources, items, strict=True):
             if "source_unavailable" not in item["missing"]:
                 case = get_agent_evaluation_case(source.agent_evaluation_case_id, tenant)
                 if case["agent_evaluation_id"] != source.agent_evaluation_id:
                     raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND)
-        return
+                records.append(case)
+            else:
+                records.append({})
+        return run, records
     with get_db_session() as session:
         roles = actor_roles(session, user, tenant)
         if not environment.TRAJECTORY_READ_ENABLED or not has_any_role(roles, {"OPS", "SU"}):
             raise AppException(ErrorCode.COMMON_FORBIDDEN)
         for source, item in zip(sources, items, strict=True):
             if "source_unavailable" in item["missing"] and not item.get("segments"):
+                records.append({})
                 continue
             if isinstance(source, Execution):
                 record = resolve_execution(session, source.model_dump(mode="json"), tenant)
             else:
                 record = resolve_source(session, source.model_dump(), user, tenant, roles)
+            records.append(record)
             if item.get("context_digest"):
                 from management.db.conversation.trace_source import previous_turns
                 from management.services.evolution.preflight import digest
 
                 if digest(previous_turns(session, record)) != item["context_digest"]:
                     raise AppException(ErrorCode.AGENT_EVOLUTION_CONFLICT, details={"reason": "source_changed"})
+    return None, records
 
 
 async def _load(source, user, tenant):
@@ -158,6 +165,7 @@ async def analyze(body, user, tenant):
             if body.mode == "deep" and len(record["segments"]) != 1:
                 raise AppException(ErrorCode.AGENT_EVOLUTION_INVALID, details={"reason": "single_execution_required"})
             item["segments"] = record["segments"]
+            item["agent_name"] = record.get("agent_name")
             item["title"] = record.get("conversation_title") or record.get("agent_name")
             if record.get("run_id"):
                 from management.services.evolution.preflight import digest
@@ -167,6 +175,9 @@ async def analyze(body, user, tenant):
                     record["prior_turns"] = turns
                     item["context_digest"] = digest(turns)
             item.update(await analyze_trace(record, user, tenant, body.objective.strip(), body.mode, usage=item))
+            if isinstance(source, Execution) and item["findings"]:
+                # The execution index has no message body. Keep only the redacted excerpts shown to diagnosis.
+                item.update(question=_excerpt(record.get("question")), answer=_excerpt(record.get("answer")))
         except AppException:
             if len(body.sources) == 1:
                 raise

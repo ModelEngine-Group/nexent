@@ -63,7 +63,10 @@ def _prepare(body, tenant):
         evidence["process"] = process
         rows.append(dict(case_id=cid, status="VALID", passed=passed, quality_score=score,
                          reason=_excerpt(evidence, 4000), answer=_excerpt(answer, 4000), receipt={}))
-    snapshot = dict(targets=[], cases=cases, evaluators=[dict(evaluator_type="llm")], objective=_excerpt(body.objective))
+    objective = ("Write the issue summary and recommendation in the language of the case question. "
+                 "State the concrete business error and its cause concisely, without internal identifiers. "
+                 + _excerpt(body.objective))
+    snapshot = dict(targets=[], cases=cases, evaluators=[dict(evaluator_type="llm")], objective=objective)
     return items, snapshot, rows
 
 

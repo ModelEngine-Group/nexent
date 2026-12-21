@@ -93,8 +93,9 @@ export function formRequest(values: StartValues) {
     !rest.agent_version_no ||
     (rest.trace_sources
       ? !rest.trace_sources.length ||
-        !rest.issues?.length ||
-        rest.issues.some((x) => !x.evidence.length)
+        (rest.trace_sources.every((s) => "agent_evaluation_id" in s)
+          ? !rest.diagnosis?.finding_ids.length
+          : !rest.issues?.length || rest.issues.some((x) => !x.evidence.length))
       : !rest.evaluation_set_id || !primary_evaluator_id) ||
     rest.case_ids?.length === 0 ||
     rest.focus_case_ids?.some(
@@ -319,9 +320,9 @@ export function taskSource(task: TaskRow, e: (key: string) => string) {
   const source = task.source_summary;
   if (task.kind === "online")
     return e(task.trigger === "auto" ? "autoTrace" : "manualTrace");
-  if (source?.origin === "trace") return e("fromTrace");
   if (source?.source_evaluation_id)
     return e("fromReport") + " #" + source.source_evaluation_id;
+  if (source?.origin === "trace") return e("fromTrace");
   if (source?.evaluation_set_name) return source.evaluation_set_name;
   return (
     e("set") +

@@ -97,6 +97,7 @@ export interface EvaluationParams {
   required_evaluator_ids?: number[];
 }
 export interface StartValues extends Partial<EvaluationParams> {
+  diagnosis?: { history_id: number; finding_ids: string[] };
   trace_sources?: DiagnosisSource[];
   issues?: {
     cause: string;
@@ -433,7 +434,7 @@ export interface ReportInput {
   agent_evaluation_id: number;
   agent_id: number;
   agent_version_no: number;
-  evaluation_set_id: number;
+  evaluation_set_id: number | null;
   evaluator_config?: { evaluator_ids?: number[]; no_set_mode?: boolean };
 }
 export interface EvolutionSource {
@@ -463,7 +464,26 @@ export interface StepReference {
   business_status?: string;
   recovered_by?: string;
 }
+export interface DiagnosisFilters {
+  since?: string;
+  until?: string;
+  agent?: string;
+  source?: string;
+  result?: string;
+  keyword?: string;
+}
+export interface DiagnosisHistoryRow {
+  history_id: number;
+  create_time: string;
+  title?: string;
+  agents?: string[];
+  unavailable?: boolean;
+  summary: Record<string, number>;
+}
 export interface DiagnosisFinding {
+  agent_id?: number;
+  agent_version_no?: number;
+  blocked?: "manual" | "readOnly" | "versionRequired";
   id: string;
   phenomenon: string;
   impact: string;
@@ -478,6 +498,14 @@ export interface DiagnosisFinding {
   counterevidence: StepReference[];
 }
 export interface DiagnosisReport {
+  create_time?: string;
+  title?: string;
+  agents?: string[];
+  evaluation?: ReportInput;
+  tasks?: Record<
+    string,
+    { task_id: number; status: string; published_version?: number }[]
+  >;
   history_id?: number;
   method: "trace_agent" | "jiuwen_rsi";
   counts: Record<string, number>;
@@ -493,6 +521,11 @@ export interface DiagnosisReport {
   }[];
   items: {
     source: DiagnosisSource;
+    evaluation_set_case_id?: number;
+    question?: string;
+    answer?: string;
+    reference?: string;
+    agent_name?: string;
     title?: string;
     status: "findings" | "no_findings" | "insufficient_evidence" | "failed";
     model_calls?: number;

@@ -29,4 +29,4 @@ acceptance_bindings:
   - test_evolution_algorithm_parent
   AC-023:
   - test_evolution_algorithm_native
-  AC-060: [test_evolution_algorithm_native]
+  AC-060: [test_evolution_algorithm_native, test_evolution_algorithm_script]

@@ -165,9 +165,11 @@ export function ScopePicker({
 
 export function StartTask({
   seed = {},
+  findingTitles,
   onClose,
 }: {
   seed?: StartValues;
+  findingTitles?: string[];
   onClose: () => void;
 }) {
   const e = useEvolutionText();
@@ -260,7 +262,14 @@ export function StartTask({
             loading={create.isPending}
             disabled={!current?.can_start}
           >
-            {e("start")}
+            {e(
+              trace &&
+                (value.review_first ||
+                  !current ||
+                  current.validation_missing?.length)
+                ? "diagnosis.draft"
+                : "start"
+            )}
           </Button>
         </Flex>
       }
@@ -277,19 +286,27 @@ export function StartTask({
         <AgentInputs
           value={value}
           change={change}
-          readOnly={!!value.source_evaluation_id}
+          readOnly={!!value.diagnosis || !!value.source_evaluation_id}
         />
+        {findingTitles && (
+          <div>
+            <strong>{e("diagnosis.selected")}</strong>
+            {findingTitles.map((title, i) => (
+              <div key={i}>{title}</div>
+            ))}
+          </div>
+        )}
         {trace ? (
           <Flex vertical gap={10}>
             <strong>
-              {e("traceIssues")} · {value.trace_sources?.length}{" "}
-              {e("diagnosis.sources")}
+              {e("diagnosis.sources")} · {value.trace_sources?.length}
             </strong>
-            {value.issues?.map((issue, i) => (
-              <div key={i}>
-                {issue.cause} → {issue.expected} · {issue.verification}
-              </div>
-            ))}
+            {!findingTitles &&
+              value.issues?.map((issue, i) => (
+                <div key={i}>
+                  {issue.cause} → {issue.expected} · {issue.verification}
+                </div>
+              ))}
             <Checkbox
               checked={value.review_first}
               onChange={(ev) => change({ review_first: ev.target.checked })}
@@ -330,7 +347,17 @@ export function StartTask({
             value={value}
             change={change}
             readOnly={!!value.source_evaluation_id}
-            focusSelector={<FocusInput value={value} change={change} />}
+            focusSelector={
+              value.diagnosis ? (
+                <span>
+                  {e("diagnosis.focus", {
+                    count: value.focus_case_ids?.length,
+                  })}
+                </span>
+              ) : (
+                <FocusInput value={value} change={change} />
+              )
+            }
           />
         )}
         <ScopePicker value={value} change={change} preview={current} />

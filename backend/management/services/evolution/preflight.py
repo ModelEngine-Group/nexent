@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 from contracts.constants.constants import MAX_CASES_PER_SET, MAX_EVALUATORS_PER_RUN
 from contracts.reply_trace import ReplySource, StrictBody, TraceInputs
 from management.services.evaluation.standards import case_issue
-from management.services.evolution.attribution import Execution
+from management.services.evolution.attribution import Evaluation, Execution
 
 Component = Literal[
     "prompt",
@@ -32,9 +32,21 @@ UNAVAILABLE = {
 }
 
 
+class DiagnosisLink(StrictBody):
+    history_id: PositiveInt
+    finding_ids: list[str] = Field(min_length=1, max_length=MAX_CASES_PER_SET)
+
+    @model_validator(mode="after")
+    def unique(self):
+        if len(set(self.finding_ids)) != len(self.finding_ids):
+            raise ValueError("duplicate_selection")
+        return self
+
+
 class CommonInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
 
+    diagnosis: DiagnosisLink | None = None
     title: str = Field(min_length=1, max_length=100)
     agent_id: PositiveInt
     agent_version_no: PositiveInt
@@ -61,6 +73,8 @@ class CommonInput(BaseModel):
 
     def normalized(self):
         fields = self.model_dump(mode="json", exclude=set() if self.components else {"components"})
+        if self.diagnosis is None:
+            fields.pop("diagnosis")
         return {key: sorted(value) if isinstance(value, list) and key not in ("trace_sources", "issues", "cases")
                 else value for key, value in fields.items()}
 
@@ -132,8 +146,8 @@ class TaskCase(StrictBody):
 
 
 class TraceInput(CommonInput):
-    trace_sources: list[ReplySource | Execution] = Field(min_length=1, max_length=MAX_CASES_PER_SET)
-    issues: list[Issue] = Field(min_length=1, max_length=MAX_CASES_PER_SET)
+    trace_sources: list[ReplySource | Execution | Evaluation] = Field(min_length=1, max_length=MAX_CASES_PER_SET)
+    issues: list[Issue] = Field(default_factory=list, max_length=MAX_CASES_PER_SET)
     review_first: bool = False
     evaluation_set_id: PositiveInt | None = None
     primary_evaluator_id: PositiveInt | None = None
@@ -142,6 +156,12 @@ class TraceInput(CommonInput):
 
     @model_validator(mode="after")
     def one_dataset(self):
+        evaluation = [isinstance(s, Evaluation) for s in self.trace_sources]
+        if any(evaluation):
+            if not all(evaluation) or not self.diagnosis or self.issues:
+                raise ValueError("invalid_case_selection")
+        elif not self.issues:
+            raise ValueError("missing_issues")
         if self.cases and (self.evaluation_set_id or self.target_case_ids):
             raise ValueError("ambiguous_dataset")
         return self

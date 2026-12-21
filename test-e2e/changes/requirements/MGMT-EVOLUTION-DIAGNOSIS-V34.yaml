@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: MGMT-EVOLUTION-DIAGNOSIS-V34
+  change_type: requirement
+  requirement_id: MGMT-AGENT-ATTRIBUTION-V34
+  title: 本人诊断问题到离线演进与脚本编辑收敛
+  description: 补齐评测题发起、历史筛选、任务追踪，限制原生脚本编辑的模型循环。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    modified: [MGMT-AGENT-EVOLUTION]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [AGENT-EVOLUTION-D3-002, AGENT-EVOLUTION-D2-003, AGENT-EVOLUTION-D4-003]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 旧用例替换了整个编辑器，未检查写后收尾，也未核对诊断题号与重点用例。
+    test_selectors:
+    - test/backend/services/test_evolution_jiuwen.py
+    - test/backend/services/test_evolution_script_editor.py
+    - test/backend/services/test_diagnosis_history.py
+    - frontend/tests/component/evolutionInteractions.test.tsx
+    behaviors:
+    - 脚本收尾、原生校验、异常退出与取消
+    - 本人问题引用与用例映射、报告筛选、权限和状态
+  notes: nexent-doc/docs/Developing/management-agent-evolution-loop/design.md AC-031/032/033/053/054/061。真实双内核执行另行取证。

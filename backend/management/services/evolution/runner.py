@@ -293,6 +293,24 @@ async def run_offline(task_id, user, tenant):
             return
 
 
+async def _until_cancelled(generate, task_id, tenant):
+    from nexent.core.concurrency import run_blocking
+
+    work = asyncio.create_task(generate)
+    try:
+        while not work.done():
+            done, _ = await asyncio.wait({work}, timeout=1)
+            if not done and await run_blocking(
+                "evolution-cancel", db.is_cancelled, tenant, task_id, lane="control-io", owner="management"
+            ):
+                raise ValueError("cancelled")
+        return work.result()
+    finally:
+        if not work.done():
+            work.cancel()
+        await asyncio.gather(work, return_exceptions=True)
+
+
 class Experiment:
     def __init__(self, task_id, aid, snapshot, user, tenant):
         self.task_id, self.aid, self.snapshot, self.user, self.tenant = task_id, aid, snapshot, user, tenant
@@ -425,13 +443,15 @@ class Experiment:
         if parent is None:
             from management.services.evolution.jiuwen import trace_proposal
 
-            proposal = get_execution_loop(config_thread_manager).run(
-                lambda: trace_proposal(self.snapshot, self.user, self.tenant, record=record)
-            )
+            def generate():
+                return trace_proposal(self.snapshot, self.user, self.tenant, record=record)
         else:
-            proposal = get_execution_loop(config_thread_manager).run(
-                lambda: propose(self.snapshot, parent, changes, self.tenant, generating, user=self.user, record=record)
-            )
+            def generate():
+                return propose(self.snapshot, parent, changes, self.tenant, generating, user=self.user, record=record)
+
+        proposal = get_execution_loop(config_thread_manager).run(
+            lambda: _until_cancelled(generate(), self.task_id, self.tenant)
+        )
         if proposal is None:
             return False
         proposal = dict(proposal)
