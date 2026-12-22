@@ -35,7 +35,7 @@ import {
 
 import AidpOverflowText, {
   aidpTextColumn,
-  aidpTextTooltipStyles,
+  aidpTextTooltipProps,
 } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
@@ -404,7 +404,7 @@ const AidpOntologyListPage: React.FC = () => {
           </Dropdown>
         )}
       </div>
-      <Tooltip styles={aidpTextTooltipStyles} title={domain.description}>
+      <Tooltip {...aidpTextTooltipProps} title={domain.description}>
         <p className={styles.cardDescription}>{domain.description || "—"}</p>
       </Tooltip>
       <div className={styles.cardFooter}>

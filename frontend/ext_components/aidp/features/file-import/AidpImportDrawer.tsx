@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { App, Button, Drawer, Input, Tooltip } from "antd";
 import { DeleteOutlined, FolderOpenOutlined } from "@ant-design/icons";
 
-import { aidpTextTooltipStyles } from "@/ext_components/aidp/shared/components/AidpOverflowText";
+import { aidpTextTooltipProps } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import UploadFileIcon from "@/components/upload-center/UploadFileIcon";
 
@@ -51,7 +51,7 @@ const SelectionRow: React.FC<{
     <div className={`${styles.fileRow} ${styles.selectionRow}`}>
       <UploadFileIcon />
       <div className={styles.fileText}>
-        <Tooltip styles={aidpTextTooltipStyles} title={row.relativePath}>
+        <Tooltip {...aidpTextTooltipProps} title={row.relativePath}>
           <div className={styles.fileName}>{row.relativePath}</div>
         </Tooltip>
         <div className={styles.fileDetail}>{formatFileSize(row.file.size)}</div>

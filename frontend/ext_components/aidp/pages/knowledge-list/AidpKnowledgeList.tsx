@@ -39,7 +39,7 @@ import {
 import { Trash2 } from "lucide-react";
 
 import AidpOverflowText, {
-  aidpTextTooltipStyles,
+  aidpTextTooltipProps,
 } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpKnowledgeBaseItem } from "@/ext_components/aidp/shared/types/knowledge";
 import {
@@ -205,7 +205,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
         )}
         {scope.groupNames.length > 0 && (
           <Tooltip
-            styles={aidpTextTooltipStyles}
+            {...aidpTextTooltipProps}
             title={scope.groupNames.join("、")}
           >
             <Tag className={`${styles.tableGroup} mr-0`}>
@@ -304,7 +304,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
               {renderMoreMenu(kb)}
             </div>
 
-            <Tooltip styles={aidpTextTooltipStyles} title={kb.description}>
+            <Tooltip {...aidpTextTooltipProps} title={kb.description}>
               <p className={styles.cardDescription}>
                 {kb.description?.trim() || t("aidpKnowledge.noDescription")}
               </p>
@@ -342,7 +342,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
 
   const renderTable = () => {
     const renderText = (value: string | number) => (
-      <Tooltip styles={aidpTextTooltipStyles} title={value}>
+      <Tooltip {...aidpTextTooltipProps} title={value}>
         <span className={styles.tableCellText}>{value}</span>
       </Tooltip>
     );
@@ -382,7 +382,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
         key: "name",
         fixed: "left",
         render: (_value, kb) => (
-          <Tooltip styles={aidpTextTooltipStyles} title={kb.kds_name}>
+          <Tooltip {...aidpTextTooltipProps} title={kb.kds_name}>
             <button
               type="button"
               className={`${styles.tableName} max-w-full truncate text-left`}
@@ -403,7 +403,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
           columnWidths.type >= 260 ? (
             renderScope(kb)
           ) : (
-            <Tooltip styles={aidpTextTooltipStyles} title={scopeText(kb)}>
+            <Tooltip {...aidpTextTooltipProps} title={scopeText(kb)}>
               <span className={styles.tableCellText}>{scopeText(kb)}</span>
             </Tooltip>
           ),

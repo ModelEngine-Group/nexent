@@ -2,16 +2,12 @@
 
 import { Typography } from "antd";
 
-export const aidpTextTooltipStyles = {
-  root: { maxWidth: "min(560px, calc(100vw - 32px))" },
-  container: {
-    maxHeight: "min(360px, 40vh)",
-    overflowY: "auto",
-    overflowWrap: "anywhere",
-    whiteSpace: "pre-wrap",
-    userSelect: "text",
-    overscrollBehavior: "contain",
-  },
+import styles from "./AidpOverflowText.module.css";
+
+export const aidpTextTooltipProps = {
+  color: "var(--palette-gray-80)",
+  classNames: { root: styles.tooltip, container: styles.content },
+  styles: { root: { maxWidth: "min(560px, calc(100vw - 32px))" } },
 } as const;
 
 export const aidpTextColumn = {
@@ -36,7 +32,7 @@ export default function AidpOverflowText({
         tooltip: {
           title: children,
           trigger: focusable ? ["hover", "focus"] : "hover",
-          styles: aidpTextTooltipStyles,
+          ...aidpTextTooltipProps,
         },
       }}
       style={{

@@ -11,7 +11,7 @@ import {
   ExportOutlined,
 } from "@ant-design/icons";
 
-import { aidpTextTooltipStyles } from "@/ext_components/aidp/shared/components/AidpOverflowText";
+import { aidpTextTooltipProps } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpChunk } from "@/ext_components/aidp/shared/types/chunks";
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import {
@@ -172,7 +172,7 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
             {tags.map((tag) => (
               <Tooltip
                 key={tag}
-                styles={aidpTextTooltipStyles}
+                {...aidpTextTooltipProps}
                 mouseEnterDelay={0.25}
                 title={tag}
               >
@@ -189,7 +189,7 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
             {metadataEntries.map(([key, value]) => (
               <Tooltip
                 key={key}
-                styles={aidpTextTooltipStyles}
+                {...aidpTextTooltipProps}
                 mouseEnterDelay={0.25}
                 title={`${key}: ${value}`}
               >

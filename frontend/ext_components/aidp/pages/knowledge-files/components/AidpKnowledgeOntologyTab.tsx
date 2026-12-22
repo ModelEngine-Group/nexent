@@ -21,7 +21,7 @@ import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
 
 import AidpOverflowText, {
   aidpTextColumn,
-  aidpTextTooltipStyles,
+  aidpTextTooltipProps,
 } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
@@ -119,7 +119,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
 
   const entityColumns: TableColumnsType<AidpOntologyEntity> = [
     {
-      title: t("aidpKnowledge.ontologyEntityColumnDisplayName"),
+      title: t("aidpKnowledge.ontologyEntityNameLabel"),
       key: "name",
       width: 160,
       dataIndex: "display_name",
@@ -132,12 +132,6 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       dataIndex: "api_name",
       key: "api_name",
       width: 160,
-      ...aidpTextColumn,
-    },
-    {
-      title: t("aidpKnowledge.ontologyEntityDescription"),
-      dataIndex: "description",
-      key: "description",
       ...aidpTextColumn,
     },
     {
@@ -163,6 +157,19 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       render: (_value, record) => (
         <AidpRelationTags relations={record.child_entities} />
       ),
+    },
+    {
+      title: t("aidpKnowledge.ontologyMetadataColumnCreateTime"),
+      key: "create_time",
+      width: 170,
+      render: (_value, record) =>
+        aidpTextColumn.render(formatAidpDateTime(record.create_time)),
+    },
+    {
+      title: t("aidpKnowledge.ontologyEntityDescription"),
+      dataIndex: "description",
+      key: "description",
+      ...aidpTextColumn,
     },
   ];
 
@@ -253,7 +260,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           columns={entityColumns}
           dataSource={entityRows}
           pagination={false}
-          scroll={{ x: 920 }}
+          scroll={{ x: 1100 }}
         />
       );
     }
@@ -330,7 +337,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
             className={styles.description}
             ellipsis={{
               rows: 2,
-              tooltip: { title: description, styles: aidpTextTooltipStyles },
+              tooltip: { title: description, ...aidpTextTooltipProps },
             }}
           >
             {description}

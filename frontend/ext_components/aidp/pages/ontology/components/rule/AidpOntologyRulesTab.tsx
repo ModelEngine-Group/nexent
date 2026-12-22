@@ -28,7 +28,7 @@ import {
 
 import AidpOverflowText, {
   aidpTextColumn,
-  aidpTextTooltipStyles,
+  aidpTextTooltipProps,
 } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
@@ -275,7 +275,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
     return (
       <Tooltip
         trigger={["hover", "focus"]}
-        styles={aidpTextTooltipStyles}
+        {...aidpTextTooltipProps}
         title={
           <div className={ruleStyles.conditionList}>
             {conditions.map((condition, index) => (

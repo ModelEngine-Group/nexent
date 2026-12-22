@@ -27,7 +27,6 @@ import AidpOverflowText, {
 import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
@@ -118,7 +117,7 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
   ];
   const entityColumns: TableColumnsType<AidpOntologyEntity> = [
     {
-      title: t("aidpKnowledge.ontologyEntityColumnDisplayName"),
+      title: t("aidpKnowledge.ontologyEntityNameLabel"),
       key: "name",
       width: 180,
       ...aidpTextColumn,
@@ -137,14 +136,6 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       dataIndex: "description",
       key: "description",
       ...aidpTextColumn,
-    },
-    {
-      title: t("aidpKnowledge.ontologyEntityParent"),
-      key: "parent",
-      width: 140,
-      render: (_value, record) => (
-        <AidpRelationTags relations={record.parent_entities} />
-      ),
     },
   ];
   const ruleColumns: TableColumnsType<AidpOntologyRule> = [

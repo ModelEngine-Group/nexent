@@ -14,7 +14,7 @@ import { splitFileNameExtension, statusCode } from "./aidpKnowledgeDetailUtils";
 export const TASK_STATUS_FILTERS = [
   { value: 1, labelKey: "aidpKnowledge.taskSuccess", kind: "success" },
   { value: 2, labelKey: "aidpKnowledge.taskExtracting", kind: "running" },
-  { value: 3, labelKey: "aidpKnowledge.taskFailed", kind: "failed" },
+  { value: 3, labelKey: "aidpKnowledge.taskVectorFailed", kind: "failed" },
   { value: 4, labelKey: "aidpKnowledge.taskQueued", kind: "running" },
   { value: 5, labelKey: "aidpKnowledge.taskGraphFailed", kind: "failed" },
 ] as const;
@@ -36,10 +36,7 @@ export const taskStatusMeta = (status: AidpDocumentItem["status"]) => {
   return {
     code,
     kind,
-    labelKey:
-      status === "VECTOR_INGESTION_FAILED"
-        ? "aidpKnowledge.taskVectorFailed"
-        : labelKey,
+    labelKey,
     color: code === 4 ? "waiting" : kind,
   } as const;
 };

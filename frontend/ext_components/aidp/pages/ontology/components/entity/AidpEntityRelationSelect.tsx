@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { DownOutlined } from "@ant-design/icons";
 import { Select, Tooltip } from "antd";
 
-import { aidpTextTooltipStyles } from "@/ext_components/aidp/shared/components/AidpOverflowText";
+import { aidpTextTooltipProps } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAidpEntityOptions } from "@/ext_components/aidp/shared/hooks/useAidpEntityOptions";
 import type {
   AidpOntologyEntity,
@@ -114,7 +114,7 @@ export default function AidpEntityRelationSelect({
       maxTagTextLength={12}
       maxTagPlaceholder={(omitted) => (
         <Tooltip
-          styles={aidpTextTooltipStyles}
+          {...aidpTextTooltipProps}
           title={omitted.map((item) => item.label).join("、")}
         >
           <span>+{omitted.length}</span>
