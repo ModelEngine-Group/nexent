@@ -7,8 +7,8 @@ import time
 from sqlalchemy import select
 
 from contracts.constants.environment import OPS_MONITORING_ENABLED
-from contracts.conversation import MessageSource
-from contracts.turn_metrics import AppliedCompaction, PENDING_TURN_METRICS, TURN_METRICS, TurnMetricsResponse
+from contracts.conversation.messages import MessageSource
+from contracts.conversation.metrics import AppliedCompaction, PENDING_TURN_METRICS, TURN_METRICS, TurnMetricsResponse
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.compaction_outbox import compaction_fact, enqueue_compaction
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt

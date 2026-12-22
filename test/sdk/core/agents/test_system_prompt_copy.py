@@ -20,7 +20,7 @@ def _prompt(language: str, name: str) -> dict:
 
 
 def _tool_text(filename: str, class_name: str, field: str) -> str:
-    owner = ROOT / "backend/tool_collection/mcp" if filename == "plan_tools.py" else TOOLS
+    owner = ROOT / "backend/tools/mcp/nl2agent" if filename == "plan_tools.py" else TOOLS
     tree = ast.parse((owner / filename).read_text(encoding="utf-8"))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name)
     value = next(

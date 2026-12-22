@@ -10,8 +10,8 @@ from sqlalchemy import Integer, String, TIMESTAMP, func, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
-from infrastructure.monitoring.contracts import MAX_LONG, stable_key
-from infrastructure.monitoring.facts import CompactionFact
+from contracts.monitoring.events import MAX_LONG, stable_key
+from contracts.monitoring.facts import CompactionFact
 from infrastructure.rdb.base import SCHEMA, SimpleTableBase
 from infrastructure.rdb.client import get_db_session
 

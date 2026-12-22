@@ -7,10 +7,10 @@ import json
 import re
 from datetime import UTC, datetime
 
-from contracts.agentos import RUN_ID_PATTERN
-from infrastructure.trace.trajectory_bodies import body_locations
-from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
+from agentos.protocol import RUN_ID_PATTERN
+from nexent.monitor.trajectory.bodies import body_locations
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import TEXT_REFERENCE_BYTES, Text
 from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.agent_failure import known_failure, known_mcp_message
 from nexent.monitor.agent_version import valid_agent_version

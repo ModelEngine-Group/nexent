@@ -38,8 +38,8 @@ def _mock_all_models(stt_success=True):
     _shared_stt.check_connectivity = AsyncMock(return_value=stt_success)
 
     patches = [
-        patch("runtime.model.voice.VolcSTTModel", return_value=_shared_stt),
-        patch("runtime.model.voice.AliSTTModel", return_value=_shared_stt),
+        patch("nexent.core.models.voice.VolcSTTModel", return_value=_shared_stt),
+        patch("nexent.core.models.voice.AliSTTModel", return_value=_shared_stt),
     ]
     return patches, _shared_stt
 

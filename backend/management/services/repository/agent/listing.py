@@ -8,31 +8,32 @@ from contracts.constants.constants import OWNERSHIP_ALL, OWNERSHIP_CREATED, OWNE
 from contracts.constants.constants import SYSTEM_TENANT_ID
 from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role
-from contracts.agent import AgentRepositorySnapshot
-from contracts.knowledge import KnowledgeBaseResolution
-from contracts.skill import SkillResolution
+from contracts.access.roles import has_any_role
+from contracts.agent.requests import AgentRepositorySnapshot
+from contracts.knowledge.scope import KnowledgeBaseResolution
+from contracts.agent.skill import SkillResolution
 from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, RESOURCE_TYPE_AGENT_REPOSITORY
-from management.db.agent.repository import delete_agent_by_id, search_agent_info_by_agent_id
+from management.db.agent.repository import delete_agent_by_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.agent.catalog import fetch_draft_agent_mine_metadata, get_agent_repository_by_agent_id, get_agent_repository_by_id, increment_agent_repository_downloads, insert_agent_repository_record, list_agent_repository_by_agent_ids, list_agent_repository_summaries, reset_agent_repository_status, soft_delete_agent_repository_record, sum_agent_repository_downloads_by_agent_ids, update_agent_repository_by_id, update_agent_repository_status_by_id
 from management.db.agent.version import search_version_by_version_no
 from management.db.tag.repository import TagManagementDB
 from management.db.identity.user_identity import get_repository_agent_identity_ids
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image, upload_icon_image
-from management.services.agent.service import (
+from management.services.agent.transfer import (
     collect_skill_zip_entries,
     export_agent_dict_for_repository_impl,
     import_agent_impl,
     import_agent_with_skills_impl,
-    list_all_agent_info_impl,
 )
+from management.services.agent.catalog import list_all_agent_info_impl
 from management.services.notification.service import (
     create_repository_pending_review_notification,
     create_repository_review_notification,
     deactivate_notifications,
 )
-from management.services.permission.identity.display import (
+from management.services.identity.display import (
     enrich_repository_identities,
     repository_identity_fields,
 )

@@ -6,9 +6,10 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
-from management.services.conversation import creation_history, creator_targets
-from management.services.conversation import creator_execution as execution
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
+from management.services.conversation import creation_history
+from management.services.conversation.creator import targets as creator_targets
+from management.services.conversation.creator import execution as execution
 
 
 @pytest.mark.asyncio
@@ -52,7 +53,7 @@ async def test_creator_normalizes_native_wire_but_keeps_saved_execution_facts(mo
 
 @pytest.fixture(autouse=True)
 def checkpoints(mocker):
-    return mocker.patch("management.services.conversation.creator_checkpoints.checkpoint_creator_message")
+    return mocker.patch("management.services.conversation.creator.checkpoints.checkpoint_creator_message")
 
 
 @pytest.mark.asyncio
@@ -134,7 +135,7 @@ def test_target_binding_cannot_replace_live_or_unowned_resources(mocker, previou
 
 @pytest.mark.parametrize("target", [{"type": "agent", "id": True}, {"type": "file", "id": 1}, {"type": "skill", "id": 0}, {"type": "skill", "id": 1, "other": 2}])
 def test_target_contract_rejects_ambiguous_values(target):
-    from contracts.conversation import ConversationTarget
+    from contracts.conversation.messages import ConversationTarget
     with pytest.raises(ValueError):
         ConversationTarget.model_validate(target)
 

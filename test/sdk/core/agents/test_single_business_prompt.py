@@ -7,7 +7,7 @@ import inspect
 import pytest
 
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
-from management.services.agent.context import build_context_inputs
+from nexent.core.agents.prompt.context_inputs import build_context_inputs
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

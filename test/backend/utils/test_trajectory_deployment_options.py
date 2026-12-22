@@ -80,7 +80,7 @@ def test_trajectory_default_directory_and_removed_configuration(monkeypatch):
 def test_store_initializes_directory_without_root_id_and_preserves_manifest(tmp_path):
     from uuid import uuid4
 
-    from infrastructure.trace.trajectory_store import (
+    from nexent.monitor.trajectory.store import (
         CaptureIdentity,
         TrajectoryFileStore,
     )
@@ -98,7 +98,7 @@ def test_store_initializes_directory_without_root_id_and_preserves_manifest(tmp_
 
 def test_trajectory_budget_defaults_to_thirty_seconds():
     from ops.services.trajectory.primitives import Budget
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
 
     assert Budget().seconds == 30
     assert TrajectoryService(Mock(), Mock(), Mock()).budget().seconds == 30

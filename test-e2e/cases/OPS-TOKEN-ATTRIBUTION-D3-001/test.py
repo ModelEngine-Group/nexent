@@ -12,15 +12,15 @@ import pytest
 from elasticsearch import Elasticsearch
 from sqlalchemy import URL, create_engine
 
-from infrastructure.monitoring.facts import FACT_MODELS
-from infrastructure.monitoring.runtime import Producer
+from contracts.monitoring.facts import FACT_MODELS
+from web.server.monitoring.producer import Producer
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context, model_fact
 from nexent.monitor.facts import get_fact_sink, set_fact_sink
-from ops.monitoring.model import MODEL_MONITORING
-from ops.monitoring.query import read_token_usage
-from ops.monitoring.search import DAILY, FACTS, install_templates
-from ops.monitoring.service import Monitoring
-from ops.monitoring.store import ControlStore
+from ops.services.monitoring.model import MODEL_MONITORING
+from ops.services.monitoring.query import read_token_usage
+from ops.db.monitoring.index import DAILY, FACTS, install_templates
+from ops.services.monitoring.aggregation import Monitoring
+from ops.db.monitoring.control import ControlStore
 
 
 pytestmark = [pytest.mark.case_id("OPS-TOKEN-ATTRIBUTION-D3-001"), pytest.mark.stage("D3")]

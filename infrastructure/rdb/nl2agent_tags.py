@@ -8,7 +8,7 @@ from contracts.constants.constants import (
 )
 from sqlalchemy import select
 
-from infrastructure.nl2agent_configuration_fields import ConfigurationError
+from tools.nl2agent.configuration_fields import ConfigurationError
 from infrastructure.rdb.tag_assignments import (
     TagAssignmentRecords,
     _assignment_data,

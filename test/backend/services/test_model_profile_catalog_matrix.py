@@ -3,7 +3,7 @@
 """Every selected China combination has an executable configuration and wire binding."""
 
 import pytest
-from contracts.model import ModelProfilePreviewRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
 from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.compatibility.invocation_options import LegacyInvocationOptions
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest

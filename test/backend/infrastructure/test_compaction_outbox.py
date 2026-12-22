@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import JSON, Column, DateTime, Integer, String, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-from infrastructure.monitoring.facts import CompactionFact
+from contracts.monitoring.facts import CompactionFact
 from infrastructure.rdb import compaction_outbox
 
 

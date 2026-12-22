@@ -74,7 +74,7 @@ def test_require_agent_draft_edit_checks_membership_for_group_edit(mocker, group
     }
     mocker.patch("management.services.agent.authorization.query_agent_records_for_nl2agent", return_value=[draft])
     mocker.patch("management.services.agent.authorization.get_user_role_by_tenant", return_value=("USER",))
-    groups = mocker.patch("infrastructure.agent_debug_access.query_group_ids_by_user_in_tenant", return_value=group_ids)
+    groups = mocker.patch("permission.authorization.agent_debug.query_group_ids_by_user_in_tenant", return_value=group_ids)
     arguments = {"agent_id": 42, "tenant_id": "tenant-a", "user_id": "user-a"}
 
     if 8 in group_ids:

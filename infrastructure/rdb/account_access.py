@@ -5,7 +5,7 @@ from typing import Dict, Iterable, List
 
 from sqlalchemy import select
 
-from contracts.roles import roles_from_record
+from contracts.access.roles import roles_from_record
 from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserOAuthAccount, UserTenant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict

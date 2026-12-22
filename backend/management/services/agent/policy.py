@@ -5,17 +5,8 @@
 from copy import deepcopy
 
 from contracts.errors.exceptions import AgentToolImportError
-from infrastructure.sandbox_deployment import (
-    default_sandbox_policy,
-    get_sandbox_minio_client as get_sandbox_minio_client,
-)
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_CLASSES
 from nexent.core.ext_components.aidp.retrieval_config import prepare_config
-
-
-def build_sandbox_policy(tenant_id: str, agent_type: str) -> dict | None:
-    """Preserve the compatibility helper for in-process callers."""
-    return default_sandbox_policy()
 
 
 def portable_tool_params(class_name, params):

@@ -3,22 +3,20 @@
 
 import httpx
 import pytest
-from contracts.agentos import AgentOperation
+from agentos.protocol import AgentOperation
 from contracts.constants import environment
-from contracts.creator_ingress import CreatorPromptAction
-from contracts.errors.exceptions import (
-    RuntimeCoordinationUnavailableError,
-    RuntimeServiceTimeoutError,
-    RuntimeUpstreamError,
-)
+from agentos.ingress.creator import CreatorPromptAction
+from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI
-from management.services.agent import runtime_client
+from management.services.agent.runtime import client as runtime_client
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.api import creator_ingress
-from services import nl2agent_prompt_service
+from runtime.api.agent import creator as creator_ingress
+from management.services.agent.nl2agent import prompt_service as nl2agent_prompt_service
 
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from web.agentos_client import AgentOSClient
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 ACTOR = ServicePrincipal("owner", "tenant")

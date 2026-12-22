@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ops.api import monitoring
+from ops.api.monitoring import routes as monitoring
 
 
 DAY = date(2026, 12, 15)

@@ -16,12 +16,12 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-from contracts.agentos import MCPExecutionBinding, SkillDerivedMCPBinding, ToolBinding
+from agentos.protocol import MCPExecutionBinding, SkillDerivedMCPBinding, ToolBinding
 from fastapi import HTTPException
 from nexent.core.agents.contracts.config import ToolConfig
 
-from infrastructure import mcp_execution
-from infrastructure.mcp_execution import build_mcp_tool, mcp_execution_revision
+from tools.snapshot import mcp as mcp_execution
+from tools.snapshot.mcp import build_mcp_tool, mcp_execution_revision
 
 ROW = {
     "tool_instance_id": 11,
@@ -151,10 +151,10 @@ def _resource(parameters: dict) -> SimpleNamespace:
 
 @pytest.fixture
 def prepared_mcp(mocker):
-    from runtime.agentos.prepared_mcp import PreparedMCP
+    from runtime.agentos.prepared.mcp import PreparedMCP
 
-    mocker.patch("runtime.agentos.prepared_mcp.read_bound_mcp_tools", return_value=[dict(ROW)])
-    mocker.patch("runtime.agentos.prepared_mcp.read_mcp_execution_servers", return_value=[dict(SERVER_RECORD)])
+    mocker.patch("runtime.agentos.prepared.mcp.read_bound_mcp_tools", return_value=[dict(ROW)])
+    mocker.patch("runtime.agentos.prepared.mcp.read_mcp_execution_servers", return_value=[dict(SERVER_RECORD)])
     return PreparedMCP(SimpleNamespace(tenant_id="tenant-7"))
 
 
@@ -163,7 +163,7 @@ def test_materialize_accepts_legacy_v1_binding_and_warns(prepared_mcp, caplog):
     binding = {
         "instance_id": 11, "tool_name": "lookup_places", "server_id": 9, "revision": _revision("v1"),
     }
-    with caplog.at_level(logging.WARNING, logger="runtime.agentos.prepared_mcp"):
+    with caplog.at_level(logging.WARNING, logger="runtime.agentos.prepared.mcp"):
         tools = prepared_mcp.materialize(_resource(binding))
     assert [tool.name for tool in tools] == ["lookup_places"]
     assert any("mcp_binding_legacy_projection" in record.getMessage() for record in caplog.records)
@@ -173,7 +173,7 @@ def test_materialize_accepts_v2_binding_without_legacy_warning(prepared_mcp, cap
     binding = {
         "instance_id": 11, "tool_name": "lookup_places", "server_id": 9, "revision": _revision("v2"),
     }
-    with caplog.at_level(logging.WARNING, logger="runtime.agentos.prepared_mcp"):
+    with caplog.at_level(logging.WARNING, logger="runtime.agentos.prepared.mcp"):
         tools = prepared_mcp.materialize(_resource(binding))
     assert [tool.name for tool in tools] == ["lookup_places"]
     assert not any("mcp_binding_legacy_projection" in record.getMessage() for record in caplog.records)

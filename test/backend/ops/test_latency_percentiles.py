@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from ops.monitoring import latency
-from ops.monitoring import query as monitoring_query
-from ops.monitoring.search import PointInTime
+from ops.services.monitoring import latency
+from ops.services.monitoring import query as monitoring_query
+from ops.db.monitoring.index import PointInTime
 
 
 @pytest.mark.parametrize(("samples", "values"), [

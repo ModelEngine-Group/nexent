@@ -5,7 +5,7 @@ import logging
 import re
 from typing import Any, Callable, Dict
 
-from gateway.identity.context import identity_context
+from permission.identity.context import identity_context
 
 logger = logging.getLogger(__name__)
 

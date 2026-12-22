@@ -5,14 +5,14 @@
 from copy import deepcopy
 
 import pytest
-from contracts.agent import AgentRequest, SystemAgentRef, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench
 from management.services.agent.preparation import run as preparation
 from nexent.core.agents.contracts.config import AgentConfig
 from pydantic import ValidationError
 
-from infrastructure.workbench_plan import resolve_workbench_agent_mounts
+from permission.authorization.workbench_plan import resolve_workbench_agent_mounts
 
 
 def test_debug_workbench_resolves_default_mount_to_draft_only_after_request_validation():
@@ -130,7 +130,7 @@ def test_shared_plan_mounts_published_capabilities_with_tenant_runtime(mocker):
 
 
 def test_runtime_reasoning_backfill_never_mutates_system_snapshots(mocker):
-    from management.services.agent import reasoning
+    from management.services.agent.preparation import reasoning
 
     mocker.patch.object(
         preparation,

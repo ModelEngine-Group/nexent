@@ -8,10 +8,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from infrastructure.rdb import compaction_outbox, conversation_turn_metrics
-from ops.monitoring import compaction
-from ops.monitoring.compaction import accumulate_compaction, summarize_compaction
+from ops.services.monitoring import compaction
+from ops.services.monitoring.compaction import accumulate_compaction, summarize_compaction
 
 
 @pytest.fixture

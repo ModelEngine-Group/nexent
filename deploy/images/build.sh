@@ -42,7 +42,7 @@ usage() {
 用法：deploy/images/build.sh [选项]
 
 选项：
-  --images LIST              逗号分隔的镜像列表：all,management,runtime,ops,gateway,web,data-process,mcp,terminal,docs,sandbox,sandbox-full
+  --images LIST              逗号分隔的镜像列表：all,management,runtime,ops,gateway,web,mcp,terminal,docs,sandbox,sandbox-full
   --image IMAGE              兼容参数，等同于只传一个 --images
   --all                      构建默认镜像集合
   --management               构建 nexent/nexent-management
@@ -51,7 +51,6 @@ usage() {
   --ops                      构建 Nexent Ops 后端
   --gateway                  构建 nexent/nexent-gateway
   --web                      构建 nexent/nexent-web
-  --data-process             构建 nexent/nexent-data-process
   --terminal                 构建 nexent/nexent-ubuntu-terminal
   --docs                     构建 nexent/nexent-docs
   --sandbox                  构建默认轻量沙箱 nexent/nexent-sandbox
@@ -61,7 +60,7 @@ usage() {
   --version VERSION          镜像 tag，例如 v2.2.1 或 latest。默认读取根目录 VERSION
   --registry general|mainland
   --dependency-variant cpu|gpu
-                             data-process 依赖变体，默认 cpu
+                             Management 和 Runtime 模型依赖变体，默认 cpu
   --terminal-variant slim|conda
                              terminal 镜像变体，默认 slim
   --push
@@ -77,7 +76,7 @@ USAGE
 Usage: deploy/images/build.sh [options]
 
 Options:
-  --images LIST              Comma-separated image list: all,management,runtime,ops,gateway,web,data-process,mcp,terminal,docs,sandbox,sandbox-full
+  --images LIST              Comma-separated image list: all,management,runtime,ops,gateway,web,mcp,terminal,docs,sandbox,sandbox-full
   --image IMAGE              Compatibility alias for --images with one image
   --all                      Build the default image set
   --management               Build nexent/nexent-management
@@ -86,7 +85,6 @@ Options:
   --ops                      Build the Nexent Ops backend
   --gateway                  Build nexent/nexent-gateway
   --web                      Build nexent/nexent-web
-  --data-process             Build nexent/nexent-data-process
   --terminal                 Build nexent/nexent-ubuntu-terminal
   --docs                     Build nexent/nexent-docs
   --sandbox                  Build the default lightweight nexent/nexent-sandbox image
@@ -96,7 +94,7 @@ Options:
   --version VERSION          Image tag, for example v2.2.1 or latest. Defaults to root VERSION.
   --registry general|mainland
   --dependency-variant cpu|gpu
-                             data-process dependency variant. Defaults to cpu.
+                             Management and Runtime model dependency variant. Defaults to cpu.
   --terminal-variant slim|conda
                              terminal image variant. Defaults to slim.
   --push
@@ -118,7 +116,6 @@ while [ $# -gt 0 ]; do
     --mcp) REQUESTED_IMAGES+=("management" "mcp"); shift ;;
     --ops) REQUESTED_IMAGES+=("ops"); shift ;;
     --web) REQUESTED_IMAGES+=("web"); shift ;;
-    --data-process) REQUESTED_IMAGES+=("data-process"); shift ;;
     --terminal) REQUESTED_IMAGES+=("terminal"); shift ;;
     --docs) REQUESTED_IMAGES+=("docs"); shift ;;
     --sandbox) REQUESTED_IMAGES+=("sandbox"); shift ;;
@@ -127,7 +124,7 @@ while [ $# -gt 0 ]; do
     --platform) PLATFORM="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
     --registry) REGISTRY="$2"; shift 2 ;;
-    --dependency-variant|--data-process-dependency-variant) DEPENDENCY_VARIANT="$2"; shift 2 ;;
+    --dependency-variant) DEPENDENCY_VARIANT="$2"; shift 2 ;;
     --terminal-variant) TERMINAL_VARIANT="$2"; shift 2 ;;
     --push) PUSH=true; shift ;;
     --load) LOAD=true; shift ;;
@@ -165,7 +162,7 @@ add_image_if_missing() {
 }
 
 select_all_images() {
-  SELECTED_IMAGES=(management runtime ops gateway web data-process mcp terminal docs sandbox)
+  SELECTED_IMAGES=(management runtime ops gateway web mcp terminal docs sandbox)
 }
 
 select_images_from_csv() {
@@ -183,7 +180,7 @@ select_images_from_csv() {
       all)
         select_all_images
         ;;
-      management|runtime|ops|gateway|web|data-process|mcp|terminal|docs|sandbox|sandbox-full)
+      management|runtime|ops|gateway|web|mcp|terminal|docs|sandbox|sandbox-full)
         add_image_if_missing "$normalized"
         ;;
       *)
@@ -202,7 +199,7 @@ select_images_from_csv() {
 image_tui_multiselect() {
   [ -t 0 ] || return 1
 
-  local images=(management runtime ops gateway web data-process mcp terminal docs sandbox sandbox-full)
+  local images=(management runtime ops gateway web mcp terminal docs sandbox sandbox-full)
   local details=(
     "Independent Management API and configuration"
     "Independent AgentOS model and Agent execution Runtime"
@@ -314,7 +311,7 @@ run_interactive_configuration() {
       else
         echo "Images:"
       fi
-      echo "  management, runtime, ops, gateway, web, data-process, mcp, terminal, docs, sandbox, sandbox-full"
+      echo "  management, runtime, ops, gateway, web, mcp, terminal, docs, sandbox, sandbox-full"
       if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
         IMAGES="$(prompt_choice "请输入镜像（默认：management,runtime,ops,gateway,web）：" "management,runtime,ops,gateway,web")"
       else
@@ -408,9 +405,9 @@ case "$DEPENDENCY_VARIANT" in
   cpu|gpu) ;;
   *)
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "不支持的 data-process 依赖变体：$DEPENDENCY_VARIANT" >&2
+      echo "不支持的 Management 和 Runtime 模型依赖变体：$DEPENDENCY_VARIANT" >&2
     else
-      echo "Unsupported data-process dependency variant: $DEPENDENCY_VARIANT" >&2
+      echo "Unsupported Management and Runtime model dependency variant: $DEPENDENCY_VARIANT" >&2
     fi
     exit 1
     ;;
@@ -437,41 +434,75 @@ run_cmd() {
   fi
 }
 
+model_asset_file() {
+  [ -s "$1" ] && ! head -c 128 "$1" | LC_ALL=C grep -a -q '^version https://git-lfs.github.com/spec/'
+}
+
 model_assets_complete() {
   local model_assets_dir="$1"
+  local role="$2"
+  model_asset_file "$model_assets_dir/nltk_data/tokenizers/punkt_tab/english/collocations.tab" || return 1
+  case "$role" in
+    management)
+      model_asset_file "$model_assets_dir/yolox/config.json" && \
+      model_asset_file "$model_assets_dir/yolox/yolox_l0.05.onnx" && \
+      if [ -e "$model_assets_dir/table-transformer-structure-recognition/model.safetensors" ]; then
+        model_asset_file "$model_assets_dir/table-transformer-structure-recognition/model.safetensors"
+      else
+        model_asset_file "$model_assets_dir/table-transformer-structure-recognition/pytorch_model.bin"
+      fi
+      ;;
+    runtime)
+      model_asset_file "$model_assets_dir/clip-vit-base-patch32/config.json" && \
+      model_asset_file "$model_assets_dir/clip-vit-base-patch32/pytorch_model.bin"
+      ;;
+    *) return 1 ;;
+  esac
+}
 
-  [ -f "$model_assets_dir/clip-vit-base-patch32/config.json" ] && \
-    [ -d "$model_assets_dir/nltk_data" ] && \
-    [ -d "$model_assets_dir/table-transformer-structure-recognition" ] && \
-    [ -d "$model_assets_dir/yolox" ]
+copy_model_asset_dirs() {
+  local source_dir="$1"
+  local destination_dir="$2"
+  shift 2
+  local asset_dir
+  mkdir -p "$destination_dir"
+  for asset_dir in "$@"; do
+    cp -R "$source_dir/$asset_dir" "$destination_dir/"
+  done
 }
 
 prepare_model_assets() {
   [ "$DRY_RUN" = true ] && return 0
 
+  local role="$1"
   local project_model_assets="$PROJECT_ROOT/model-assets"
   local home_model_assets="${HOME:-}/model-assets"
   local model_assets_repo="${MODEL_ASSETS_REPO:-}"
-  local tmp_model_assets
+  local asset_dirs=(nltk_data)
 
-  if model_assets_complete "$project_model_assets"; then
+  case "$role" in
+    management) asset_dirs+=(table-transformer-structure-recognition yolox) ;;
+    runtime) asset_dirs+=(clip-vit-base-patch32) ;;
+    *) echo "Unknown model asset role: $role" >&2; return 1 ;;
+  esac
+
+  if model_assets_complete "$project_model_assets" "$role"; then
     echo "Using existing model-assets at $project_model_assets"
     return 0
   fi
 
-  if [ -n "${HOME:-}" ] && model_assets_complete "$home_model_assets"; then
-    echo "Copying cached model-assets from $home_model_assets"
-    mkdir -p "$project_model_assets"
-    cp -R "$home_model_assets"/. "$project_model_assets"/
+  if [ -n "${HOME:-}" ] && model_assets_complete "$home_model_assets" "$role"; then
+    echo "Copying cached $role model assets from $home_model_assets"
+    copy_model_asset_dirs "$home_model_assets" "$project_model_assets" "${asset_dirs[@]}"
     return 0
   fi
 
   command -v git >/dev/null 2>&1 || {
-    echo "git is required to clone model-assets for data-process builds." >&2
+    echo "git is required to clone model-assets for $role builds." >&2
     exit 1
   }
   git lfs version >/dev/null 2>&1 || {
-    echo "git-lfs is required to pull model-assets for data-process builds." >&2
+    echo "git-lfs is required to pull model-assets for $role builds." >&2
     exit 1
   }
 
@@ -483,18 +514,62 @@ prepare_model_assets() {
     fi
   fi
 
-  tmp_model_assets="$PROJECT_ROOT/model-assets.tmp.$$"
-  echo "Cloning model-assets from $model_assets_repo"
-  rm -rf "$tmp_model_assets"
-  GIT_LFS_SKIP_SMUDGE=1 git clone "$model_assets_repo" "$tmp_model_assets"
+  local include_patterns
+  include_patterns="$(printf '%s/**,' "${asset_dirs[@]}")"
   (
-    cd "$tmp_model_assets"
-    GIT_TRACE=1 GIT_CURL_VERBOSE=1 GIT_LFS_LOG=debug git lfs pull
-    rm -rf .git .gitattributes
+    local tmp_model_assets
+    tmp_model_assets="$(mktemp -d "$PROJECT_ROOT/model-assets.tmp.XXXXXXXX")"
+    trap 'rm -rf -- "$tmp_model_assets"' EXIT
+    echo "Downloading $role model assets from $model_assets_repo"
+    GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 "$model_assets_repo" "$tmp_model_assets"
+    git -C "$tmp_model_assets" lfs pull --include="${include_patterns%,}" --exclude=""
+    if ! model_assets_complete "$tmp_model_assets" "$role"; then
+      echo "Downloaded model assets are incomplete for $role." >&2
+      exit 1
+    fi
+    copy_model_asset_dirs "$tmp_model_assets" "$project_model_assets" "${asset_dirs[@]}"
   )
-  mkdir -p "$project_model_assets"
-  cp -R "$tmp_model_assets"/. "$project_model_assets"/
-  rm -rf "$tmp_model_assets"
+}
+
+add_model_source_contexts() {
+  local asset_dir
+  for asset_dir in "$@"; do
+    model_contexts+=(--build-context "source-${asset_dir##*/}=$PROJECT_ROOT/$asset_dir")
+  done
+}
+
+model_cache_image() {
+  local dockerfile="$1"
+  local stage="$2"
+  shift 2
+  local key
+
+  key="$(
+    {
+      # Invalidate asset images when model preparation or asset content changes.
+      sed -n '/^# Prepare model layers/,/^FROM base AS litellm-models/p' "$dockerfile"
+      (
+        cd "$PROJECT_ROOT"
+        find "$@" \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+      )
+    } | sha256sum | cut -d ' ' -f 1
+  )"
+  MODEL_CACHE_IMAGE="nexent-local-cache/$stage:$key"
+
+  if docker image inspect "$MODEL_CACHE_IMAGE" >/dev/null 2>&1; then
+    echo "Using cached model image $MODEL_CACHE_IMAGE"
+  else
+    local model_contexts=()
+    add_model_source_contexts "$@"
+    run_cmd docker buildx build --pull=false --load --target "$stage" \
+      "${model_contexts[@]}" -t "$MODEL_CACHE_IMAGE" -f "$dockerfile" "$PROJECT_ROOT"
+  fi
+}
+
+can_use_local_model_cache() {
+  [ "$DRY_RUN" = false ] && [ "$PUSH" = false ] && [ "$NO_CACHE" = false ] && [ -z "$PLATFORM" ] &&
+    command -v sha256sum >/dev/null 2>&1 && sort -z </dev/null >/dev/null 2>&1 &&
+    [ "$(docker buildx inspect 2>/dev/null | awk '$1 == "Driver:" {print $2}')" = docker ]
 }
 
 build_one() {
@@ -526,22 +601,37 @@ build_one() {
 build_selected_image() {
   case "$1" in
     gateway) build_one nexent-gateway "$DOCKERFILE_DIR/gateway/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
-    management|runtime) build_one "nexent-$1" "$DOCKERFILE_DIR/main/Dockerfile" --target "$1" \
-      --build-arg TIKTOKEN_HF_ENDPOINT="$TIKTOKEN_HF_ENDPOINT" "${PY_MIRROR_ARGS[@]}" ;;
+    management|runtime)
+      local role="$1"
+      local image_name="nexent-$role"
+      [ "$DEPENDENCY_VARIANT" = "gpu" ] && image_name="${image_name}-gpu"
+      local dockerfile="$DOCKERFILE_DIR/main/Dockerfile"
+      local model_contexts=()
+      local MODEL_CACHE_IMAGE
+      local role_model_dirs=()
+      prepare_model_assets "$role"
+      if [ "$role" = management ]; then
+        role_model_dirs=(model-assets/table-transformer-structure-recognition model-assets/yolox)
+      else
+        role_model_dirs=(model-assets/clip-vit-base-patch32)
+      fi
+      if can_use_local_model_cache; then
+        model_cache_image "$dockerfile" nltk-assets model-assets/nltk_data
+        model_contexts+=(--build-context "nltk-assets=docker-image://$MODEL_CACHE_IMAGE")
+        model_cache_image "$dockerfile" "$role-model-assets" "${role_model_dirs[@]}"
+        model_contexts+=(--build-context "$role-model-assets=docker-image://$MODEL_CACHE_IMAGE")
+      else
+        add_model_source_contexts model-assets/nltk_data "${role_model_dirs[@]}"
+      fi
+      build_one "$image_name" "$dockerfile" --target "$role" "${model_contexts[@]}" \
+        --build-arg TIKTOKEN_HF_ENDPOINT="$TIKTOKEN_HF_ENDPOINT" \
+        --build-arg MODEL_DEPENDENCY_VARIANT="$DEPENDENCY_VARIANT" "${PY_MIRROR_ARGS[@]}"
+      ;;
     ops) build_one "nexent-$1" "$DOCKERFILE_DIR/$1/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
     web) build_one nexent-web "$DOCKERFILE_DIR/web/Dockerfile" \
       --build-arg MAX_KNOWLEDGE_FILE_SIZE_MB="${MAX_KNOWLEDGE_FILE_SIZE_MB:-100}" \
       "${WEB_MIRROR_ARGS[@]}" ;;
     docs) build_one nexent-docs "$DOCKERFILE_DIR/docs/Dockerfile" "${WEB_MIRROR_ARGS[@]}" ;;
-    data-process)
-      local image_name="nexent-data-process"
-      [ "$DEPENDENCY_VARIANT" = "gpu" ] && image_name="${image_name}-gpu"
-      prepare_model_assets
-      build_one "$image_name" "$DOCKERFILE_DIR/data-process/Dockerfile" \
-        --build-arg DATA_PROCESS_DEPENDENCY_VARIANT="$DEPENDENCY_VARIANT" \
-        --build-arg TIKTOKEN_HF_ENDPOINT="$TIKTOKEN_HF_ENDPOINT" \
-        "${PY_MIRROR_ARGS[@]}"
-      ;;
     mcp) build_one nexent-mcp "$DOCKERFILE_DIR/mcp/Dockerfile" "${PY_MIRROR_ARGS[@]}" ;;
     terminal)
       local image_name="nexent-ubuntu-terminal"
@@ -580,9 +670,6 @@ select_images_from_components() {
         add_image_if_missing ops
         add_image_if_missing web
         add_image_if_missing mcp
-        ;;
-      data-process)
-        add_image_if_missing data-process
         ;;
       terminal)
         add_image_if_missing terminal

@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, sentinel
 
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from redis.exceptions import RedisError
 from starlette.responses import JSONResponse
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentLegacyResume,
     AgentResume,
     AgentRunReference,
@@ -21,10 +22,11 @@ from contracts.agentos import (
     WorkbenchDebugSkillLookup,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RunModelControlsError, RuntimeServiceUnavailableError, WorkbenchError
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from infrastructure.rdb.agent_admission import AdmissionScopeError
-from management.api.agent import conversation_ingress
+from contracts.errors.exceptions import RunModelControlsError, WorkbenchError
+from agentos.errors import RuntimeServiceUnavailableError
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
+from management.api.agent.ingress import conversation as conversation_ingress
 
 ACTOR = ServicePrincipal("owner", "tenant")
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
@@ -54,7 +56,8 @@ def post(client, operation, payload, *, signer=ACTOR, signed_operation=None):
 def test_signed_prepare_returns_snapshot_without_starting_runtime(client, monkeypatch):
     runtime_client = SimpleNamespace(find_active_run=AsyncMock(), start_prepared_run=AsyncMock())
 
-    async def claim(payload, user_id, tenant_id, dispatch, *, include_claim_headers):
+    async def claim(payload, user_id, tenant_id, dispatch, *, owner, include_claim_headers):
+        assert owner == "management"
         assert (user_id, tenant_id, include_claim_headers) == (ACTOR.user_id, ACTOR.tenant_id, True)
         return await dispatch(payload.model_copy(update={"claimed_run_id": REFERENCE.run_id}), user_id, tenant_id)
 
@@ -106,7 +109,7 @@ def test_prepare_rejects_requests_outside_the_new_turn_boundary(client, monkeypa
 @pytest.mark.parametrize("owns", [False, True])
 def test_confirm_is_bound_to_reference_and_signed_actor(client, monkeypatch, owns):
     turn = SimpleNamespace(reference=REFERENCE)
-    lookup = AsyncMock(return_value=turn) if owns else AsyncMock(side_effect=AdmissionScopeError)
+    lookup = AsyncMock(return_value=turn) if owns else AsyncMock(side_effect=PermissionError)
     confirm = AsyncMock(return_value=turn)
     monkeypatch.setattr(conversation_ingress, "run_blocking", lookup)
     monkeypatch.setattr(conversation_ingress, "_agentos_client", lambda: None)
@@ -115,7 +118,7 @@ def test_confirm_is_bound_to_reference_and_signed_actor(client, monkeypatch, own
     response = post(client, ManagementOperation.CONFIRM_CONVERSATION, REFERENCE)
 
     lookup.assert_awaited_once_with(
-        "agentos-prepared-turn", conversation_ingress.prepared_turn.store.read_prepared_turn,
+        "agentos-prepared-turn", conversation_ingress.prepared_turn.read_owned_turn,
         REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="management",
     )
     if owns:
@@ -228,7 +231,7 @@ def test_confirmation_maps_missing_turn_and_runtime_failure(client, mocker, exis
 def test_resolve_cursorless_resume_keeps_distinct_legacy_and_prepared_plans(client, mocker, kind):
     cursor = AgentResume(**REFERENCE.model_dump())
     current = {
-        "empty": conversation_ingress.prepared_turn.store.NO_ASSISTANT_MESSAGE,
+        "empty": NO_ASSISTANT_MESSAGE,
         "settled": "completed",
         "pending": SimpleNamespace(assistant_message_id=None),
         "prepared": SimpleNamespace(assistant_message_id=19, reference=REFERENCE),
@@ -254,15 +257,24 @@ def test_resolve_cursorless_resume_keeps_distinct_legacy_and_prepared_plans(clie
 @pytest.mark.parametrize("exists", [False, True])
 def test_reject_closes_only_unconfirmed_turn(client, mocker, exists):
     turn = SimpleNamespace(reference=REFERENCE) if exists else None
-    call = mocker.patch.object(conversation_ingress, "run_blocking", return_value=turn)
+    from management.db.conversation import prepared_turn as turn_store
+
+    async def inline(name, fn, *args, lane, owner):
+        assert (lane, owner) == ("control-io", "management")
+        return fn(*args)
+
+    mocker.patch.object(conversation_ingress, "run_blocking", side_effect=inline)
+    lookup = mocker.patch.object(turn_store, "read_prepared_turn", return_value=turn)
+    close = mocker.patch.object(turn_store, "close_turn")
 
     response = post(client, ManagementOperation.REJECT_CONVERSATION, REFERENCE)
 
     assert response.status_code == 200
-    assert call.await_count == (2 if exists else 1)
+    lookup.assert_called_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
     if exists:
-        assert call.await_args.args == ("agentos-reject-prepared-turn", conversation_ingress.prepared_turn.store.close_turn, turn)
-        assert call.await_args.kwargs["only_unconfirmed"] is True
+        close.assert_called_once_with(turn, only_unconfirmed=True)
+    else:
+        close.assert_not_called()
 
 
 @pytest.mark.parametrize(("failure", "status", "detail"), [

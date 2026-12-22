@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.automation.intent import (
-    AutomationIntentContext,
+from contracts.agent.automation import AutomationIntentContext
+from management.services.automation.intent.service import (
     AutomationIntentStrategyFactory,
     LLMAutomationIntentStrategy,
-    RuleBasedAutomationIntentStrategy,
 )
+from tools.automation.intent import RuleBasedAutomationIntentStrategy
 
 
 REFERENCE_TIME = datetime(2026, 7, 13, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -150,10 +150,8 @@ async def test_llm_analyzer_force_mode_checks_trusted_user_message_without_rule_
 async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     from types import SimpleNamespace
 
-    from management.services.automation.intent import (
-        LLMAutomationIntentStrategy,
-        RuleBasedAutomationIntentStrategy,
-    )
+    from management.services.automation.intent.service import LLMAutomationIntentStrategy
+    from tools.automation.intent import RuleBasedAutomationIntentStrategy
 
     fake_payload = json.dumps({
         "is_automation_intent": True,
@@ -173,9 +171,9 @@ async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     }, ensure_ascii=False)
 
     invoke = AsyncMock(return_value=fake_payload)
-    monkeypatch.setattr("management.services.automation.intent.invoke_chat_prompt", invoke)
+    monkeypatch.setattr("management.services.automation.intent.service.invoke_chat_prompt", invoke)
     monkeypatch.setattr(
-        "infrastructure.automation_intent.compose_auxiliary_prompt",
+        "tools.automation.intent.compose_auxiliary_prompt",
         lambda language, operation, values: SimpleNamespace(
             system="sys", user=f"msg: {values['message']}"
         ),
@@ -211,7 +209,7 @@ def test_strategy_factory_prefers_selected_llm_model(monkeypatch):
         return MODEL_CONFIG
 
     monkeypatch.setattr(
-        "management.services.automation.intent.get_model_by_model_id",
+        "management.services.automation.intent.service.get_model_by_model_id",
         fake_get_model_by_id,
     )
     context = AutomationIntentContext(

@@ -6,12 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from contracts.errors.exceptions import AgentBackgroundError
 
-from contracts.agentos import AgentRunReference, AgentStop, BackgroundRun, PreparedTokenOrigin, TrackedBackgroundResult
-from infrastructure.agentos_identity import ServicePrincipal
-from management.db.conversation.prepared_turn import SavedUserTurn
-from management.services.agent import background, runtime_client
+from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult, PreparedTokenOrigin
+from agentos.identity import ServicePrincipal
+from infrastructure.rdb.conversation_admission_state import SavedUserTurn
+from management.services.agent.background import dispatch as background
+from management.services.agent.runtime import client as runtime_client
 
 
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -52,8 +53,8 @@ def dispatch(mocker):
         record.update(values)
         return record.copy()
 
-    mocker.patch.object(background.runs, "update_run", side_effect=persist)
-    finish_task = mocker.patch.object(background.runs, "update_task", side_effect=AssertionError("callback finalized task"))
+    mocker.patch("infrastructure.rdb.automation_execution.update_run", side_effect=persist)
+    finish_task = mocker.patch("infrastructure.rdb.automation_execution.update_task", side_effect=AssertionError("callback finalized task"))
     result = TrackedBackgroundResult(**REFERENCE.model_dump(), assistant_message_id=61, chunks=3)
     client = SimpleNamespace(
         start_prepared_run=AsyncMock(return_value=REFERENCE), run_tracked_background=AsyncMock(return_value=result),
@@ -115,7 +116,7 @@ async def test_uncompiled_background_never_dispatches_legacy_execution(dispatch,
         dispatch.record["user_message_id"] = None
     else:
         dispatch.compile.return_value = None
-    with pytest.raises(HTTPException) as failure:
+    with pytest.raises(AgentBackgroundError) as failure:
         await background.dispatch_background(PAYLOAD, ACTOR)
     assert failure.value.status_code == 422
     dispatch.client.run_tracked_background.assert_not_awaited()
@@ -145,8 +146,8 @@ async def test_scope_or_changed_background_cannot_start_runtime(dispatch, mocker
     elif invalid == "canceled":
         dispatch.record.update(status="CANCELED", user_message_id=None)
     else:
-        mocker.patch.object(background.runs, "update_run", return_value=None)
-    with pytest.raises(HTTPException) as rejected:
+        mocker.patch("infrastructure.rdb.automation_execution.update_run", return_value=None)
+    with pytest.raises(AgentBackgroundError) as rejected:
         await background.dispatch_background(PAYLOAD, ACTOR)
     assert rejected.value.status_code == status
     dispatch.client.start_prepared_run.assert_not_awaited()
@@ -177,10 +178,10 @@ async def test_background_disconnect_cancels_the_same_run_and_keeps_projection_m
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["timeout", "unavailable", "upstream"])
 async def test_lost_background_ack_uses_owned_management_receipt_before_runtime_inspection(mocker, failure):
-    from contracts.agent import AgentRequest
-    from contracts.conversation import MessageSource
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-    from management.db.conversation import repository as messages
+    from contracts.agent.requests import AgentRequest
+    from contracts.conversation.messages import MessageSource
+    from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+    from infrastructure.rdb import conversation_projection as messages
 
     errors = {
         "timeout": RuntimeServiceTimeoutError("timeout"),

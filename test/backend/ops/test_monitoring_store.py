@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ops.monitoring.store import BATCH, ControlStore
+from ops.db.monitoring.control import BATCH, ControlStore
 
 
 START, END = date(2026, 11, 18), date(2026, 11, 19)

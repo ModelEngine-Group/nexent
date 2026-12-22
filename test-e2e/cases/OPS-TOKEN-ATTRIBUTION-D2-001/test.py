@@ -10,10 +10,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ops.api.monitoring import authenticate, ops_router
-from ops.monitoring.token_usage import collect_token_usage
-from permissions import rbac
-from permissions.models import CurrentUser
+from ops.api.monitoring.routes import authenticate, ops_router
+from ops.services.monitoring.token_usage import collect_token_usage
+from permission.authorization import rbac
+from permission.authorization.models import CurrentUser
 
 
 pytestmark = [pytest.mark.case_id("OPS-TOKEN-ATTRIBUTION-D2-001"), pytest.mark.stage("D2")]

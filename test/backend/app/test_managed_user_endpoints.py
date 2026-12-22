@@ -16,9 +16,9 @@ from contracts.errors.exceptions import (
     UsernameConflictError,
 )
 from management.api.identity import user, user_management
-from management.services.permission.identity.managed_deletion import BulkUserOperationBusy, UserDeletionRejected
-from management.services.permission.identity.user_import_cache import ImportBatchError
-from management.services.permission.identity.user_import_workbook import ImportWorkbookError, WORKBOOK_TYPE
+from management.services.identity.managed_deletion import BulkUserOperationBusy, UserDeletionRejected
+from management.services.identity.user_import_cache import ImportBatchError
+from management.services.identity.user_import_workbook import ImportWorkbookError, WORKBOOK_TYPE
 
 OWNER = ("admin", "tenant")
 BATCH = "a" * 32

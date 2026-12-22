@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ops.monitoring import runtime
+from ops.services.monitoring import lifespan as runtime
 
 
 @pytest.fixture

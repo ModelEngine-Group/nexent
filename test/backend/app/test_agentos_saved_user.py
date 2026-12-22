@@ -4,15 +4,17 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import CompatibilityConversationRun
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, ValidationError
+from agentos.protocol import CompatibilityConversationRun
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
+from contracts.errors.exceptions import ValidationError
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
-from management.db.conversation.prepared_turn import PreparedTurnConflict, SavedUserTurn
-from backend.http.server import conversation_submission
-from management.services.agent import prepared_turn, runtime_client
+from infrastructure.rdb.conversation_admission_state import PreparedTurnConflict, SavedUserTurn
+from web.server import conversation_submission
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 
 
 @pytest.fixture
@@ -84,7 +86,7 @@ async def test_unsupported_saved_source_is_not_reopened_as_legacy(boundary):
 async def test_saved_source_rejection_cannot_claim_or_prepare(boundary, failure, status):
     source, claim, prepare, client = boundary
     source.side_effect = failure
-    with pytest.raises(HTTPException) as response:
+    with pytest.raises(ConversationRunError) as response:
         await runtime_client.forward_conversation_run(command(), "actor", "tenant")
     assert response.value.status_code == status
     assert response.value.detail["code"].startswith("AGENTOS_RUN_")
@@ -97,7 +99,7 @@ async def test_saved_source_rejection_cannot_claim_or_prepare(boundary, failure,
 @pytest.mark.parametrize("conversation_id,is_debug", [(None, False), (0, False), (42, True)])
 async def test_invalid_saved_source_mode_never_reads_claims_or_prepares(boundary, conversation_id, is_debug):
     source, claim, prepare, client = boundary
-    with pytest.raises(HTTPException) as response:
+    with pytest.raises(ConversationRunError) as response:
         await runtime_client.forward_conversation_run(
             command(conversation_id=conversation_id, is_debug=is_debug), "actor", "tenant",
         )

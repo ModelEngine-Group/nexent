@@ -10,13 +10,13 @@ import pytest
 from pydantic import ValidationError
 
 from nexent.monitor.facts import emit_fact, get_fact_sink, set_fact_sink
-from ops.monitoring.agent import AgentFact, accumulate_agent, summarize_agent
-from ops.monitoring.contracts import MonitoringKind
-from ops.monitoring.model import accumulate_model_views
-from infrastructure.monitoring.facts import FACT_MODELS
-from infrastructure.monitoring.runtime import Producer
-from ops.monitoring.runtime import MONITORING_KINDS
-from ops.monitoring.service import Monitoring, _apply_revision
+from ops.services.monitoring.agent import AgentFact, accumulate_agent, summarize_agent
+from ops.contracts.monitoring import MonitoringKind
+from ops.services.monitoring.model import accumulate_model_views
+from contracts.monitoring.facts import FACT_MODELS
+from web.server.monitoring.producer import Producer
+from ops.services.monitoring.lifespan import MONITORING_KINDS
+from ops.services.monitoring.aggregation import Monitoring, _apply_revision
 
 
 @pytest.fixture

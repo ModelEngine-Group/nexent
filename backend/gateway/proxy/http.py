@@ -5,7 +5,7 @@ import httpx
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from gateway.routing import filtered_headers
+from gateway.proxy.routing import filtered_headers
 
 
 async def forward_http(request, url, headers, client):

@@ -6,8 +6,8 @@ from contextlib import asynccontextmanager
 from zoneinfo import ZoneInfo
 
 from contracts.constants.environment import OPS_MONITORING_ENABLED, OPS_MONITORING_TIMEZONE
-from infrastructure.monitoring.runtime import start_worker
-from infrastructure.monitoring.store import BatchStore, monitoring_engine
+from web.server.monitoring.producer import start_worker
+from infrastructure.rdb.monitoring_store import BatchStore, monitoring_engine
 from infrastructure.rdb.compaction_outbox import dispatch_compaction
 
 

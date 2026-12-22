@@ -5,14 +5,8 @@ from typing import Any
 
 from sqlalchemy.sql import func
 
-from infrastructure.agent_context_policy import (
-    CONTEXT_COMPACTION_TRIGGER_RATIO_KEY as CONTEXT_COMPACTION_TRIGGER_RATIO_KEY,
-    CONTEXT_POLICY_KEY as CONTEXT_POLICY_KEY,
-    LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY as LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY,
-    decode_capacity_reserve_policy,
-    decode_context_policy,
-)
-from management.db.model.repository import get_model_by_model_id
+from infrastructure.rdb.agent_context_policy import decode_capacity_reserve_policy, decode_context_policy
+from infrastructure.rdb.model_records import get_model_by_model_id
 from management.db.configuration.tenant import delete_config_by_tenant_config_id, get_all_configs_by_tenant_id, get_configs_by_tenant_id_and_keys, get_single_config_info, insert_config, update_config_by_tenant_config_id_and_data
 
 logger = logging.getLogger("config_utils")
@@ -38,8 +32,6 @@ def get_env_key(key: str) -> str:
     import re
     s1 = re.sub('(.)([A-Z][a-z]+)', r'\1_\2', key)
     return re.sub('([a-z0-9])([A-Z])', r'\1_\2', s1).upper()
-
-
 
 
 class TenantConfigManager:

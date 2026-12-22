@@ -105,7 +105,7 @@ from ext_components.aidp.apps.aidp_mgmt_app import (  # noqa: E402
     aidp_mgmt_router,
 )
 from ext_components.aidp.consts.aidp_exceptions import AidpSensitiveWordError  # noqa: E402
-from backend.http.server.app_factory import register_exception_handlers
+from web.server.app_factory import register_exception_handlers
 
 SERVER_URL = "http://aidp.example.com:30081"
 API_KEY = "test-aidp-api-key"

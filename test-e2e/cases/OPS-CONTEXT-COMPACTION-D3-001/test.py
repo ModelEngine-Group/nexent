@@ -3,7 +3,7 @@
 
 import json
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -13,13 +13,13 @@ from sqlalchemy import URL, create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema
 
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from infrastructure.rdb import compaction_outbox, conversation_turn_metrics
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit
-from ops.monitoring.compaction import COMPACTION_MONITORING, read_compaction
-from ops.monitoring.search import DAILY, FACTS, install_templates
-from ops.monitoring.service import Monitoring
-from ops.monitoring.store import ControlStore
+from ops.services.monitoring.compaction import COMPACTION_MONITORING, read_compaction
+from ops.db.monitoring.index import DAILY, FACTS, install_templates
+from ops.services.monitoring.aggregation import Monitoring
+from ops.db.monitoring.control import ControlStore
 
 
 pytestmark = [pytest.mark.case_id("OPS-CONTEXT-COMPACTION-D3-001"), pytest.mark.stage("D3")]
@@ -101,7 +101,10 @@ def test_confirmed_turns_retry_and_publish_with_root_attribution(storage, monkey
     ]:
         _confirmed_turn(sessions, message, tenant, agent, count, started, estimate)
 
-    now = datetime.now(timezone.utc)
+    outbox = compaction_outbox.CompactionOutbox
+    with sessions() as session:
+        now = session.scalar(select(func.max(outbox.next_attempt_at)))
+    assert now is not None
 
     class FixedClock(datetime):
         @classmethod
@@ -117,7 +120,6 @@ def test_confirmed_turns_retry_and_publish_with_root_attribution(storage, monkey
         raise ConnectionError("Simulated interruption after Ops commits the batch")
 
     assert compaction_outbox.dispatch_compaction(SimpleNamespace(enqueue=interrupted_handoff), service.zone)
-    outbox = compaction_outbox.CompactionOutbox
     queued_key = ("tenant-a", "compaction-1")
     with sessions() as session:
         assert session.scalar(select(func.count()).select_from(outbox)) == 5

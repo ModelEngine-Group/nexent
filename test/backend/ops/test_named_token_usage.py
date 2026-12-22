@@ -10,8 +10,9 @@ import pytest
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
 from sqlalchemy.orm import Session, registry
 
-from ops.monitoring import named_token_usage, query
-from ops.monitoring.token_usage import collect_token_usage
+from ops.services.monitoring import named_token_usage
+from ops.services.monitoring import query
+from ops.services.monitoring.token_usage import collect_token_usage
 
 
 START = date(2026, 12, 14)

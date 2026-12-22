@@ -6,11 +6,11 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from infrastructure.monitoring.facts import ModelFact
+from contracts.monitoring.facts import ModelFact
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 from nexent.monitor import model_fact
-from ops.monitoring.model import accumulate_model, accumulate_model_views
-from ops.monitoring.token_usage import summarize_token_usage
+from ops.services.monitoring.model import accumulate_model, accumulate_model_views
+from ops.services.monitoring.token_usage import summarize_token_usage
 
 
 @pytest.mark.parametrize(("source", "reference", "user"), [

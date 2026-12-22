@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Two-mode context processing policy."""
 
 from __future__ import annotations
@@ -56,3 +58,12 @@ def policy_fingerprint(policy: ContextPolicy) -> str:
 
     encoded = json.dumps(policy.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     return sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def build_agent_context_policy(enable_context_manager, tenant_policy=None, agent_policy=None, request_policy=None):
+    """Apply the saved CM switch at Agent precedence, retaining explicit request overrides."""
+    mode = "adaptive_compact" if enable_context_manager else "passthrough"
+    return PolicyLayers.model_validate({
+        "platform": {"processing_mode": mode}, "tenant": tenant_policy,
+        "agent": {**(agent_policy or {}), "processing_mode": mode}, "request": request_policy,
+    })

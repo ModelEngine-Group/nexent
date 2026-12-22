@@ -22,7 +22,7 @@ def verification_image(repo, evidence):
     tracked = subprocess.run(['git', 'ls-files', 'backend', 'infrastructure', 'sdk/nexent'], cwd=repo,
                              capture_output=True, text=True, check=True).stdout.splitlines()
     owned = list((repo / 'backend/runtime').glob('*.py'))
-    owned += [repo / 'backend/runtime/api/sandbox.py', repo / 'backend/management/db/runtime_recovery.py']
+    owned += [repo / 'backend/runtime/api/sandbox.py', repo / 'backend/management/db/system/runtime_recovery.py']
     owned += list((repo / 'sdk/nexent/core/agents').glob('sandbox_*.py'))
     paths = sorted(set(tracked + [p.relative_to(repo).as_posix() for p in owned if p.is_file()]))
     manifest = {rel: hashlib.sha256((repo / rel).read_bytes()).hexdigest() for rel in paths
@@ -252,7 +252,7 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
             probe_timeout = 600 if scenario == 'group2' else 240
             core_program = (
                 'import sys, urllib.request; '
-                'from gateway.identity.downstream import IDENTITY_HEADER, sign_identity; '
+                'from permission.identity.downstream import IDENTITY_HEADER, sign_identity; '
                 'path=sys.argv[1]; '
                 'identity={"user_id":"fixture-user","tenant_id":"fixture-tenant","kind":"session"}; '
                 'header=sign_identity(identity,"runtime","POST",path,b""); '
