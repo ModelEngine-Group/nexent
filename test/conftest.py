@@ -138,8 +138,8 @@ _BUILTIN_PERMISSION_ROW = re.compile(
 
 def _builtin_permission_records():
     """Read the same built-in grants that a migrated database provides."""
-    migration = Path(__file__).resolve().parents[1] / "deploy/sql/migrations/v2.9.2_003_custom_roles.sql"
-    return [
+    migrations = Path(__file__).resolve().parents[1] / "deploy/sql/migrations"
+    records = [
         {
             "user_role": role,
             "permission_category": "RESOURCE",
@@ -147,8 +147,23 @@ def _builtin_permission_records():
             "permission_subtype": action,
             "tenant_id": tenant_id,
         }
-        for role, category, action, tenant_id in _BUILTIN_PERMISSION_ROW.findall(migration.read_text(encoding="utf-8"))
+        for role, category, action, tenant_id in _BUILTIN_PERMISSION_ROW.findall(
+            (migrations / "v2.9.2_005_custom_roles.sql").read_text(encoding="utf-8")
+        )
     ]
+    # 006 backfills mem.tenant:full_scope through a SELECT/VALUES form that the
+    # tuple regex above cannot see; parse its seed list separately.
+    seed_text = (migrations / "v2.9.2_006_memory_full_scope_seed.sql").read_text(encoding="utf-8")
+    values_clause = seed_text.split("FROM (VALUES", 1)[-1].split(") AS seed", 1)[0]
+    for role in re.findall(r"'([A-Z_]+)'", values_clause):
+        records.append({
+            "user_role": role,
+            "permission_category": "RESOURCE",
+            "permission_type": "mem.tenant",
+            "permission_subtype": "full_scope",
+            "tenant_id": "",
+        })
+    return records
 
 
 @pytest.fixture(autouse=True)

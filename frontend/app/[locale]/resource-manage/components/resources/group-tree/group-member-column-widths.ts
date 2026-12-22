@@ -51,11 +51,11 @@ export const SELECTION_COLUMN_WIDTH = 32;
  * Shares sum to 1; the CAS share is folded in only while it is visible.
  */
 const COLUMN_SHARES: Record<MemberColumnKey, number> = {
-  display_name: 0.24,
-  username: 0.32,
-  cas_username: 0.1,
-  role: 0.18,
-  groups: 0.26,
+  display_name: 0.22,
+  username: 0.29,
+  cas_username: 0.09,
+  role: 0.16,
+  groups: 0.24,
 };
 
 /**
@@ -68,7 +68,12 @@ export function deriveMemberColumnWidths(
   showCasName: boolean
 ): MemberColumnWidths {
   const widths = { ...DEFAULT_MEMBER_COLUMN_WIDTHS };
-  const visibleShare = showCasName ? 1 : 1 - COLUMN_SHARES.cas_username;
+  // Renormalise over the visible shares so the columns always fill the
+  // container exactly, regardless of which columns are shown.
+  const visibleShare = MEMBER_COLUMN_KEYS.reduce(
+    (sum, key) => (key === "cas_username" && !showCasName ? sum : sum + COLUMN_SHARES[key]),
+    0
+  );
   for (const key of MEMBER_COLUMN_KEYS) {
     widths[key] = Math.max(
       MIN_MEMBER_COLUMN_WIDTHS[key],
