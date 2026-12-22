@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from infrastructure.agentos_identity import ServicePrincipal
-from contracts.agent import AgentRequest
-from contracts.agentos import AgentStop
+from agentos.identity import ServicePrincipal
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentStop
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, RuntimeMetadataVersionConflict, ValidationError
-from management.services.agent import prepared_turn, workbench
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent import workbench
 from .test_agent_run_workbench_coverage import existing_workbench, plan
 from .test_prepared_public_turn import ACTOR, PAYLOAD, REFERENCE, flow
 

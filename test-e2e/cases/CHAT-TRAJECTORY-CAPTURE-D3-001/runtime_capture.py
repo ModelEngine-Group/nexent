@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 
-from contracts.conversation import MessageRequest
+from contracts.conversation.messages import MessageRequest
 from infrastructure.rdb.client import db_client
 from management.services.conversation.service import save_message
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
@@ -19,7 +19,7 @@ from nexent.core.agents.sandbox.execution import SandboxPoolManager
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ManagedThreadSpec, RunCancellationScope, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
-from runtime.trajectory import configure_runtime_trajectory
+from runtime.execution.trajectory import configure_runtime_trajectory
 
 
 def main():

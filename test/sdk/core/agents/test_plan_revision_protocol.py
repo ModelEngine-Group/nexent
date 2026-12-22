@@ -3,7 +3,7 @@
 
 import pytest
 
-from tool_collection.mcp.plan_policy import (
+from tools.mcp.nl2agent.plan_policy import (
     build_plan, build_plan_revision, parse_plan_call, parse_plan_update_call,
 )
 

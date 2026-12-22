@@ -9,9 +9,9 @@ import pytest
 from openpyxl import load_workbook
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException
-from management.services.permission.identity import user_import as importing
-from management.services.permission.identity.user_import_cache import ImportBatchError, ImportCache
-from management.services.permission.identity.user_import_workbook import INPUT_HEADERS, ImportRow, write_workbook
+from management.services.identity import user_import as importing
+from management.services.identity.user_import_cache import ImportBatchError, ImportCache
+from management.services.identity.user_import_workbook import INPUT_HEADERS, ImportRow, write_workbook
 
 OWNER = ("owner", "tenant")
 
@@ -23,7 +23,7 @@ def row(line, name, email, *, roles="", groups="", password="", invalid_cells=()
 @pytest.fixture
 def cache(mocker):
     # Use the real lifecycle with deterministic timer scheduling and explicit cleanup.
-    timers = mocker.patch("management.services.permission.identity.user_import_cache.Timer")
+    timers = mocker.patch("management.services.identity.user_import_cache.Timer")
     cache = ImportCache(capacity=1)
     mocker.patch.object(importing, "_CACHE", cache)
     yield cache
@@ -213,7 +213,7 @@ def test_import_batch_capacity_and_close_are_owned_and_expire(store, cache, mock
     with pytest.raises(ImportBatchError, match="batch_unavailable"):
         cache.preview(batch, OWNER)
     batch = preview(row(2, "Name", "new@example.com"))["batch_id"]
-    mocker.patch("management.services.permission.identity.user_import_cache.time.monotonic",
+    mocker.patch("management.services.identity.user_import_cache.time.monotonic",
                  return_value=cache.entries[batch].expires_at)
     with pytest.raises(ImportBatchError, match="batch_unavailable"):
         cache.preview(batch, OWNER)

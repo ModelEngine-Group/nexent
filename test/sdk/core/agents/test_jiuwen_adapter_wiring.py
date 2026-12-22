@@ -27,7 +27,7 @@ def adapter():
     instance.scope, instance.manager = RunCancellationScope(info.stop_event), Mock()
     instance.run_info.thread_manager = instance.manager
     instance.native_agent = SimpleNamespace(ability_manager=Mock())
-    instance.resources = SimpleNamespace(agent=SimpleNamespace(python_executor=None),
+    instance.resources = SimpleNamespace(agent=SimpleNamespace(python_executor=None), sandbox_config=info.sandbox_config,
         _sandbox_executors=[], _sandbox_skill_runners=[], workspace_mapping="mapping",
         _pull_file_workspace_from_sandbox=Mock())
     return instance

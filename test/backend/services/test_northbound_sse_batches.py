@@ -8,9 +8,9 @@ from contextlib import aclosing
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume
-from infrastructure.agent_output.agentos_events import present_public_resume
-from infrastructure.agent_output.northbound import SSE_HEARTBEAT, finish_chat_response, with_sse_heartbeat
+from agentos.protocol import AgentResume
+from web.server.agentos_events import present_public_resume
+from web.server.chat_stream import SSE_HEARTBEAT, finish_chat_response, with_sse_heartbeat
 
 
 def event(index, kind="model_output_deep_thinking", content="内容"):

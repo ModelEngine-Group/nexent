@@ -6,9 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, CompatibilityConversationRun
-from infrastructure.agentos_identity import ServicePrincipal
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentRunReference, CompatibilityConversationRun
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import agent_execution, conversation_admission_state
 from infrastructure.rdb import first_conversation_submission as submissions
 

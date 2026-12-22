@@ -7,15 +7,15 @@ from unittest.mock import Mock
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import AgentResource, RunModelBinding
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure import agent_snapshot_models as model_bindings
+from agentos.protocol import AgentResource, RunModelBinding
+from tools.snapshot.model_bindings import create_model_config_from_record
+from agentos.identity import ServicePrincipal
+from tools.snapshot import models as model_bindings
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from nexent.core.model_service.profiles.runtime_parameters import merge_runtime_parameters
 from nexent.core.model_service.registry import model_service_references
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from runtime.model import parameters
 from test.backend.services.test_conversation_model_preferences_service import profile
 

@@ -6,11 +6,11 @@ from typing import Any, Dict, List, Optional
 from nexent.core.models.sampling import resolve_sampling
 
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
-from contracts.model import ModelConnectStatusEnum
-from contracts.model_names import add_repo_to_name
+from contracts.model.requests import ModelConnectStatusEnum
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 from infrastructure.rdb.model_records import get_created_model_ids as _ids_for_created_models
 from management.db.configuration.tenant import get_single_config_info, insert_config, update_config_by_tenant_config_id
-from management.db.model.repository import get_model_by_model_id, get_model_records, get_model_records_page
+from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records, get_model_records_page
 from management.utils.managed_read import managed_read
 from management.services.model.reasoning import _enrich_model_reasoning_capability
 
@@ -307,7 +307,7 @@ def list_models_for_admin(
                             else normalized_models[start_index:end_index])
 
         # Get tenant name
-        from management.services.permission.identity.tenants import get_tenant_info
+        from management.services.identity.tenants import get_tenant_info
 
         try:
             tenant_info = get_tenant_info(tenant_id)

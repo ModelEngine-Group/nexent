@@ -7,7 +7,7 @@ from sqlalchemy import select, text
 
 from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID
 from contracts.errors.trajectory import QueryError
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.account_record import UserAccount, UserTenant
@@ -105,3 +105,15 @@ class CaptureCatalog:
         if len(rows) > limit:
             raise QueryError("source_coverage_budget_exceeded", 503, retry_after=2)
         return [str(row[0]) for row in rows]
+
+
+def authorize_capture(identity):
+    """Use the existing tenant membership and conversation ownership queries."""
+    CaptureCatalog().authorize(identity)
+
+
+def capture_sources(identity, upper=None):
+    """Read only scalar IDs from the same currently authorized conversation."""
+    return CaptureCatalog().source_messages(
+        identity.tenant_id, identity.owner_user_id, identity.conversation_id, upper=upper,
+    )

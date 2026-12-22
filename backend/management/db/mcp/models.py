@@ -1,12 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from management.db.base import (
-    _MCP_NAME_DOC,
-    _PUBLISHER_TENANT_ID_DOC,
-    _PUBLISHER_USER_ID_DOC,
-    SCHEMA,
-    TableBase,
-)
+from management.db.schema.base import _MCP_NAME_DOC, _PUBLISHER_TENANT_ID_DOC, _PUBLISHER_USER_ID_DOC
+from infrastructure.rdb.base import SCHEMA, TableBase
 from sqlalchemy import (
     JSON,
     Column,
@@ -16,13 +11,6 @@ from sqlalchemy import (
     Text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-
-from infrastructure.rdb.mcp_execution_records import (
-    McpMarketRecord as McpMarketRecord,
-)
-from infrastructure.rdb.mcp_execution_records import (
-    McpRecord as McpRecord,
-)
 
 
 class McpCommunityRecord(TableBase):

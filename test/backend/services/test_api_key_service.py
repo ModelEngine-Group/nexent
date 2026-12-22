@@ -117,7 +117,8 @@ def test_refresh_user_api_key_revokes_then_creates_in_shared_session(mock_target
             user_id="user-1",
         )
 
-    assert result == {
+    assert "new-key" not in repr(result)
+    assert result.response_data() == {
         "user_id": "user-1", "email": "api@example.com", "api_key": "new-key", "revoked_count": 3,
     }
     mock_revoke.assert_called_once_with("user-1", "admin-1", session)
@@ -159,7 +160,7 @@ def test_list_tenant_api_keys_rejects_other_tenant():
 
 @pytest.mark.parametrize("lookup_failed", [False, True])
 def test_api_key_display_metadata_keeps_owners_creators_and_ordering(monkeypatch, lookup_failed):
-    from management.services.permission.identity import display as user_identity_service
+    from management.services.identity import display as user_identity_service
 
     rows = [{"token_id": 1, "user_id": "owner", "created_by": "creator",
              "owner_email": "owner@test", "creator_email": "creator@test"}]

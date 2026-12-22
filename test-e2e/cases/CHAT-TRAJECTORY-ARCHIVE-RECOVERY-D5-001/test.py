@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory import exchange
 from ops.services.trajectory.primitives import CURRENT_CANCEL, QueryError
 from trajectory_exchange import exported, http_app, imported, seed

@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from management.services.memory.extraction import (
+from runtime.agentos.memory.extraction import (
     ExtractionResult,
     FaMemoryExtractor,
 )

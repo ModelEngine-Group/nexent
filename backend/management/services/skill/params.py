@@ -12,25 +12,7 @@ import zipfile
 from io import StringIO
 from typing import Any, Dict, List, Optional, Tuple
 
-from contracts.errors.exceptions import SkillException as SkillException
-from infrastructure.skill_yaml import (
-    _apply_inline_comment_to_scalar as _apply_inline_comment_to_scalar,
-    _comment_from_map_block_header as _comment_from_map_block_header,
-    _comment_text_from_token as _comment_text_from_token,
-    _commented_tree_to_plain as _commented_tree_to_plain,
-    _flatten_ca_comment_to_text as _flatten_ca_comment_to_text,
-    _is_before_next_sibling_comment_token as _is_before_next_sibling_comment_token,
-    _params_dict_to_storable as _params_dict_to_storable,
-    _parse_skill_params_from_config_bytes as _parse_skill_params_from_config_bytes,
-    _parse_skill_schema_from_yaml_bytes as _parse_skill_schema_from_yaml_bytes,
-    _parse_yaml_fallback_pyyaml as _parse_yaml_fallback_pyyaml,
-    _parse_yaml_ruamel_plain as _parse_yaml_ruamel_plain,
-    _parse_yaml_with_ruamel_merge_eol_comments as _parse_yaml_with_ruamel_merge_eol_comments,
-    _ruamel_tree_to_plain as _ruamel_tree_to_plain,
-    _tooltip_for_commented_map_key as _tooltip_for_commented_map_key,
-    _tooltip_for_commented_seq_index as _tooltip_for_commented_seq_index,
-    _tuple_slot2 as _tuple_slot2,
-)
+from tools.skill.configuration import _parse_skill_params_from_config_bytes, _parse_skill_schema_from_yaml_bytes
 from management.utils.skill_params import split_string_inline_comment, strip_params_comments_for_db
 from management.services.skill.files import (
     _normalize_zip_entry_path,
@@ -255,7 +237,7 @@ def _ast_literal_eval(node: ast.AST) -> Any:
         elts = [_ast_literal_eval(e) for e in node.elts]
         return list(elts) if isinstance(node, ast.List) else tuple(elts)
     if isinstance(node, ast.Dict):
-        return {_ast_literal_eval(k): _ast_literal_eval(v) for k, v in node.keys}
+        return {_ast_literal_eval(k): _ast_literal_eval(v) for k, v in zip(node.keys, node.values)}
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
         val = _ast_literal_eval(node.operand)
         if isinstance(val, (int, float)):

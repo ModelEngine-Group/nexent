@@ -5,7 +5,8 @@
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from management.db.agent.repository import query_sub_agent_relations, search_agent_info_by_agent_id
+from management.db.agent.repository import query_sub_agent_relations
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.tool.repository import search_tools_for_sub_agent
 from management.services.skill.service import SkillService
 from nexent.core.agents.prompt.evaluation import (

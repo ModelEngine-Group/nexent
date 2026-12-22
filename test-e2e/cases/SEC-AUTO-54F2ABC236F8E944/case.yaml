@@ -15,17 +15,17 @@ case:
     响应、后端日志或 OTel Trace 中以明文返回/记录，会造成 API 凭据外泄，被越权调用外部记忆服务或横向渗透。风险目标：所有秘密参数在 API 响应一律掩码（长度≤8 显示 ***，长度>8 显示 前3字符***后4字符），日志/Trace
     不出现明文凭据，前端编辑仅回显掩码占位且未修改时不回传明文/占位。
   preconditions:
-  - '- backend/memory_provider_plugins/mem0/plugin.yaml（api_key 字段 type=secret）
+  - '- backend/plugins/memory/mem0/plugin.yaml（api_key 字段 type=secret）
 
-    - backend/memory_provider_plugins/aidp_mem_plugin/plugin.yaml（api_key 字段 type=secret）
+    - backend/plugins/memory/aidp_mem_plugin/plugin.yaml（api_key 字段 type=secret）
 
     - 掩码规则实现 backend/management/services/memory/providers/configuration.py 的 _mask_params/_mask_value
 
     - 前端编辑回显 frontend/app/[locale]/memory/ProviderConfigDialog.tsx 的 SECRET_MASK 占位符'
   test_data:
-    legacy_asset_declaration: '- backend/memory_provider_plugins/mem0/plugin.yaml（api_key 字段 type=secret）
+    legacy_asset_declaration: '- backend/plugins/memory/mem0/plugin.yaml（api_key 字段 type=secret）
 
-      - backend/memory_provider_plugins/aidp_mem_plugin/plugin.yaml（api_key 字段 type=secret）
+      - backend/plugins/memory/aidp_mem_plugin/plugin.yaml（api_key 字段 type=secret）
 
       - 掩码规则实现 backend/management/services/memory/providers/configuration.py 的 _mask_params/_mask_value
 
@@ -66,9 +66,9 @@ case:
     响应、后端日志或 OTel Trace 中以明文返回/记录，会造成 API 凭据外泄，被越权调用外部记忆服务或横向渗透。风险目标：所有秘密参数在 API 响应一律掩码（长度≤8 显示 ***，长度>8 显示 前3字符***后4字符），日志/Trace
     不出现明文凭据，前端编辑仅回显掩码占位且未修改时不回传明文/占位。
   condition:
-  - '- backend/memory_provider_plugins/mem0/plugin.yaml（api_key 字段 type=secret）
+  - '- backend/plugins/memory/mem0/plugin.yaml（api_key 字段 type=secret）
 
-    - backend/memory_provider_plugins/aidp_mem_plugin/plugin.yaml（api_key 字段 type=secret）
+    - backend/plugins/memory/aidp_mem_plugin/plugin.yaml（api_key 字段 type=secret）
 
     - 掩码规则实现 backend/management/services/memory/providers/configuration.py 的 _mask_params/_mask_value
 

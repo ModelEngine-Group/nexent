@@ -8,7 +8,7 @@ from contracts.errors.exceptions import ValidationError, WorkbenchError
 from sqlalchemy import and_, or_, select, text, tuple_
 from sqlalchemy.orm import aliased
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from infrastructure.rdb.account_access import (
     get_user_role_by_tenant,
@@ -24,9 +24,9 @@ from infrastructure.rdb.skill_execution_records import (
     SkillInstance,
     SkillToolRelation,
 )
-from infrastructure.resource_denylist import load_tool_denylist
-from infrastructure.skill_execution import merge_skill_tool_parameters
-from infrastructure.workbench_skill_execution import (
+from permission.authorization.tool_access import load_tool_denylist
+from tools.skill.execution import merge_skill_tool_parameters
+from permission.authorization.workbench_skills import (
     can_view_skill,
     resolve_skill_config,
     select_workbench_skill_ids,

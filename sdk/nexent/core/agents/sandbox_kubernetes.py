@@ -72,7 +72,7 @@ def _conflict_paths(actual: Any, expected: Any, path: str = '') -> list[str]:
 
 
 def sandbox_container_terminated(pod, pod_uid, container_id=None):
-    if pod.get('metadata', {}).get('uid') != pod_uid:
+    if not pod_uid or pod.get('metadata', {}).get('uid') != pod_uid:
         return False
     for status in pod.get('status', {}).get('containerStatuses', []):
         if status.get('name') != 'sandbox':
@@ -179,6 +179,7 @@ class KubernetesSandboxBackend:
         self.single_node_development = single_node_development
         self.verify_workspace = verify_workspace
         self.resource_events = resource_events
+        self.resume_gateway = None
         self._development_nodes: dict[str, str] = {}
         self._pull_secrets: dict[str, list] = {}
         self._lock = threading.Lock()
@@ -196,8 +197,9 @@ class KubernetesSandboxBackend:
         name = self.resource_name(owner)
         labels = {'nexent.ai/sandbox': 'system', 'nexent.ai/owner': owner.key[:40],
                   'nexent.ai/network': 'offline' if profile.network_disabled else 'online'}
+        epoch = self.resume_gateway['epoch'] if self.resume_gateway else owner.epoch
         metadata = {'name': name, 'namespace': owner.namespace, 'labels': labels,
-                    'annotations': {'nexent.ai/profile': profile.fingerprint, 'nexent.ai/epoch': owner.epoch},
+                    'annotations': {'nexent.ai/profile': profile.fingerprint, 'nexent.ai/epoch': epoch},
                     'ownerReferences': [{'apiVersion': 'v1', 'kind': 'Pod', 'name': owner.pod_name,
                                          'uid': owner.pod_uid, 'controller': True, 'blockOwnerDeletion': False}]}
         security = {'allowPrivilegeEscalation': False, 'privileged': False, 'capabilities': {'drop': ['ALL']}}
@@ -337,9 +339,19 @@ class KubernetesSandboxBackend:
                 if self.resource_events is not None:
                     self.resource_events.creation_intent(owner, profile, self.resource_name(owner))
                 check_cancelled()
-                self.create_or_confirm(api, 'service', owner.namespace, service_manifest)
-                check_cancelled()
-                pod = self.create_or_confirm(api, 'pod', owner.namespace, pod_manifest)
+                if self.resume_gateway:
+                    name = self.resource_name(owner)
+                    service = _document(api.read_namespaced_service(name, owner.namespace, _request_timeout=5))
+                    self.validate_resource(service, service_manifest)
+                    pod = _document(api.read_namespaced_pod(name, owner.namespace, _request_timeout=5))
+                    self.validate_resource(pod, pod_manifest)
+                    if (service['metadata']['uid'] != self.resume_gateway['service_uid']
+                            or self.generation(pod) != self.resume_gateway['generation']):
+                        raise SandboxGenerationChangedError('Recorded SYSTEM gateway has changed')
+                else:
+                    self.create_or_confirm(api, 'service', owner.namespace, service_manifest)
+                    check_cancelled()
+                    pod = self.create_or_confirm(api, 'pod', owner.namespace, pod_manifest)
                 expected_uid = pod['metadata']['uid']
                 if self.resource_events is not None:
                     self.resource_events.observe_pod(owner, expected_uid)
@@ -363,12 +375,18 @@ class KubernetesSandboxBackend:
             from nexent.core.agents.sandbox_kubernetes_exec import KubernetesProcessAdapter
 
             generation = self.generation(pod)
-            process = KubernetesProcessAdapter(self, owner, profile, generation, check_cancelled=check_cancelled)
-            result = process.run(['cat', TLS_CERTIFICATE], cwd='/home/sandbox', env={},
-                                 timeout_seconds=max(0.1, min(10, deadline - time.monotonic())))
-            if result.exit_code or len(result.stdout) > 16384:
-                raise RuntimeError('Sandbox public certificate could not be obtained over trusted exec')
-            connection = KubernetesGateway(self, owner, profile, pod, result.stdout)
+            if self.resume_gateway:
+                if generation != self.resume_gateway['generation']:
+                    raise SandboxGenerationChangedError('Recorded SYSTEM container has changed')
+                certificate = self.resume_gateway['certificate'].encode('ascii')
+            else:
+                process = KubernetesProcessAdapter(self, owner, profile, generation, check_cancelled=check_cancelled)
+                result = process.run(['cat', TLS_CERTIFICATE], cwd='/home/sandbox', env={},
+                                     timeout_seconds=max(0.1, min(10, deadline - time.monotonic())))
+                if result.exit_code or len(result.stdout) > 16384:
+                    raise RuntimeError('Sandbox public certificate could not be obtained over trusted exec')
+                certificate = result.stdout
+            connection = KubernetesGateway(self, owner, profile, pod, certificate)
             try:
                 self._wait_pinned_jupyter(connection, deadline, check_cancelled)
                 if self.resource_events is not None:
@@ -427,6 +445,8 @@ class KubernetesSandboxBackend:
             connection = self._connections.pop(owner.key, None)
             if connection:
                 connection.close()
+            if self.resume_gateway:
+                return  # Other run records still refer to this shared generation.
             pod_manifest, service_manifest = self.manifests(owner, profile)
             with self.api_factory() as api:
                 failure = None

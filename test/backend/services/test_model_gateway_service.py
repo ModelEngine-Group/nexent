@@ -1,11 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for management.services.model.adapter.
+"""Test the SDK model adapter factory and context construction."""
 
-Covers factory normalization, context construction, adapter resolution and
-the VLM config-fetch helpers. Heavy database / utils / consts modules
-are stubbed before import so only the gateway bridge logic is exercised.
-"""
-
+from nexent.core.model_service.adapters import factory as model_adapter
 from test.common.contract_stubs import install_business_constant_stubs
 import os
 import sys
@@ -27,7 +23,7 @@ class MockModule(mock.MagicMock):
 
 # Mock required heavy modules before any import of the service occurs.
 sys.modules['database'] = MockModule()
-sys.modules['management.db.model.repository'] = MockModule()
+sys.modules['infrastructure.rdb.model_records'] = MockModule()
 sys.modules['utils'] = MockModule()
 sys.modules['management.services.configuration.tenant.settings'] = MockModule()
 sys.modules['consts'] = MockModule()
@@ -39,8 +35,7 @@ install_business_constant_stubs(consts_const_module)
 from nexent import MessageObserver
 from nexent.core.gateway import ModelContext, VLMContext
 
-from infrastructure import model_adapter as bridge
-from management.services.model import adapter as mgs
+from nexent.core.model_service.adapters import factory as bridge
 
 # _normalize_factory
 
@@ -154,6 +149,19 @@ def test_config_to_context_vlm_full_override():
     assert ctx.capabilities == {"video": False}
 
 
+def test_config_to_context_cfg_none_uses_defaults_and_observer():
+    with mock.patch.object(bridge, "get_registry") as mock_get_registry,             mock.patch.object(bridge, "_record_name", return_value="repo/model"):
+        mock_get_registry.return_value.has.return_value = False
+        ctx = bridge._config_to_context(None, "vlm", "vlm", None)
+
+    assert ctx.model_name == "repo/model"
+    assert ctx.factory == "openai"
+    assert ctx.base_url == ""
+    assert ctx.api_key == ""
+    assert ctx.ssl_verify is True
+    assert isinstance(ctx.observer, MessageObserver)
+
+
 def test_config_to_context_vlm4_defaults_audio_only_caps():
     """vlm4 (audio understanding) slot derives audio-only capabilities by default."""
     observer = mock.MagicMock()
@@ -202,42 +210,61 @@ def test_config_to_context_vlm4_explicit_caps_override_default():
     assert ctx.capabilities == {"audio": True, "video": True, "image": True}
 
 
+def test_config_to_context_unknown_modality_raises():
+    with mock.patch.object(bridge, "get_registry") as mock_get_registry:
+        mock_get_registry.return_value.has.return_value = False
+        with pytest.raises(ValueError, match="Unknown modality: foo"):
+            bridge._config_to_context({}, "foo", "slot", None)
+
+
 # Gateway / registry delegation
 
 
-# _fetch_slot_config
-
-
-# Public entry points
-
-
-def test_get_vlm_adapter_from_config_delegates():
-    with mock.patch.object(mgs, "get_adapter_from_config", return_value="adapter") as mock_delegate:
-        result = mgs.get_vlm_adapter_from_config({"a": 1}, "t1", "vlm3", temperature=0.3)
-
-    assert result == "adapter"
-    mock_delegate.assert_called_once_with({"a": 1}, "vlm", "vlm3", "t1", temperature=0.3)
-
-
-def test_get_vlm_adapter_returns_adapter():
+def test_get_adapter_from_config_delegates_to_gateway():
     gateway = mock.MagicMock()
     gateway.get_adapter.return_value = "adapter"
-    cfg = {"model_factory": "openai", "model_type": "vlm"}
-    with mock.patch.object(mgs, "_fetch_slot_config", return_value=cfg) as mock_fetch,             mock.patch.object(mgs, "get_gateway", return_value=gateway):
-        result = mgs.get_vlm_adapter("t1", 5, "vlm")
+    with mock.patch.object(bridge, "get_gateway", return_value=gateway):
+        result = bridge.get_adapter_from_config({"model_factory": "openai"}, "vlm", "vlm", "t1", temperature=0)
 
     assert result == "adapter"
-    mock_fetch.assert_called_once_with("t1", 5, expected_type="vlm", slot_key="vlm")
     gateway.get_adapter.assert_called_once()
-    assert gateway.get_adapter.call_args.args[0].slot == "vlm"
+    ctx = gateway.get_adapter.call_args.args[0]
+    assert isinstance(ctx, VLMContext)
+    assert ctx.tenant_id == "t1"
+    assert ctx.temperature == 0
 
 
-def test_get_vlm_adapter_returns_none_without_config():
-    with mock.patch.object(mgs, "_fetch_slot_config", return_value=None):
-        assert mgs.get_vlm_adapter("t1", None) is None
+def test_build_adapter_fresh_constructs_without_gateway_cache():
+    dummy_class = mock.MagicMock()
+    with mock.patch.object(bridge, "get_registry") as mock_get_registry:
+        mock_get_registry.return_value.has.return_value = True
+        mock_get_registry.return_value.resolve.return_value = dummy_class
+        result = model_adapter.build_adapter_fresh({"model_factory": "openai"}, "vlm", "vlm", "t1")
+
+    assert result == dummy_class.return_value
+    dummy_class.assert_called_once()
+    assert dummy_class.call_args.args[0].factory == "openai"
 
 
-# Additional context branches: llm / long-context / embedding / multi_embedding
+
+def test_get_adapter_from_config_rerank_builds_model_context():
+    gateway = mock.MagicMock()
+    gateway.get_adapter.return_value = "adapter"
+    with mock.patch.object(bridge, "get_gateway", return_value=gateway):
+        result = bridge.get_adapter_from_config(
+            {"model_factory": "openai", "base_url": "u", "api_key": "k"},
+            "rerank", "rerank", "t1",
+        )
+
+    assert result == "adapter"
+    ctx = gateway.get_adapter.call_args.args[0]
+    assert isinstance(ctx, ModelContext)
+    assert ctx.modality == "rerank"
+    assert ctx.factory == "openai"
+    assert ctx.tenant_id == "t1"
+
+
+# _fetch_slot_config
 
 
 def _user_cfg(**overrides):
@@ -260,67 +287,72 @@ def _user_cfg(**overrides):
     return cfg
 
 
-# ---- convenience wrappers ----
+def test_config_to_context_llm_branch():
+    with mock.patch.object(bridge, "_record_name", return_value="cfg-name"):
+        ctx = bridge._config_to_context(_user_cfg(), "llm", "llm", "t1", temperature=0.2)
+    assert isinstance(ctx, bridge.LLMContext)
+    assert ctx.model_name == "cfg-name"
+    assert ctx.tenant_id == "t1"
+    assert ctx.slot == "llm"
+    assert ctx.temperature == 0.2  # per-call extras win over cfg
+    assert ctx.top_p == 0.9
+    assert ctx.stream is None
+    assert ctx.max_output_tokens == 128
+    assert ctx.frequency_penalty == 0.1
+    assert ctx.extra_body == {"a": 1}
+    assert ctx.display_name == "dn"
+    assert ctx.timeout_seconds == 9.0
 
 
-def test_get_llm_adapter_from_config_delegates():
-    with mock.patch.object(mgs, "get_adapter_from_config", return_value="adapter") as mock_get:
-        out = mgs.get_llm_adapter_from_config(
-            {"model_factory": "openai"}, "t1", modality="llm_long_context", temperature=0.3
-        )
-    assert out == "adapter"
-    mock_get.assert_called_once_with(
-        {"model_factory": "openai"}, "llm_long_context", "llm", "t1", temperature=0.3
+def test_config_to_context_llm_long_context_branch():
+    ctx = bridge._config_to_context(
+        _user_cfg(), "llm_long_context", "llm", None, model_name="m"
     )
+    assert isinstance(ctx, bridge.LongContextLLMContext)
+    assert ctx.max_tokens == 2048
+    assert ctx.truncation_strategy == "end"
 
 
-def test_get_embedding_adapter_from_config_text_keeps_modality():
-    with mock.patch.object(mgs, "get_adapter_from_config", return_value="e") as mock_get:
-        out = mgs.get_embedding_adapter_from_config({"model_type": "embedding"}, "t1")
-    assert out == "e"
-    mock_get.assert_called_once_with(
-        {"model_type": "embedding"}, "embedding", "embedding", "t1"
+def test_config_to_context_embedding_branch():
+    ctx = bridge._config_to_context(
+        _user_cfg(
+            max_tokens=512,
+            extra_params={
+                "__custom__": {
+                    "dimensions": 256,
+                    "metadata": {"tenant": "demo"},
+                }
+            },
+            extra_body={},
+        ),
+        "embedding",
+        "embedding",
+        None,
+        model_name="m",
     )
+    assert isinstance(ctx, bridge.EmbeddingContext)
+    assert ctx.embedding_dim == 512
+    assert ctx.model_type == "llm"
+    assert ctx.extra_body == {
+        "dimensions": 256,
+        "metadata": {"tenant": "demo"},
+    }
 
 
-def test_get_embedding_adapter_from_config_multimodal_normalizes():
-    with mock.patch.object(mgs, "get_adapter_from_config", return_value="e") as mock_get:
-        out = mgs.get_embedding_adapter_from_config({"model_type": "multi_embedding"}, "t1")
-    assert out == "e"
-    mock_get.assert_called_once_with(
-        {"model_type": "multi_embedding"}, "multi_embedding", "multiEmbedding", "t1"
+def test_config_to_context_embedding_default_dim():
+    cfg = _user_cfg()
+    cfg.pop("max_tokens")
+    ctx = bridge._config_to_context(cfg, "embedding", "embedding", None, model_name="m")
+    assert ctx.embedding_dim == 1024
+
+
+def test_config_to_context_multi_embedding_branch():
+    ctx = bridge._config_to_context(
+        _user_cfg(), "multi_embedding", "multiEmbedding", None, model_name="m"
     )
+    assert isinstance(ctx, bridge.EmbeddingContext)
+    assert ctx.embedding_dim == 2048
+    assert ctx.factory == "jina"  # openai has no multi_embedding adapter
 
 
-def test_get_rerank_adapter_from_config_delegates():
-    with mock.patch.object(mgs, "get_adapter_from_config", return_value="r") as mock_get:
-        out = mgs.get_rerank_adapter_from_config({"base_url": "u"}, "t1")
-    assert out == "r"
-    mock_get.assert_called_once_with({"base_url": "u"}, "rerank", "rerank", "t1")
-
-
-# ---- get_llm_adapter (direct config-fetch bridge) ----
-
-
-def test_get_llm_adapter_by_model_id():
-    cfg = {"model_type": "llm", "base_url": "u", "api_key": "k"}
-    with mock.patch.object(mgs, "get_model_by_model_id", return_value=cfg) as mock_fetch,             mock.patch.object(mgs, "get_gateway") as mock_gw:
-        out = mgs.get_llm_adapter("t1", model_id=5)
-    assert out == mock_gw.return_value.get_adapter.return_value
-    mock_fetch.assert_called_once_with(5, "t1")
-
-
-def test_get_llm_adapter_model_not_found_raises():
-    with mock.patch.object(mgs, "get_model_by_model_id", return_value=None),             pytest.raises(ValueError, match="Model not found: 7"):
-        mgs.get_llm_adapter("t1", model_id=7)
-
-
-def test_get_llm_adapter_wrong_model_type_raises():
-    with mock.patch.object(mgs, "get_model_by_model_id", return_value={"model_type": "vlm"}),             pytest.raises(ValueError, match="not an LLM model"):
-        mgs.get_llm_adapter("t1", model_id=8)
-
-
-def test_get_llm_adapter_returns_none_without_config():
-    with mock.patch.object(mgs, "tenant_config_manager") as mock_tcm:
-        mock_tcm.get_model_config.return_value = None
-        assert mgs.get_llm_adapter("t1") is None
+# ---- convenience wrappers

@@ -6,8 +6,6 @@ Unit tests for northbound_base_app module.
 Tests cover FastAPI application configuration, CORS middleware, router inclusion,
 and basic A2A endpoint routing and error handling.
 """
-from test.common.contract_stubs import install_shared_contract_stub
-from test.common.contract_stubs import install_business_constant_stubs, install_business_contract_stubs
 import asyncio
 import os
 import sys
@@ -16,9 +14,15 @@ import unittest
 from dataclasses import dataclass
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
+
+from test.common.contract_stubs import (
+    install_business_constant_stubs,
+    install_business_contract_stubs,
+    install_shared_contract_stub,
+)
 
 # ---------------------------------------------------------------------------
 # Path setup
@@ -45,8 +49,9 @@ class NorthboundContext:
     token_id: int = 0
 
 # Stub the Northbound service operations used by the router.
-northbound_service_module = types.ModuleType("management.services.northbound")
+northbound_service_module = types.ModuleType("management.services.northbound.service")
 northbound_service_module.NorthboundContext = NorthboundContext
+northbound_service_module.search_hybrid_for_northbound = AsyncMock()
 northbound_service_module.get_conversation_history = MagicMock()
 northbound_service_module.list_conversations = MagicMock()
 northbound_service_module.resume_streaming_chat = AsyncMock()
@@ -59,16 +64,23 @@ northbound_service_module.generate_conversation_title = MagicMock()
 northbound_service_module.list_configured_models = MagicMock()
 northbound_service_module.update_conversation_title = MagicMock()
 northbound_service_module.upload_files_for_northbound = MagicMock()
-sys.modules['management.services.northbound'] = northbound_service_module
+northbound_service_module.process_uploaded_knowledge_for_northbound = AsyncMock()
+northbound_service_module.create_knowledge_base_for_northbound = AsyncMock()
+northbound_service_module.list_knowledge_chunks_for_northbound = AsyncMock()
+northbound_service_module.delete_knowledge_base_for_northbound = AsyncMock()
+northbound_service_module.list_knowledge_files_for_northbound = AsyncMock()
+northbound_service_module.list_knowledge_indices_for_northbound = AsyncMock()
+northbound_service_module.delete_knowledge_document_for_northbound = AsyncMock()
+sys.modules['management.services.northbound.service'] = northbound_service_module
 
-# management.services.agent.a2a.service - stub with a2a_server_service object and exceptions
-a2a_service_module = types.ModuleType("management.services.agent.a2a.service")
+# management.services.a2a.service - stub with a2a_server_service object and exceptions
+a2a_service_module = types.ModuleType("management.services.a2a.service")
 a2a_service_module.EndpointNotFoundError = type("EndpointNotFoundError", (Exception,), {})
 a2a_service_module.AgentNotEnabledError = type("AgentNotEnabledError", (Exception,), {})
 a2a_service_module.TaskNotFoundError = type("TaskNotFoundError", (Exception,), {})
 a2a_service_module.UnsupportedOperationError = type("UnsupportedOperationError", (Exception,), {})
 a2a_service_module.A2AServerServiceError = type("A2AServerServiceError", (Exception,), {})
-sys.modules['management.services.agent.a2a.service'] = a2a_service_module
+sys.modules['management.services.a2a.service'] = a2a_service_module
 
 # Create a proper mock service instance with all methods
 a2a_server_service_mock = MagicMock()
@@ -83,20 +95,21 @@ file_mgmt_module = types.ModuleType("management.services.file.service")
 file_mgmt_module.upload_to_minio = AsyncMock()
 file_mgmt_module.upload_files_impl = AsyncMock()
 file_mgmt_module.get_file_url_impl = AsyncMock()
-file_mgmt_module.get_file_stream_impl = AsyncMock()
-file_mgmt_module.delete_file_impl = AsyncMock()
 file_mgmt_module.list_files_impl = AsyncMock()
 file_mgmt_module.check_file_access = MagicMock(return_value=True)
 file_mgmt_module.check_file_access_batch = MagicMock(return_value={})
-file_mgmt_module.resolve_preview_file = AsyncMock()
-file_mgmt_module.get_preview_stream = MagicMock()
 file_mgmt_module.resolve_minio_upload_folder = MagicMock(return_value="attachments")
 sys.modules["management.services.file.service"] = file_mgmt_module
 
-# management.services.knowledge_base.task_state - stub to avoid importing redis dependency
-redis_service_module = types.ModuleType("management.services.knowledge_base.task_state")
-redis_service_module.get_redis_service = MagicMock()
-sys.modules["management.services.knowledge_base.task_state"] = redis_service_module
+file_download_module = types.ModuleType("management.services.file.download")
+file_download_module.read_download = AsyncMock()
+file_download_module.open_download = AsyncMock()
+sys.modules["management.services.file.download"] = file_download_module
+
+file_reads_module = types.ModuleType("infrastructure.object_storage.file_reads")
+file_reads_module.read_attachment_size = MagicMock(return_value=0)
+sys.modules[file_reads_module.__name__] = file_reads_module
+
 
 # management.services.knowledge_base.service - stub to avoid heavy SDK imports
 vectordb_service_module = types.ModuleType("management.services.knowledge_base.service")
@@ -137,14 +150,14 @@ consts_module = types.ModuleType("consts")
 consts_module.__path__ = [os.path.join(backend_dir, "consts")]
 sys.modules['consts'] = consts_module
 
-# contracts.agent - only exceptions and AgentRequest needed by apps
+# contracts.agent.requests - only exceptions and AgentRequest needed by apps
 class HybridSearchRequest(BaseModel):
     query: str = Field(..., min_length=1)
     index_names: list = Field(..., min_length=1)
     top_k: int = Field(10, ge=1, le=100)
     weight_accurate: float = Field(0.5, ge=0.0, le=1.0)
 
-consts_model_module = types.ModuleType("contracts.agent")
+consts_model_module = types.ModuleType("contracts.agent.requests")
 consts_model_module.LimitExceededError = type("LimitExceededError", (Exception,), {})
 consts_model_module.UnauthorizedError = type("UnauthorizedError", (Exception,), {})
 consts_model_module.SignatureValidationError = type("SignatureValidationError", (Exception,), {})
@@ -160,8 +173,6 @@ consts_exceptions_module.AppException = type("AppException", (Exception,), {})
 consts_exceptions_module.LimitExceededError = consts_model_module.LimitExceededError
 consts_exceptions_module.UnauthorizedError = consts_model_module.UnauthorizedError
 consts_exceptions_module.SignatureValidationError = consts_model_module.SignatureValidationError
-consts_exceptions_module.MemoryPreparationException = type("MemoryPreparationException", (Exception,), {})
-consts_exceptions_module.AgentRunException = type("AgentRunException", (Exception,), {})
 consts_exceptions_module.NotFoundException = type("NotFoundException", (Exception,), {})
 consts_exceptions_module.UnsupportedFileTypeException = type("UnsupportedFileTypeException", (Exception,), {})
 consts_exceptions_module.FileTooLargeException = type("FileTooLargeException", (Exception,), {})
@@ -219,6 +230,7 @@ class _NorthboundThreadManager:
 
 
 concurrency_module = types.ModuleType("nexent.core.concurrency")
+concurrency_module.run_blocking = AsyncMock()
 concurrency_module.ManagedTaskSpec = _ManagedTaskSpec
 concurrency_module.ManagerState = _ManagerState
 concurrency_module.set_default_thread_manager = MagicMock()
@@ -237,14 +249,14 @@ sys.modules["infrastructure.redis.run_state"] = runtime_state_module
 # ---------------------------------------------------------------------------
 # BLOCK 3: Mock remaining dependencies referenced by northbound_app
 # ---------------------------------------------------------------------------
-# Mock management.api.northbound - provides the _get_northbound_context helper
+# Mock management.api.northbound.routes - provides the _get_northbound_context helper
 northbound_app_router = APIRouter()
 
 @northbound_app_router.get("/dummy")
 async def _dummy_route():
     return {"msg": "ok"}
 
-northbound_app_module = types.ModuleType("management.api.northbound")
+northbound_app_module = types.ModuleType("management.api.northbound.routes")
 northbound_app_module.router = northbound_app_router
 
 # _get_northbound_context helper used by a2a endpoints
@@ -259,30 +271,32 @@ async def _get_northbound_context_fake(request):
     )
 
 northbound_app_module._get_northbound_context = _get_northbound_context_fake
-sys.modules['management.services.permission.identity.northbound'] = northbound_app_module
+sys.modules['permission.authentication.northbound'] = northbound_app_module
 northbound_app_module.get_northbound_context = _get_northbound_context_fake
 
-# Mock management.api.file.file_management - used by northbound_knowledge_app
-file_management_app_module = types.ModuleType("management.api.file.file_management")
+# Mock management.api.file.management - used by northbound_knowledge_app
+file_management_app_module = types.ModuleType("management.api.file.management")
 file_management_app_module.build_content_disposition_header = MagicMock(
     return_value='attachment; filename="file.txt"'
 )
-sys.modules["management.api.file.file_management"] = file_management_app_module
+sys.modules["management.api.file.management"] = file_management_app_module
 
-# Mock backend.http.server.app_factory (imported by northbound_base_app)
-app_factory_module = types.ModuleType("backend.http.server.app_factory")
+# Mock web.server.app_factory (imported by northbound_base_app)
+app_factory_module = types.ModuleType("web.server.app_factory")
 
 # Import real register_exception_handlers to apply to the app
 try:
-    from backend.http.server.app_factory import register_exception_handlers as _real_register_exception_handlers
+    from web.server.app_factory import (
+        register_exception_handlers as _real_register_exception_handlers,
+    )
 except Exception:
     _real_register_exception_handlers = None
 
 def register_exception_handlers(app):
     """Mock register_exception_handlers that adds exception handlers."""
     from fastapi import HTTPException
-    from starlette.exceptions import HTTPException as StarletteHTTPException
     from fastapi.responses import JSONResponse
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request, exc):
@@ -297,7 +311,7 @@ def register_exception_handlers(app):
 
 app_factory_module.register_exception_handlers = register_exception_handlers
 app_factory_module.create_app = None  # placeholder
-sys.modules['backend.http.server.app_factory'] = app_factory_module
+sys.modules['web.server.app_factory'] = app_factory_module
 
 # Provide a real create_app function that returns a FastAPI app
 def _create_app_impl(title, description="", version="1.0.0", root_path="/api",
@@ -336,17 +350,16 @@ database_a2a_module.PROTOCOL_HTTP_JSON = "http+json"
 database_a2a_module.PROTOCOL_JSONRPC = "jsonrpc"
 sys.modules['management.db.a2a.repository'] = database_a2a_module
 
-# Mock management.services.permission.identity.session (referenced by northbound_app._get_northbound_context)
-auth_utils_module = types.ModuleType("management.services.permission.identity.session")
-auth_utils_module.validate_bearer_token = MagicMock(return_value=(True, {"user_id": "test", "tenant_id": "test"}))
+# Mock permission.authentication.session (referenced by northbound_app._get_northbound_context)
+auth_utils_module = types.ModuleType("permission.authentication.session")
 auth_utils_module.generate_session_jwt = MagicMock(return_value="jwt-token")
 auth_utils_module.get_current_user_id = MagicMock(return_value=("test", "test"))
-sys.modules['management.services.permission.identity.session'] = auth_utils_module
+sys.modules['permission.authentication.session'] = auth_utils_module
 
-# Mock management.services.knowledge_base.ingestion to avoid database/storage imports
-file_management_utils_module = types.ModuleType("management.services.knowledge_base.ingestion")
+# Mock management.services.knowledge_base.ingestion.admission to avoid database/storage imports
+file_management_utils_module = types.ModuleType("management.services.knowledge_base.ingestion.admission")
 file_management_utils_module.trigger_data_process = AsyncMock(return_value=[])
-sys.modules["management.services.knowledge_base.ingestion"] = file_management_utils_module
+sys.modules["management.services.knowledge_base.ingestion.admission"] = file_management_utils_module
 
 # ---------------------------------------------------------------------------
 # Helper to build async iterators without passing keyword args through mock
@@ -363,15 +376,11 @@ async def _async_iter(items):
 # Other business handlers share the router but are outside this test boundary.
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
 sys.modules["management.services.permission.api_keys"] = MagicMock()
-sys.modules["management.services.monitor.audit"] = MagicMock()
+sys.modules["web.server.security_audit"] = MagicMock()
 auth_utils_module.get_user_language = lambda request: "en"
-sys.modules["management.services.knowledge_base.task_state"] = MagicMock()
 
-from management.api import northbound_application as northbound_base_app_module
-from contracts.a2a import GatewayA2AServerSettings as A2AServerSettings
-from management.api.northbound_application import northbound_app as app
-from fastapi import HTTPException  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+from management.api.northbound import application as northbound_base_app_module
+from management.api.northbound.application import northbound_app as app
 
 
 class TestNorthboundBaseApp(unittest.TestCase):
@@ -384,7 +393,7 @@ class TestNorthboundBaseApp(unittest.TestCase):
         recover_northbound_tasks = MagicMock()
         schedule_upload_cleanup = AsyncMock()
         startup_recovery_module = types.ModuleType(
-            "management.recovery"
+            "management.services.system.recovery"
         )
         startup_recovery_module.recover_northbound_tasks = recover_northbound_tasks
         startup_recovery_module.schedule_interrupted_upload_cleanup = (
@@ -393,7 +402,7 @@ class TestNorthboundBaseApp(unittest.TestCase):
 
         with patch.dict(
             sys.modules,
-            {"management.recovery": startup_recovery_module},
+            {"management.services.system.recovery": startup_recovery_module},
         ):
             asyncio.run(
                 northbound_base_app_module.recover_northbound_tasks_on_startup()
@@ -907,45 +916,6 @@ class TestNorthboundBaseApp(unittest.TestCase):
         # Assert
         self.assertEqual(response.status_code, 500)
         self.assertIn("Failed to get task", response.json()["detail"])
-
-
-class TestA2AServerSettings(unittest.TestCase):
-    """Unit tests for the A2AServerSettings Pydantic model."""
-
-    def test_defaults(self):
-        """Default values should be is_enabled=False and card_overrides=None."""
-        settings = A2AServerSettings()
-        self.assertEqual(settings.is_enabled, False)
-        self.assertIsNone(settings.card_overrides)
-
-    def test_is_enabled_true(self):
-        """is_enabled can be set to True."""
-        settings = A2AServerSettings(is_enabled=True)
-        self.assertTrue(settings.is_enabled)
-
-    def test_card_overrides_with_values(self):
-        """card_overrides accepts arbitrary dict values."""
-        overrides = {"name": "CustomAgent", "version": "2.0"}
-        settings = A2AServerSettings(card_overrides=overrides)
-        self.assertEqual(settings.card_overrides, overrides)
-
-    def test_both_fields_set(self):
-        """Both fields can be set simultaneously."""
-        settings = A2AServerSettings(is_enabled=True, card_overrides={"label": "my-agent"})
-        self.assertTrue(settings.is_enabled)
-        self.assertEqual(settings.card_overrides["label"], "my-agent")
-
-    def test_extra_fields_forbidden(self):
-        """Pydantic raises ValidationError for unexpected fields."""
-        from pydantic import ValidationError
-        with self.assertRaises(ValidationError):
-            A2AServerSettings(foo="bar")
-
-    def test_is_enabled_rejects_non_bool(self):
-        """is_enabled must be a bool or None; strings are rejected."""
-        from pydantic import ValidationError
-        with self.assertRaises(ValidationError):
-            A2AServerSettings(is_enabled="yes")
 
 
 if __name__ == "__main__":

@@ -358,7 +358,7 @@ def test_clarification_small_window_remains_advisory_before_inference(build_agen
 
 
 def _planning_tools():
-    from tool_collection.mcp.plan_tools import CreatePlanTool, UpdatePlanTool
+    from tools.mcp.nl2agent.plan_tools import CreatePlanTool, UpdatePlanTool
     return CreatePlanTool(), UpdatePlanTool()
 
 

@@ -10,10 +10,10 @@ from nexent.core.agents.prompt.policies import common_behavior_guidance
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.prompts import load_prompt
 
-from management.services.agent.prompt import (
+from nexent.core.agents.prompt.selection import (
     load_agent_prompt_bundle,
 )
-from management.services.agent.context import (
+from nexent.core.agents.prompt.context_inputs import (
     build_context_inputs,
 )
 
@@ -186,14 +186,14 @@ def test_ut_be_dpr_009_shared_loader_is_a_thin_template_provider():
     """UT-BE-DPR-009: Both services delegate the prompt contract to the SDK."""
     loader_source = (
         Path(__file__).parents[3]
-        / "infrastructure" / "agent_prompt_catalog.py"
+        / "sdk/nexent/core/agents/prompt/selection.py"
     ).read_text(encoding="utf-8")
 
     assert "_REQUIRED_SECTIONS" not in loader_source
     assert "_FIELD_VARIABLES" not in loader_source
     assert "jinja2" not in loader_source
     assert "AgentPromptBundle.from_resource" in loader_source
-    from infrastructure.agent_prompt_catalog import load_agent_prompt_bundle as shared_loader
+    from nexent.core.agents.prompt.selection import load_agent_prompt_bundle as shared_loader
 
     assert load_agent_prompt_bundle is shared_loader
 
@@ -201,10 +201,10 @@ def test_ut_be_dpr_009_shared_loader_is_a_thin_template_provider():
 def test_ut_be_dpr_009_context_adapter_requires_an_explicit_bundle():
     """UT-BE-DPR-009: Backend cannot reload Management templates implicitly."""
     context_source = (
-        Path(__file__).parents[3] / "infrastructure" / "agent_context_inputs.py"
+        Path(__file__).parents[3] / "sdk/nexent/core/agents/prompt/context_inputs.py"
     ).read_text(encoding="utf-8")
 
-    assert "management.services.agent.prompt" not in context_source
+    assert "nexent.core.agents.prompt.selection" not in context_source
     with pytest.raises(TypeError, match="prompt_bundle"):
         build_context_inputs()
 

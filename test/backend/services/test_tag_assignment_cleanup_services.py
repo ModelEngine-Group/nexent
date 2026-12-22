@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 from contracts.errors.exceptions import AgentRelationConflict, McpNotFoundError
 from management.db.tag.repository import TagManagementDB
-from management.services.agent import management as agent_service
+from management.services.agent import catalog as agent_service
 from management.services.skill.service import SkillService
 from management.services.mcp import service as remote_mcp_service
 from management.services.tag.library import TagManagementService

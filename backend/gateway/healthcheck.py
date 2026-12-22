@@ -3,7 +3,7 @@
 
 from urllib.request import urlopen
 
-from gateway.configuration import load_settings
+from gateway.utils.configuration import load_settings
 
 
 def main():

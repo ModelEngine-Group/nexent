@@ -16,7 +16,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from runtime.agentos.evaluation import _collect_final_answer, collect_observer_output
+from runtime.agentos.evaluation.router import _collect_final_answer, collect_observer_output
 
 
 def _evt(etype: str, content, **extra) -> dict:

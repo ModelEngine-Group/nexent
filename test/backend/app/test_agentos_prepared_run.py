@@ -8,20 +8,46 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from runtime.agentos.stop_monitor import PreparedRunStops
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
-from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
+from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
-from contracts.constants.constants import MAX_RUNTIME_METADATA_BYTES
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_BYTES
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import ActiveExecutionError
 from nexent.core.concurrency import LanePolicy, ThreadCapacityExceeded, ThreadManager, ThreadQueueTimedOut
-from runtime.agentos import prepared_run
-from runtime.agentos.stop_monitor import PreparedRunStops
+from runtime.agentos.prepared import run as prepared_run
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
+
+
+@pytest.mark.parametrize("status,expected", [("completed", "failed"), ("stopped", "stopped")])
+def test_pending_workspace_cannot_commit_success(monkeypatch, status, expected):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    slot = SimpleNamespace(cleanup=Mock(return_value=False))
+    finish = Mock(return_value=True)
+    monkeypatch.setattr(prepared_run, "finish_execution", finish)
+    assert prepared_run._commit_terminal(identity, status, slot) == (True, expected)
+    finish.assert_called_once_with(identity, expected)
+    slot.cleanup.assert_called_once_with()
+
+
+def test_pending_skill_retains_staged_files_until_exit(monkeypatch):
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
+
+    remove = Mock()
+    monkeypatch.setattr(prepared_evaluation, "_remove_skill_files", remove)
+    info = SimpleNamespace(thread_future=Future(), workspace_path="/run", _retain_workspace=False)
+    prepared_evaluation.discard_prepared_workspace(info)
+    info._retain_workspace = True
+    info.thread_future.set_result(None)
+    remove.assert_not_called()
+    info._retain_workspace = False
+    prepared_evaluation.discard_prepared_workspace(info)
+    remove.assert_called_once_with("/run")
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -353,6 +379,30 @@ async def test_automation_entry_reports_clarification_or_retry_without_card(
 
 
 @pytest.mark.asyncio
+async def test_scoped_stop_cancels_detached_worker(monkeypatch, payload, runtime):
+    running = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def runner(_info, **_kwargs):
+        try:
+            running.set()
+            await asyncio.Future()
+            yield
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(prepared_run, "agent_run", runner)
+    await prepared_run.start_prepared_run(payload, ACTOR)
+    await asyncio.wait_for(running.wait(), timeout=2)
+    runtime.stop.return_value = True
+    await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
+    assert closed.is_set()
+    runtime.finish.assert_called_once_with(runtime.begin.call_args.args[0], "stopped")
+    runtime.journal.return_value.repair_terminal.assert_called_once_with("stopped")
+    runtime.release.assert_called_once_with(runtime.info, 42, "actor", "stopped")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("owned", "terminal_written"), [(False, True), (True, True), (True, False)])
 async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
     monkeypatch, payload, runtime, owned, terminal_written,
@@ -414,6 +464,18 @@ async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
         if owned:
             ownership.coordinator.signal_lost.assert_called_once_with()
             runtime.journal.return_value.repair_terminal.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_outdated_producer_cannot_write_terminal(monkeypatch, payload, runtime):
+    async def runner(_info, **_kwargs):
+        yield '{"type":"final_answer","content":"answer"}'
+
+    runtime.finish.return_value = False
+    monkeypatch.setattr(prepared_run, "agent_run", runner)
+    await prepared_run.start_prepared_run(payload, ACTOR)
+    await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
+    runtime.journal.return_value.repair_terminal.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -510,3 +572,55 @@ async def test_summary_discovery_binds_the_signed_loaded_checkpoint(monkeypatch,
         assert summary["history_tokens_after"] == 4000
     else:
         discover.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("inside", [False, True])
+async def test_finalization_retains_cleanup_until_admitted(monkeypatch, inside):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    journal = AsyncMock()
+    slot = SimpleNamespace(cleanup=Mock(), cancel_worker=Mock(), worker=None)
+    full = ThreadCapacityExceeded("run-finalization", capacity=1, queued=0)
+    finish = Mock(return_value=True, side_effect=full if inside else None)
+    attempts = []
+
+    async def submit(task, fn, *args, lane, owner):
+        assert lane == "run-finalization" and owner == "runtime"
+        attempts.append(task)
+        if len(attempts) <= 2:
+            slot.cleanup.assert_not_called()
+            raise full if len(attempts) == 1 else ThreadQueueTimedOut(lane, timeout_seconds=1)
+        assert len(attempts) == 3
+        return fn(*args)
+
+    monkeypatch.setattr(prepared_run, "run_blocking", submit)
+    monkeypatch.setattr(prepared_run, "finish_execution", finish)
+    untrack = Mock()
+    monkeypatch.setattr(prepared_run, "untrack_execution", untrack)
+    runner, monitor = (asyncio.create_task(asyncio.sleep(10)) for _ in range(2))
+    result = await prepared_run._finish_producer(runner, monitor, identity, journal, "completed", slot)
+    assert result is not inside
+    slot.cleanup.assert_called_once_with()
+    finish.assert_called_once_with(identity, "completed")
+    untrack.assert_not_called()
+    if inside:
+        journal.repair_terminal.assert_not_awaited()
+    else:
+        journal.repair_terminal.assert_awaited_once_with("completed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_slot", [True, False])
+async def test_rejected_terminal_without_cleanup_allows_expiry(monkeypatch, with_slot):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    journal = AsyncMock()
+    slot = SimpleNamespace(cleanup=None, cancel_worker=Mock(), worker=None) if with_slot else None
+    submit = AsyncMock(side_effect=[ThreadQueueTimedOut("run-finalization", 1), AssertionError("unexpected retry")])
+    untrack = Mock()
+    monkeypatch.setattr(prepared_run, "run_blocking", submit)
+    monkeypatch.setattr(prepared_run, "untrack_execution", untrack)
+    runner, monitor = (asyncio.create_task(asyncio.sleep(10)) for _ in range(2))
+    assert not await prepared_run._finish_producer(runner, monitor, identity, journal, "failed", slot)
+    submit.assert_awaited_once()
+    untrack.assert_called_once_with(identity)
+    journal.repair_terminal.assert_not_awaited()

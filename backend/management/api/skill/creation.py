@@ -7,22 +7,21 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import NL2SkillRunRequest
-from contracts.agentos import AgentVersionReference
+from contracts.agent.requests import NL2SkillRunRequest
+from agentos.protocol import AgentVersionReference
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, ForbiddenError, RunModelControlsError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError, WorkbenchError,
 )
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.conversation_state import conversation_belongs_to
+from agentos.identity import ServicePrincipal
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
-from management.services.conversation.creator_execution import start_creation_turn
-from management.services.permission.identity.session import get_current_user_info
+from management.services.conversation.creator.execution import start_creation_turn
+from permission.authentication.session import get_current_user_info
 from management.services.skill.creation import create_nl2skill_stream, prepare_nl2skill_snapshot
 from nexent.core.concurrency import run_blocking
-from permissions.depends import require
-from permissions.models import CurrentUser
+from permission.authorization.dependencies import require
+from permission.authorization.models import CurrentUser
 
 logger = logging.getLogger(__name__)
 

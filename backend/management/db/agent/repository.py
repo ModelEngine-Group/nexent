@@ -6,17 +6,16 @@ from sqlalchemy import String, and_, cast, func, or_, text, tuple_, update
 from sqlalchemy.orm import aliased
 
 from infrastructure.rdb.agent_snapshot_records import read_child_agent_relations, resolve_child_agent_version
-from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id as search_agent_info_by_agent_id
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.nl2agent_drafts import agent_draft_operation_lock as _shared_agent_draft_operation_lock
 from infrastructure.rdb.orm import as_dict, filter_property
 from management.db.models import AgentInfo, ToolInstance, AgentRelation, AgentVersion
-from management.db.agent.version import query_current_version_no
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from management.db.tool.repository import query_tool_knowledge_references
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import MAX_AGENTS_PER_TENANT
 from contracts.errors.exceptions import AgentNotFoundError, TenantResourceLimitError
-from management.utils.serialization import convert_list_to_string
+from infrastructure.rdb.serialization import convert_list_to_string
 
 logger = logging.getLogger("agent_db")
 
@@ -709,7 +708,8 @@ def insert_related_agent(
         selected_agent_version_no: Pinned child version. None selects its current published version.
     """
     _ensure_system_relation_mutation_allowed(parent_agent_id, tenant_id, allow_system)
-    from management.db.agent.version import lock_agent_versions, query_current_version_no, require_collaborator_snapshots
+    from management.db.agent.version import lock_agent_versions, require_collaborator_snapshots
+    from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 
     try:
         relation_info = {
@@ -846,7 +846,8 @@ def update_related_agents(
     """
     _ensure_system_relation_mutation_allowed(parent_agent_id, tenant_id, allow_system)
     from contracts.errors.exceptions import AgentRelationConflict, AgentRelationValidationError
-    from management.db.agent.version import query_current_version_no, require_collaborator_snapshots
+    from infrastructure.rdb.agent_snapshot_records import query_current_version_no
+    from management.db.agent.version import require_collaborator_snapshots
 
     new_related_ids, version_map = _parse_related_agents(related_agents)
 

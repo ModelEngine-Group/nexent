@@ -3,7 +3,7 @@
 
 from contracts.constants.environment import CONTAINER_SKILLS_PATH
 
-from infrastructure.skill_local_config import SkillConfigPaths as _SkillConfigPaths
+from tools.skill.local_config import SkillConfigPaths as _SkillConfigPaths
 
 
 class SkillConfigPaths(_SkillConfigPaths):

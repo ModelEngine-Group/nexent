@@ -4,7 +4,7 @@
 
 import pytest
 
-from management.services.skill.classifier import (
+from nexent.core.agents.output.skill_content_classifier import (
     ContentClassifier,
 )
 

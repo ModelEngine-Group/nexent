@@ -5,10 +5,10 @@ from contextlib import nullcontext
 from functools import partial
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, CAN_EDIT_ALL_USER_ROLES
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from sqlalchemy import func, select
 
-from infrastructure.nl2agent_configuration_fields import (
+from tools.nl2agent.configuration_fields import (
     ConfigurationError,
     group_ids,
     prepare_direct_patch,

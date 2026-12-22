@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import logging
 import os
 import tempfile
@@ -29,22 +31,26 @@ def load_stopwords(stopwords_name='baidu_stopwords.txt',
     Load stopwords (automatically download to temporary file)
 
     Args:
-        stopwords_name: Name of the stopwords file
+        stopwords_name: Temporary filename or caller-owned absolute path
         backup_url: Backup download url
     """
-    # Create a temporary file
-    temp_dir = tempfile.gettempdir()
-    stopwords_path = os.path.join(temp_dir, stopwords_name)
+    if os.path.isabs(stopwords_name):
+        return _load_stopwords_file(stopwords_name, backup_url)
 
-    # Always download the latest version
+    # Keep each download private until both jieba analyzers have read it.
+    try:
+        with tempfile.TemporaryDirectory(prefix="nexent-stopwords-") as directory:
+            _load_stopwords_file(os.path.join(directory, stopwords_name), backup_url)
+    except OSError as exc:
+        logger.warning("Stopwords temporary directory unavailable: %s", exc)
+
+
+def _load_stopwords_file(stopwords_path, backup_url):
     if not download_stopwords(backup_url, stopwords_path):
         logger.error(f"Unable to download stopwords from: {backup_url}")
         return
 
-    # Validate and apply. Stopwords are an optional quality enhancement for
-    # term weighting, so any failure here (download produced an empty/partial
-    # file, or a parallel process removed the shared temp file mid-read)
-    # must degrade gracefully instead of breaking the import chain.
+    # Stopwords are optional for term weighting.
     try:
         with open(stopwords_path, 'r', encoding='utf-8') as f:
             first_line = f.readline().strip()

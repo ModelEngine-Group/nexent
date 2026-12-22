@@ -221,12 +221,26 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
         from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
 
         check = check_cancelled or self._check_sandbox_cancelled
+        state = getattr(self.sandbox_config, "task_state", None)
 
         def execute(**arguments):
+            if state is None:
+                return run_script(arguments)
+            with state.reserve(write=True):
+                result = run_script(arguments)
+                after_script(result)
+                return result
+
+        def run_script(arguments):
             check()
             runner = self._get_sandbox_script_runner(session, parallel, host_tools_exist)
             started = time.time()
-            result = runner(**arguments, check_cancelled=check)
+            try:
+                result = runner(**arguments, check_cancelled=check)
+            except BaseException:
+                if state is not None and runner.execution_pending:
+                    state.freeze()
+                raise
             facts.record("run_skill_script", runner.execution_backend, started)
             return result
 
@@ -237,7 +251,7 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
 
         for tool in tools:
             if type(tool) is RunSkillScriptTool:
-                tool.bind_execution_backend(execute, on_complete=after_script)
+                tool.bind_execution_backend(execute, on_complete=after_script if state is None else None)
 
     def _get_sandbox_script_runner(self, session, parallel, host_tools_exist):
         from nexent.core.agents.sandbox.config import SandboxLevel
@@ -307,6 +321,13 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
         if self._resources_closed:
             return
         self._close_subagent_invocations()
+        info = getattr(self, "core_run_info", None)
+        root = getattr(info, "run_role", None) == "root"
+        state = getattr(info.sandbox_config, "task_state", None) if root else None
+        if state is not None and state.root is info:
+            state.close()
+            if info._retain_workspace or info.stop_event.is_set():
+                publish_outputs = False
         if not publish_outputs:
             # A delegation-only parent has no local executor to set its scope.
             scope = getattr(self, "_sandbox_scope", None) or getattr(self.sandbox_config, "scope", None)

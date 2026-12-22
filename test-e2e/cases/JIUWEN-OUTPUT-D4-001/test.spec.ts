@@ -7,8 +7,9 @@ import { spawnSync } from "node:child_process";
 
 function project(events: unknown[], history = false, status = "completed") {
   const script = `import json,sys
-from management.services.conversation.nexent_output import NexentOutputAdapter,normalize_nexent_history
-from infrastructure.agent_output.stream import AssistantMessageProjection,canonicalize_assistant_units
+from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
+from management.services.conversation.history_projection import normalize_nexent_history
+from web.server.message_stream import AssistantMessageProjection, canonicalize_assistant_units
 d=json.load(sys.stdin)
 if d["history"]:
     if any(event.get("runtime_mode")=="native_agent" for event in d["events"]):
@@ -33,7 +34,7 @@ print(json.dumps(output,ensure_ascii=False))`;
   const result = spawnSync(process.env.FIXED_TEST_PYTHON!, ["-c", script], {
     input: JSON.stringify({events,history,status}), encoding: "utf8", timeout: 30000,
     env: {...process.env, PYTHONIOENCODING: "utf-8", PYTHONPATH: [
-      join(process.env.NEXENT_REPO!, "backend"), join(process.env.NEXENT_REPO!, "sdk"),
+      process.env.NEXENT_REPO!, join(process.env.NEXENT_REPO!, "backend"), join(process.env.NEXENT_REPO!, "sdk"),
     ].join(delimiter)},
   });
   if (result.status !== 0) throw new Error("Backend fixture projection failed: " + result.stderr);

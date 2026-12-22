@@ -1,31 +1,34 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Export authorized AgentOS snapshots from the Management compiler."""
 
-import logging
 from dataclasses import asdict, dataclass
-from functools import wraps
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from contracts.conversation import format_annotations_for_llm
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import (
+from contracts.conversation.messages import format_annotations_for_llm
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
+from agentos.protocol import (
     AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun,
 )
-from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
+from contracts.errors.codes import ErrorCode
+from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
-    AppException, ForbiddenError, RuntimeMetadataValidationError, RuntimeMetadataVersionConflict, SnapshotCompilationError, ValidationError,
+    AppException,
+    ForbiddenError,
+    RuntimeMetadataVersionConflict,
+    SnapshotCompilationError,
+    ValidationError,
 )
-from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
-from infrastructure.agent_attachments import validate_attachment_references
-from infrastructure.agent_snapshot import compile_snapshot as compile_snapshot
-from infrastructure.agent_snapshot_input import build_evaluation_input as build_evaluation_input
-from infrastructure.agent_snapshot_input import export_conversation_history
-from infrastructure.agent_snapshot_models import export_model_binding as _export_model
-from infrastructure.automation_prompt_text import render_automation_execution_query
+from agentos.errors import RuntimeMetadataValidationError
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
+from web.server.agent_attachments import validate_attachment_references
+from tools.snapshot.compiler import compile_snapshot
+from web.server.agent_attachment_input import export_conversation_history
+from tools.snapshot.models import export_model_binding as _export_model
+from tools.automation.prompt_text import render_automation_execution_query
 from management.db.conversation.repository import get_conversation, get_historical_context
-from management.services.agent.context import prepend_current_time
+from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
 from nexent.core.concurrency import run_blocking
 
@@ -48,7 +51,7 @@ async def prepare_evaluation_snapshot(request: EvaluationAgentRun, user_id: str,
 
 
 async def _authorize_prepared_metadata(request: AgentRequest, tenant_id: str) -> None:
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 
     try:
         validate_runtime_metadata(request.metadata)
@@ -90,8 +93,6 @@ async def prepare_a2a_snapshot(request: AgentRequest, user_id: str, tenant_id: s
     )
 
 
-
-
 @dataclass(frozen=True)
 class PreparedDebug:
     payload: PreparedEphemeralRun
@@ -100,13 +101,16 @@ class PreparedDebug:
 
 
 async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, language, timezone):
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
     from management.services.agent.preparation.run import create_agent_run_info
     from management.services.agent.workbench import (
-        PreparedWorkbench, resolve_runtime_workbench_plan, resolve_workbench_knowledge, runtime_skill_snapshot,
+        PreparedWorkbench,
+        resolve_runtime_workbench_plan,
+        resolve_workbench_knowledge,
     )
-    from infrastructure.agentos_identity import ServicePrincipal
-    from management.services.model.run_controls import preflight_agent_turn_controls, validate_agent_model_selection
+    from permission.authorization.workbench_plan import runtime_skill_snapshot
+    from agentos.identity import ServicePrincipal
+    from management.services.model.run.controls import preflight_agent_turn_controls, validate_agent_model_selection
 
     config = request.workbench
     if config is None:
@@ -138,7 +142,9 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
     tools = None
     compile_options = {}
     if config.knowledge_scope is not None:
-        from management.services.knowledge_base.scope import build_runtime_knowledge_resources
+        from permission.authorization.knowledge_scope import (
+            build_runtime_knowledge_resources,
+        )
 
         knowledge, tools = await run_blocking(
             "snapshot-debug-workbench-knowledge", resolve_workbench_knowledge, config, plan, request, user_id, tenant_id,
@@ -181,9 +187,9 @@ async def prepare_debug_snapshot(
             request, user_id, tenant_id, language=language, timezone=timezone,
         )
 
-    from management.services.agent.authorization import authorize_debug_version
+    from permission.authorization.agent_debug import authorize_debug_version
     from management.services.agent.preparation.run import create_agent_run_info
-    from management.services.model.run_controls import preflight_turn_controls
+    from management.services.model.run.controls import preflight_turn_controls
 
     if request.entrypoint or request.workbench is not None or not request.agent_id:
         return None
@@ -201,7 +207,9 @@ async def prepare_debug_snapshot(
     knowledge = None
     compile_options = {}
     if request.knowledge_scope is not None:
-        from management.services.knowledge_base.scope import build_runtime_knowledge_resources
+        from permission.authorization.knowledge_scope import (
+            build_runtime_knowledge_resources,
+        )
 
         scope = await run_blocking(
             "snapshot-debug-knowledge", prepare_native_knowledge,
@@ -251,7 +259,9 @@ def prepare_native_knowledge(
     request: AgentRequest, conversation: dict | None, user_id: str, tenant_id: str,
 ) -> PreparedNativeKnowledge | None:
     from management.services.knowledge_base.scope import (
-        resolve_knowledge_scope, resolve_root_version, snapshot_runtime_knowledge_tree,
+        resolve_knowledge_scope,
+        resolve_root_version,
+        snapshot_runtime_knowledge_tree,
     )
 
     stored = conversation.get("knowledge_scope") if conversation is not None else None
@@ -290,9 +300,12 @@ async def prepare_conversation_snapshot(
     automation_confirmation: bool = False, automation_execution: bool = False,
 ) -> PreparedAgentRun | None:
     """Compile a conversation bound to an owned row or an internal reserved sequence value."""
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
     from management.services.agent.preparation.run import create_agent_run_info
-    from management.services.model.run_controls import preflight_agent_turn_controls, validate_agent_model_selection
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from management.services.model.run.controls import (
+        preflight_agent_turn_controls,
+        validate_agent_model_selection,
+    )
 
     if request.conversation_id != reference.conversation_id:
         raise ForbiddenError("Conversation does not match the admitted run")
@@ -315,7 +328,7 @@ async def prepare_conversation_snapshot(
             "snapshot-conversation-knowledge", prepare_native_knowledge,
             request, None if new_conversation else conversation, user_id, tenant_id, lane="control-io", owner="management",
         )
-    from infrastructure.memory_io import memory_deadline, optional_memory_io
+    from plugins.memory.io import memory_deadline, optional_memory_io
 
     automation_proposal_only = not automation_execution and (
         request.entrypoint == "automation" or automation_confirmation
@@ -327,7 +340,7 @@ async def prepare_conversation_snapshot(
     compile_options = {}
     metadata_policy_version = request.version_no or 0
     if workbench is not None:
-        from management.services.agent.workbench import runtime_skill_snapshot
+        from permission.authorization.workbench_plan import runtime_skill_snapshot
 
         root = workbench.plan.root.identity
         config = workbench.config
@@ -346,7 +359,9 @@ async def prepare_conversation_snapshot(
             "prepared_workbench": workbench,
         }
         if workbench.knowledge is not None:
-            from management.services.knowledge_base.scope import build_runtime_knowledge_resources
+            from permission.authorization.knowledge_scope import (
+                build_runtime_knowledge_resources,
+            )
 
             request = request.model_copy(update={"tool_params": workbench.knowledge.tool_params})
             compile_options.update(
@@ -354,7 +369,9 @@ async def prepare_conversation_snapshot(
                 runtime_knowledge_context={"scope": build_runtime_knowledge_resources(workbench.knowledge)},
             )
     if native_knowledge is not None:
-        from management.services.knowledge_base.scope import build_runtime_knowledge_resources
+        from permission.authorization.knowledge_scope import (
+            build_runtime_knowledge_resources,
+        )
 
         resolved = native_knowledge.resolution
         request = request.model_copy(update={"tool_params": resolved.tool_params, "version_no": native_knowledge.root_version})
@@ -362,7 +379,9 @@ async def prepare_conversation_snapshot(
             authorized_knowledge_tools=native_knowledge.authorized_tools,
             runtime_knowledge_context={"scope": build_runtime_knowledge_resources(resolved)},
         )
-    from nexent.core.model_service.profiles.protocol_parameters import without_outlet_token_limits
+    from nexent.core.model_service.profiles.protocol_parameters import (
+        without_outlet_token_limits,
+    )
 
     saved_preferences = conversation.get("model_parameter_preferences") or {}
     saved_preferences = {key: without_outlet_token_limits(value) if isinstance(value, dict) else value
@@ -423,7 +442,7 @@ async def prepare_conversation_snapshot(
         memory_query_deadline=memory_query_deadline, **compile_options,
     )
     if snapshot is not None and metadata_from_northbound and request.metadata is not None:
-        from management.services.agent.mcp_passthrough import prepare_bound_mcp_header_metadata
+        from web.server.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 
         transport = await run_blocking(
             "snapshot-northbound-mcp-headers", prepare_bound_mcp_header_metadata, request.metadata,
@@ -433,8 +452,8 @@ async def prepare_conversation_snapshot(
             snapshot = snapshot.model_copy(update={"mcp_header_metadata": transport})
     if snapshot is not None:
         from contracts.constants.environment import LOCAL_MCP_SERVER, OPS_MONITORING_ENABLED
-        from management.services.mcp.addressing import get_tenant_local_mcp_server
-        from management.services.agent.monitoring_catalog import prepare_tenant_monitoring_catalog
+        from tools.snapshot.mcp import get_tenant_local_mcp_server
+        from management.services.agent.preparation.monitoring_catalog import prepare_tenant_monitoring_catalog
 
         if OPS_MONITORING_ENABLED:
             local_server_url = get_tenant_local_mcp_server(tenant_id) if LOCAL_MCP_SERVER else None
@@ -445,16 +464,3 @@ async def prepare_conversation_snapshot(
             if catalog is not None:
                 snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})
     return snapshot
-
-
-@wraps(compile_snapshot)
-def export_snapshot(*args, **kwargs):
-    """Retain compatibility until all callers use the strict compiler result."""
-    try:
-        return compile_snapshot(*args, **kwargs)
-    except SnapshotCompilationError as exc:
-        logging.getLogger(__name__).warning(
-            "agentos_snapshot_not_exported stage=%s category=%s error_type=%s",
-            exc.stage, exc.category, exc.error_type,
-        )
-        return None

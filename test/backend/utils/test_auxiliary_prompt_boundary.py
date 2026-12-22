@@ -12,16 +12,16 @@ ROOT = Path(__file__).resolve().parents[3]
 PRODUCTION_PATHS = (
     "backend/management/services/agent/prompt_generation.py",
     "backend/management/services/agent/naming.py",
-    "infrastructure/agent_prompt_catalog.py",
-    "backend/runtime/agentos/agent_creator_config.py",
+    "sdk/nexent/core/agents/prompt/selection.py",
+    "backend/runtime/agentos/creator/config.py",
     "backend/management/services/conversation/service.py",
-    "infrastructure/automation_intent.py",
+    "backend/tools/automation/intent.py",
     "backend/management/services/automation/prompt.py",
     "backend/management/services/evaluation/runs.py",
     "backend/management/services/evaluation/sets.py",
     "backend/management/services/evaluation/evaluators.py",
-    'backend/management/services/knowledge_base/summary.py',
-    "infrastructure/memory/extraction.py",
+    'backend/management/services/knowledge_base/summary/generate.py',
+    "backend/runtime/agentos/memory/extraction.py",
     "backend/management/services/memory/dreaming/summarizer.py",
     "backend/management/services/agent/profile.py",
 )
@@ -58,9 +58,9 @@ def test_ut_be_fps_018_backend_imports_only_current_assembly_modules():
         assert not any(module in source for module in old_modules), path
     direct_callers = {
         "backend/management/services/evaluation/sets.py": "nexent.core.agents.prompt.evaluation",
-        'backend/management/services/knowledge_base/summary.py': "nexent.core.agents.prompt.document",
-        "infrastructure/memory/extraction.py": "nexent.core.agents.prompt.memory",
-        "infrastructure/agent_attachments.py": "nexent.core.agents.prompt.user_context",
+        'backend/management/services/knowledge_base/summary/generate.py': "nexent.core.agents.prompt.document",
+        "backend/runtime/agentos/memory/extraction.py": "nexent.core.agents.prompt.memory",
+        "web/server/agent_attachments.py": "nexent.core.agents.prompt.user_context",
     }
     for path, module in direct_callers.items():
         assert module in (ROOT / path).read_text(encoding="utf-8-sig")

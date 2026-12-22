@@ -14,13 +14,13 @@ from infrastructure.official_skill_packages import is_official_tool_skill
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, SKILL_DESCRIPTION_MAX_LENGTH
 from contracts.errors.codes import ErrorCode
-from contracts.tool import ToolSourceEnum
+from contracts.agent.tool import ToolSourceEnum
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import get_db_session
 from management.db.models import SkillInfo, SkillToolRelation, SkillInstance, ToolInfo
 from management.db.skill.catalog import retire_inactive_skill_listings
 from infrastructure.rdb.orm import filter_property, as_dict
-from management.utils.serialization import convert_list_to_string, convert_string_to_list
+from infrastructure.rdb.serialization import convert_list_to_string, convert_string_to_list
 from management.utils.skill_params import strip_params_comments_for_db
 
 logger = logging.getLogger(__name__)
@@ -119,7 +119,7 @@ def create_or_update_skill_by_skill_info(
         if not allow_system and version_no == 0 and skill_info_dict.get("enabled", True) and (
             skill_instance is None or not skill_instance.enabled
         ):
-            from management.services.configuration.resource_denylist import require_skill_allowed
+            from permission.authorization.tool_access import require_skill_allowed
 
             skill_name = session.scalar(select(SkillInfo.skill_name).where(
                 SkillInfo.skill_id == skill_info_dict.get("skill_id"),

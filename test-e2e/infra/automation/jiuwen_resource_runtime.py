@@ -16,8 +16,8 @@ from unittest.mock import Mock
 
 import httpx
 
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
-from infrastructure.mcp_header_passthrough import apply_bound_mcp_headers
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
+from web.server.mcp_header_passthrough import apply_bound_mcp_headers
 
 if sys.platform == "win32":
     for folder in ("pywin32_system32", "win32", "win32/lib"):
@@ -416,7 +416,7 @@ async def run_native_a2a_image_inspection(monkeypatch, url, *, shared_budget):
     from openjiuwen.core.runner import Runner
     from openjiuwen.core.single_agent import AgentCard
 
-    from infrastructure.a2a_execution import build_external_agent_config
+    from tools.snapshot.a2a import build_external_agent_config
 
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     endpoint = url + "/quality-agent"

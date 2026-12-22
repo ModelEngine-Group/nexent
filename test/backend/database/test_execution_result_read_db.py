@@ -69,7 +69,7 @@ def test_ac010_missing_ambiguous_or_invalid_record_is_not_read(rows, exception, 
 
 @pytest.mark.parametrize("native", [False, True])
 def test_summary_covered_original_is_paged_under_real_database_scope(history_db, monkeypatch, native):
-    from runtime.agentos.prepared_run import _read_execution_result
+    from runtime.agentos.prepared.run import _read_execution_result
 
     from nexent.core.agents.context import ContextItem, ContextItemInput
     from nexent.core.agents.context.action_history import register_historical_results

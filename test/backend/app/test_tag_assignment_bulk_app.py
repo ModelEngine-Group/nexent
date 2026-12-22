@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
-from management.api.tag import tag_management as tag_management_app
-from contracts.tag import TagAssignmentBulkReplaceRequest
+from management.api.tag import management as tag_management_app
+from contracts.system.tag import TagAssignmentBulkReplaceRequest
 
 
 @pytest.mark.asyncio
@@ -16,8 +16,7 @@ async def test_bulk_assignment_route_uses_authenticated_context_without_library_
         lambda authorization: ("user-a", "tenant-a", "DEV"),
     )
     monkeypatch.setattr(
-        tag_management_app,
-        "check_role_permission",
+        "management.services.tag.library.check_role_permission",
         lambda *args: pytest.fail("bulk assignment must not require library MANAGE"),
     )
 
