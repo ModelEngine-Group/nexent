@@ -10,7 +10,6 @@ from sqlalchemy import func, select, text
 from contracts.access.roles import CUSTOM_ROLE_PATTERN
 from management.db.identity.models import Role
 from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
-from management.services.identity.display import enrich_cas_usernames
 
 
 # Roles that may appear in the role list and role options. Super admin and
@@ -193,7 +192,6 @@ def get_role_users(
             }
             for account in accounts
         ]
-        enrich_cas_usernames(data, {"cas_username": "user_id"})
         return {"users": data, "total": total}
 
 

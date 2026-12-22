@@ -7,6 +7,7 @@ from contracts.access.roles import roles_from_record
 from typing import Any
 
 from contracts.constants.constants import (
+    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_EDIT,
 )
 from contracts.errors.exceptions import (

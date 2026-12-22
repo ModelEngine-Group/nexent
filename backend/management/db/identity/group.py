@@ -814,9 +814,14 @@ def query_group_ids_by_user(user_id: str) -> List[int]:
     Returns:
         List[int]: List of group IDs
     """
-    from infrastructure.rdb.account_access import query_group_ids_by_user as _query
+    with get_db_session() as session:
+        result = (
+            session.query(TenantGroupUser.group_id)
+            .filter(TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N")
+            .all()
+        )
 
-    return _query(user_id)
+        return [record[0] for record in result]
 
 
 def query_groups_by_user(user_id: str) -> List[Dict[str, Any]]:

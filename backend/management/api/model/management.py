@@ -142,6 +142,19 @@ def _log_safe(value: Any) -> str:
     return _LOG_UNSAFE_CHARS.sub("", str(value))
 
 
+def _require_admin_manage_scope(current_user: CurrentUser, target_tenant_id: str) -> None:
+    """Migration review stays ADMIN/SU-only even when a custom role holds edit."""
+    if not has_any_role(current_user.effective_roles, _MANAGE_ALLOWED_ROLES):
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail="This operation requires SU or tenant ADMIN role",
+        )
+    resolve_tenant_scope(
+        current_user, target_tenant_id,
+        denied_detail="Tenant admins may only manage models of their own tenant",
+    )
+
+
 def _require_manage_scope(current_user: CurrentUser, target_tenant_id: str) -> None:
     """Authorize a /manage/* call against the tenant it targets.
 
@@ -1597,7 +1610,7 @@ async def confirm_model_outlet_migration_endpoint(
 ):
     """Allow tenant administrators to confirm the displayed outlet revision."""
 
-    _require_manage_scope(current_user, current_user.tenant_id)
+    _require_admin_manage_scope(current_user, current_user.tenant_id)
     try:
         result = await run_blocking("model-migration-review", confirm_outlet_migration,
             model_id, request, current_user.user_id, current_user.tenant_id)

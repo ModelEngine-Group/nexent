@@ -14,9 +14,6 @@ from contracts.constants.constants import (
     ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL,
     INVITATION_REGISTRATION_DISABLED_DETAIL,
 )
-from contracts.constants.constants import (
-    ASSET_OWNER_ROLE as ASSET_OWNER_ROLE,
-)
 from contracts.constants.environment import INVITE_CODE, JWT_SECRET
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
