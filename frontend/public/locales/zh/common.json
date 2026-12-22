@@ -8831,7 +8831,7 @@
   "tenantResources.roles.menuHidden": "菜单已隐藏",
   "tenantResources.roles.hiddenTabLocked": "该资源的页签已在右侧预览中隐藏，角色访问不到，所以不能配置。在右侧预览中再点一次眼睛图标恢复显示后再勾选。",
   "tenantResources.roles.tabHidden": "页签已隐藏",
-  "tenantResources.roles.lockedDependency": "该权限被已勾选的其他权限依赖，需先取消那些权限才能移除。",
+  "tenantResources.roles.lockedDependency": "该权限被 {{dependents}} 依赖，需先取消那些权限才能移除。",
   "tenantResources.roles.hiddenMenuLocked": "该菜单已在右侧预览中隐藏，角色访问不到这一组，所以不能配置。在右侧预览中再点一次眼睛图标恢复显示后再勾选。",
   "tenantResources.roles.hiddenMenuCleared": "隐藏菜单已清空该菜单的权限，并连带清空了 {{count}} 项依赖它的权限。再点一次眼睛图标可恢复显示。",
   "tenantResources.roles.hiddenDependency": "该权限依赖 {{dependencies}}，而它所在菜单已被隐藏。请先在右侧预览中恢复显示该菜单。",

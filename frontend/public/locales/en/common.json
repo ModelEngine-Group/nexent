@@ -8843,7 +8843,7 @@
   "tenantResources.roles.menuHidden": "Menu hidden",
   "tenantResources.roles.hiddenTabLocked": "This resource's tab is hidden in the preview, so the role cannot reach it and it cannot be configured. Click the eye icon again in the preview to show the tab first.",
   "tenantResources.roles.tabHidden": "Tabs hidden",
-  "tenantResources.roles.lockedDependency": "This permission is required by other selected permissions. Uncheck those first to remove it.",
+  "tenantResources.roles.lockedDependency": "Required by {{dependents}}. Uncheck those permissions first to remove it.",
   "tenantResources.roles.hiddenMenuLocked": "This menu is hidden in the preview, so the role cannot reach this group and it cannot be configured. Click the eye icon again in the preview to show the menu first.",
   "tenantResources.roles.hiddenMenuCleared": "Hiding the menu cleared its permissions, plus {{count}} permissions that depend on them. Click the eye icon again to show it.",
   "tenantResources.roles.hiddenDependency": "This permission requires {{dependencies}}, whose menu is hidden. Show that menu again in the preview first.",

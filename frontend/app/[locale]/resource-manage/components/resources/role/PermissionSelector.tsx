@@ -75,6 +75,13 @@ export default function PermissionSelector({
 }: PermissionSelectorProps) {
   const { t, i18n } = useTranslation();
   const isEnglish = i18n.language === "en";
+  const actionNames = useMemo(() => {
+    const names = new Map<string, string>();
+    actions.forEach((action) =>
+      names.set(action.code, isEnglish ? action.name_en : action.name_zh)
+    );
+    return names;
+  }, [actions, isEnglish]);
 
   const pages = useMemo<SelectorPage[]>(() => {
     return catalog.map((pageDef) => {
@@ -120,6 +127,17 @@ export default function PermissionSelector({
     return map;
   }, [permissions, index]);
 
+  const pointLabel = (code: string) => {
+    const resource = index.pageByResourceKey.get(pointResource(code));
+    const name = resource
+      ? isEnglish
+        ? resource.name_en
+        : resource.name_zh
+      : pointResource(code);
+    const action = actionNames.get(pointAction(code)) ?? pointAction(code);
+    return `${name} · ${action}`;
+  };
+
   const renderPoint = (
     row: SelectorRow,
     action: PermissionAction,
@@ -142,7 +160,8 @@ export default function PermissionSelector({
     const disabledByHide = locked || rowLocked;
     // A point a real operation still needs is locked on; it cannot be
     // unchecked while its dependents stay selected. The toggle never locks.
-    const required = !isScope && (lockedByMap.get(point.code) ?? []).length > 0;
+    const lockedBy = lockedByMap.get(point.code) ?? [];
+    const required = !isScope && lockedBy.length > 0;
     const tooltip = disabledByHide
       ? t(
           locked
@@ -150,7 +169,9 @@ export default function PermissionSelector({
             : "tenantResources.roles.hiddenTabLocked"
         )
       : required
-        ? t("tenantResources.roles.lockedDependency")
+        ? t("tenantResources.roles.lockedDependency", {
+            dependents: lockedBy.map(pointLabel).join("、"),
+          })
         : isEnglish
           ? point.description_en
           : point.description_zh;
