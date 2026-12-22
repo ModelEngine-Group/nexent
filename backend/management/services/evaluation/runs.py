@@ -1,14 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.evaluation.runs import update_annotation_schema_ids
 from typing import Any
 
-from contracts.agentos import EvaluationAgentResult
+from agentos.protocol import EvaluationAgentResult
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
-from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
+from contracts.evaluation.requests import EvalCaseStatus, EvalPassStatus, EvalRunStatus
 from contracts.errors.exceptions import AppException
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from nexent.core.agents.prompt.auxiliary import AuxiliaryPrompt
 
 import ast
@@ -30,18 +31,16 @@ from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
 from management.db.evaluation.sets import get_evaluation_set_cases_all, materialize_virtual_evaluation_set_for_run
 from management.db.evaluation.evaluator import get_evaluator
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.thread_management import config_thread_manager
-from management.services.evaluation.common import (
+from nexent.core.agents.evaluation.scoring import (
     _EVALUATOR_FILENAME,
     _EVENT_LABELS,
-    _QUERY_FORMAT_ERR_MSG,
     _SKIP_TYPES,
     _TRIMMABLE_TYPES,
     ALLOWED_BUILTINS,
-    agent_run_manager,
-    logger,
 )
+from management.services.evaluation.common import _QUERY_FORMAT_ERR_MSG, agent_run_manager, logger
 from management.services.evaluation.sets import resolve_latest_published_version_no
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from nexent.core.agents.prompt.evaluation import (
@@ -51,7 +50,6 @@ from nexent.core.agents.prompt.evaluation import (
     render_analysis_stats,
     render_evaluation_section,
 )
-from nexent.core.agents.sandbox.execution import _scan_shell_calls
 from nexent.core.concurrency import ManagedTaskSpec
 
 
@@ -358,9 +356,8 @@ from management.services.evaluation.queries import (
     list_agent_evaluation_cases_impl,
     list_agent_evaluations_by_agent_impl,
 )
-from management.services.evaluation.scoring import (
+from nexent.core.agents.evaluation.scoring import (
     _build_evaluator_prompt,
-    _call_one_llm_evaluator,
     _classify_step_event,
     _collect_llm_results,
     _distribute_budget_and_trim,
@@ -371,11 +368,20 @@ from management.services.evaluation.scoring import (
     _format_stats_summary,
     _format_step_text,
     _group_events_by_step,
-    _is_all_pass,
     _run_code_evaluators,
-    _scan_evaluator_introspection,
-    _score_with_evaluators,
     _trim_content,
     _truncate_actual_answer,
-    validate_code_evaluator,
 )
+from management.services.evaluation.rules import _is_all_pass, _scan_evaluator_introspection, validate_code_evaluator
+from management.services.evaluation.scoring import _call_one_llm_evaluator, _score_with_evaluators
+
+
+def set_enabled_annotation_schemas(agent_evaluation_id: int, tenant_id: str, schema_ids: list[int]):
+    update_annotation_schema_ids(agent_evaluation_id, tenant_id, schema_ids)
+    logger.info(
+        "Updated annotation schemas: tenant=%s run_id=%s schema_ids=%s",
+        tenant_id,
+        agent_evaluation_id,
+        sorted(schema_ids),
+    )
+    return schema_ids

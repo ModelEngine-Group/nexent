@@ -4,9 +4,9 @@
 import asyncio
 import logging
 
-from contracts.agentos import EmbeddingInvocation
-from infrastructure.memory_io import remaining_time
-from management.clients.model import _model_client
+from agentos.protocol import EmbeddingInvocation
+from plugins.memory.io import remaining_time
+from management.services.model.runtime_api import _model_client
 from nexent.memory.embedding_model import EmbeddingModelInfo
 
 logger = logging.getLogger(__name__)

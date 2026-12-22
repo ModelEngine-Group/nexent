@@ -7,8 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.errors.exceptions import ResourceBindingError
-from contracts.resource_denylist import GlobalDenylistUpdate, TenantDenylistUpdate
-from management.services.configuration import resource_denylist as denylist
+from contracts.access.denylist import GlobalDenylistUpdate, TenantDenylistUpdate
+from permission.authorization import tool_access as policy_checks
+from permission.authorization.tool_access import ToolDenylist
+from permission.resources import denylist
 
 
 def test_release_bundle_embeds_denylist_once_after_system_configuration_baseline():
@@ -32,7 +34,7 @@ def test_policy_matches_global_name_or_tenant_resource(mocker):
     session = object()
     mocker.patch.object(denylist.client, "get_db_session", return_value=nullcontext(session))
     policy_values = mocker.patch.object(
-        denylist.repository, "policy_values",
+        denylist.policy, "policy_values",
         side_effect=lambda _, tenant: (
             {"tool_names": ["search"]}, '{"resource_refs":["tool:98"]}' if tenant == "tenant-a" else None,
         ),
@@ -45,14 +47,15 @@ def test_policy_matches_global_name_or_tenant_resource(mocker):
     assert not policy.blocks("Search", 99)
     assert not denylist.load_tool_denylist("tenant-b").blocks("lookup", 98)
     policy_values.assert_called_with(session, "tenant-b")
+    mocker.patch.object(policy_checks, "load_tool_denylist", return_value=policy)
     with pytest.raises(ResourceBindingError, match="resource_blocked"):
-        denylist.require_tool_allowed("tenant-a", "search", 114)
+        policy_checks.require_tool_allowed("tenant-a", "search", 114)
 
 
 def test_policy_treats_missing_settings_as_empty_and_propagates_read_failure(mocker):
     session = object()
     mocker.patch.object(denylist.client, "get_db_session", return_value=nullcontext(session))
-    read = mocker.patch.object(denylist.repository, "policy_values", return_value=(None, None))
+    read = mocker.patch.object(denylist.policy, "policy_values", return_value=(None, None))
     assert not denylist.load_tool_denylist("tenant-a").blocks("search", 98)
     read.side_effect = RuntimeError("configuration unavailable")
     with pytest.raises(RuntimeError, match="configuration unavailable"):
@@ -138,11 +141,11 @@ def test_editor_exposes_tool_source_and_never_groups_local_usage_as_mcp(editor, 
 def test_mcp_and_skill_rules_keep_scope_and_type_distinct(mocker):
     session = object()
     mocker.patch.object(denylist.client, "get_db_session", return_value=nullcontext(session))
-    mocker.patch.object(denylist.repository, "policy_values", return_value=(
+    mocker.patch.object(denylist.policy, "policy_values", return_value=(
         {"tool_names": [], "resource_refs": ["mcp:search-service", "skill:research"]},
         '{"resource_refs":["mcp:12","skill:34"]}',
     ))
-    resolve = mocker.patch.object(denylist.repository, "blocked_mcp_tool_ids", return_value={98, 114})
+    resolve = mocker.patch.object(denylist.policy, "blocked_mcp_tool_ids", return_value={98, 114})
     policy = denylist.load_tool_denylist("tenant-a")
     assert policy.blocks("lookup", 98)
     assert policy.blocks("lookup", 114)
@@ -151,14 +154,15 @@ def test_mcp_and_skill_rules_keep_scope_and_type_distinct(mocker):
     assert policy.blocks_skill("other", 34)
     assert not policy.blocks_skill("Research", 98)
     resolve.assert_called_once_with(session, "tenant-a", {"search-service"}, {12})
+    mocker.patch.object(policy_checks, "load_tool_denylist", return_value=policy)
     with pytest.raises(ResourceBindingError, match="resource_blocked"):
-        denylist.require_skill_allowed("tenant-a", "research", 99)
+        policy_checks.require_skill_allowed("tenant-a", "research", 99)
 
 
 @pytest.mark.asyncio
 async def test_global_skill_exclusion_also_filters_uninstalled_recommendations(mocker):
     from unittest.mock import AsyncMock
-    from management.services.agent import nl2agent
+    from management.services.agent.nl2agent import drafts as nl2agent
 
     mocker.patch("management.services.skill.transfer.get_official_skills_with_status", return_value=[
         {"name": "research", "status": "installable"}, {"name": "Research", "status": "installable"},
@@ -168,7 +172,7 @@ async def test_global_skill_exclusion_also_filters_uninstalled_recommendations(m
     }))
     mocker.patch("management.services.repository.mcp.service.list_community_mcp_services",
                  new=AsyncMock(return_value={"items": [], "nextCursor": None}))
-    mocker.patch.object(denylist, "load_tool_denylist", return_value=denylist.ToolDenylist(
+    mocker.patch.object(denylist, "load_tool_denylist", return_value=ToolDenylist(
         frozenset(), frozenset(), frozenset({"skill:research"}),
     ))
     catalog = await nl2agent._load_internal_uninstalled_resource_catalog(tenant_id="tenant-a", user_id="admin")

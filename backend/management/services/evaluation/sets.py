@@ -11,14 +11,14 @@ from typing import Any
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import MAX_CASES_PER_SET, MAX_EVALUATION_SETS, MAX_TURNS_PER_SESSION
-from contracts.evaluation import EvalRunStatus
+from contracts.evaluation.requests import EvalRunStatus
 from contracts.errors.exceptions import AppException
 from management.db.agent.version import query_version_list
 from infrastructure.rdb.client import get_db_session
 from management.db.models import AgentEvaluation, EvaluationSet, EvaluationSetCase, KnowledgeRecord
 from management.db.evaluation.sets import batch_delete_evaluation_set_cases, count_evaluation_set_cases, count_evaluation_sets, create_evaluation_set, get_cases_by_ids, get_evaluation_set, get_evaluation_set_cases_all, hard_delete_evaluation_set, insert_evaluation_set_cases, list_case_turn_orders_by_session, list_evaluation_set_cases, list_evaluation_sets, update_evaluation_set_case_count
 from management.db.knowledge_base.repository import get_index_name_by_knowledge_name, get_knowledge_record
-from management.clients.model import embed_query_in_worker, invoke_chat_prompt_in_worker
+from management.services.model.runtime_api import embed_query_in_worker, invoke_chat_prompt_in_worker
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from nexent.core.agents.prompt.evaluation import (
     compose_evaluation_case_context_blocks,

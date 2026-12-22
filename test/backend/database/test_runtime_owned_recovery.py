@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from management.db import runtime_recovery as repository
+from management.db.system import runtime_recovery as repository
 
 
 @pytest.fixture

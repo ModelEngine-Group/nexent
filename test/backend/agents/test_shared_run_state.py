@@ -17,7 +17,7 @@ from nexent.core.agents.sandbox.config import (
 from nexent.core.concurrency import RunCancellationScope
 from runtime.adapters.nexent.factory import materialize_run
 
-from infrastructure.workspace_paths import create_run_workspace
+from runtime.execution.workspace_paths import create_run_workspace
 
 RUN = "a" * 32
 
@@ -26,7 +26,7 @@ RUN = "a" * 32
 def task_root(tmp_path, monkeypatch):
     # Unprivileged CI can exercise run ownership but cannot provision root-owned bind mounts.
     if os.name == "posix" and os.geteuid() != 0:
-        from runtime import sandbox_workspace
+        from runtime.sandbox import workspace as sandbox_workspace
 
         prepare = Mock()
         monkeypatch.setattr(sandbox_workspace, "prepare_docker_task", prepare)
@@ -38,7 +38,7 @@ def task_root(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.name != "posix", reason="Docker bind ownership requires POSIX permissions")
 def test_docker_workspace_rejects_writable_ancestor(tmp_path):
-    from runtime.sandbox_workspace import prepare_docker_task
+    from runtime.sandbox.workspace import prepare_docker_task
 
     root = tmp_path / "unsafe"
     root.mkdir()
@@ -144,7 +144,7 @@ def test_kubernetes_task_rechecks_owner_profile_and_mount(tmp_path):
     from types import SimpleNamespace
 
     from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
-    from runtime.sandbox_workspace import KubernetesWorkspace
+    from runtime.sandbox.workspace import KubernetesWorkspace
 
     owner = SandboxOwner("release", "namespace", "runtime", "uid", "10.0.0.1", "epoch")
     profile = SystemSandboxProfile("image", "claim")
@@ -200,7 +200,7 @@ def test_docker_references_stay_outside_workspace(task_root, monkeypatch):
 def test_docker_output_permissions_are_limited_to_run(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from runtime import sandbox_workspace as workspace
+    from runtime.sandbox import workspace
 
     run = tmp_path / "user" / RUN
     fs = Mock(wraps=os)

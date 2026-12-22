@@ -12,9 +12,9 @@ from pydantic import ValidationError
 from smolagents import CodeAgent
 from smolagents.memory import TaskStep
 
-from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent.nl2agent_tools import (
-    AgentDraftFields,
+from agentos.identity import ServicePrincipal
+from tools.nl2agent.draft.fields import AgentDraftFields
+from management.services.agent.nl2agent.tools import (
     DISCOVER_REQUIREMENTS_NAME,
     VERIFY_REQUIREMENTS_NAME,
     SHOW_RESOURCE_CARD_NAME,
@@ -23,23 +23,25 @@ from management.services.agent.nl2agent_tools import (
     READ_GENERATION_CONTEXT_NAME,
     NL2A_WRAPPER_NAME,
     RECOMMEND_RESOURCES_NAME,
-    RecommendResourcesInput,
-    RequirementClarificationPayload,
-    ResourceCandidate,
-    ResourceRequirement,
     SAVE_AGENT_DRAFT_FIELDS_NAME,
     VALIDATE_AGENT_GENERATION_COMPLETE_NAME,
     SEARCH_INSTALLED_RESOURCES_NAME,
     SEARCH_UNINSTALLED_RESOURCES_NAME,
+)
+from contracts.nl2agent.resource_tools import (
+    RecommendResourcesInput,
+    RequirementClarificationPayload,
+    ResourceCandidate,
+    ResourceRequirement,
     SearchInstalledResourcesInput,
     build_nl2a_wrapper,
 )
-from runtime.agentos.agent_creator_config import (
+from runtime.agentos.creator.config import (
     build_nl2agent_system_prompt,
     create_nl2agent_agent_config,
 )
-from runtime.agentos.prepared_agent_creator import _callback_tools
-from tool_collection.mcp.local_mcp_service import local_mcp_service
+from runtime.agentos.prepared.agent_creator import _callback_tools
+from backend.tools.mcp.local import local_mcp_service
 
 
 def test_current_wrapper_models_require_existing_agent_id():

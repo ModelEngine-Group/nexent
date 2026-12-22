@@ -9,13 +9,9 @@ import pytest
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from management.services.evaluation.scoring import (
-    _is_all_pass,
-    _run_code_evaluators,
-    validate_code_evaluator,
-)
-
-from infrastructure import evaluation_sandbox_runner
+from management.services.evaluation.rules import _is_all_pass, validate_code_evaluator
+from nexent.core.agents.evaluation import evaluation_sandbox_runner
+from nexent.core.agents.evaluation.scoring import _run_code_evaluators
 
 
 class TestIsAllPass:

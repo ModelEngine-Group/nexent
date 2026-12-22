@@ -2,7 +2,8 @@
 
 """Custom-provider thought controls reach the real HTTP boundary unchanged."""
 import pytest
-from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest
+from contracts.model.requests import ModelOutletCreateRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 from management.services.model.profiles import build_outlet_draft, apply_outlet_patch
 from management.services.conversation.model_preferences import merge_model_preferences
 

@@ -6,12 +6,12 @@ from contextlib import nullcontext
 import pytest
 
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
-from infrastructure import model_adapter
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
+from nexent.core.model_service.adapters import factory as model_adapter
+from tools.snapshot.model_bindings import create_model_config_from_record
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import model_bindings
 from nexent.core.model_service.profiles.outlet_storage import ProfileStorageError
-from runtime.agentos import persisted_agent_preparation as persisted
+from runtime.agentos.prepared import persisted_agent as persisted
 from test.backend.database.model_outlet_helpers import REGISTRY, profile, row  # noqa: F401
 
 
@@ -57,7 +57,7 @@ def test_one_profile_decode_for_projection_and_default_aliases(mocker, profile):
     mocker.patch.object(persisted, "read_preparation_catalog", return_value=([record], record, {}))
     mocker.patch.object(persisted, "get_model_by_model_id", side_effect=AssertionError("duplicate model read"))
     mocker.patch.object(persisted, "get_config_snapshot", return_value={})
-    mocker.patch("infrastructure.agent_model_catalog.get_config_snapshot", return_value={})
+    mocker.patch("tools.snapshot.model_bindings.get_config_snapshot", return_value={})
     build = persisted._PersistedAgentPreparation(ServicePrincipal("caller", "tenant-one"))
     root = mocker.Mock(model_name="display", worker_agents=[])
     mocker.patch.object(build, "compile_agent", return_value=root)
@@ -119,7 +119,7 @@ def test_invalid_or_missing_default_never_binds_an_unrelated_llm(mocker, binding
 
 
 def test_different_requests_observe_rotated_credentials_without_mutable_alias_leaks(mocker, profile):
-    from infrastructure import agent_model_catalog
+    from tools.snapshot import model_bindings as agent_model_catalog
 
     mocker.patch.object(model_adapter, "model_service_references", return_value=REGISTRY)
     mocker.patch.object(agent_model_catalog, "get_config_snapshot", return_value={})

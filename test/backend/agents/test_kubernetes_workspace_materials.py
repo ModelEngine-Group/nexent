@@ -6,7 +6,7 @@ import stat
 from dataclasses import replace
 
 import pytest
-from runtime.sandbox_workspace import KubernetesWorkspace
+from runtime.sandbox.workspace import KubernetesWorkspace
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner
 
@@ -14,8 +14,8 @@ from nexent.core.agents.sandbox_contracts import SandboxOwner
 @pytest.fixture(autouse=True)
 def trusted_runtime_identity(monkeypatch):
     if os.name == 'posix':
-        monkeypatch.setattr('runtime.sandbox_workspace.os.geteuid', lambda: 0)
-        monkeypatch.setattr('runtime.sandbox_workspace.os.fchown', lambda *args, **kwargs: None)
+        monkeypatch.setattr('runtime.sandbox.workspace.os.geteuid', lambda: 0)
+        monkeypatch.setattr('runtime.sandbox.workspace.os.fchown', lambda *args, **kwargs: None)
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def test_staging_normalizes_only_private_shell_copy_and_child_cleanup_preserves_
     tmp_path, monkeypatch, sealed_workspace_path
 ):
     # Identity hashing has separate tests; keep filesystem fixture paths short on Windows.
-    monkeypatch.setattr('runtime.sandbox_workspace._business_key', lambda value: value)
+    monkeypatch.setattr('runtime.sandbox.workspace._business_key', lambda value: value)
     owner = SandboxOwner('release', 'namespace', 'runtime', 'uid', '10.0.0.1', 'epoch')
     workspace = KubernetesWorkspace(sealed_workspace_path, owner, execution_gid=1000)
     run = workspace.prepare_run('tenant', 'user', 'a' * 32)
@@ -60,7 +60,7 @@ def test_staging_normalizes_only_private_shell_copy_and_child_cleanup_preserves_
 
 
 def test_sealing_materials_keeps_outputs_writable_and_never_follows_links(tmp_path, monkeypatch, sealed_workspace_path):
-    monkeypatch.setattr('runtime.sandbox_workspace._business_key', lambda value: value)
+    monkeypatch.setattr('runtime.sandbox.workspace._business_key', lambda value: value)
     owner = SandboxOwner('release', 'ns', 'runtime', 'uid', '10.0.0.1', 'epoch')
     workspace = KubernetesWorkspace(sealed_workspace_path, owner, execution_gid=1000)
     run = workspace.prepare_run('tenant', 'user', 'a' * 32)
@@ -85,7 +85,7 @@ def test_sealing_materials_keeps_outputs_writable_and_never_follows_links(tmp_pa
 
 @pytest.mark.parametrize('value', ['', 7, 'x' * 4097])
 def test_invalid_business_identity_cannot_select_a_workspace(value):
-    from runtime.sandbox_workspace import _business_key
+    from runtime.sandbox.workspace import _business_key
     with pytest.raises(ValueError):
         _business_key(value)
 
@@ -100,7 +100,7 @@ def test_workspace_rejects_invalid_execution_group(tmp_path, gid):
 
 
 def test_staging_rejects_untrusted_source_and_run_identity(tmp_path, monkeypatch):
-    monkeypatch.setattr('runtime.sandbox_workspace._business_key', lambda value: value)
+    monkeypatch.setattr('runtime.sandbox.workspace._business_key', lambda value: value)
     owner = SandboxOwner('release', 'ns', 'runtime', 'uid', '10.0.0.1', 'epoch')
     workspace = KubernetesWorkspace(tmp_path / 'work', owner, execution_gid=1000)
     run = workspace.prepare_run('tenant', 'user', 'a' * 32)
@@ -123,6 +123,6 @@ def test_pvc_setgid_is_preserved_and_untrusted_runtime_cannot_prepare(tmp_path, 
     workspace = KubernetesWorkspace(root, owner, execution_gid=1000)
     workspace.prepare_run('tenant', 'user', 'a' * 32)
     assert root.stat().st_mode & 0o2770 == 0o2770
-    monkeypatch.setattr('runtime.sandbox_workspace.os.geteuid', lambda: 1000)
+    monkeypatch.setattr('runtime.sandbox.workspace.os.geteuid', lambda: 1000)
     with pytest.raises(RuntimeError, match='trusted root Runtime'):
         workspace.prepare_run('tenant', 'user', 'b' * 32)

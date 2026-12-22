@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     ResourceInstallationAttemptRequest,
     ResourceInstallationRequest,
 )
@@ -16,9 +16,9 @@ from management.db.mcp import remote
 from management.db.skill import repository
 from management.services.skill import transfer
 from nexent.core import concurrency
-from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture

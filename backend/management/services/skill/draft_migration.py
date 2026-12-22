@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.constants import environment
 from contracts.errors.exceptions import ResourceBindingError, ValidationError
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.agent.tool import ToolInstanceInfoRequest
 from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, read_official_declaration
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.skill_execution_records import read_tool_skill_pairs
@@ -17,7 +17,7 @@ from infrastructure.shared_tool_configuration import (
 from management.db.agent.version import lock_agent_versions
 from management.db.models import AgentInfo, SkillInfo, SkillInstance, ToolInfo
 from management.db.tool.repository import create_or_update_tool_by_tool_info
-from management.services.configuration.resource_denylist import require_skill_allowed, require_tool_allowed
+from permission.authorization.tool_access import require_skill_allowed, require_tool_allowed
 from management.services.skill import shared_tool
 
 

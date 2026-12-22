@@ -3,7 +3,7 @@
 
 import pytest
 
-from management.services.monitor import identity as monitoring_identity
+from management.services.monitoring import identity as monitoring_identity
 
 
 @pytest.mark.parametrize("stored,expected", [

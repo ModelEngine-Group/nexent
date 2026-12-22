@@ -9,7 +9,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.exchange import ExchangeLimits
 from trajectory_exchange import BODY, change_meta, exported, http_app, imported, rewrite, seed
 

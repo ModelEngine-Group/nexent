@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
 def context(monkeypatch):
-    module = importlib.import_module("services.nl2agent_knowledge_recommendations")
+    module = importlib.import_module("management.services.agent.nl2agent.knowledge_recommendations")
     state = {"conversation_id": "2", "version": 3, "card": {"id": "card", "subtype": "requirement_resources"},
              "requirements": {"r1": {"query": "员工报销政策", "installed": [{"candidate_ref": "tool:7", "resource_type": "tool",
                  "source": "LOCAL_TOOL", "name": "knowledge_base_search", "description": "Search knowledge", "retrieval_score": .9}],
@@ -136,7 +136,7 @@ async def test_tool_permission_revoked_during_matching_is_rejected(context, monk
 
 
 def test_native_catalog_only_requests_counts_for_authorized_names(monkeypatch):
-    module = importlib.import_module("services.nl2agent_knowledge_recommendations")
+    module = importlib.import_module("management.services.agent.nl2agent.knowledge_recommendations")
     scope = ResourceScope("tenant", "user", 1, "2", "")
     from unittest.mock import Mock
     visible = [{"id": "1", "binding_value": "allowed", "name": "Policy", "embedding_model_id": 99}]
@@ -155,7 +155,7 @@ def test_native_catalog_only_requests_counts_for_authorized_names(monkeypatch):
 
 def test_recommendation_request_rejects_client_queries_and_model_overrides():
     from pydantic import ValidationError
-    from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
+    from contracts.nl2agent.resources import KnowledgeRecommendationsRequest
     with pytest.raises(ValidationError):
         KnowledgeRecommendationsRequest(agent_id=1, conversation_id=2, card_id="card", state_version=1,
                                         queries=["untrusted"], embedding_model_id=99)

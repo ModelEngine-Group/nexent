@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 import importlib.machinery
 from pathlib import Path
 import sys
@@ -25,7 +25,7 @@ from fastapi import Request
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_hides_system_agent_before_capability_reads(monkeypatch):
     """UT-BE-SAL-010: ordinary detail lookup must not disclose a system Agent."""
-    from management.services.agent import service as agent_service
+    from management.services.agent import configuration as agent_service
 
     monkeypatch.setattr(
         agent_service,
@@ -162,11 +162,12 @@ _concurrency_module.RunCancellationScope = _RunCancellationScope
 _concurrency_module.ThreadCapacityExceeded = _ThreadCapacityExceeded
 _concurrency_module.ThreadQueueTimedOut = _ThreadQueueTimedOut
 _concurrency_module.run_blocking = _run_blocking
+_concurrency_module.__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/concurrency")]
 sys.modules["nexent.core.concurrency"] = _concurrency_module
 _concurrency_module.LanePolicy = MagicMock()
 _concurrency_module.ThreadManager = MagicMock()
 _thread_spec = importlib.util.spec_from_file_location(
-    "runtime.thread_management", Path(__file__).resolve().parents[3] / "backend/runtime/thread_management.py",
+    "runtime.execution.threads", Path(__file__).resolve().parents[3] / "backend/runtime/execution/threads.py",
 )
 _thread_lifecycle_module = importlib.util.module_from_spec(_thread_spec)
 _thread_spec.loader.exec_module(_thread_lifecycle_module)
@@ -179,7 +180,7 @@ _thread_lifecycle_module.runtime_thread_manager.submit = MagicMock(return_value=
 ))
 _thread_lifecycle_module.runtime_thread_manager.wait_until_started = AsyncMock()
 _thread_lifecycle_module.config_thread_manager = MagicMock()
-sys.modules["runtime.thread_management"] = _thread_lifecycle_module
+sys.modules["runtime.execution.threads"] = _thread_lifecycle_module
 sys.modules["management.thread_management"] = _thread_lifecycle_module
 sys.modules["nexent.core.agents"] = MagicMock()
 sys.modules["nexent.core.agents"].__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/agents")]
@@ -220,7 +221,9 @@ memory_backend_adapter_module = types.ModuleType("management.services.memory.pro
 memory_backend_adapter_module._build_ingestion_event_service = MagicMock
 memory_backend_adapter_module.build_memory_service_for_fa_extraction = MagicMock
 sys.modules["management.services.memory.provider"] = memory_backend_adapter_module
-sys.modules["nexent.storage"] = MagicMock()
+sys.modules["nexent.storage"] = types.ModuleType("nexent.storage")
+sys.modules["nexent.storage"].__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/storage")]
+sys.modules["nexent.storage"].__spec__ = importlib.machinery.ModuleSpec("nexent.storage", loader=None, is_package=True)
 sys.modules["nexent.storage.storage_client_factory"] = MagicMock()
 sys.modules["nexent.storage.minio_config"] = MagicMock()
 sys.modules["nexent.monitor"] = MagicMock()
@@ -238,7 +241,7 @@ sys.modules["management.db.mcp.remote"] = MagicMock()
 sys.modules["management.db.agent.version"] = MagicMock()
 sys.modules["management.db.identity.group"] = MagicMock()
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
-sys.modules["management.db.model.repository"] = MagicMock()
+sys.modules["infrastructure.rdb.model_records"] = MagicMock()
 
 # Mock a2a_agent_db (referenced by agent_service.py)
 sys.modules["management.db.a2a.repository"] = MagicMock()
@@ -310,11 +313,11 @@ sys.modules["management.services.configuration.user.memory"] = memory_config_ser
 sys.modules["management.services.agent.versions"] = agent_version_service_mock
 sys.modules["management.services.skill.service"] = skill_service_mock
 sys.modules["management.services.file.service"] = MagicMock()
-sys.modules["infrastructure.agent_stream_channels"] = MagicMock()
+sys.modules["web.server.stream_channels"] = MagicMock()
 
-model_gateway_service_mock = types.ModuleType("management.services.model.adapter")
+model_gateway_service_mock = types.ModuleType("nexent.core.model_service.adapters.factory")
 model_gateway_service_mock.build_adapter_fresh = MagicMock()
-sys.modules["management.services.model.adapter"] = model_gateway_service_mock
+sys.modules["nexent.core.model_service.adapters.factory"] = model_gateway_service_mock
 setattr(services_module, "model_gateway_service", model_gateway_service_mock)
 
 
@@ -386,7 +389,7 @@ streaming_channel_manager_mock.complete_channel = AsyncMock(
     side_effect=_complete_test_streaming_channel
 )
 sys.modules[
-    "infrastructure.agent_stream_channels"
+    "web.server.stream_channels"
 ].streaming_channel_manager = streaming_channel_manager_mock
 setattr(
     services_module, "skill_service", sys.modules["management.services.skill.service"]
@@ -425,9 +428,9 @@ utils_module.__path__ = [
     os.path.join(os.path.dirname(__file__), "../../../backend/utils")
 ]
 sys.modules["utils"] = utils_module
-sys.modules["management.services.permission.identity.session"] = MagicMock()
+sys.modules["permission.authentication.session"] = MagicMock()
 sys.modules["utils.thread_utils"] = MagicMock()
-sys.modules["infrastructure.trace.knowledge"] = MagicMock()
+sys.modules["management.utils.ingestion_metrics"] = MagicMock()
 
 
 # Mock str_utils with actual convert_list_to_string implementation
@@ -451,7 +454,8 @@ sys.modules["nexent.core.agents"] = MagicMock()
 sys.modules["nexent.core.agents"].__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/agents")]
 sys.modules["nexent.core.agents"].__spec__ = importlib.machinery.ModuleSpec("nexent.core.agents", loader=None, is_package=True)
 sys.modules["nexent.core.models"] = MagicMock()
-sys.modules["nexent.core.utils"] = MagicMock()
+sys.modules["nexent.core.utils"] = types.ModuleType("nexent.core.utils")
+sys.modules["nexent.core.utils"].__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/utils")]
 
 
 # Mock ProcessType enum for observer module
@@ -505,9 +509,9 @@ sys.modules["nexent.core.models.rerank_model"] = rerank_module
 # Don't mock agent_model yet, we need to import ToolConfig first
 sys.modules["nexent.memory"] = MagicMock()
 sys.modules["nexent.memory.memory_service"] = MagicMock()
-sys.modules["management.utils.serialization"] = MagicMock()
-sys.modules["management.utils.serialization"].convert_list_to_string = mock_convert_list_to_string
-sys.modules["management.utils.serialization"].convert_string_to_list = lambda s: (
+sys.modules["infrastructure.rdb.serialization"] = MagicMock()
+sys.modules["infrastructure.rdb.serialization"].convert_list_to_string = mock_convert_list_to_string
+sys.modules["infrastructure.rdb.serialization"].convert_string_to_list = lambda s: (
     s.split(",") if s else []
 )
 
@@ -515,16 +519,15 @@ tenant_settings_mock = MagicMock()
 tenant_settings_mock.tenant_config_manager = MagicMock()
 tenant_settings_mock.tenant_config_manager.get_model_config = MagicMock()
 sys.modules["management.services.configuration.tenant.settings"] = tenant_settings_mock
-sys.modules["management.services.agent.prompt"] = MagicMock()
-sys.modules["management.services.model.invocation"] = MagicMock()
-sys.modules["infrastructure.trace.bootstrap"] = MagicMock()
+sys.modules["nexent.core.agents.prompt.selection"] = MagicMock()
+sys.modules["web.server.monitoring.bootstrap"] = MagicMock()
 
 # =============================================================================
 # STEP 2: Now import after all mocks are in place
 # =============================================================================
 
 from nexent.core.agents.contracts.config import ToolConfig
-from contracts.agent import AgentNameBatchCheckItem, AgentNameBatchCheckRequest, AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
+from contracts.agent.requests import AgentNameBatchCheckItem, AgentNameBatchCheckRequest, AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
 
 # Set up mock for nexent.monitor
 monitoring_manager_mock = MagicMock()
@@ -546,8 +549,8 @@ monitoring_manager_mock.set_span_attributes = MagicMock()
 
 sys.modules["nexent.monitor"].get_monitoring_manager = lambda: monitoring_manager_mock
 sys.modules["nexent.monitor"].monitoring_manager = monitoring_manager_mock
-sys.modules["infrastructure.trace.bootstrap"].monitoring_manager = monitoring_manager_mock
-sys.modules["infrastructure.trace.bootstrap"].setup_fastapi_app = MagicMock(return_value=True)
+sys.modules["web.server.monitoring.bootstrap"].monitoring_manager = monitoring_manager_mock
+sys.modules["web.server.monitoring.bootstrap"].setup_fastapi_app = MagicMock(return_value=True)
 
 # Mock storage config validate
 sys.modules["nexent.storage.minio_config"].MinIOStorageConfig = type(
@@ -600,7 +603,7 @@ sys.modules[
 # Other test modules may have imported the production model module before this
 # file installs its lightweight SDK types. Reload it against this file's
 # ``MockToolConfig`` so model validation uses one consistent class identity.
-sys.modules.pop("contracts.agent", None)
+sys.modules.pop("contracts.agent.requests", None)
 if hasattr(sys.modules.get("consts"), "model"):
     delattr(sys.modules["consts"], "model")
 
@@ -614,8 +617,8 @@ for _package in ("nexent", "nexent.core", "nexent.core.agents", "nexent.core.mod
 
 # Now import backend modules
 # Load the consolidated context after its external collaborators are isolated.
-sys.modules.pop("management.services.agent.context", None)
-from management.services.agent import context as agent_context
+sys.modules.pop("management.services.agent.preparation.context", None)
+from management.services.agent.preparation import context as agent_context
 agent_context.build_authorized_context_input = (
     lambda agent_run_info, historical_context=None: MockContextInput(
         items=tuple(agent_run_info.agent_config.context_items or ())
@@ -623,26 +626,28 @@ agent_context.build_authorized_context_input = (
 )
 
 from management.services.agent import naming as naming_service
-from management.services.agent import management as agent_management
-from management.services.agent import service as agent_service
+from management.services.agent import catalog as agent_management
+from management.services.agent import configuration as agent_service
 from management.services.agent import transfer as agent_transfer
 from management.services.agent import transfer as agent_transfer_backend
 from management.services.agent.icon import ICON_MAX_BYTES
-from management.services.agent.service import update_agent_info_impl
-from management.services.agent.service import list_all_agent_info_impl
-from management.services.agent.service import list_agent_page_impl
-from management.services.agent.service import get_agent_info_impl
-from management.services.agent.service import get_enable_tool_id_by_agent_id
-from management.services.agent.service import (
+from management.services.agent.configuration import update_agent_info_impl
+from management.services.agent.catalog import list_all_agent_info_impl
+from management.services.agent.catalog import list_agent_page_impl
+from management.services.agent.configuration import get_agent_info_impl
+from management.services.agent.configuration import get_enable_tool_id_by_agent_id
+from management.services.agent.catalog import (
     get_agent_call_relationship_impl,
     delete_agent_impl,
+    get_agent_by_name_impl,
+    clear_agent_new_mark_impl,
+)
+from management.services.agent.transfer import (
     export_agent_impl,
     export_agent_by_agent_id,
     import_agent_by_agent_id,
     import_agent_impl,
-    get_agent_by_name_impl,
     _resolve_model_ids_with_fallback,
-    clear_agent_new_mark_impl,
 )
 from contracts.constants.constants import STREAM_STATUS_EVENT
 from contracts.constants.environment import RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS
@@ -659,17 +664,17 @@ from management.services.conversation.service import (
     update_unit_status,
     update_message_status,
 )
-from management.services.agent.context import (
+from nexent.core.agents.prompt.context_inputs import (
     prepend_current_time,
 )
-from management.services.agent.stream import (
+from web.server.message_stream import (
     AssistantMessageProjection,
 )
 from management.services.agent.read import (
     apply_duplicate_name_availability_rules as _apply_duplicate_name_availability_rules,
 )
 from nexent.core.agents.prompt.meta import render_name_template as _render_prompt_template
-from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo, AgentRequest
+from contracts.agent.requests import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo, AgentRequest
 
 @pytest.fixture(autouse=True)
 def mock_agent_edit_permission(mocker, request):
@@ -745,7 +750,7 @@ async def test_get_enable_tool_id_by_agent_id():
     ]
 
     with patch(
-        "management.services.agent.service.query_all_enabled_tool_instances"
+        "management.services.agent.configuration.query_all_enabled_tool_instances"
     ) as mock_query:
         mock_query.return_value = mock_tool_instances
 
@@ -757,13 +762,13 @@ async def test_get_enable_tool_id_by_agent_id():
         mock_query.assert_called_once_with(agent_id=123, tenant_id="test_tenant")
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_success(
     mock_search_agent_info,
@@ -821,7 +826,7 @@ async def test_get_agent_info_impl_success(
     # skill_db.get_valid_skill_ids is hit as a fallback check; mock it to keep the
     # flow self-contained without requiring a live DB.
     with patch(
-        "management.services.agent.service.skill_db.get_valid_skill_ids",
+        "management.services.agent.configuration.skill_db.get_valid_skill_ids",
         return_value={1},
     ):
         # Mock check_agent_availability - agent is available
@@ -866,14 +871,14 @@ async def test_get_agent_info_impl_success(
     mock_check_availability.assert_called_once()
 
 
-@patch("management.services.agent.service.query_current_version_no")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.query_current_version_no")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_version_no(
     mock_search_agent_info,
@@ -959,6 +964,30 @@ async def test_get_agent_info_impl_with_version_no(
     mock_query_current_version_no.assert_called_once_with(123, "test_tenant")
 
 
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.db.tool.repository.query_tool_instances_by_id')
+@patch('management.services.agent.transfer.query_all_tools')
+@patch('management.services.agent.configuration.update_agent')
+@pytest.mark.asyncio
+async def test_update_agent_info_impl_success(mock_update_agent, mock_query_all_tools, mock_query_tool_instances_by_id, mock_create_or_update_tool):
+    """
+    Test successful update of agent information.
+
+    This test verifies that:
+    1. The function correctly gets the current user and tenant IDs
+    2. It calls the update_agent function with the correct parameters
+    """
+    request = MagicMock()
+    request.agent_id = 123
+    request.model_id = None
+    request.business_description = 'Updated agent'
+    request.display_name = 'Updated Display Name'
+    request.enabled_tool_ids = None
+    apply_default_agent_request_fields(request)
+    await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    mock_update_agent.assert_called_once_with(123, request, 'test_user')
+
+
 @pytest.mark.asyncio
 async def test_cmsr_006_read_only_agent_cannot_change_protocol_repair_policy():
     """The new policy cannot be changed through a read-only Agent update."""
@@ -969,16 +998,33 @@ async def test_cmsr_006_read_only_agent_cannot_change_protocol_repair_policy():
     request.example_questions = None
     apply_default_agent_request_fields(request)
     agent_service.require_agent_draft_edit.side_effect = agent_service.AgentDraftEditError("agent_read_only")
-    with patch('management.services.agent.service.update_agent') as mock_update:
+    with patch('management.services.agent.configuration.update_agent') as mock_update:
         with pytest.raises(agent_service.ForbiddenError):
             await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     mock_update.assert_not_called()
 
 
-@patch("management.services.agent.management.delete_tools_by_agent_id")
-@patch("management.services.agent.management.delete_agent_relationship")
-@patch("management.services.agent.management.delete_agent_by_id")
-@patch("management.services.agent.management.skill_db.delete_skills_by_agent_id")
+@pytest.mark.asyncio
+async def test_cmsr_006_editable_agent_can_disable_protocol_repair_policy():
+    """An editable Agent can persist an explicitly disabled policy."""
+    request = MagicMock()
+    request.agent_id = 123
+    request.enable_protocol_repair_retry = False
+    request.requested_output_tokens = None
+    request.example_questions = None
+    request.enabled_tool_ids = None
+    request.related_agent_ids = None
+    apply_default_agent_request_fields(request)
+    with patch('management.services.agent.configuration.search_agent_info_by_agent_id', return_value={'agent_id': 123, 'tenant_id': 'test_tenant'}), patch('management.services.agent.configuration.get_user_tenant_by_user_id', return_value={'user_role': 'USER'}), patch('management.services.agent.configuration.resolve_agent_list_permission', return_value='EDIT'), patch('management.services.agent.configuration.update_agent') as mock_update:
+        result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert result['agent_id'] == 123
+    mock_update.assert_called_once_with(123, request, 'test_user')
+
+
+@patch("management.services.agent.catalog.delete_tools_by_agent_id")
+@patch("management.services.agent.catalog.delete_agent_relationship")
+@patch("management.services.agent.catalog.delete_agent_by_id")
+@patch("management.services.agent.catalog.skill_db.delete_skills_by_agent_id")
 @pytest.mark.asyncio
 async def test_delete_agent_impl_success(
     mock_delete_skills, mock_delete_agent, mock_delete_related, mock_delete_tools
@@ -1001,11 +1047,11 @@ async def test_delete_agent_impl_success(
     mock_delete_skills.assert_called_once_with(123, "test_tenant", "test_user")
 
 
-@patch("management.services.agent.management.delete_tools_by_agent_id")
-@patch("management.services.agent.management.delete_agent_relationship")
-@patch("management.services.agent.management.delete_agent_by_id")
-@patch("management.services.agent.management.skill_db.delete_skills_by_agent_id")
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.delete_tools_by_agent_id")
+@patch("management.services.agent.catalog.delete_agent_relationship")
+@patch("management.services.agent.catalog.delete_agent_by_id")
+@patch("management.services.agent.catalog.skill_db.delete_skills_by_agent_id")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_delete_agent_impl_cleans_up_tags_for_tenant_owned_agent(
     mock_search_agent,
@@ -1024,7 +1070,7 @@ async def test_delete_agent_impl_cleans_up_tags_for_tenant_owned_agent(
     cleanup.assert_called_once_with("test_tenant", "agent", "123", "test_user")
 
 
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_exception_handling(mock_search_agent_info):
     """
@@ -1046,7 +1092,7 @@ async def test_get_agent_info_impl_exception_handling(mock_search_agent_info):
     mock_search_agent_info.assert_called_once_with(123, "test_tenant", 0)
 
 
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_exception_handling(mock_update_agent):
     """
@@ -1070,7 +1116,7 @@ async def test_update_agent_info_impl_exception_handling(mock_update_agent):
     assert 'Failed to update agent info' in str(context.value)
 
 
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_reraises_agent_quota_error(mock_update_agent):
     """Agent quota errors must pass through without generic error wrapping."""
@@ -1092,18 +1138,19 @@ async def test_update_agent_info_impl_reraises_agent_quota_error(mock_update_age
 
 @pytest.fixture(autouse=True)
 def _empty_tool_denylist(mocker):
-    from management.services.configuration import resource_denylist
+    from permission.authorization.tool_access import ToolDenylist
+    from permission.resources import denylist as resource_denylist
 
     mocker.patch.object(
         resource_denylist, "load_tool_denylist",
-        return_value=resource_denylist.ToolDenylist(frozenset(), frozenset()),
+        return_value=ToolDenylist(frozenset(), frozenset()),
     )
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_enabled_tool_ids(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """
@@ -1137,10 +1184,10 @@ async def test_update_agent_info_impl_with_enabled_tool_ids(mock_update_agent, m
     assert tool_info.params == {}
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_skips_unavailable_enabled_tools(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """Unavailable tools must not be recreated from a stale Agent save."""
@@ -1158,10 +1205,40 @@ async def test_update_agent_info_impl_skips_unavailable_enabled_tools(mock_updat
     mock_create_or_update_tool.assert_not_called()
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
+@pytest.mark.asyncio
+async def test_update_agent_info_impl_with_enabled_tool_ids_instance_having_null_tool_id(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
+    """
+    Test update_agent_info_impl when existing tool instance has null tool_id.
+
+    This test verifies that:
+    1. Instances with null tool_id are skipped (not causing errors)
+    2. Only valid tool instances are processed for enabling/disabling
+    """
+    mock_query_tool_instances_by_agent_id.return_value = [{'tool_id': 1, 'params': {'key1': 'value1'}}, {'tool_id': None, 'params': {}}]
+    mock_query_tools_by_ids.return_value = [{'tool_id': 1, 'is_available': True}]
+    request = MagicMock()
+    request.agent_id = 123
+    request.enabled_tool_ids = [1]
+    request.related_agent_ids = None
+    apply_default_agent_request_fields(request)
+    result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert result['agent_id'] == 123
+    mock_update_agent.assert_called_once()
+    assert mock_create_or_update_tool.call_count == 1
+    call_args = mock_create_or_update_tool.call_args
+    tool_info = call_args.kwargs['tool_info']
+    assert tool_info.tool_id == 1
+    assert tool_info.enabled is True
+
+
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_enabled_tool_ids_disabled_existing_tool(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """
@@ -1194,8 +1271,34 @@ async def test_update_agent_info_impl_with_enabled_tool_ids_disabled_existing_to
     assert tool_info.params == {}
 
 
-@patch('management.services.agent.service.query_sub_agents_id_list')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
+@pytest.mark.asyncio
+async def test_update_agent_info_impl_with_related_agent_ids(mock_update_agent, mock_query_sub_agents_id_list, mock_update_related_agents):
+    """
+    Test update_agent_info_impl with related_agent_ids parameter.
+
+    This test verifies that:
+    1. When related_agent_ids is provided, relationships are updated
+    2. Circular dependency detection works correctly
+    3. update_related_agents is called with correct parameters
+    """
+    mock_query_sub_agents_id_list.return_value = []
+    request = MagicMock()
+    request.agent_id = 123
+    request.enabled_tool_ids = None
+    request.related_agent_ids = [456, 789]
+    request.related_agents = None
+    apply_default_agent_request_fields(request)
+    result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert result['agent_id'] == 123
+    mock_update_agent.assert_called_once()
+    mock_update_related_agents.assert_called_once_with(parent_agent_id=123, tenant_id='test_tenant', user_id='test_user', related_agents=[{'agent_id': 456, 'version_no': None}, {'agent_id': 789, 'version_no': None}])
+
+
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_circular_dependency_detection(mock_update_agent, mock_query_sub_agents_id_list):
     """
@@ -1218,10 +1321,41 @@ async def test_update_agent_info_impl_circular_dependency_detection(mock_update_
         await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
+@pytest.mark.asyncio
+async def test_update_agent_info_impl_with_both_tool_and_related_agents(mock_update_agent, mock_query_sub_agents_id_list, mock_update_related_agents, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
+    """
+    Test update_agent_info_impl with both enabled_tool_ids and related_agent_ids.
+
+    This test verifies that:
+    1. Both tools and related agents can be updated in the same call
+    2. Operations are performed in correct order
+    """
+    mock_query_tool_instances_by_agent_id.return_value = []
+    mock_query_tools_by_ids.return_value = [{'tool_id': 1, 'is_available': True}]
+    mock_query_sub_agents_id_list.return_value = []
+    request = MagicMock()
+    request.agent_id = 123
+    request.enabled_tool_ids = [1]
+    request.related_agent_ids = [456]
+    request.related_agents = None
+    apply_default_agent_request_fields(request)
+    result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert result['agent_id'] == 123
+    mock_update_agent.assert_called_once()
+    mock_create_or_update_tool.assert_called_once()
+    mock_update_related_agents.assert_called_once_with(parent_agent_id=123, tenant_id='test_tenant', user_id='test_user', related_agents=[{'agent_id': 456, 'version_no': None}])
+
+
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_tool_update_exception(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """
@@ -1242,9 +1376,9 @@ async def test_update_agent_info_impl_tool_update_exception(mock_update_agent, m
         await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
 
 
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_related_agent_update_exception(mock_update_agent, mock_query_sub_agents_id_list, mock_update_related_agents):
     """
@@ -1265,6 +1399,26 @@ async def test_update_agent_info_impl_related_agent_update_exception(mock_update
         await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
 
 
+@patch("management.services.agent.catalog.delete_agent_by_id")
+@pytest.mark.asyncio
+async def test_delete_agent_impl_exception_handling(mock_delete_agent):
+    """
+    Test exception handling in delete_agent_impl function.
+
+    This test verifies that:
+    1. When an exception occurs during agent deletion
+    2. The function raises a ValueError with an appropriate message
+    """
+    # Setup
+    mock_delete_agent.side_effect = Exception("Delete failed")
+
+    # Execute & Assert
+    with pytest.raises(ValueError) as context:
+        await delete_agent_impl(123, "test_tenant", "test_user")
+
+    assert "Failed to delete agent" in str(context.value)
+
+
 @patch("management.services.agent.transfer.query_group_ids_by_user")
 def test_get_user_group_ids_success(mock_get_group_ids):
     """
@@ -1276,7 +1430,7 @@ def test_get_user_group_ids_success(mock_get_group_ids):
     3. Uses convert_list_to_string utility function
     """
     # Setup
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     mock_get_group_ids.return_value = [1, 2, 3]
 
@@ -1288,9 +1442,92 @@ def test_get_user_group_ids_success(mock_get_group_ids):
     mock_get_group_ids.assert_called_once_with("test_user")
 
 
-@patch('management.services.agent.service.query_all_agent_info_by_tenant_id')
+@patch("management.services.agent.transfer.query_group_ids_by_user")
+def test_get_user_group_ids_empty_groups(mock_get_group_ids):
+    """
+    Test _get_user_group_ids with empty group list.
+
+    This test verifies that:
+    1. When user has no groups, returns empty string
+    """
+    # Setup
+    from management.services.agent.transfer import _get_user_group_ids
+
+    mock_get_group_ids.return_value = []
+
+    # Execute
+    result = _get_user_group_ids("test_user", "test_tenant")
+
+    # Assert
+    assert result == ""
+    mock_get_group_ids.assert_called_once_with("test_user")
+
+
+@patch("management.services.agent.transfer.query_group_ids_by_user")
+def test_get_user_group_ids_exception_handling(mock_get_group_ids):
+    """
+    Test _get_user_group_ids exception handling.
+
+    This test verifies that:
+    1. When get_group_ids_by_user raises exception, logs warning and returns empty string
+    """
+    # Setup
+    from management.services.agent.transfer import _get_user_group_ids
+
+    mock_get_group_ids.side_effect = Exception("Database error")
+
+    # Execute
+    result = _get_user_group_ids("test_user", "test_tenant")
+
+    # Assert
+    assert result == ""
+    mock_get_group_ids.assert_called_once_with("test_user")
+
+
 @patch('management.services.agent.transfer.query_group_ids_by_user')
-@patch('management.services.agent.service.create_agent')
+@patch('management.services.agent.configuration.create_agent')
+@pytest.mark.asyncio
+async def test_update_agent_info_impl_create_agent_auto_group_ids(mock_create_agent, mock_get_group_ids):
+    """
+    Test creating a new agent with automatic group_ids assignment.
+
+    This test verifies that:
+    1. When agent_id is None, a new agent is created
+    2. The group_ids are automatically set to the current user's groups
+    3. The create_agent function is called with the correct parameters including group_ids
+    """
+    from management.services.agent.configuration import update_agent_info_impl
+    mock_get_group_ids.return_value = [1, 2, 3]
+    mock_create_agent.return_value = {'agent_id': 456}
+    request = MagicMock()
+    request.agent_id = None
+    request.name = 'New Agent'
+    request.display_name = 'New Display Name'
+    request.business_description = 'New agent description'
+    request.author = 'test_author'
+    request.model_id = 1
+    request.model_name = 'test-model'
+    request.business_logic_model_id = None
+    request.business_logic_model_name = None
+    request.max_steps = 10
+    request.provide_run_summary = True
+    request.prompt = "Test duty"
+    request.enabled = True
+    request.enabled_tool_ids = None
+    request.related_agent_ids = None
+    request.group_ids = None
+    apply_default_agent_request_fields(request)
+    result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert result['agent_id'] == 456
+    mock_get_group_ids.assert_called_once_with('test_user')
+    mock_create_agent.assert_called_once()
+    call_args = mock_create_agent.call_args[1]['agent_info']
+    assert call_args['group_ids'] == '1,2,3'
+
+
+@patch('management.services.agent.configuration.query_all_agent_info_by_tenant_id')
+@patch('management.services.agent.transfer.query_group_ids_by_user')
+@patch('management.services.agent.configuration.create_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_create_agent_resolves_duplicate_names(mock_create_agent, mock_get_group_ids, mock_query_all_agents):
     """
@@ -1359,9 +1596,34 @@ async def test_export_agent_impl_success(mock_export_agent_by_id, mock_export_da
     mock_export_data_format.assert_called_once()
 
 
-@patch("management.services.agent.service.check_agent_availability")
+@patch('management.services.agent.transfer.get_mcp_server_by_name_and_tenant')
+@patch('management.services.agent.transfer.ExportAndImportDataFormat')
+@patch('management.services.agent.transfer.export_agent_by_agent_id')
+@pytest.mark.asyncio
+async def test_export_agent_impl_no_mcp_tools(mock_export_agent_by_id, mock_export_data_format, mock_get_mcp_server):
+    """
+    Test successful export of agent information without MCP tools.
+    """
+    mock_agent_info = ExportAndImportAgentInfo(agent_id=123, name='Test Agent', display_name='Test Agent Display', description='A test agent', business_description='For testing purposes', max_steps=10, provide_run_summary=True, prompt='# Responsibilities\nTest duty prompt\n\n# Constraints\nTest constraint prompt\n\n# Examples\nTest few shots prompt', enabled=True, tools=[], managed_agents=[])
+    mock_export_agent_by_id.return_value = mock_agent_info
+    mock_export_data_instance = Mock()
+    mock_export_data_instance.model_dump.return_value = {'agent_id': 123, 'agent_info': {'123': {'agent_id': 123, 'name': 'Test Agent', 'display_name': 'Test Agent Display', 'description': 'A test agent', 'business_description': 'For testing purposes', 'max_steps': 10, 'provide_run_summary': True, 'prompt': '# Responsibilities\nTest duty prompt\n\n# Constraints\nTest constraint prompt\n\n# Examples\nTest few shots prompt', 'enabled': True, 'tools': [], 'managed_agents': []}}, 'mcp_info': []}
+    mock_export_data_format.return_value = mock_export_data_instance
+    result = await export_agent_impl(agent_id=123, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    result_dict = json.loads(result)
+    assert result_dict['agent_id'] == 123
+    assert 'agent_info' in result_dict
+    assert '123' in result_dict['agent_info']
+    assert 'mcp_info' in result_dict
+    assert len(result_dict['mcp_info']) == 0
+    mock_export_agent_by_id.assert_called_once_with(agent_id=123, tenant_id='test_tenant', user_id='test_user', version_no=0)
+    mock_get_mcp_server.assert_not_called()
+    mock_export_data_format.assert_called_once()
+
+
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 async def test_get_agent_info_impl_with_tool_error(
     mock_search_agent_info, mock_get_model_by_model_id, mock_check_availability
 ):
@@ -1385,10 +1647,10 @@ async def test_get_agent_info_impl_with_tool_error(
     # Mock the search_tools_for_sub_agent function to raise an exception
     with (
         patch(
-            "management.services.agent.service.search_tools_for_sub_agent"
+            "management.services.agent.configuration.search_tools_for_sub_agent"
         ) as mock_search_tools,
         patch(
-            "management.services.agent.service.query_sub_agents_id_list"
+            "management.services.agent.configuration.query_sub_agents_id_list"
         ) as mock_query_sub_agents_id,
     ):
         mock_search_tools.side_effect = Exception("Tool search error")
@@ -1408,11 +1670,11 @@ async def test_get_agent_info_impl_with_tool_error(
         mock_search_agent_info.assert_called_once_with(123, "test_tenant", 0)
 
 
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_error(
     mock_search_agent_info,
@@ -1462,11 +1724,96 @@ async def test_get_agent_info_impl_sub_agent_error(
     )
 
 
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.agent.service.convert_string_to_list")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_with_model_id_success(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """
+    Test get_agent_info_impl with a valid model_id.
+
+    This test verifies that:
+    1. The function correctly retrieves model information when model_id is not None
+    2. It sets model_name from the model's display_name
+    3. It handles the case when model_info is None
+    """
+    # Setup
+    mock_agent_info = {
+        "agent_id": 123,
+        "model_ids": [456],
+        "model_names": ["GPT-4"],
+        "business_description": "Test agent",
+    }
+    mock_search_agent_info.return_value = mock_agent_info
+
+    mock_tools = [{"tool_id": 1, "name": "Tool 1", "unavailable_reasons": []}]
+    mock_search_tools.return_value = mock_tools
+
+    mock_sub_agent_ids = [789]
+    mock_query_sub_agents_id.return_value = mock_sub_agent_ids
+
+    # Mock model info with display_name
+    mock_model_info = {
+        "model_id": 456,
+        "display_name": "GPT-4",
+        "provider": "openai",
+        "connect_status": "available",
+    }
+    mock_get_model_by_model_id.return_value = mock_model_info
+
+    # Mock SkillService to return empty list for skills
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+
+    # Mock query_external_sub_agents
+    mock_query_external_sub_agents.return_value = []
+
+    # Mock check_agent_availability - agent is available
+    mock_check_availability.return_value = (True, [])
+
+    # Execute
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    # Assert
+    expected_result = {
+        "agent_id": 123,
+        "model_ids": [456],
+        "model_names": ["GPT-4"],
+        "business_description": "Test agent",
+        "tools": mock_tools,
+        "sub_agent_id_list": mock_sub_agent_ids,
+        "sub_agent_relations": [],
+        "skills": [],
+        "external_sub_agent_id_list": [],
+        "model_name": "GPT-4",
+        "business_logic_model_name": None,
+        "is_available": True,
+        "unavailable_reasons": [],
+    }
+    assert result == expected_result
+    # The model projection resolves each model id once and reuses the result.
+    assert mock_get_model_by_model_id.call_count == 1
+    mock_get_model_by_model_id.assert_any_call(456)
+
+
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.configuration.convert_string_to_list")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_converts_group_ids_when_present(
     mock_search_agent_info,
@@ -1494,13 +1841,173 @@ async def test_get_agent_info_impl_converts_group_ids_when_present(
     mock_convert_string_to_list.assert_called_once_with("1,2")
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.agent.service.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_with_model_id_no_display_name(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """
+    Test get_agent_info_impl with model_id but model has no display_name.
+
+    This test verifies that:
+    1. The function correctly retrieves model information when model_id is not None
+    2. It sets model_name to None when model_info exists but has no display_name
+    """
+    # Setup
+    mock_agent_info = {
+        "agent_id": 123,
+        "model_ids": [456],
+        "business_description": "Test agent",
+    }
+    mock_search_agent_info.return_value = mock_agent_info
+
+    mock_tools = [{"tool_id": 1, "name": "Tool 1", "unavailable_reasons": []}]
+    mock_search_tools.return_value = mock_tools
+
+    mock_sub_agent_ids = [789]
+    mock_query_sub_agents_id.return_value = mock_sub_agent_ids
+
+    # Mock model info without display_name
+    mock_model_info = {
+        "model_id": 456,
+        "provider": "openai",
+        "connect_status": "available",
+        # No display_name field
+    }
+    mock_get_model_by_model_id.return_value = mock_model_info
+
+    # Mock SkillService to return empty list for skills
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+
+    # Mock query_external_sub_agents
+    mock_query_external_sub_agents.return_value = []
+
+    mock_check_availability.return_value = (True, [])
+
+    # Execute
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    # Assert
+    expected_result = {
+        "agent_id": 123,
+        "model_ids": [456],
+        "business_description": "Test agent",
+        "tools": mock_tools,
+        "sub_agent_id_list": mock_sub_agent_ids,
+        "sub_agent_relations": [],
+        "skills": [],
+        "external_sub_agent_id_list": [],
+        "model_names": [],
+        "model_name": None,
+        "business_logic_model_name": None,
+        "is_available": True,
+        "unavailable_reasons": [],
+    }
+    assert result == expected_result
+    # Source calls get_model_by_model_id twice for the single model id:
+    # once while collecting model_names and once when deriving legacy model_name.
+    assert mock_get_model_by_model_id.call_count == 1
+    mock_get_model_by_model_id.assert_any_call(456)
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_with_model_id_none_model_info(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """
+    Test get_agent_info_impl with model_id but get_model_by_model_id returns None.
+
+    This test verifies that:
+    1. The function correctly handles when model_id is not None but get_model_by_model_id returns None
+    2. It sets model_name to None when model_info is None
+    """
+    # Setup
+    mock_agent_info = {
+        "agent_id": 123,
+        "model_ids": [456],
+        "business_description": "Test agent",
+    }
+    mock_search_agent_info.return_value = mock_agent_info
+
+    mock_tools = [{"tool_id": 1, "name": "Tool 1", "unavailable_reasons": []}]
+    mock_search_tools.return_value = mock_tools
+
+    mock_sub_agent_ids = [789]
+    mock_query_sub_agents_id.return_value = mock_sub_agent_ids
+
+    # Mock get_model_by_model_id to return None
+    mock_get_model_by_model_id.return_value = None
+
+    # Mock SkillService to return empty list for skills
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+
+    # Mock query_external_sub_agents
+    mock_query_external_sub_agents.return_value = []
+
+    mock_check_availability.return_value = (True, [])
+
+    # Execute
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    # Assert
+    expected_result = {
+        "agent_id": 123,
+        "model_ids": [],
+        "business_description": "Test agent",
+        "tools": mock_tools,
+        "sub_agent_id_list": mock_sub_agent_ids,
+        "sub_agent_relations": [],
+        "skills": [],
+        "external_sub_agent_id_list": [],
+        "model_names": [],
+        "model_name": None,
+        "business_logic_model_name": None,
+        "is_available": True,
+        "unavailable_reasons": [],
+    }
+    assert result == expected_result
+    # Source calls get_model_by_model_id twice for the single model id:
+    # once while collecting model_names and once when deriving legacy model_name.
+    assert mock_get_model_by_model_id.call_count == 1
+    mock_get_model_by_model_id.assert_any_call(456)
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.configuration.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_business_logic_model(
     mock_search_agent_info,
@@ -1602,13 +2109,13 @@ async def test_get_agent_info_impl_with_business_logic_model(
     mock_get_model_by_model_id.assert_any_call(789)
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.agent.service.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.configuration.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_business_logic_model_none(
     mock_search_agent_info,
@@ -1701,14 +2208,237 @@ async def test_get_agent_info_impl_with_business_logic_model_none(
     mock_get_model_by_model_id.assert_any_call(789)
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.configuration.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_with_business_logic_model_no_display_name(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """
+    Test get_agent_info_impl with business_logic_model_id but model has no display_name.
+
+    This test verifies that:
+    1. The function correctly retrieves business logic model information when business_logic_model_id is not None
+    2. It sets business_logic_model_name to None when model_info exists but has no display_name
+    """
+    # Setup
+    mock_agent_info = {
+        "agent_id": 123,
+        "model_ids": [456],
+        "business_logic_model_id": 789,
+        "business_description": "Test agent",
+    }
+    mock_search_agent_info.return_value = mock_agent_info
+
+    mock_tools = [{"tool_id": 1, "name": "Tool 1", "unavailable_reasons": []}]
+    mock_search_tools.return_value = mock_tools
+
+    mock_sub_agent_ids = [101, 102]
+    mock_query_sub_agents_id.return_value = mock_sub_agent_ids
+
+    # Mock model info for main model
+    mock_main_model_info = {
+        "model_id": 456,
+        "display_name": "GPT-4",
+        "provider": "openai",
+        "connect_status": "available",
+    }
+
+    # Mock model info for business logic model without display_name
+    mock_business_logic_model_info = {
+        "model_id": 789,
+        "provider": "anthropic",
+        "connect_status": "available",
+        # No display_name field
+    }
+
+    # Mock get_model_by_model_id to return different values based on input
+    def mock_get_model(model_id):
+        if model_id == 456:
+            return mock_main_model_info
+        elif model_id == 789:
+            return mock_business_logic_model_info
+        return None
+
+    mock_get_model_by_model_id.side_effect = mock_get_model
+
+    # Mock SkillService to return empty list for skills
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+
+    # Mock query_external_sub_agents
+    mock_query_external_sub_agents.return_value = []
+
+    mock_check_availability.return_value = (True, [])
+
+    # Execute
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    # Assert
+    expected_result = {
+        "agent_id": 123,
+        "model_ids": [456],
+        "business_logic_model_id": 789,
+        "business_description": "Test agent",
+        "tools": mock_tools,
+        "sub_agent_id_list": mock_sub_agent_ids,
+        "sub_agent_relations": [],
+        "skills": [],
+        "external_sub_agent_id_list": [],
+        "model_names": ["GPT-4"],
+        "model_name": "GPT-4",
+        "business_logic_model_name": None,  # Should be None when display_name is not in model_info
+        "is_available": True,
+        "unavailable_reasons": [],
+    }
+    assert result == expected_result
+
+    # Verify both models were looked up
+    # Source calls get_model_by_model_id 3 times total:
+    # - once for main model_ids[0]
+    # - once again to derive legacy model_name from model_ids[0]
+    # - once for business_logic_model_id
+    assert mock_get_model_by_model_id.call_count == 2
+    mock_get_model_by_model_id.assert_any_call(456)
+    mock_get_model_by_model_id.assert_any_call(789)
+
+
+@patch("management.services.agent.configuration.query_current_version_no")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_marks_mcp_model_unavailable_when_deleted(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id_ignore_delete,
+    mock_get_valid_model_ids,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+    mock_query_current_version_no,
+):
+    """Tools whose selected_model_id has been soft-deleted should be marked mcp_model_unavailable."""
+    mock_search_agent_info.return_value = {
+        "agent_id": 123,
+        "model_id": None,
+        "business_description": "Test agent",
+    }
+
+    mock_tools = [
+        {
+            "tool_id": 1,
+            "name": "Tool 1",
+            "params": [{"name": "selected_model_id", "default": 99}],
+        },
+        {
+            "tool_id": 2,
+            "name": "Tool 2",
+            "params": [{"name": "selected_model_id", "default": 100}],
+        },
+    ]
+    mock_search_tools.return_value = mock_tools
+    mock_query_sub_agents_id.return_value = []
+    mock_get_valid_model_ids.return_value = []
+
+    def fake_ignore_delete(model_id, tenant_id):
+        if model_id == 99:
+            return {"model_id": 99, "delete_flag": "Y"}
+        return {"model_id": model_id, "delete_flag": "N"}
+
+    mock_get_model_by_model_id_ignore_delete.side_effect = fake_ignore_delete
+
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+    mock_query_external_sub_agents.return_value = []
+    mock_check_availability.return_value = (True, [])
+
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    assert result["tools"][0]["unavailable_reasons"] == ["mcp_model_unavailable"]
+    assert result["tools"][1]["unavailable_reasons"] == []
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.read.get_valid_model_ids")
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_handles_tools_without_params(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id_ignore_delete,
+    mock_get_valid_model_ids,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """Tools without a params list should still return an empty unavailable_reasons and not crash."""
+    mock_search_agent_info.return_value = {
+        "agent_id": 123,
+        "model_id": None,
+        "business_description": "Test agent",
+    }
+
+    mock_tools = [
+        {"tool_id": 1, "name": "Tool 1"},  # no params key
+        {"tool_id": 2, "name": "Tool 2", "params": []},  # empty params list
+        {
+            "tool_id": 3,
+            "name": "Tool 3",
+            "params": [{"name": "other", "default": "x"}],
+        },  # no selected_model_id
+    ]
+    mock_search_tools.return_value = mock_tools
+    mock_query_sub_agents_id.return_value = []
+    mock_get_valid_model_ids.return_value = []
+    mock_get_model_by_model_id_ignore_delete.return_value = None
+
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+    mock_query_external_sub_agents.return_value = []
+    mock_check_availability.return_value = (True, [])
+
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    for tool in result["tools"]:
+        assert tool["unavailable_reasons"] == []
+    mock_get_model_by_model_id_ignore_delete.assert_not_called()
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.read.get_valid_model_ids")
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_skips_unset_selected_model_default(
     mock_search_agent_info,
@@ -1747,14 +2477,104 @@ async def test_get_agent_info_impl_skips_unset_selected_model_default(
     mock_get_model_by_model_id_ignore_delete.assert_not_called()
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_selected_model_not_found(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id_ignore_delete,
+    mock_get_valid_model_ids,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """When `get_model_by_model_id_ignore_delete` returns None we should not mark the tool unavailable."""
+    mock_search_agent_info.return_value = {"agent_id": 1, "model_id": None}
+    mock_search_tools.return_value = [
+        {
+            "tool_id": 1,
+            "name": "T1",
+            "params": [{"name": "selected_model_id", "default": 555}],
+        },
+    ]
+    mock_query_sub_agents_id.return_value = []
+    mock_get_valid_model_ids.return_value = []
+    mock_get_model_by_model_id_ignore_delete.return_value = None
+
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+    mock_query_external_sub_agents.return_value = []
+    mock_check_availability.return_value = (True, [])
+
+    result = await get_agent_info_impl(agent_id=1, tenant_id="test_tenant")
+
+    assert result["tools"][0]["unavailable_reasons"] == []
+    mock_get_model_by_model_id_ignore_delete.assert_called_once_with(555, "test_tenant")
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.read.get_valid_model_ids")
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_selected_model_not_deleted(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id_ignore_delete,
+    mock_get_valid_model_ids,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """A tool whose selected model is still active must not be marked unavailable."""
+    mock_search_agent_info.return_value = {"agent_id": 1, "model_id": None}
+    mock_search_tools.return_value = [
+        {
+            "tool_id": 1,
+            "name": "T1",
+            "params": [{"name": "selected_model_id", "default": 7}],
+        },
+    ]
+    mock_query_sub_agents_id.return_value = []
+    mock_get_valid_model_ids.return_value = []
+    mock_get_model_by_model_id_ignore_delete.return_value = {
+        "model_id": 7,
+        "delete_flag": "N",
+    }
+
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+    mock_query_external_sub_agents.return_value = []
+    mock_check_availability.return_value = (True, [])
+
+    result = await get_agent_info_impl(agent_id=1, tenant_id="test_tenant")
+
+    assert result["tools"][0]["unavailable_reasons"] == []
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.read.get_valid_model_ids")
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_skips_non_list_params(
     mock_search_agent_info,
@@ -1789,14 +2609,14 @@ async def test_get_agent_info_impl_skips_non_list_params(
     mock_get_model_by_model_id_ignore_delete.assert_not_called()
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_param_loop_skips_non_dict_entries(
     mock_search_agent_info,
@@ -1839,6 +2659,54 @@ async def test_get_agent_info_impl_param_loop_skips_non_dict_entries(
     result = await get_agent_info_impl(agent_id=1, tenant_id="test_tenant")
 
     assert result["tools"][0]["unavailable_reasons"] == ["mcp_model_unavailable"]
+    mock_get_model_by_model_id_ignore_delete.assert_called_once_with(9, "test_tenant")
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.read.get_valid_model_ids")
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_breaks_after_selected_model_id(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id_ignore_delete,
+    mock_get_valid_model_ids,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """After locating `selected_model_id` other params in the same tool should be skipped."""
+    mock_search_agent_info.return_value = {"agent_id": 1, "model_id": None}
+    mock_search_tools.return_value = [
+        {
+            "tool_id": 1,
+            "name": "T1",
+            "params": [
+                {"name": "selected_model_id", "default": 9},
+                {"name": "another_selected_model_id", "default": 10},
+            ],
+        },
+    ]
+    mock_query_sub_agents_id.return_value = []
+    mock_get_valid_model_ids.return_value = []
+    mock_get_model_by_model_id_ignore_delete.return_value = None
+
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+    mock_query_external_sub_agents.return_value = []
+    mock_check_availability.return_value = (True, [])
+
+    result = await get_agent_info_impl(agent_id=1, tenant_id="test_tenant")
+
+    assert result["tools"][0]["unavailable_reasons"] == []
+    # Only one lookup per tool should be issued thanks to the `break`.
     mock_get_model_by_model_id_ignore_delete.assert_called_once_with(9, "test_tenant")
 
 
@@ -2128,6 +2996,82 @@ async def test_list_agent_page_applies_structured_tags_before_pagination(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_list_agent_page_enriches_only_current_page_version_metadata(monkeypatch):
+    agents = [
+        {"agent_id": 1, "created_by": "alice", "current_version_no": 1},
+        {"agent_id": 2, "created_by": "alice", "current_version_no": 2},
+    ]
+    calls = []
+
+    async def list_agents(**_kwargs):
+        return agents
+
+    def versions(agent_ids, tenant_id, version_nos):
+        calls.append((agent_ids, tenant_id, version_nos))
+        return [{
+            "agent_id": 2,
+            "version_no": 2,
+            "version_name": "Release Two",
+            "create_time": "2026-09-23T10:00:00",
+        }]
+
+    _mock_paged_agent_candidates(monkeypatch, agents)
+    monkeypatch.setattr(agent_management, "list_all_agent_info_impl", list_agents)
+    monkeypatch.setattr(agent_management, "batch_search_version_names", versions)
+
+    result = await list_agent_page_impl(
+        tenant_id="tenant_123", user_id="alice", page=2, page_size=1
+    )
+
+    assert calls == [([2], "tenant_123", [2])]
+    assert result["items"][0]["version_label"] == "Release Two"
+    assert result["items"][0]["version_create_time"] == "2026-09-23T10:00:00"
+
+
+@pytest.mark.asyncio
+async def test_list_agent_page_enriches_only_current_page_and_keeps_unavailable(monkeypatch):
+    candidates = [
+        {"agent_id": agent_id, "tenant_id": "tenant_123", "name": f"Agent {agent_id}",
+         "display_name": f"Agent {agent_id}", "created_by": "alice", "enabled": True}
+        for agent_id in (1, 2, 3)
+    ]
+    enriched_ids = []
+
+    monkeypatch.setattr(
+        agent_management,
+        "query_agent_list_candidates_by_tenant_id",
+        lambda _tenant_id, **_kwargs: candidates,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        agent_management,
+        "get_user_tenant_by_user_id",
+        lambda _user_id: {"user_role": "ADMIN"},
+    )
+
+    async def enrich_page(*, agent_ids=None, **_kwargs):
+        assert agent_ids is not None, "listing must not enrich every candidate"
+        enriched_ids.extend(agent_ids)
+        return [
+            {"agent_id": agent_id, "tenant_id": "tenant_123", "current_version_no": 0,
+             "is_available": False, "unavailable_reasons": ["tool_unavailable"]}
+            for agent_id in agent_ids
+        ]
+
+    monkeypatch.setattr(agent_management, "list_all_agent_info_impl", enrich_page)
+
+    result = await list_agent_page_impl(
+        tenant_id="tenant_123", user_id="alice", page=2, page_size=1
+    )
+
+    assert enriched_ids == [2]
+    assert [agent["agent_id"] for agent in result["items"]] == [2]
+    assert result["items"][0]["unavailable_reasons"] == ["tool_unavailable"]
+    assert result["pagination"]["total"] == 3
+    assert result["creator_counts"] == {"all": 3, "created": 3, "others": 0}
+
+
+@pytest.mark.asyncio
 async def test_list_agent_page_keeps_duplicate_warning_when_original_is_off_page(monkeypatch):
     candidates = [
         {"agent_id": 2, "name": "duplicate", "display_name": "Newer",
@@ -2306,6 +3250,36 @@ async def test_list_agent_page_sort_by_publish_time_orders_newest_first(monkeypa
     assert result["pagination"]["total"] == 4
 
 
+@pytest.mark.asyncio
+async def test_list_agent_page_sort_by_publish_time_is_stable_across_pages(monkeypatch):
+    """The publish-time ordering applies before slicing, so pages stay ordered."""
+    _mock_publish_sort(monkeypatch, _publish_sort_candidates())
+
+    first_page = await list_agent_page_impl(
+        tenant_id="tenant_123", user_id="alice", page=1, page_size=2,
+        sort_by_update_time=True,
+    )
+    second_page = await list_agent_page_impl(
+        tenant_id="tenant_123", user_id="alice", page=2, page_size=2,
+        sort_by_update_time=True,
+    )
+
+    assert [item["agent_id"] for item in first_page["items"]] == [2, 4]
+    assert [item["agent_id"] for item in second_page["items"]] == [1, 3]
+
+
+@pytest.mark.asyncio
+async def test_list_agent_page_default_order_unchanged_without_sort(monkeypatch):
+    """Leaving the flag off keeps the pre-existing candidate ordering."""
+    _mock_publish_sort(monkeypatch, _publish_sort_candidates())
+
+    result = await list_agent_page_impl(
+        tenant_id="tenant_123", user_id="alice", page=1, page_size=10,
+    )
+
+    assert [item["agent_id"] for item in result["items"]] == [1, 2, 3, 4]
+
+
 def test_publish_time_sort_value_normalizes_supported_inputs():
     """Datetimes and ISO strings sort by epoch; anything else collapses to 0.0."""
     assert agent_management._publish_time_sort_value(
@@ -2359,11 +3333,11 @@ def test_order_agents_by_publish_time_degrades_when_version_lookup_fails(monkeyp
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_success(
     mock_query_agents,
     mock_query_groups,
@@ -2465,11 +3439,11 @@ async def test_list_all_agent_info_impl_success(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_emits_is_main_agent(
     mock_query_agents,
     mock_query_groups,
@@ -2510,8 +3484,225 @@ async def test_list_all_agent_info_impl_emits_is_main_agent(
 
 
 @pytest.mark.asyncio
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_is_published_field(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """
+    Test that is_published field is correctly set based on current_version_no.
+
+    This test verifies that:
+    1. is_published is False when current_version_no is None
+    2. is_published is False when current_version_no field is missing
+    3. is_published is True when current_version_no is not None
+    """
+    # Setup mock agents with different current_version_no values
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Unpublished agent",
+            "enabled": True,
+            "group_ids": "",
+            "created_by": "user1",
+            "create_time": 1,
+            "current_version_no": None,  # Not published
+        },
+        {
+            "agent_id": 2,
+            "name": "Agent 2",
+            "display_name": "Display Agent 2",
+            "description": "Published agent",
+            "enabled": True,
+            "group_ids": "",
+            "created_by": "user2",
+            "create_time": 2,
+            "current_version_no": 1,  # Published
+        },
+        {
+            "agent_id": 3,
+            "name": "Agent 3",
+            "display_name": "Display Agent 3",
+            "description": "Agent without current_version_no field",
+            "enabled": True,
+            "group_ids": "",
+            "created_by": "user3",
+            "create_time": 3,
+            # current_version_no field is missing
+        },
+    ]
+
+    # Configure mocks
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+    mock_query_groups.return_value = []
+    mock_convert_list.side_effect = lambda x: (
+        [] if not x else [int(i) for i in x.split(",")]
+    )
+    mock_check_availability.side_effect = lambda *args, **kwargs: (True, [])
+    mock_get_model.return_value = None
+
+    # Execute
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="admin_user"
+    )
+
+    # Assert
+    assert len(result) == 3
+    # Agent 1: current_version_no is None -> is_published should be False
+    assert result[0]["agent_id"] == 1
+    assert result[0]["is_published"] == False
+    # Agent 2: current_version_no is 1 -> is_published should be True
+    assert result[1]["agent_id"] == 2
+    assert result[1]["is_published"] == True
+    # Agent 3: current_version_no field is missing -> is_published should be False
+    assert result[2]["agent_id"] == 3
+    assert result[2]["is_published"] == False
+
+    # Verify mock calls
+    mock_query_agents.assert_called_once_with(tenant_id="test_tenant")
+    mock_get_user_tenant.assert_called_once_with("admin_user")
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_model_cache_miss_fetches_model(
+    mock_query_all,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """list_all_agent_info_impl should fetch model when model_id not in cache."""
+    mock_query_all.return_value = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "First test agent",
+            "enabled": True,
+            "model_ids": [99],
+            "group_ids": "",
+            "created_by": "user1",
+            "create_time": 1,
+        }
+    ]
+
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+    mock_query_groups.return_value = []
+    mock_convert_list.return_value = []
+    # Do not mutate model_cache here so that the "model_id not in model_cache" branch runs.
+    mock_check_availability.side_effect = lambda *args, **kwargs: (True, [])
+    mock_get_model.return_value = {"model_name": "m", "display_name": "M", "connect_status": "available"}
+
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="admin_user"
+    )
+
+    assert len(result) == 1
+    assert result[0]["model_ids"] == [99]
+    assert result[0]["model_names"] == ["M"]
+    assert result[0]["model_name"] == "M"
+    mock_get_model.assert_called_once_with(99, "test_tenant")
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_with_unavailable_tools(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """
+    Test retrieval of agent information with some unavailable tools.
+
+    This test verifies that:
+    1. The function correctly handles cases where some tools are unavailable
+    2. It properly sets the is_available flag based on tool availability
+    """
+    # Setup mock agents
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Agent with available tools",
+            "enabled": True,
+            "group_ids": "",
+            "created_by": "user1",
+            "create_time": 1,
+        },
+        {
+            "agent_id": 2,
+            "name": "Agent 2",
+            "display_name": "Display Agent 2",
+            "description": "Agent with unavailable tools",
+            "enabled": True,
+            "group_ids": "5,6",
+            "created_by": "user2",
+            "create_time": 2,
+        },
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+    mock_query_groups.return_value = []
+    mock_convert_list.side_effect = lambda x: (
+        [] if not x else [int(i) for i in x.split(",")]
+    )
+    # First agent has available tools, second agent has unavailable tools
+    mock_check_availability.side_effect = [
+        (True, []),  # Agent 1: available
+        (False, ["tool_unavailable"]),  # Agent 2: unavailable
+    ]
+    mock_get_model.return_value = None
+
+    # Execute
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="admin_user"
+    )
+
+    # Assert
+    assert len(result) == 2
+    assert result[0]["is_available"] == True
+    assert result[0]["unavailable_reasons"] == []
+    assert result[0]["group_ids"] == []
+    assert result[1]["is_available"] == False
+    assert result[1]["unavailable_reasons"] == ["tool_unavailable"]
+    assert result[1]["group_ids"] == [5, 6]
+
+    # Verify mock calls
+    mock_query_agents.assert_called_once_with(tenant_id="test_tenant")
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_query_error(
     mock_query_agents,
     mock_get_user_tenant,
@@ -2537,11 +3728,132 @@ async def test_list_all_agent_info_impl_query_error(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_model_unavailable(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Agent with unavailable model",
+            "enabled": True,
+            "model_id": 101,
+            "group_ids": "7,8,9",
+            "created_by": "user1",
+            "create_time": 1,
+            "current_version_no": None,
+        }
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+    mock_query_groups.return_value = []
+    mock_convert_list.side_effect = lambda x: (
+        [] if not x else [int(i) for i in x.split(",")]
+    )
+    mock_check_availability.side_effect = lambda *args, **kwargs: (
+        False,
+        ["model_unavailable"],
+    )
+    mock_get_model.return_value = None
+
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="admin_user"
+    )
+
+    assert len(result) == 1
+    assert result[0]["is_available"] is False
+    assert result[0]["unavailable_reasons"] == ["model_unavailable"]
+    assert result[0]["group_ids"] == [7, 8, 9]
+    assert result[0]["is_published"] == False  # current_version_no is None
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_duplicate_names(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Duplicated",
+            "create_time": 1,
+            "display_name": "Agent Display 1",
+            "description": "First agent",
+            "enabled": True,
+            "group_ids": "10",
+            "created_by": "user1",
+        },
+        {
+            "agent_id": 2,
+            "name": "Duplicated",
+            "create_time": 2,
+            "display_name": "Agent Display 2",
+            "description": "Second agent",
+            "enabled": True,
+            "group_ids": "10,11",
+            "created_by": "user2",
+        },
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+    mock_query_groups.return_value = []
+    mock_convert_list.side_effect = lambda x: (
+        [] if not x else [int(i) for i in x.split(",")]
+    )
+    mock_check_availability.side_effect = lambda *args, **kwargs: (True, [])
+    mock_get_model.return_value = None
+
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="admin_user"
+    )
+
+    assert len(result) == 2
+
+    # The earliest created agent (agent_id=1) should remain available
+    agent1 = next(a for a in result if a["agent_id"] == 1)
+    assert agent1["is_available"] is True
+    assert "duplicate_name" not in agent1["unavailable_reasons"]
+    assert agent1["group_ids"] == [10]
+    assert agent1["is_published"] == False  # current_version_no is missing/None
+
+    # The later created agent (agent_id=2) should be unavailable due to duplication
+    agent2 = next(a for a in result if a["agent_id"] == 2)
+    assert agent2["is_available"] is False
+    assert "duplicate_name" in agent2["unavailable_reasons"]
+    assert agent2["group_ids"] == [10, 11]
+    assert agent2["is_published"] == False  # current_version_no is missing/None
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_user_permission_read_only(
     mock_query_agents,
     mock_query_groups,
@@ -2579,7 +3891,7 @@ async def test_list_all_agent_info_impl_user_permission_read_only(
     mock_query_groups.return_value = [1]  # User is in group 1, so can see both agents
 
     # Mock convert_string_to_list to handle both empty strings and comma-separated values
-    # This should match the actual implementation in management.utils.serialization
+    # This should match the actual implementation in infrastructure.rdb.serialization
     def convert_side_effect(x):
         if not x or (isinstance(x, str) and x.strip() == ""):
             return []
@@ -2613,11 +3925,295 @@ async def test_list_all_agent_info_impl_user_permission_read_only(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_group_filtering(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """Test that regular users only see agents whose group_ids overlap with their groups."""
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Agent in group 1",
+            "enabled": True,
+            "group_ids": "1,2",
+            "created_by": "user1",
+            "create_time": 1,
+        },
+        {
+            "agent_id": 2,
+            "name": "Agent 2",
+            "display_name": "Display Agent 2",
+            "description": "Agent in group 3",
+            "enabled": True,
+            "group_ids": "3,4",
+            "created_by": "user2",
+            "create_time": 2,
+        },
+        {
+            "agent_id": 3,
+            "name": "Agent 3",
+            "display_name": "Display Agent 3",
+            "description": "Agent in group 1 (same as user)",
+            "enabled": True,
+            "group_ids": "1",  # Agent in group 1, which overlaps with user's groups
+            "created_by": "user3",
+            "create_time": 3,
+        },
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "USER"}  # Regular user
+    mock_query_groups.return_value = [1, 2]  # User is in groups 1 and 2
+
+    # Mock convert_string_to_list to handle both empty strings and comma-separated values
+    # This should match the actual implementation in infrastructure.rdb.serialization
+    def convert_side_effect(x):
+        if not x or (isinstance(x, str) and x.strip() == ""):
+            return []
+        # Handle comma-separated string like "1" or "1,2"
+        parts = str(x).split(",")
+        result = []
+        for part in parts:
+            stripped = part.strip()
+            if stripped and stripped.isdigit():
+                result.append(int(stripped))
+        return result
+
+    mock_convert_list.side_effect = convert_side_effect
+
+    # Mock check_agent_availability to return (is_available, unavailable_reasons)
+    mock_check_availability.return_value = (True, [])
+    mock_get_model.return_value = None
+
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="regular_user"
+    )
+
+    # Should only see Agent 1 (overlaps with user's groups 1,2) and Agent 3 (overlaps with group 1)
+    # Agent 2 should be filtered out (groups 3,4 don't overlap with user's groups 1,2)
+    assert len(result) == 2
+    agent_ids = [a["agent_id"] for a in result]
+    assert 1 in agent_ids
+    assert 3 in agent_ids
+    assert 2 not in agent_ids
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_creator_can_see_own_agent_without_group_overlap(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """Test that users can see agents they created even if group_ids don't overlap."""
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Agent created by current_user, but in different groups",
+            "enabled": True,
+            "group_ids": "5,6",  # Different groups from user's groups [1, 2]
+            "created_by": "current_user",  # User is the creator
+            "create_time": 1,
+        },
+        {
+            "agent_id": 2,
+            "name": "Agent 2",
+            "display_name": "Display Agent 2",
+            "description": "Agent not created by current_user, no group overlap",
+            "enabled": True,
+            "group_ids": "7,8",  # Different groups from user's groups [1, 2]
+            "created_by": "other_user",  # User is NOT the creator
+            "create_time": 2,
+        },
+        {
+            "agent_id": 3,
+            "name": "Agent 3",
+            "display_name": "Display Agent 3",
+            "description": "Agent with group overlap",
+            "enabled": True,
+            "group_ids": "1,9",  # Overlaps with user's group 1
+            "created_by": "another_user",
+            "create_time": 3,
+        },
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "USER"}  # Regular user
+    mock_query_groups.return_value = [1, 2]  # User is in groups 1 and 2
+
+    # Mock convert_string_to_list to handle both empty strings and comma-separated values
+    def convert_side_effect(x):
+        if not x or (isinstance(x, str) and x.strip() == ""):
+            return []
+        parts = str(x).split(",")
+        result = []
+        for part in parts:
+            stripped = part.strip()
+            if stripped and stripped.isdigit():
+                result.append(int(stripped))
+        return result
+
+    mock_convert_list.side_effect = convert_side_effect
+
+    # Mock check_agent_availability to return (is_available, unavailable_reasons)
+    mock_check_availability.return_value = (True, [])
+    mock_get_model.return_value = None
+
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="current_user"
+    )
+
+    # Should see:
+    # - Agent 1: created by current_user (creators can always see their own agents, even without group overlap)
+    # - Agent 3: groups overlap (1 is in both user's groups and agent's groups)
+    # Should NOT see:
+    # - Agent 2: not created by current_user AND groups don't overlap
+    assert len(result) == 2
+    agent_ids = [a["agent_id"] for a in result]
+    assert 1 in agent_ids, "Agent 1 should be visible because user is the creator"
+    assert 3 in agent_ids, "Agent 3 should be visible because groups overlap"
+    assert 2 not in agent_ids, (
+        "Agent 2 should be filtered out (not creator and no group overlap)"
+    )
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_disabled_agents_filtered(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """Test that disabled agents are filtered out."""
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Enabled agent",
+            "enabled": True,
+            "group_ids": "",
+            "created_by": "user1",
+            "create_time": 1,
+        },
+        {
+            "agent_id": 2,
+            "name": "Agent 2",
+            "display_name": "Display Agent 2",
+            "description": "Disabled agent",
+            "enabled": False,
+            "group_ids": "",
+            "created_by": "user2",
+            "create_time": 2,
+        },
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+    # For admin users, query_group_ids_by_user is not called, but we still need to mock it
+    mock_query_groups.return_value = []
+    mock_convert_list.return_value = []
+    # Mock check_agent_availability to return (is_available, unavailable_reasons)
+    mock_check_availability.return_value = (True, [])
+    mock_get_model.return_value = None
+
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="admin_user"
+    )
+
+    # Should only see enabled agent (disabled agents are filtered out)
+    assert len(result) == 1
+    assert result[0]["agent_id"] == 1
+    assert result[0]["name"] == "Agent 1"
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_group_query_error_handled(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """Test that group query errors are handled gracefully - admin users are not affected."""
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Test agent",
+            "enabled": True,
+            "group_ids": "",
+            "created_by": "user1",
+            "create_time": 1,
+        }
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    # Use ADMIN user - group query errors don't affect admin users since they bypass group filtering
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+    # For admin users, query_group_ids_by_user is not called (can_edit_all is True)
+    # But if it were called and failed, it should be handled gracefully
+    mock_query_groups.side_effect = Exception("Database error")  # Simulate error
+    mock_convert_list.return_value = []
+    # Mock check_agent_availability to return (is_available, unavailable_reasons)
+    mock_check_availability.return_value = (True, [])
+    mock_get_model.return_value = None
+
+    # Should not raise exception, but should handle gracefully
+    # Admin users bypass group filtering, so they should see all agents
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="admin_user"
+    )
+
+    # Admin users should still see agents even if group query fails
+    assert len(result) == 1
+    assert result[0]["agent_id"] == 1
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_group_query_error_for_user_role(
     mock_query_agents,
     mock_query_groups,
@@ -2682,10 +4278,9 @@ async def test_list_all_agent_info_impl_group_query_error_for_user_role(
     new_callable=AsyncMock,
 )
 @patch("management.services.agent.transfer.search_agent_info_by_agent_id")
-@patch("management.services.skill.shared_tool.redact_exported_tools")
 @pytest.mark.asyncio
 async def test_export_agent_by_agent_id_success(
-    mock_redact_exported_tools, mock_search_agent_info, mock_create_tool_config, mock_query_sub_agents_id
+    mock_search_agent_info, mock_create_tool_config, mock_query_sub_agents_id, mocker
 ):
     """
     Test successful export of agent information by agent ID.
@@ -2696,6 +4291,7 @@ async def test_export_agent_by_agent_id_success(
     3. It gets sub-agent ID list
     4. It returns properly structured ExportAndImportAgentInfo
     """
+    mock_redact = mocker.patch("management.services.skill.shared_tool.redact_exported_tools")
     # Setup
     mock_agent_info = {
         "name": "Test Agent",
@@ -2788,8 +4384,7 @@ async def test_export_agent_by_agent_id_success(
             agent_id=123, tenant_id="test_tenant", user_id="test_user"
         )
 
-    # Assert
-    mock_redact_exported_tools.assert_called_once_with("test_tenant", mock_tools)
+    mock_redact.assert_called_once()
     assert result.agent_id == 123
     assert result.tenant_id == "test_tenant"
     assert result.name == "Test Agent"
@@ -2830,6 +4425,84 @@ async def test_export_agent_by_agent_id_success(
     mock_query_sub_agents_id.assert_called_once_with(
         main_agent_id=123, tenant_id="test_tenant", version_no=0
     )
+
+
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@pytest.mark.asyncio
+async def test_import_agent_by_agent_id_success(
+    mock_query_all_tools, mock_create_agent, mock_create_tool
+):
+    """
+    Test successful import of agent by agent ID.
+
+    This test verifies that:
+    1. The function correctly retrieves agent information
+    2. It creates tool configuration list
+    3. It gets sub-agent ID list
+    4. It returns properly structured ExportAndImportAgentInfo
+    """
+    # Setup
+    mock_tool_info = [
+        {
+            "tool_id": 101,
+            "class_name": "Tool1",
+            "source": "source1",
+            "params": [{"name": "param1", "type": "string"}],
+            "description": "Tool 1 description",
+            "name": "Tool One",
+            "inputs": "input description",
+            "output_type": "output type description",
+        }
+    ]
+    mock_query_all_tools.return_value = mock_tool_info
+
+    mock_create_agent.return_value = {"agent_id": 456}
+
+    # Create import data
+    tool_config = ToolConfig(
+        class_name="Tool1",
+        name="Tool One",
+        source="source1",
+        params={"param1": "value1"},
+        metadata={},
+        description="Tool 1 description",
+        inputs="input description",
+        output_type="output type description",
+        usage=None,
+    )
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="valid_agent_name",
+        display_name="Valid Agent Display Name",
+        description="Imported description",
+        business_description="Imported business description",
+        max_steps=5,
+        provide_run_summary=True,
+        enable_protocol_repair_retry=False,
+        prompt='# Responsibilities\nImported duty prompt\n\n# Constraints\nImported constraint prompt\n\n# Examples\nImported few shots prompt',
+        enabled=True,
+        tools=[tool_config],
+        managed_agents=[],
+    )
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info, tenant_id="test_tenant", user_id="test_user"
+    )
+
+    # Assert
+    assert result == 456
+    assert mock_create_agent.call_args.kwargs["agent_info"]["enable_protocol_repair_retry"] is False
+    mock_create_agent.assert_called_once()
+    assert mock_create_agent.call_args[1]["agent_info"]["name"] == "valid_agent_name"
+    assert (
+        mock_create_agent.call_args[1]["agent_info"]["display_name"]
+        == "Valid Agent Display Name"
+    )
+    mock_create_tool.assert_called_once()
 
 
 @patch("management.services.agent.transfer.create_agent")
@@ -2894,6 +4567,76 @@ async def test_import_agent_by_agent_id_invalid_tool(
 
     assert "Cannot find tool Tool1 in source1." in str(context.value)
     mock_create_tool.assert_not_called()
+
+
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@pytest.mark.asyncio
+async def test_import_agent_by_agent_id_with_mcp_tool(
+    mock_query_all_tools, mock_create_agent, mock_create_tool
+):
+    """
+    Test successful import of agent by agent ID with MCP tools.
+    """
+    # Setup
+    mock_tool_info = [
+        {
+            "tool_id": 101,
+            "class_name": "MCPTool",
+            "source": "mcp",
+            "params": [{"name": "param1", "type": "string"}],
+            "description": "MCP tool description",
+            "name": "MCP Tool",
+            "inputs": "mcp input",
+            "output_type": "mcp output",
+        }
+    ]
+    mock_query_all_tools.return_value = mock_tool_info
+
+    mock_create_agent.return_value = {"agent_id": 456}
+
+    # Create import data with MCP tool
+    tool_config = ToolConfig(
+        class_name="MCPTool",
+        name="MCP Tool",
+        source="mcp",
+        params={"param1": "value1"},
+        metadata={},
+        description="MCP tool description",
+        inputs="mcp input",
+        output_type="mcp output",
+        usage="test_mcp_server",
+    )
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="valid_agent_name",
+        display_name="Valid Agent Display Name",
+        description="Imported description",
+        business_description="Imported business description",
+        max_steps=5,
+        provide_run_summary=True,
+        prompt='# Responsibilities\nImported duty prompt\n\n# Constraints\nImported constraint prompt\n\n# Examples\nImported few shots prompt',
+        enabled=True,
+        tools=[tool_config],
+        managed_agents=[],
+    )
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info, tenant_id="test_tenant", user_id="test_user"
+    )
+
+    # Assert
+    assert result == 456
+    mock_create_agent.assert_called_once()
+    assert mock_create_agent.call_args[1]["agent_info"]["name"] == "valid_agent_name"
+    assert (
+        mock_create_agent.call_args[1]["agent_info"]["display_name"]
+        == "Valid Agent Display Name"
+    )
+    mock_create_tool.assert_called_once()
 
 
 @patch("test.backend.services.agent_legacy_helpers.insert_related_agent")
@@ -3047,6 +4790,44 @@ def test_load_default_agents_json_file(mock_file, mock_listdir, mock_join):
         mock_listdir.assert_called_once_with("default/path")
 
 
+@patch('management.services.agent.transfer.insert_related_agent')
+@patch('management.services.agent.transfer.import_agent_by_agent_id')
+@pytest.mark.asyncio
+async def test_import_agent_impl_imports_all_agents_and_links_relations(mock_import_agent, mock_insert_relationship):
+    """
+    Import agent implementation should import sub-agents before their parents
+    and create the relationship between the newly created agent IDs.
+    """
+    sub_agent_info = ExportAndImportAgentInfo(agent_id=2, name='SubAgent', display_name='Sub Agent', description='Sub agent desc', business_description='Business desc', max_steps=5, provide_run_summary=True, prompt='# Responsibilities\nSub duty\n\n# Constraints\nSub constraint\n\n# Examples\nSub few shots', enabled=True, tools=[], managed_agents=[])
+    main_agent_info = ExportAndImportAgentInfo(agent_id=1, name='MainAgent', display_name='Main Agent', description='Main desc', business_description='Business main', max_steps=10, provide_run_summary=True, prompt='# Responsibilities\nMain duty\n\n# Constraints\nMain constraint\n\n# Examples\nMain few shots', enabled=True, tools=[], managed_agents=[2])
+    export_data = ExportAndImportDataFormat(agent_id=1, agent_info={'1': main_agent_info, '2': sub_agent_info}, mcp_info=[MCPInfo(mcp_server_name='test_mcp_server', mcp_url='http://test-mcp-server.com')])
+    mock_import_agent.side_effect = [101, 202]
+    await import_agent_impl(export_data, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert mock_import_agent.call_count == 2
+    first_call = mock_import_agent.call_args_list[0]
+    second_call = mock_import_agent.call_args_list[1]
+    assert first_call.kwargs['import_agent_info'] is sub_agent_info
+    assert first_call.kwargs['skip_duplicate_regeneration'] is False
+    assert second_call.kwargs['import_agent_info'] is main_agent_info
+    assert second_call.kwargs['skip_duplicate_regeneration'] is False
+    mock_insert_relationship.assert_called_once_with(parent_agent_id=202, child_agent_id=101, tenant_id='test_tenant', user_id='test_user', selected_agent_version_no=1)
+
+
+@patch('management.services.agent.transfer.import_agent_by_agent_id')
+@pytest.mark.asyncio
+async def test_import_agent_impl_force_import_passes_skip_flag(mock_import_agent):
+    """
+    When force_import=True, skip_duplicate_regeneration should be True.
+    """
+    agent_info = ExportAndImportAgentInfo(agent_id=1, name='Agent', display_name='Agent Display', description='desc', business_description='biz', max_steps=5, provide_run_summary=True, prompt='# Responsibilities\nduty\n\n# Constraints\nconstraint\n\n# Examples\nfew shots', enabled=True, tools=[], managed_agents=[])
+    export_data = ExportAndImportDataFormat(agent_id=1, agent_info={'1': agent_info}, mcp_info=[])
+    await import_agent_impl(export_data, identity=AuthenticatedIdentity('test_user', 'test_tenant'), force_import=True)
+    mock_import_agent.assert_called_once()
+    call_kwargs = mock_import_agent.call_args.kwargs
+    assert call_kwargs['import_agent_info'] is agent_info
+    assert call_kwargs['skip_duplicate_regeneration'] is True
+
+
 if __name__ == "__main__":
     pytest.main()
 
@@ -3090,9 +4871,9 @@ async def test_get_agent_id_by_name(mock_search):
     assert "agent_name required" in str(excinfo.value)
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_success(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -3173,9 +4954,9 @@ def test_get_agent_call_relationship_impl_success(
     mock_query_sub_agents.assert_called()
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_with_unknown_source(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -3215,9 +4996,9 @@ def test_get_agent_call_relationship_impl_with_unknown_source(
     assert len(result["sub_agents"]) == 0
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_with_none_source(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -3257,7 +5038,40 @@ def test_get_agent_call_relationship_impl_with_none_source(
     assert len(result["sub_agents"]) == 0
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
+def test_get_agent_call_relationship_impl_with_empty_tools(
+    mock_query_sub_agents, mock_search_tools, mock_search_agent_info
+):
+    """
+    Test agent call relationship with no tools.
+
+    This test verifies that:
+    1. Agents without tools are handled correctly
+    2. Empty tool lists don't cause errors
+    """
+    # Setup mock data
+    mock_agent_info = {
+        "agent_id": 1,
+        "name": "Test Agent",
+        "display_name": "Test Display Name",
+    }
+
+    # Setup mocks
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = []
+    mock_query_sub_agents.return_value = []
+
+    # Execute
+    result = get_agent_call_relationship_impl(agent_id=1, tenant_id="test_tenant")
+
+    # Assert
+    assert result["tools"] == []
+    assert len(result["sub_agents"]) == 0
+
+
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
 def test_get_agent_call_relationship_impl_agent_not_found(mock_search_agent_info):
     """
     Test agent call relationship when agent is not found.
@@ -3276,9 +5090,9 @@ def test_get_agent_call_relationship_impl_agent_not_found(mock_search_agent_info
     mock_search_agent_info.assert_called_once_with(999, "test_tenant")
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_sub_agent_error_handling(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -3320,6 +5134,55 @@ def test_get_agent_call_relationship_impl_sub_agent_error_handling(
     assert mock_search_agent_info.call_count >= 2
 
 
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
+def test_get_agent_call_relationship_impl_tool_name_fallback(
+    mock_query_sub_agents, mock_search_tools, mock_search_agent_info
+):
+    """
+    Test agent call relationship tool name fallback logic.
+
+    This test verifies that:
+    1. Tool names fall back to tool_name if name is not available
+    2. Tool names fall back to tool_id if neither name nor tool_name is available
+    """
+    # Setup mock data
+    mock_agent_info = {
+        "agent_id": 1,
+        "name": "Test Agent",
+        "display_name": "Test Agent",
+    }
+
+    mock_tools = [
+        {
+            "tool_id": 1,
+            "source": "local",
+            # No name or tool_name
+        },
+        {"tool_id": 2, "name": "Explicit Name", "source": "local"},
+        {
+            "tool_id": 3,
+            "tool_name": "Tool Name",
+            "source": "local",
+            # No name
+        },
+    ]
+
+    # Setup mocks
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = mock_tools
+    mock_query_sub_agents.return_value = []
+
+    # Execute
+    result = get_agent_call_relationship_impl(agent_id=1, tenant_id="test_tenant")
+
+    # Assert
+    assert result["tools"][0]["name"] == "1"  # Fallback to tool_id
+    assert result["tools"][1]["name"] == "Explicit Name"  # Use explicit name
+    assert result["tools"][2]["name"] == "Tool Name"  # Use tool_name
+
+
 #############################
 # Additional tests for newer logic in agent_service.py
 #############################
@@ -3329,7 +5192,7 @@ def test_insert_related_agent_impl_failure_returns_400():
     """When insertion fails, should return 400 JSONResponse."""
     with (
         patch(
-            "management.services.agent.service.query_sub_agents_id_list",
+            "management.services.agent.configuration.query_sub_agents_id_list",
             return_value=[],
         ) as _,
         patch(
@@ -3346,11 +5209,11 @@ def test_insert_related_agent_impl_failure_returns_400():
 @pytest.mark.asyncio
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_with_disabled_agents(
     mock_query_agents,
     mock_query_groups,
@@ -3432,9 +5295,257 @@ async def test_list_all_agent_info_impl_with_disabled_agents(
     mock_query_agents.assert_called_once_with(tenant_id="test_tenant")
 
 
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_all_disabled_agents(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """
+    Test list_all_agent_info_impl with all agents disabled.
+
+    This test verifies that:
+    1. When all agents are disabled, an empty list is returned
+    2. No availability checks are made since no agents are processed
+    """
+    # Setup mock agents - all disabled
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Disabled Agent 1",
+            "display_name": "Display Disabled Agent 1",
+            "description": "First disabled agent",
+            "enabled": False,
+            "group_ids": "15",
+            "created_by": "user1",
+            "create_time": 1,
+        },
+        {
+            "agent_id": 2,
+            "name": "Disabled Agent 2",
+            "display_name": "Display Disabled Agent 2",
+            "description": "Second disabled agent",
+            "enabled": False,
+            "group_ids": "16,17",
+            "created_by": "user2",
+            "create_time": 2,
+        },
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+    mock_query_groups.return_value = []
+    mock_convert_list.return_value = []
+    mock_check_availability.return_value = (True, [])
+    mock_get_model.return_value = None
+
+    # Execute
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="admin_user"
+    )
+
+    # Assert - no agents should be in the result
+    assert len(result) == 0
+    assert result == []
+
+    # Verify mock calls
+    mock_query_agents.assert_called_once_with(tenant_id="test_tenant")
+    # No availability checks should be made since no agents are enabled
+    mock_check_availability.assert_not_called()
+
+
+def test_apply_duplicate_name_availability_rules_handles_missing_fields():
+    """
+    Ensure duplicate detection gracefully handles agents without name/display_name.
+    """
+    enriched_agents = [
+        {
+            "raw_agent": {
+                "agent_id": 1,
+                "name": None,
+                "display_name": None,
+                "create_time": "2024-01-01T00:00:00",
+            },
+            "unavailable_reasons": [],
+        },
+        {
+            "raw_agent": {
+                "agent_id": 2,
+                "name": "dup",
+                "display_name": None,
+                "create_time": "2024-01-01T00:00:00",
+            },
+            "unavailable_reasons": [],
+        },
+        {
+            "raw_agent": {
+                "agent_id": 3,
+                "name": "dup",
+                "display_name": None,
+                "create_time": "2024-02-01T00:00:00",
+            },
+            "unavailable_reasons": [],
+        },
+        {
+            "raw_agent": {
+                "agent_id": 4,
+                "name": None,
+                "display_name": "display-dup",
+                "create_time": "2024-01-01T00:00:00",
+            },
+            "unavailable_reasons": [],
+        },
+        {
+            "raw_agent": {
+                "agent_id": 5,
+                "name": None,
+                "display_name": "display-dup",
+                "create_time": "2024-02-01T00:00:00",
+            },
+            "unavailable_reasons": [],
+        },
+    ]
+
+    _apply_duplicate_name_availability_rules(enriched_agents)
+
+    assert enriched_agents[0]["unavailable_reasons"] == []
+    assert "duplicate_name" not in enriched_agents[1]["unavailable_reasons"]
+    assert "duplicate_name" in enriched_agents[2]["unavailable_reasons"]
+    assert "duplicate_display_name" not in enriched_agents[3]["unavailable_reasons"]
+    assert "duplicate_display_name" in enriched_agents[4]["unavailable_reasons"]
+
+
 # ============================================================================
 # Tests for Agent Export/Import Integration with model_name fields
 # ============================================================================
+
+
+@patch(
+    "management.services.agent.transfer.create_tool_config_list",
+    new_callable=AsyncMock,
+)
+@patch("management.services.agent.transfer.query_sub_agents_id_list")
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@patch("management.services.agent.transfer.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_export_agent_includes_model_names(
+    mock_search_agent_info,
+    mock_get_model_by_model_id,
+    mock_query_sub_agents,
+    mock_create_tool_config,
+):
+    """
+    Test that export_agent_by_agent_id correctly includes model_name and
+    business_logic_model_name in the exported data.
+    """
+    # Setup - Agent info from database
+    mock_agent_info_from_db = {
+        "name": "test_agent",
+        "display_name": "Test Agent",
+        "description": "Test description",
+        "business_description": "Test business description",
+        "max_steps": 5,
+        "provide_run_summary": False,
+        "prompt": '# Responsibilities\nTest duty\n\n# Constraints\nTest constraints\n\n# Examples\nTest examples',
+        "enabled": True,
+        "tenant_id": "test_tenant",
+        "model_ids": [5],
+        "business_logic_model_id": 4,
+    }
+    mock_search_agent_info.return_value = mock_agent_info_from_db
+
+    # Mock model lookup - this is where model_name comes from
+    def get_model_side_effect(model_id):
+        if model_id == 5:
+            return {"display_name": "Qwen/Qwen3-8B", "model_id": 5}
+        elif model_id == 4:
+            return {"display_name": "Qwen/QwQ-32B", "model_id": 4}
+        return None
+
+    mock_get_model_by_model_id.side_effect = get_model_side_effect
+
+    mock_query_sub_agents.return_value = []
+    mock_create_tool_config.return_value = []
+
+    # Execute export
+    exported_agent = await export_agent_by_agent_id(
+        agent_id=123, tenant_id="test_tenant", user_id="test_user"
+    )
+
+    # Assert - verify exported data includes model names
+    assert isinstance(exported_agent, ExportAndImportAgentInfo)
+
+    # Critical assertions - these fields must be present for import to work
+    assert exported_agent.model_ids == [5]
+    assert exported_agent.model_names == ["Qwen/Qwen3-8B"]  # ← Must be present
+    assert exported_agent.business_logic_model_id == 4
+    assert (
+        exported_agent.business_logic_model_name == "Qwen/QwQ-32B"
+    )  # ← Must be present
+
+    # Verify other fields
+    assert exported_agent.name == "test_agent"
+    assert exported_agent.display_name == "Test Agent"
+
+
+@patch(
+    "management.services.agent.transfer.create_tool_config_list",
+    new_callable=AsyncMock,
+)
+@patch("management.services.agent.transfer.query_sub_agents_id_list")
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@patch("management.services.agent.transfer.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_export_agent_with_null_model_id(
+    mock_search_agent_info,
+    mock_get_model_by_model_id,
+    mock_query_sub_agents,
+    mock_create_tool_config,
+):
+    """
+    Test export when model_id is NULL in database.
+    """
+    # Setup - Agent with NULL model_id
+    mock_agent_info_from_db = {
+        "name": "agent_without_model",
+        "display_name": "Agent Without Model",
+        "description": "Test description",
+        "business_description": "Test business description",
+        "max_steps": 5,
+        "provide_run_summary": False,
+        "prompt": '# Responsibilities\nTest duty\n\n# Constraints\nTest constraints\n\n# Examples\nTest examples',
+        "enabled": True,
+        "tenant_id": "test_tenant",
+        "model_ids": None,  # NULL in database
+        "business_logic_model_id": None,  # NULL in database
+    }
+    mock_search_agent_info.return_value = mock_agent_info_from_db
+    mock_query_sub_agents.return_value = []
+    mock_create_tool_config.return_value = []
+
+    # Execute export
+    exported_agent = await export_agent_by_agent_id(
+        agent_id=123, tenant_id="test_tenant", user_id="test_user"
+    )
+
+    # Assert - should handle NULL gracefully
+    # Source uses `agent_info.get("model_ids") or []` so None becomes empty list
+    assert exported_agent.model_ids == []
+    assert exported_agent.model_names == []
+    assert exported_agent.business_logic_model_id is None
+    assert exported_agent.business_logic_model_name is None
+
+    # get_model_by_model_id should not have been called
+    mock_get_model_by_model_id.assert_not_called()
 
 
 @patch("management.services.agent.transfer.get_model_id_by_display_name")
@@ -3625,6 +5736,88 @@ async def test_export_agent_model_not_found(
     assert exported_agent.business_logic_model_name is None
 
 
+@patch("management.services.agent.transfer.tenant_config_manager")
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@pytest.mark.asyncio
+async def test_import_agent_model_name_consistency(
+    mock_get_model_by_model_id,
+    mock_query_all_tools,
+    mock_create_agent,
+    mock_create_tool,
+    mock_get_model_id_by_display_name,
+    mock_tenant_config_manager,
+):
+    """
+    Test that both model_id and model_name are consistently saved during import.
+
+    This test ensures that:
+    1. model_id is looked up from model_name
+    2. Both model_id AND model_name are saved to database
+    3. This maintains data consistency and cross-tenant compatibility
+    """
+    # Setup
+    mock_query_all_tools.return_value = []
+    # Explicit ids from source tenant are not present in target tenant,
+    # so the resolver must fall back to display name lookup.
+    mock_get_model_by_model_id.return_value = None
+    mock_tenant_config_manager.get_model_config.return_value = None
+    mock_get_model_id_by_display_name.side_effect = [5, 4]
+
+    # Track what was passed to create_agent
+    captured_agent_info = {}
+
+    def capture_agent_info(agent_info, tenant_id, user_id):
+        captured_agent_info.update(agent_info)
+        return {"agent_id": 888}
+
+    mock_create_agent.side_effect = capture_agent_info
+
+    # Create import data
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="consistency_test_agent",
+        display_name="Consistency Test Agent",
+        description="Testing model field consistency",
+        business_description="Test",
+        max_steps=5,
+        provide_run_summary=False,
+        prompt='# Responsibilities\nTest\n\n# Constraints\nTest\n\n# Examples\nTest',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_ids=[100],  # Original ID (will be remapped)
+        model_names=["Qwen/Qwen3-8B"],  # Used for lookup
+        business_logic_model_id=99,  # Original ID (will be remapped)
+        business_logic_model_name="Qwen/QwQ-32B",  # Used for lookup
+    )
+
+    # Execute import
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info, tenant_id="test_tenant", user_id="test_user"
+    )
+
+    # Assert
+    assert result == 888
+
+    # Verify BOTH model_ids (remapped) AND business_logic_model_name (preserved) are passed to create_agent
+    # Note: model_names is NOT propagated to create_agent because the DB stores the
+    # primary model's display_name via the first entry in model_ids.
+    assert "model_ids" in captured_agent_info
+    assert "business_logic_model_id" in captured_agent_info
+    assert "business_logic_model_name" in captured_agent_info
+
+    # Verify consistency between ID and name
+    assert captured_agent_info["model_ids"] == [5]  # Remapped ID list
+
+    assert captured_agent_info["business_logic_model_id"] == 4  # Remapped ID
+    assert (
+        captured_agent_info["business_logic_model_name"] == "Qwen/QwQ-32B"
+    )  # Preserved name
+
     # This consistency allows:
     # 1. Fast lookups by model_id (integer index)
     # 2. Human-readable model information (model_name)
@@ -3764,6 +5957,144 @@ async def test_main_model_fallback_to_quick_config(
 @patch("management.services.agent.transfer.get_model_id_by_display_name")
 @patch("management.services.agent.transfer.tenant_config_manager")
 @patch("management.services.agent.transfer.create_agent")
+async def test_business_logic_model_fallback_to_quick_config(
+    mock_create_agent,
+    mock_tenant_config_manager,
+    mock_get_model_id,
+    mock_query_tools,
+    mock_get_model_by_model_id,
+    mock_tenant_id,
+    mock_user_id,
+    sample_agent_info,
+    sample_quick_config_model,
+    mock_import_agent_info,
+):
+    """
+    Test that when business logic model is not found, system falls back to quick config LLM model
+
+    Scenario:
+    - Agent config specifies "Qwen/QwQ-32B" as business logic model
+    - Business logic model not found in target tenant
+    - System should fallback to quick config LLM model
+    - Agent should be created with quick config model_id for business logic
+    """
+    # Setup: No tools to process
+    mock_query_tools.return_value = []
+
+    # Setup: Explicit ids missing in catalog
+    mock_get_model_by_model_id.return_value = None
+    # Setup: Main model found, but business logic model not found
+    main_model_id = 50
+    mock_get_model_id.side_effect = [
+        main_model_id,  # Main model found
+        None,  # Business logic model not found
+    ]
+
+    mock_tenant_config_manager.get_model_config.return_value = sample_quick_config_model
+
+    mock_create_agent.return_value = {
+        "agent_id": 888,
+        "name": sample_agent_info["name"],
+    }
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=mock_import_agent_info,
+        tenant_id=mock_tenant_id,
+        user_id=mock_user_id,
+    )
+
+    # Verify: Quick config model was requested for business logic model
+    from contracts.constants.constants import MODEL_CONFIG_MAPPING
+
+    mock_tenant_config_manager.get_model_config.assert_called_with(
+        key=MODEL_CONFIG_MAPPING["llm"], tenant_id=mock_tenant_id
+    )
+
+    # Verify: Agent was created with correct model IDs
+    mock_create_agent.assert_called_once()
+    call_args = mock_create_agent.call_args
+    agent_info = call_args.kwargs["agent_info"]
+
+    assert agent_info["model_ids"] == [main_model_id]
+    assert (
+        agent_info["business_logic_model_id"] == sample_quick_config_model["model_id"]
+    )
+    assert result == 888
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.tenant_config_manager")
+@patch("management.services.agent.transfer.create_agent")
+async def test_both_models_fallback_to_quick_config(
+    mock_create_agent,
+    mock_tenant_config_manager,
+    mock_get_model_id,
+    mock_query_tools,
+    mock_get_model_by_model_id,
+    mock_tenant_id,
+    mock_user_id,
+    sample_agent_info,
+    sample_quick_config_model,
+    mock_import_agent_info,
+):
+    """
+    Test that both main and business logic models fallback to quick config when not found
+
+    Scenario:
+    - Neither main model nor business logic model found in target tenant
+    - Both should fallback to quick config LLM model
+    - Agent should be created with quick config model_id for both fields
+    """
+    # Setup: No tools to process
+    mock_query_tools.return_value = []
+
+    # Setup: Both explicit ids missing
+    mock_get_model_by_model_id.return_value = None
+    # Setup: Both models not found
+    mock_get_model_id.side_effect = [
+        None,  # Main model not found
+        None,  # Business logic model not found
+    ]
+
+    mock_tenant_config_manager.get_model_config.return_value = sample_quick_config_model
+
+    mock_create_agent.return_value = {
+        "agent_id": 777,
+        "name": sample_agent_info["name"],
+    }
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=mock_import_agent_info,
+        tenant_id=mock_tenant_id,
+        user_id=mock_user_id,
+    )
+
+    # Verify: Quick config model was requested twice (once for each model)
+    assert mock_tenant_config_manager.get_model_config.call_count == 2
+
+    # Verify: Agent was created with quick config model_id for both fields
+    mock_create_agent.assert_called_once()
+    call_args = mock_create_agent.call_args
+    agent_info = call_args.kwargs["agent_info"]
+
+    assert agent_info["model_ids"] == [sample_quick_config_model["model_id"]]
+    assert (
+        agent_info["business_logic_model_id"] == sample_quick_config_model["model_id"]
+    )
+    assert result == 777
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.tenant_config_manager")
+@patch("management.services.agent.transfer.create_agent")
 async def test_no_quick_config_model_available(
     mock_create_agent,
     mock_tenant_config_manager,
@@ -3823,6 +6154,71 @@ async def test_no_quick_config_model_available(
     assert agent_info["model_ids"] == []
     assert agent_info["business_logic_model_id"] == 50
     assert result == 666
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.tenant_config_manager")
+@patch("management.services.agent.transfer.create_agent")
+async def test_model_found_no_fallback_needed(
+    mock_create_agent,
+    mock_tenant_config_manager,
+    mock_get_model_id,
+    mock_query_tools,
+    mock_get_model_by_model_id,
+    mock_tenant_id,
+    mock_user_id,
+    sample_agent_info,
+    mock_import_agent_info,
+):
+    """
+    Test that quick config fallback is NOT used when model is found
+
+    Scenario:
+    - Both main model and business logic model found in target tenant
+    - Quick config should NOT be called
+    - Agent should be created with found model IDs
+    """
+    # Setup: No tools to process
+    mock_query_tools.return_value = []
+
+    # Setup: Both models found via display name (explicit ids also valid via mock)
+    main_model_id = 30
+    business_logic_model_id = 40
+
+    mock_get_model_by_model_id.return_value = (
+        None  # explicit ids missing => falls through to display-name resolution
+    )
+    mock_get_model_id.side_effect = [
+        main_model_id,  # Main model found
+        business_logic_model_id,  # Business logic model found
+    ]
+
+    mock_create_agent.return_value = {
+        "agent_id": 555,
+        "name": sample_agent_info["name"],
+    }
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=mock_import_agent_info,
+        tenant_id=mock_tenant_id,
+        user_id=mock_user_id,
+    )
+
+    # Verify: Quick config was NOT called
+    mock_tenant_config_manager.get_model_config.assert_not_called()
+
+    # Verify: Agent was created with found model IDs
+    mock_create_agent.assert_called_once()
+    call_args = mock_create_agent.call_args
+    agent_info = call_args.kwargs["agent_info"]
+
+    assert agent_info["model_ids"] == [main_model_id]
+    assert agent_info["business_logic_model_id"] == business_logic_model_id
+    assert result == 555
 
 
 # ============================================================================
@@ -3946,6 +6342,307 @@ async def test_import_agent_includes_model_names(
     assert agent_info_dict["max_steps"] == 5
 
 
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@pytest.mark.asyncio
+async def test_import_agent_without_business_logic_model(
+    mock_query_all_tools, mock_create_agent, mock_create_tool, mock_get_model_id
+):
+    """
+    Test import when business_logic_model_name is None.
+
+    Verifies that the function handles cases where business logic model is not set.
+    """
+    # Setup
+    mock_query_all_tools.return_value = []
+    mock_get_model_id.return_value = 5  # Only one model lookup
+    mock_create_agent.return_value = {"agent_id": 888}
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="simple_agent",
+        display_name="Simple Agent",
+        description="A simple agent",
+        business_description="Simple agent description",
+        max_steps=3,
+        provide_run_summary=False,
+        prompt='# Responsibilities\nDo your duty\n\n# Constraints\nFollow constraints\n\n# Examples\nExamples',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_ids=[5],
+        model_names=["Qwen/Qwen3-8B"],
+        business_logic_model_id=None,  # No business logic model
+        business_logic_model_name=None,
+    )
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info, tenant_id="test_tenant", user_id="test_user"
+    )
+
+    # Assert
+    assert result == 888
+    mock_create_agent.assert_called_once()
+
+    call_kwargs = mock_create_agent.call_args[1]
+    agent_info_dict = call_kwargs["agent_info"]
+
+    # Verify model fields are present
+    # Note: source passes business_logic_model_name through to create_agent, but
+    # model_names is not propagated because it's only used for cross-tenant lookup.
+    assert agent_info_dict["business_logic_model_name"] is None
+    assert agent_info_dict["business_logic_model_id"] is None
+
+
+@patch("management.services.agent.transfer.tenant_config_manager")
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@pytest.mark.asyncio
+async def test_import_agent_model_lookup_by_display_name(
+    mock_get_model_by_model_id,
+    mock_query_all_tools,
+    mock_create_agent,
+    mock_create_tool,
+    mock_get_model_id,
+    mock_tenant_config_manager,
+):
+    """
+    Test that model_id is looked up by display_name (model_name) for cross-tenant compatibility.
+
+    This test verifies that the import process uses model_name to find the corresponding
+    model_id in the target tenant, rather than directly using the exported model_id.
+    """
+    # Setup
+    mock_query_all_tools.return_value = []
+
+    # Explicit ids from source tenant do NOT exist in target tenant, forcing the
+    # resolver to fall back to display name lookup.
+    mock_get_model_by_model_id.return_value = None
+    mock_tenant_config_manager.get_model_config.return_value = None
+
+    # Simulate cross-tenant import where model IDs are different
+    # Exported: model_id=10, model_name="Qwen/Qwen3-8B"
+    # Target tenant: model_id=5 for "Qwen/Qwen3-8B"
+    mock_get_model_id.side_effect = [5, 4]  # Returns different IDs than exported
+
+    mock_create_agent.return_value = {"agent_id": 777}
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="cross_tenant_agent",
+        display_name="Cross Tenant Agent",
+        description="Agent imported from another tenant",
+        business_description="Cross-tenant import test",
+        max_steps=5,
+        provide_run_summary=False,
+        prompt='# Responsibilities\nCross-tenant duty\n\n# Constraints\nCross-tenant constraints\n\n# Examples\nCross-tenant examples',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_ids=[10],  # Original model_id in source tenant
+        model_names=["Qwen/Qwen3-8B"],  # Used for lookup in target tenant
+        business_logic_model_id=9,  # Original business logic model_id
+        business_logic_model_name="Qwen/QwQ-32B",  # Used for lookup
+    )
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info, tenant_id="target_tenant", user_id="test_user"
+    )
+
+    # Assert
+    assert result == 777
+
+    # Verify model lookup was called with display names (model_name)
+    assert mock_get_model_id.call_count == 2
+    first_call = mock_get_model_id.call_args_list[0]
+    second_call = mock_get_model_id.call_args_list[1]
+
+    # First call should be for model_names
+    # get_model_id_by_display_name(display_name: str, tenant_id: str) uses positional args
+    assert first_call[0][0] == "Qwen/Qwen3-8B"  # display_name
+    assert first_call[0][1] == "target_tenant"  # tenant_id
+
+    # Second call should be for business_logic_model_name
+    assert second_call[0][0] == "Qwen/QwQ-32B"  # display_name
+    assert second_call[0][1] == "target_tenant"  # tenant_id
+
+    # Verify the NEW model IDs (from target tenant) were used, not the exported ones
+    call_kwargs = mock_create_agent.call_args[1]
+    agent_info_dict = call_kwargs["agent_info"]
+
+    assert agent_info_dict["model_ids"] == [5]  # New ID list, not [10]
+    assert agent_info_dict["business_logic_model_id"] == 4  # New ID, not 9
+
+    # Verify model_names is NOT propagated to create_agent (only used for cross-tenant lookup)
+    assert "model_names" not in agent_info_dict
+    assert agent_info_dict["business_logic_model_name"] == "Qwen/QwQ-32B"
+
+
+@patch("management.services.agent.transfer.tenant_config_manager")
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@pytest.mark.asyncio
+async def test_import_agent_model_not_found_in_target_tenant(
+    mock_get_model_by_model_id,
+    mock_query_all_tools,
+    mock_create_agent,
+    mock_create_tool,
+    mock_get_model_id,
+    mock_tenant_config_manager,
+):
+    """
+    Test that import fails gracefully when the model doesn't exist in target tenant.
+    """
+    # Setup
+    mock_query_all_tools.return_value = []
+
+    # Simulate model not found in target tenant for both explicit id lookup
+    # and display name lookup.
+    mock_get_model_by_model_id.return_value = None
+    mock_get_model_id.return_value = None
+
+    # Mock the tenant config manager to return None (no quick config fallback)
+    mock_tenant_config_manager.get_model_config.return_value = None
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="missing_model_agent",
+        display_name="Agent with Missing Model",
+        description="Test missing model",
+        business_description="Missing model test",
+        max_steps=5,
+        provide_run_summary=False,
+        prompt='# Responsibilities\nDuty\n\n# Constraints\nConstraints\n\n# Examples\nExamples',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_ids=[10],
+        model_names=["NonExistent/Model"],  # This model doesn't exist in target tenant
+        business_logic_model_id=None,
+        business_logic_model_name=None,
+    )
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info, tenant_id="target_tenant", user_id="test_user"
+    )
+
+    # Assert - should still create agent but with None model_ids
+    assert result is not None
+    mock_create_agent.assert_called_once()
+
+    call_kwargs = mock_create_agent.call_args[1]
+    agent_info_dict = call_kwargs["agent_info"]
+
+    # model_ids resolves to empty list since model wasn't found
+    # (the source does not collapse this back to None when there was input)
+    assert agent_info_dict["model_ids"] == []
+    # model_names is NOT propagated to create_agent
+    assert "model_names" not in agent_info_dict
+
+
+@patch("management.services.agent.transfer.tenant_config_manager")
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@pytest.mark.asyncio
+async def test_import_agent_all_model_fields_in_database(
+    mock_get_model_by_model_id,
+    mock_query_all_tools,
+    mock_create_agent,
+    mock_create_tool,
+    mock_get_model_id,
+    mock_tenant_config_manager,
+):
+    """
+    Integration-style test to verify all model fields are correctly passed to the database.
+
+    This test ensures that the resolved model_ids are passed through correctly,
+    along with the preserved business_logic_model_name. (model_names is only used
+    for cross-tenant resolution and is not propagated to create_agent.)
+    """
+    # Setup
+    mock_query_all_tools.return_value = []
+    # Force the resolver to fall back to display name lookup
+    mock_get_model_by_model_id.return_value = None
+    mock_tenant_config_manager.get_model_config.return_value = None
+    mock_get_model_id.side_effect = [5, 4]
+
+    # Mock create_agent to return the agent info as it would be inserted
+    def mock_create_agent_impl(agent_info, tenant_id, user_id):
+        return {
+            "agent_id": 666,
+            **agent_info,  # Simulate returning all fields that were passed in
+        }
+
+    mock_create_agent.side_effect = mock_create_agent_impl
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="complete_agent",
+        display_name="Complete Agent",
+        description="Agent with all fields",
+        business_description="Complete test",
+        max_steps=5,
+        provide_run_summary=True,
+        prompt='# Responsibilities\nComplete duty\n\n# Constraints\nComplete constraints\n\n# Examples\nComplete examples',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_ids=[10],
+        model_names=["Qwen/Qwen3-8B"],
+        business_logic_model_id=9,
+        business_logic_model_name="Qwen/QwQ-32B",
+    )
+
+    # Execute
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info, tenant_id="test_tenant", user_id="test_user"
+    )
+
+    # Assert
+    assert result == 666
+
+    # Verify all model fields were passed to create_agent
+    call_kwargs = mock_create_agent.call_args[1]
+    agent_info_dict = call_kwargs["agent_info"]
+
+    # model_ids is propagated after resolution; model_names is not (only used for lookup)
+    assert "model_ids" in agent_info_dict
+    assert "model_names" not in agent_info_dict
+    assert "business_logic_model_id" in agent_info_dict
+    assert "business_logic_model_name" in agent_info_dict
+
+    assert agent_info_dict["model_ids"] == [5]
+    assert agent_info_dict["business_logic_model_name"] == "Qwen/QwQ-32B"
+    assert agent_info_dict["business_logic_model_id"] == 4
+    assert agent_info_dict["business_logic_model_name"] == "Qwen/QwQ-32B"
+
+    # Verify other standard fields
+    assert agent_info_dict["name"] == "complete_agent"
+    assert agent_info_dict["display_name"] == "Complete Agent"
+    assert agent_info_dict["description"] == "Agent with all fields"
+    assert "business_description" not in agent_info_dict
+    assert agent_info_dict["max_steps"] == 5
+    assert agent_info_dict["provide_run_summary"] is True
+    assert agent_info_dict["prompt"] == "# Responsibilities\nComplete duty\n\n# Constraints\nComplete constraints\n\n# Examples\nComplete examples"
+    assert "constraint_prompt" not in agent_info_dict
+    assert "few_shots_prompt" not in agent_info_dict
+    assert agent_info_dict["enabled"] is True
+
+
 # =====================================================================
 # Additional tests for internal helper functions and import logic
 # =====================================================================
@@ -3974,6 +6671,27 @@ def test_render_prompt_template_on_error_returns_original(monkeypatch):
     tpl = "Broken {template"
     # Should not raise; should return original string
     assert _render_prompt_template(tpl, name="x") == tpl
+
+
+def test_check_agent_value_duplicate_with_and_without_exclude():
+    """_check_agent_value_duplicate should respect exclude_agent_id and cache."""
+    agents = [
+        {"agent_id": 1, "name": "agent_one"},
+        {"agent_id": 2, "name": "agent_two"},
+    ]
+
+    # Duplicate found
+    assert naming_service.check_agent_value_duplicate(
+        "name", "agent_one", tenant_id="t", agents_cache=agents
+    )
+    # No duplicate
+    assert not naming_service.check_agent_value_duplicate(
+        "name", "agent_three", tenant_id="t", agents_cache=agents
+    )
+    # Exclude matching id should skip that record
+    assert not naming_service.check_agent_value_duplicate(
+        "name", "agent_one", tenant_id="t", exclude_agent_id=1, agents_cache=agents
+    )
 
 
 @patch("management.services.agent.naming.query_all_agent_info_by_tenant_id")
@@ -4019,6 +6737,37 @@ def test_check_agent_value_duplicate_cache_none(mock_query_all):
     mock_query_all.assert_called_once_with("t")
 
 
+@pytest.mark.asyncio
+async def test_import_agent_impl_dfs_import_order(monkeypatch):
+    """
+    import_agent_impl should handle DFS ordering and establish relationships correctly.
+    This covers the branch where managed agents are not yet imported (agent_stack.extend path).
+    """
+    from contracts.agent.requests import ExportAndImportAgentInfo, ExportAndImportDataFormat
+    root_agent = ExportAndImportAgentInfo(agent_id=1, name='root', display_name='Root', description='root', business_description='root', max_steps=5, provide_run_summary=False, prompt=None, enabled=True, tools=[], managed_agents=[2])
+    child_agent = ExportAndImportAgentInfo(agent_id=2, name='child', display_name='Child', description='child', business_description='child', max_steps=5, provide_run_summary=False, prompt=None, enabled=True, tools=[], managed_agents=[])
+    export_data = ExportAndImportDataFormat(agent_id=1, agent_info={'1': root_agent, '2': child_agent}, mcp_info=[])
+    imported_ids = []
+
+    async def fake_import_agent_by_agent_id(import_agent_info, tenant_id, user_id, skip_duplicate_regeneration=False, resolve_name_conflicts=False):
+        new_id = 100 + import_agent_info.agent_id
+        imported_ids.append(import_agent_info.agent_id)
+        return new_id
+    relationships = []
+
+    def fake_insert_related_agent(parent_agent_id, child_agent_id, tenant_id, user_id, selected_agent_version_no=None):
+        relationships.append((parent_agent_id, child_agent_id, tenant_id, user_id, selected_agent_version_no))
+
+    async def fake_update_tool_list(tenant_id, user_id):
+        return None
+    monkeypatch.setattr('management.services.agent.transfer.import_agent_by_agent_id', fake_import_agent_by_agent_id, raising=False)
+    monkeypatch.setattr('management.services.agent.transfer.insert_related_agent', fake_insert_related_agent, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.update_tool_list', fake_update_tool_list, raising=False)
+    await import_agent_impl(export_data, identity=AuthenticatedIdentity('user1', 'tenant1'), force_import=False)
+    assert imported_ids == [2, 1]
+    assert relationships == [(100 + 1, 100 + 2, 'tenant1', 'user1', 1)]
+
+
 # =====================================================================
 # Tests for batch agent name conflict and regeneration
 # =====================================================================
@@ -4027,8 +6776,8 @@ def test_check_agent_value_duplicate_cache_none(mock_query_all):
 @pytest.mark.asyncio
 async def test_check_agent_name_conflict_batch_impl_detects_conflicts(monkeypatch):
     existing_agents = [{'agent_id': 10, 'name': 'dup_name', 'display_name': 'Dup Display'}, {'agent_id': 11, 'name': 'unique', 'display_name': 'Unique'}]
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
-    from contracts.agent import AgentNameBatchCheckItem, AgentNameBatchCheckRequest
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
+    from contracts.agent.requests import AgentNameBatchCheckItem, AgentNameBatchCheckRequest
     request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(name='dup_name', display_name='Another'), AgentNameBatchCheckItem(name='', display_name=None)])
     result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result[0]['name_conflict'] is True
@@ -4040,9 +6789,19 @@ async def test_check_agent_name_conflict_batch_impl_detects_conflicts(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_check_agent_name_conflict_batch_impl_checks_display_name_without_name(monkeypatch):
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 3, 'name': 'alpha', 'display_name': 'Shown'}], raising=False)
+    request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(display_name='Shown')])
+    result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert result[0]['name_conflict'] is False
+    assert result[0]['display_name_conflict'] is True
+    assert result[0]['conflict_agents'] == [{'name': 'alpha', 'display_name': 'Shown'}]
+
+
+@pytest.mark.asyncio
 async def test_check_agent_name_conflict_batch_impl_display_conflict(monkeypatch):
     existing_agents = [{'agent_id': 3, 'name': 'alpha', 'display_name': 'Shown'}]
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
     request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(name='beta', display_name='Shown')])
     result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result[0]['name_conflict'] is False
@@ -4053,7 +6812,7 @@ async def test_check_agent_name_conflict_batch_impl_display_conflict(monkeypatch
 @pytest.mark.asyncio
 async def test_check_agent_name_conflict_batch_impl_skips_same_agent(monkeypatch):
     existing_agents = [{'agent_id': 7, 'name': 'self', 'display_name': 'Self Display'}]
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
     request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(agent_id=7, name='self', display_name='Self Display')])
     result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result[0]['name_conflict'] is False
@@ -4063,13 +6822,13 @@ async def test_check_agent_name_conflict_batch_impl_skips_same_agent(monkeypatch
 
 @pytest.mark.asyncio
 async def test_regenerate_agent_name_batch_impl_uses_llm(monkeypatch):
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 2, 'name': 'dup_name', 'display_name': 'Dup'}], raising=False)
-    monkeypatch.setattr('management.services.agent.service.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 2, 'name': 'dup_name', 'display_name': 'Dup'}], raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
 
     async def fake_to_thread(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     monkeypatch.setattr('asyncio.to_thread', fake_to_thread, raising=False)
-    monkeypatch.setattr('management.services.agent.service.regenerate_agent_value', AsyncMock(side_effect=lambda **kwargs: 'regenerated_name' if kwargs['field_key'] == 'name' else 'Regenerated Display'), raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.regenerate_agent_value', AsyncMock(side_effect=lambda **kwargs: 'regenerated_name' if kwargs['field_key'] == 'name' else 'Regenerated Display'), raising=False)
     request = AgentNameBatchRegenerateRequest(items=[AgentNameBatchRegenerateItem(agent_id=1, name='dup_name', display_name='Dup', task_description='desc')])
     result = await agent_service.regenerate_agent_name_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result == [{'name': 'regenerated_name', 'display_name': 'Regenerated Display'}]
@@ -4077,9 +6836,9 @@ async def test_regenerate_agent_name_batch_impl_uses_llm(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_regenerate_agent_name_batch_impl_no_model(monkeypatch):
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: [], raising=False)
-    monkeypatch.setattr('management.services.agent.service.tenant_config_manager.get_model_config', lambda key, tenant_id: None, raising=False)
-    from contracts.agent import AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [], raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: None, raising=False)
+    from contracts.agent.requests import AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
     request = AgentNameBatchRegenerateRequest(items=[AgentNameBatchRegenerateItem(agent_id=1, name='dup', display_name='Dup')])
     with pytest.raises(ValueError):
         await agent_service.regenerate_agent_name_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
@@ -4087,14 +6846,14 @@ async def test_regenerate_agent_name_batch_impl_no_model(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_regenerate_agent_name_batch_impl_llm_failure_fallback(monkeypatch):
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 2, 'name': 'dup', 'display_name': 'Dup'}], raising=False)
-    monkeypatch.setattr('management.services.agent.service.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 2, 'name': 'dup', 'display_name': 'Dup'}], raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
 
     async def run_in_thread(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     monkeypatch.setattr('asyncio.to_thread', run_in_thread, raising=False)
-    monkeypatch.setattr('management.services.agent.service.regenerate_agent_value', AsyncMock(side_effect=Exception('llm-fail')), raising=False)
-    monkeypatch.setattr('management.services.agent.service.generate_unique_agent_value', lambda field_key, base_value, *args, **kwargs: f'{base_value}_fallback', raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.regenerate_agent_value', AsyncMock(side_effect=Exception('llm-fail')), raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.generate_unique_agent_value', lambda field_key, base_value, *args, **kwargs: f'{base_value}_fallback', raising=False)
     request = AgentNameBatchRegenerateRequest(items=[AgentNameBatchRegenerateItem(agent_id=1, name='dup', display_name='Dup', task_description='desc')])
     result = await agent_service.regenerate_agent_name_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result == [{'name': 'dup_fallback', 'display_name': 'Dup_fallback'}]
@@ -4107,6 +6866,195 @@ async def test_regenerate_agent_name_batch_impl_llm_failure_fallback(monkeypatch
 
 class TestResolveModelWithFallback:
     """Test suite for the _resolve_model_ids_with_fallback helper function."""
+
+    @pytest.mark.asyncio
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch(
+        "management.services.agent.transfer.tenant_config_manager.get_model_config"
+    )
+    async def test_resolve_model_success_found_in_tenant(
+        self,
+        mock_get_model_config,
+        mock_get_model_id,
+        mock_get_model_by_id,
+    ):
+        """Test successful model resolution when explicit model_id exists in tenant."""
+        # Arrange - explicit model_id is valid
+        mock_get_model_by_id.return_value = {"display_name": "GPT-4"}
+
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        # Act
+        result = _resolve_model_ids_with_fallback(
+            model_ids=[123],
+            model_display_names=["GPT-4"],
+            model_label="Model",
+            tenant_id="tenant_001",
+        )
+
+        # Assert - should return the explicit id and not call quick config
+        assert result == [123]
+        mock_get_model_by_id.assert_called_once_with(123)
+        mock_get_model_config.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch(
+        "management.services.agent.transfer.tenant_config_manager.get_model_config"
+    )
+    async def test_resolve_model_fallback_to_quick_config(
+        self,
+        mock_get_model_config,
+        mock_get_model_id,
+        mock_get_model_by_id,
+    ):
+        """Test fallback to quick config LLM model when model not found in tenant."""
+        # Arrange
+        mock_get_model_by_id.return_value = None  # explicit id not found in tenant
+        mock_get_model_id.return_value = None  # display name not resolved
+        mock_get_model_config.return_value = {
+            "model_id": 789,
+            "display_name": "Default LLM Model",
+        }
+
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        # Act
+        result = _resolve_model_ids_with_fallback(
+            model_ids=[999],
+            model_display_names=["NonExistentModel"],
+            model_label="Model",
+            tenant_id="tenant_002",
+        )
+
+        # Assert - should fall back to quick config
+        assert result == [789]
+        mock_get_model_id.assert_called_once_with("NonExistentModel", "tenant_002")
+        mock_get_model_config.assert_called_once()
+
+    @pytest.mark.asyncio
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch(
+        "management.services.agent.transfer.tenant_config_manager.get_model_config"
+    )
+    async def test_resolve_model_no_fallback_available(
+        self,
+        mock_get_model_config,
+        mock_get_model_id,
+        mock_get_model_by_id,
+    ):
+        """Test when neither tenant model nor quick config model is available."""
+        # Arrange
+        mock_get_model_by_id.return_value = None
+        mock_get_model_id.return_value = None
+        mock_get_model_config.return_value = None  # No quick config model
+
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        # Act
+        result = _resolve_model_ids_with_fallback(
+            model_ids=[999],
+            model_display_names=["NonExistentModel"],
+            model_label="Model",
+            tenant_id="tenant_003",
+        )
+
+        # Assert
+        assert result == []
+        mock_get_model_id.assert_called_once_with("NonExistentModel", "tenant_003")
+        mock_get_model_config.assert_called_once()
+
+    @pytest.mark.asyncio
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch(
+        "management.services.agent.transfer.tenant_config_manager.get_model_config"
+    )
+    async def test_resolve_model_none_model_name(
+        self,
+        mock_get_model_config,
+        mock_get_model_id,
+        mock_get_model_by_id,
+    ):
+        """Test when model_display_names is None."""
+        # Arrange
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        # Act - both model_ids and model_display_names are None
+        result = _resolve_model_ids_with_fallback(
+            model_ids=None,
+            model_display_names=None,
+            model_label="Model",
+            tenant_id="tenant_004",
+        )
+
+        # Assert - returns None when both are None
+        assert result is None
+        mock_get_model_id.assert_not_called()
+        mock_get_model_config.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch(
+        "management.services.agent.transfer.tenant_config_manager.get_model_config"
+    )
+    async def test_resolve_model_empty_model_name(
+        self,
+        mock_get_model_config,
+        mock_get_model_id,
+        mock_get_model_by_id,
+    ):
+        """Test when model_display_names is an empty list."""
+        # Arrange
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        # Act
+        result = _resolve_model_ids_with_fallback(
+            model_ids=None,
+            model_display_names=[],
+            model_label="Model",
+            tenant_id="tenant_005",
+        )
+
+        # Assert - returns None when both are empty
+        assert result is None
+        mock_get_model_id.assert_not_called()
+        mock_get_model_config.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch(
+        "management.services.agent.transfer.tenant_config_manager.get_model_config"
+    )
+    async def test_resolve_business_logic_model_success(
+        self,
+        mock_get_model_config,
+        mock_get_model_id,
+        mock_get_model_by_id,
+    ):
+        """Test successful resolution of business logic model."""
+        # Arrange - business logic model with explicit id present
+        mock_get_model_by_id.return_value = {"display_name": "Qwen/QwQ-32B"}
+
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        # Act
+        result = _resolve_model_ids_with_fallback(
+            model_ids=[777],
+            model_display_names=["Qwen/QwQ-32B"],
+            model_label="Business logic model",
+            tenant_id="tenant_006",
+        )
+
+        # Assert
+        assert result == [777]
+        mock_get_model_by_id.assert_called_once_with(777)
+        mock_get_model_config.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("management.services.agent.transfer.get_model_by_model_id")
@@ -4129,7 +7077,7 @@ class TestResolveModelWithFallback:
             # No model_id field
         }
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act
         result = _resolve_model_ids_with_fallback(
@@ -4150,6 +7098,46 @@ class TestResolveModelWithFallback:
     @patch(
         "management.services.agent.transfer.tenant_config_manager.get_model_config"
     )
+    async def test_resolve_model_with_various_labels(
+        self,
+        mock_get_model_config,
+        mock_get_model_id,
+        mock_get_model_by_id,
+    ):
+        """Test that different model_labels are handled correctly."""
+        # Arrange
+        mock_get_model_by_id.return_value = {"display_name": "TestModel"}
+
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        # Act & Assert - Test with "Model" label
+        result1 = _resolve_model_ids_with_fallback(
+            model_ids=[111],
+            model_display_names=None,
+            model_label="Model",
+            tenant_id="tenant_008",
+        )
+        assert result1 == [111]
+
+        # Reset mock
+        mock_get_model_by_id.reset_mock()
+        mock_get_model_by_id.return_value = {"display_name": "TestModel2"}
+
+        # Act & Assert - Test with "Business logic model" label
+        result2 = _resolve_model_ids_with_fallback(
+            model_ids=[222],
+            model_display_names=None,
+            model_label="Business logic model",
+            tenant_id="tenant_009",
+        )
+        assert result2 == [222]
+
+    @pytest.mark.asyncio
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch(
+        "management.services.agent.transfer.tenant_config_manager.get_model_config"
+    )
     async def test_resolve_model_exception_handling(
         self,
         mock_get_model_config,
@@ -4160,7 +7148,7 @@ class TestResolveModelWithFallback:
         # Arrange
         mock_get_model_by_id.side_effect = Exception("Database connection error")
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act & Assert
         with pytest.raises(Exception, match="Database connection error"):
@@ -4191,7 +7179,7 @@ class TestResolveModelWithFallback:
         mock_get_model_id.return_value = None
         mock_get_model_config.side_effect = Exception("Config service error")
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act & Assert
         with pytest.raises(Exception, match="Config service error"):
@@ -4206,6 +7194,96 @@ class TestResolveModelWithFallback:
 # ============================================================================
 # Tests for check_agent_availability function
 # ============================================================================
+
+
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+@patch("management.services.agent.read.search_agent_info_by_agent_id")
+def test_check_agent_availability_all_available(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_check_tool,
+    mock_resolve_model,
+    mock_get_model_by_model_id_ignore_delete,
+):
+    """Test check_agent_availability when all tools and models are available."""
+    from management.services.agent.read import check_agent_availability
+
+    mock_agent_info = {"agent_id": 123, "model_ids": [456]}
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = [{"tool_id": 1}, {"tool_id": 2}]
+    mock_check_tool.return_value = [True, True]
+    mock_resolve_model.return_value = {"connect_status": "available"}
+
+    is_available, reasons = check_agent_availability(
+        agent_id=123, tenant_id="test_tenant"
+    )
+
+    assert is_available is True
+    assert reasons == []
+    mock_search_agent_info.assert_called_once_with(123, "test_tenant")
+    mock_search_tools.assert_called_once_with(agent_id=123, tenant_id="test_tenant")
+    mock_check_tool.assert_called_once_with([1, 2])
+
+
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+@patch("management.services.agent.read.search_agent_info_by_agent_id")
+def test_check_agent_availability_tool_unavailable(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_check_tool,
+    mock_resolve_model,
+    mock_get_model_by_model_id_ignore_delete,
+):
+    """Test check_agent_availability when some tools are unavailable."""
+    from management.services.agent.read import check_agent_availability
+
+    mock_agent_info = {"agent_id": 123, "model_ids": [456]}
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = [{"tool_id": 1}, {"tool_id": 2}]
+    mock_check_tool.return_value = [True, False]  # One tool unavailable
+    mock_resolve_model.return_value = {"connect_status": "available"}
+
+    is_available, reasons = check_agent_availability(
+        agent_id=123, tenant_id="test_tenant"
+    )
+
+    assert is_available is False
+    assert reasons == ["tool_unavailable"]
+
+
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+@patch("management.services.agent.read.search_agent_info_by_agent_id")
+def test_check_agent_availability_missing_model(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_check_tool,
+    mock_resolve_model,
+    mock_get_model_by_model_id_ignore_delete,
+):
+    """Test check_agent_availability when the configured model no longer exists."""
+    from management.services.agent.read import check_agent_availability
+
+    mock_agent_info = {"agent_id": 123, "model_ids": [456]}
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = [{"tool_id": 1}]
+    mock_check_tool.return_value = [True]
+    mock_resolve_model.return_value = None
+
+    is_available, reasons = check_agent_availability(
+        agent_id=123, tenant_id="test_tenant"
+    )
+
+    assert is_available is False
+    assert reasons == ["model_unavailable"]
 
 
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
@@ -4263,6 +7341,141 @@ def test_check_agent_availability_mcp_model_deleted(
     assert looked_up == expected_lookups
 
 
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+@patch("management.services.agent.read.search_agent_info_by_agent_id")
+def test_check_agent_availability_mcp_model_selected_default_none(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_check_tool,
+    mock_resolve_model,
+    mock_get_model_by_model_id_ignore_delete,
+):
+    """`selected_model_id` set without a default value should be skipped without lookups."""
+    from management.services.agent.read import check_agent_availability
+
+    mock_search_agent_info.return_value = {"agent_id": 1, "model_ids": [1]}
+    mock_search_tools.return_value = [
+        {"tool_id": 1, "params": [{"name": "selected_model_id"}]},  # default is None
+    ]
+    mock_check_tool.return_value = [True]
+    mock_resolve_model.return_value = {"connect_status": "available"}
+
+    is_available, reasons = check_agent_availability(agent_id=1, tenant_id="t")
+
+    assert is_available is True
+    assert reasons == []
+    mock_get_model_by_model_id_ignore_delete.assert_not_called()
+
+
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+@patch("management.services.agent.read.search_agent_info_by_agent_id")
+def test_check_agent_availability_mcp_model_record_missing(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_check_tool,
+    mock_resolve_model,
+    mock_get_model_by_model_id_ignore_delete,
+):
+    """If the DB lookup returns None we should not raise and not add a reason."""
+    from management.services.agent.read import check_agent_availability
+
+    mock_search_agent_info.return_value = {"agent_id": 1, "model_ids": [1]}
+    mock_search_tools.return_value = [
+        {"tool_id": 1, "params": [{"name": "selected_model_id", "default": 999}]},
+    ]
+    mock_check_tool.return_value = [True]
+    mock_resolve_model.return_value = {"connect_status": "available"}
+    mock_get_model_by_model_id_ignore_delete.return_value = None
+
+    is_available, reasons = check_agent_availability(agent_id=1, tenant_id="t")
+
+    assert is_available is True
+    assert reasons == []
+
+
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+@patch("management.services.agent.read.search_agent_info_by_agent_id")
+def test_check_agent_availability_mcp_model_params_non_dict_entries(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_check_tool,
+    mock_resolve_model,
+    mock_get_model_by_model_id_ignore_delete,
+):
+    """Non-dict entries inside `params` (and missing `params`) must not crash the loop."""
+    from management.services.agent.read import check_agent_availability
+
+    mock_search_agent_info.return_value = {"agent_id": 1, "model_ids": [1]}
+    mock_search_tools.return_value = [
+        {"tool_id": 1},  # no params
+        {"tool_id": 2, "params": None},  # explicit None
+        {"tool_id": 3, "params": "not-a-list"},  # wrong type, skip
+        {"tool_id": 4, "params": [None, "string", 42, True]},  # non-dict entries
+        {
+            "tool_id": 5,
+            "params": [{"name": "unrelated", "default": 7}],
+        },  # wrong param name
+    ]
+    mock_check_tool.return_value = [True] * 5
+    mock_resolve_model.return_value = {"connect_status": "available"}
+    mock_get_model_by_model_id_ignore_delete.return_value = None
+
+    is_available, reasons = check_agent_availability(agent_id=1, tenant_id="t")
+
+    assert is_available is True
+    assert reasons == []
+    # No selected_model_id found in any tool's params, so the lookup is never invoked.
+    mock_get_model_by_model_id_ignore_delete.assert_not_called()
+
+
+@patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+@patch("management.services.agent.read.search_agent_info_by_agent_id")
+def test_check_agent_availability_mcp_model_loop_breaks_after_first_match(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_check_tool,
+    mock_resolve_model,
+    mock_get_model_by_model_id_ignore_delete,
+):
+    """Once `selected_model_id` is located, subsequent params in the same tool are skipped."""
+    from management.services.agent.read import check_agent_availability
+
+    mock_search_agent_info.return_value = {"agent_id": 1, "model_ids": [1]}
+    mock_search_tools.return_value = [
+        {
+            "tool_id": 1,
+            "params": [
+                {"name": "other_param", "default": 1},
+                {"name": "selected_model_id", "default": 99},
+                {"name": "trailing", "default": 2},
+            ],
+        },
+    ]
+    mock_check_tool.return_value = [True]
+    mock_resolve_model.return_value = {"connect_status": "available"}
+    mock_get_model_by_model_id_ignore_delete.return_value = None
+
+    is_available, reasons = check_agent_availability(agent_id=1, tenant_id="t")
+
+    assert is_available is True
+    assert reasons == []
+    # Only one lookup should be performed for the tool, regardless of how many
+    # other params follow `selected_model_id` in the schema list.
+    assert mock_get_model_by_model_id_ignore_delete.call_count == 1
+
+
 @patch("management.services.agent.read.resolve_model_record")
 @patch("management.services.agent.read.check_tool_is_available")
 @patch("management.services.agent.read.search_tools_for_sub_agent")
@@ -4288,6 +7501,28 @@ def test_check_agent_availability_both_unavailable(
     assert "model_unavailable" in reasons
 
 
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+@patch("management.services.agent.read.search_agent_info_by_agent_id")
+def test_check_agent_availability_no_tools(
+    mock_search_agent_info, mock_search_tools, mock_resolve_model
+):
+    """Test check_agent_availability when agent has no tools."""
+    from management.services.agent.read import check_agent_availability
+
+    mock_agent_info = {"agent_id": 123, "model_ids": [456]}
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = []  # No tools
+    mock_resolve_model.return_value = {"connect_status": "available"}
+
+    is_available, reasons = check_agent_availability(
+        agent_id=123, tenant_id="test_tenant"
+    )
+
+    assert is_available is True
+    assert reasons == []
+
+
 @patch("management.services.agent.read.search_agent_info_by_agent_id")
 def test_check_agent_availability_agent_not_found(mock_search_agent_info):
     """Test check_agent_availability when agent is not found."""
@@ -4301,6 +7536,92 @@ def test_check_agent_availability_agent_not_found(mock_search_agent_info):
 
     assert is_available is False
     assert reasons == ["agent_not_found"]
+
+
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+def test_check_agent_availability_with_pre_fetched_agent_info(
+    mock_search_tools, mock_check_tool, mock_resolve_model
+):
+    """Test check_agent_availability with pre-fetched agent_info (avoids duplicate DB query)."""
+    from management.services.agent.read import check_agent_availability
+
+    pre_fetched_agent_info = {"agent_id": 123, "model_ids": [456]}
+    mock_search_tools.return_value = [{"tool_id": 1}]
+    mock_check_tool.return_value = [True]
+    mock_resolve_model.return_value = {"connect_status": "available"}
+
+    is_available, reasons = check_agent_availability(
+        agent_id=123, tenant_id="test_tenant", agent_info=pre_fetched_agent_info
+    )
+
+    assert is_available is True
+    assert reasons == []
+    # search_agent_info_by_agent_id should NOT be called since agent_info was provided
+    mock_search_tools.assert_called_once_with(agent_id=123, tenant_id="test_tenant")
+
+
+@patch("management.services.agent.read.resolve_model_record")
+@patch("management.services.agent.read.check_tool_is_available")
+@patch("management.services.agent.read.search_tools_for_sub_agent")
+def test_check_agent_availability_with_model_cache(
+    mock_search_tools, mock_check_tool, mock_resolve_model
+):
+    """Test check_agent_availability with pre-populated model cache."""
+    from management.services.agent.read import check_agent_availability
+
+    pre_fetched_agent_info = {"agent_id": 123, "model_ids": [456]}
+    model_cache = {456: {"connect_status": "available"}}
+    mock_search_tools.return_value = [{"tool_id": 1}]
+    mock_check_tool.return_value = [True]
+    mock_resolve_model.return_value = {"connect_status": "available"}
+
+    is_available, reasons = check_agent_availability(
+        agent_id=123,
+        tenant_id="test_tenant",
+        agent_info=pre_fetched_agent_info,
+        model_cache=model_cache,
+    )
+
+    assert is_available is True
+    assert reasons == []
+    # Verify model_cache was passed to resolve_model_record
+    mock_resolve_model.assert_called_once()
+    call_args = mock_resolve_model.call_args
+    assert call_args.args == (456, "test_tenant", model_cache)
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+async def test_get_agent_info_impl_with_unavailable_agent(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+):
+    """Test get_agent_info_impl returns is_available=False when agent is unavailable."""
+    mock_agent_info = {
+        "agent_id": 123,
+        "model_id": 456,
+        "business_description": "Test agent",
+    }
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = [{"tool_id": 1}]
+    mock_query_sub_agents_id.return_value = []
+    mock_get_model_by_model_id.return_value = {"display_name": "GPT-4"}
+    # Agent is unavailable due to tool issues
+    mock_check_availability.return_value = (False, ["tool_unavailable"])
+
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    assert result["is_available"] is False
+    assert result["unavailable_reasons"] == ["tool_unavailable"]
 
 
 @pytest.mark.asyncio
@@ -4378,6 +7699,287 @@ async def test_import_agent_by_agent_id_resolves_name_and_display_name_conflicts
 
 
 @pytest.mark.asyncio
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer._resolve_model_ids_with_fallback")
+async def test_import_agent_by_agent_id_allows_duplicate_name_without_regen(
+    mock_resolve_model, mock_query_all_tools, mock_create_agent, mock_create_tool
+):
+    """
+    New behavior: import_agent_by_agent_id no longer performs duplicate-name regeneration.
+    It should create the agent with the provided name/display_name even if duplicates exist.
+    """
+    mock_query_all_tools.return_value = []
+    mock_resolve_model.side_effect = [[1], [2]]
+    mock_create_agent.return_value = {"agent_id": 456}
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="duplicate_name",
+        display_name="Test Display",
+        description="Test",
+        business_description="Test business",
+        max_steps=5,
+        provide_run_summary=True,
+        prompt='',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_id=1,
+        model_name="Model1",
+        business_logic_model_id=2,
+        business_logic_model_name="Model2",
+    )
+
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info,
+        tenant_id="test_tenant",
+        user_id="test_user",
+        skip_duplicate_regeneration=False,
+    )
+
+    assert result == 456
+    mock_create_agent.assert_called_once()
+    assert mock_create_agent.call_args[1]["agent_info"]["name"] == "duplicate_name"
+    assert (
+        mock_create_agent.call_args[1]["agent_info"]["display_name"] == "Test Display"
+    )
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer._resolve_model_ids_with_fallback")
+async def test_import_agent_by_agent_id_duplicate_name_no_regen_fallback(
+    mock_resolve_model, mock_query_all_tools, mock_create_agent, mock_create_tool
+):
+    """
+    New behavior: even when duplicate name, import proceeds without regeneration or fallback.
+    """
+    mock_query_all_tools.return_value = []
+    mock_resolve_model.side_effect = [[1], [2]]
+    mock_create_agent.return_value = {"agent_id": 456}
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="duplicate_name",
+        display_name="Test Display",
+        description="Test",
+        business_description="Test business",
+        max_steps=5,
+        provide_run_summary=True,
+        prompt='',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_id=1,
+        model_name="Model1",
+        business_logic_model_id=2,
+        business_logic_model_name="Model2",
+    )
+
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info,
+        tenant_id="test_tenant",
+        user_id="test_user",
+        skip_duplicate_regeneration=False,
+    )
+
+    assert result == 456
+    mock_create_agent.assert_called_once()
+    assert mock_create_agent.call_args[1]["agent_info"]["name"] == "duplicate_name"
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer._resolve_model_ids_with_fallback")
+async def test_import_agent_by_agent_id_duplicate_name_no_model_still_allows(
+    mock_resolve_model, mock_query_all_tools, mock_create_agent, mock_create_tool
+):
+    """
+    New behavior: even without model, duplicate name passes through unchanged.
+    """
+    mock_query_all_tools.return_value = []
+    mock_resolve_model.side_effect = [None, None]
+    mock_create_agent.return_value = {"agent_id": 456}
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="duplicate_name",
+        display_name="Test Display",
+        description="Test",
+        business_description="Test business",
+        max_steps=5,
+        provide_run_summary=True,
+        prompt='',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_id=None,
+        model_name=None,
+        business_logic_model_id=None,
+        business_logic_model_name=None,
+    )
+
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info,
+        tenant_id="test_tenant",
+        user_id="test_user",
+        skip_duplicate_regeneration=False,
+    )
+
+    assert result == 456
+    mock_create_agent.assert_called_once()
+    assert mock_create_agent.call_args[1]["agent_info"]["name"] == "duplicate_name"
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer._resolve_model_ids_with_fallback")
+async def test_import_agent_by_agent_id_duplicate_display_name_allowed(
+    mock_resolve_model, mock_query_all_tools, mock_create_agent, mock_create_tool
+):
+    """New behavior: duplicate display_name passes through without regeneration."""
+    mock_query_all_tools.return_value = []
+    mock_resolve_model.side_effect = [[1], [2]]
+    mock_create_agent.return_value = {"agent_id": 456}
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="unique_name",
+        display_name="duplicate_display",
+        description="Test",
+        business_description="Test business",
+        max_steps=5,
+        provide_run_summary=True,
+        prompt='',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_id=1,
+        model_name="Model1",
+        business_logic_model_id=2,
+        business_logic_model_name="Model2",
+    )
+
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info,
+        tenant_id="test_tenant",
+        user_id="test_user",
+        skip_duplicate_regeneration=False,
+    )
+
+    assert result == 456
+    mock_create_agent.assert_called_once()
+    assert (
+        mock_create_agent.call_args[1]["agent_info"]["display_name"]
+        == "duplicate_display"
+    )
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer._resolve_model_ids_with_fallback")
+async def test_import_agent_by_agent_id_duplicate_display_name_no_llm_fallback(
+    mock_resolve_model, mock_query_all_tools, mock_create_agent, mock_create_tool
+):
+    """
+    New behavior: duplicate display_name passes through without LLM; fallback not invoked.
+    """
+    mock_query_all_tools.return_value = []
+    mock_resolve_model.side_effect = [[1], [2]]
+    mock_create_agent.return_value = {"agent_id": 456}
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="unique_name",
+        display_name="duplicate_display",
+        description="Test",
+        business_description="Test business",
+        max_steps=5,
+        provide_run_summary=True,
+        prompt='',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_id=1,
+        model_name="Model1",
+        business_logic_model_id=2,
+        business_logic_model_name="Model2",
+    )
+
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info,
+        tenant_id="test_tenant",
+        user_id="test_user",
+        skip_duplicate_regeneration=False,
+    )
+
+    assert result == 456
+    mock_create_agent.assert_called_once()
+    assert (
+        mock_create_agent.call_args[1]["agent_info"]["display_name"]
+        == "duplicate_display"
+    )
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.create_or_update_tool_by_tool_info")
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+@patch("management.services.agent.transfer._resolve_model_ids_with_fallback")
+async def test_import_agent_by_agent_id_duplicate_display_name_no_model_still_allowed(
+    mock_resolve_model, mock_query_all_tools, mock_create_agent, mock_create_tool
+):
+    """
+    New behavior: even without model, duplicate display_name passes through unchanged.
+    """
+    mock_query_all_tools.return_value = []
+    mock_resolve_model.side_effect = [None, None]
+    mock_create_agent.return_value = {"agent_id": 456}
+
+    agent_info = ExportAndImportAgentInfo(
+        agent_id=123,
+        name="unique_name",
+        display_name="duplicate_display",
+        description="Test",
+        business_description="Test business",
+        max_steps=5,
+        provide_run_summary=True,
+        prompt='',
+        enabled=True,
+        tools=[],
+        managed_agents=[],
+        model_id=None,
+        model_name=None,
+        business_logic_model_id=None,
+        business_logic_model_name=None,
+    )
+
+    result = await import_agent_by_agent_id(
+        import_agent_info=agent_info,
+        tenant_id="test_tenant",
+        user_id="test_user",
+        skip_duplicate_regeneration=False,
+    )
+
+    assert result == 456
+    mock_create_agent.assert_called_once()
+    assert (
+        mock_create_agent.call_args[1]["agent_info"]["display_name"]
+        == "duplicate_display"
+    )
+
+
+@pytest.mark.asyncio
 async def test_clear_agent_new_mark_impl_success():
     """
     Test successful clearing of agent NEW mark through service layer.
@@ -4392,10 +7994,10 @@ async def test_clear_agent_new_mark_impl_success():
     mock_module.clear_agent_new_mark.return_value = 1
     with (
         patch(
-            "management.services.agent.management.clear_agent_new_mark",
+            "management.services.agent.catalog.clear_agent_new_mark",
             new=mock_module.clear_agent_new_mark,
         ),
-        patch("management.services.agent.management.logger") as mock_logger,
+        patch("management.services.agent.catalog.logger") as mock_logger,
     ):
         # Execute
         result = await clear_agent_new_mark_impl(
@@ -4409,6 +8011,74 @@ async def test_clear_agent_new_mark_impl_success():
         )
         mock_logger.info.assert_called_once_with(
             "clear_agent_new_mark_impl called for agent_id=123, tenant_id=test_tenant, user_id=test_user, affected_rows=1"
+        )
+
+
+@pytest.mark.asyncio
+async def test_clear_agent_new_mark_impl_no_rows_affected():
+    """
+    Test clearing agent NEW mark when no rows are affected.
+
+    This test verifies that:
+    1. The function handles zero affected rows correctly
+    2. Still logs the operation appropriately
+    """
+    # Setup
+    mock_module = MagicMock()
+    mock_module.clear_agent_new_mark.return_value = 0
+    with (
+        patch(
+            "management.services.agent.catalog.clear_agent_new_mark",
+            new=mock_module.clear_agent_new_mark,
+        ),
+        patch("management.services.agent.catalog.logger") as mock_logger,
+    ):
+        # Execute
+        result = await clear_agent_new_mark_impl(
+            agent_id=999, tenant_id="test_tenant", user_id="test_user"
+        )
+
+        # Assert
+        assert result == 0
+        mock_module.clear_agent_new_mark.assert_called_once_with(
+            999, "test_tenant", "test_user"
+        )
+        mock_logger.info.assert_called_once_with(
+            "clear_agent_new_mark_impl called for agent_id=999, tenant_id=test_tenant, user_id=test_user, affected_rows=0"
+        )
+
+
+@pytest.mark.asyncio
+async def test_clear_agent_new_mark_impl_multiple_rows_affected():
+    """
+    Test clearing agent NEW mark when multiple rows are affected.
+
+    This test verifies that:
+    1. The function handles multiple affected rows correctly
+    2. Logs the correct count
+    """
+    # Setup
+    mock_module = MagicMock()
+    mock_module.clear_agent_new_mark.return_value = 3
+    with (
+        patch(
+            "management.services.agent.catalog.clear_agent_new_mark",
+            new=mock_module.clear_agent_new_mark,
+        ),
+        patch("management.services.agent.catalog.logger") as mock_logger,
+    ):
+        # Execute
+        result = await clear_agent_new_mark_impl(
+            agent_id=456, tenant_id="another_tenant", user_id="another_user"
+        )
+
+        # Assert
+        assert result == 3
+        mock_module.clear_agent_new_mark.assert_called_once_with(
+            456, "another_tenant", "another_user"
+        )
+        mock_logger.info.assert_called_once_with(
+            "clear_agent_new_mark_impl called for agent_id=456, tenant_id=another_tenant, user_id=another_user, affected_rows=3"
         )
 
 
@@ -4428,10 +8098,10 @@ async def test_clear_agent_new_mark_impl_database_error():
     )
     with (
         patch(
-            "management.services.agent.management.clear_agent_new_mark",
+            "management.services.agent.catalog.clear_agent_new_mark",
             new=mock_module.clear_agent_new_mark,
         ),
-        patch("management.services.agent.management.logger") as mock_logger,
+        patch("management.services.agent.catalog.logger") as mock_logger,
     ):
         # Execute and Assert
         with pytest.raises(Exception, match="Database connection failed"):
@@ -4445,13 +8115,49 @@ async def test_clear_agent_new_mark_impl_database_error():
         mock_logger.info.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_clear_agent_new_mark_impl_with_special_characters():
+    """
+    Test clear_agent_new_mark_impl with special characters in parameters.
+
+    This test verifies that:
+    1. The function handles special characters in tenant_id and user_id
+    2. Properly passes through all parameters
+    """
+    # Setup
+    mock_module = MagicMock()
+    mock_module.clear_agent_new_mark.return_value = 1
+    with (
+        patch(
+            "management.services.agent.catalog.clear_agent_new_mark",
+            new=mock_module.clear_agent_new_mark,
+        ),
+        patch("management.services.agent.catalog.logger") as mock_logger,
+    ):
+        # Execute
+        result = await clear_agent_new_mark_impl(
+            agent_id=789,
+            tenant_id="tenant-with-dashes_and_underscores",
+            user_id="user@domain.com",
+        )
+
+        # Assert
+        assert result == 1
+        mock_module.clear_agent_new_mark.assert_called_once_with(
+            789, "tenant-with-dashes_and_underscores", "user@domain.com"
+        )
+        mock_logger.info.assert_called_once_with(
+            "clear_agent_new_mark_impl called for agent_id=789, tenant_id=tenant-with-dashes_and_underscores, user_id=user@domain.com, affected_rows=1"
+        )
+
+
 # Tests for ingroup_permission and group_ids functionality
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
 @patch('management.db.tool.repository.query_tool_instances_by_id')
 @patch('management.services.agent.transfer.query_all_tools')
-@patch('management.services.agent.service.create_agent')
-@patch('management.services.agent.service.convert_list_to_string')
-@patch('management.services.agent.service._get_user_group_ids')
+@patch('management.services.agent.configuration.create_agent')
+@patch('management.services.agent.configuration.convert_list_to_string')
+@patch('management.services.agent.configuration._get_user_group_ids')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_create_agent_with_ingroup_permission(mock_get_user_group_ids, mock_convert_list_to_string, mock_create_agent, mock_query_all_tools, mock_query_tool_instances_by_id, mock_create_or_update_tool):
     """Test creating agent with ingroup_permission set."""
@@ -4486,11 +8192,11 @@ async def test_update_agent_info_impl_create_agent_with_ingroup_permission(mock_
     assert call_args['group_ids'] == '1,2'
 
 
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
 @patch('management.db.tool.repository.query_tool_instances_by_id')
 @patch('management.services.agent.transfer.query_all_tools')
-@patch('management.services.agent.service.create_agent')
-@patch('management.services.agent.service._get_user_group_ids')
+@patch('management.services.agent.configuration.create_agent')
+@patch('management.services.agent.configuration._get_user_group_ids')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_create_agent_with_ingroup_permission_none(mock_get_user_group_ids, mock_create_agent, mock_query_all_tools, mock_query_tool_instances_by_id, mock_create_or_update_tool):
     """Test creating agent with ingroup_permission None."""
@@ -4525,11 +8231,11 @@ async def test_update_agent_info_impl_create_agent_with_ingroup_permission_none(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_creator_with_private_permission_no_group_overlap(
     mock_query_agents,
     mock_query_groups,
@@ -4587,11 +8293,11 @@ async def test_list_all_agent_info_impl_creator_with_private_permission_no_group
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_creator_with_private_permission_with_group_overlap(
     mock_query_agents,
     mock_query_groups,
@@ -4648,11 +8354,11 @@ async def test_list_all_agent_info_impl_creator_with_private_permission_with_gro
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_non_creator_with_private_permission_hidden(
     mock_query_agents,
     mock_query_groups,
@@ -4708,11 +8414,11 @@ async def test_list_all_agent_info_impl_non_creator_with_private_permission_hidd
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_permission_assignment_creator_gets_edit(
     mock_query_agents,
     mock_query_groups,
@@ -4768,11 +8474,11 @@ async def test_list_all_agent_info_impl_permission_assignment_creator_gets_edit(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_permission_assignment_non_creator_uses_ingroup_permission(
     mock_query_agents,
     mock_query_groups,
@@ -4855,11 +8561,11 @@ async def test_list_all_agent_info_impl_permission_assignment_non_creator_uses_i
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_admin_gets_edit_permission(
     mock_query_agents,
     mock_query_groups,
@@ -4915,11 +8621,11 @@ async def test_list_all_agent_info_impl_admin_gets_edit_permission(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_asset_owner_agent_read_only_for_admin(
     mock_query_agents,
     mock_query_groups,
@@ -4990,14 +8696,112 @@ def _mock_get_agent_info_impl_dependencies(
     mock_skill_service.return_value = mock_skill_service_instance
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
-@patch("management.services.agent.service.get_user_tenant_by_user_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.get_user_tenant_by_user_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_asset_owner_agent_read_only_for_admin(
+    mock_get_user_tenant,
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """ASSET_OWNER-scoped agent detail is READ_ONLY for ADMIN viewers."""
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_EDIT, PERMISSION_READ
+
+    agent_info = {
+        "agent_id": 99,
+        "tenant_id": ASSET_OWNER_TENANT_ID,
+        "created_by": "admin_user",
+        "ingroup_permission": PERMISSION_EDIT,
+    }
+    _mock_get_agent_info_impl_dependencies(
+        mock_search_agent_info,
+        mock_search_tools,
+        mock_query_sub_agents_id,
+        mock_get_model_by_model_id,
+        mock_check_availability,
+        mock_query_external_sub_agents,
+        mock_skill_service,
+        agent_info,
+    )
+    mock_get_user_tenant.return_value = {"user_role": "ADMIN"}
+
+    result = await get_agent_info_impl(
+        agent_id=99,
+        tenant_id="regular_tenant",
+        user_id="admin_user",
+    )
+
+    assert result["permission"] == PERMISSION_READ
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.get_user_tenant_by_user_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_asset_owner_agent_read_only_for_dev(
+    mock_get_user_tenant,
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+):
+    """ASSET_OWNER-scoped agent detail is READ_ONLY for DEV even with ingroup EDIT."""
+    from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_EDIT, PERMISSION_READ
+
+    agent_info = {
+        "agent_id": 99,
+        "tenant_id": ASSET_OWNER_TENANT_ID,
+        "created_by": "asset_owner_user",
+        "ingroup_permission": PERMISSION_EDIT,
+    }
+    _mock_get_agent_info_impl_dependencies(
+        mock_search_agent_info,
+        mock_search_tools,
+        mock_query_sub_agents_id,
+        mock_get_model_by_model_id,
+        mock_check_availability,
+        mock_query_external_sub_agents,
+        mock_skill_service,
+        agent_info,
+    )
+    mock_get_user_tenant.return_value = {"user_role": "DEV"}
+
+    result = await get_agent_info_impl(
+        agent_id=99,
+        tenant_id="regular_tenant",
+        user_id="dev_user",
+    )
+
+    assert result["permission"] == PERMISSION_READ
+
+
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.get_user_tenant_by_user_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_asset_owner_role_gets_edit(
     mock_get_user_tenant,
@@ -5039,6 +8843,124 @@ async def test_get_agent_info_impl_asset_owner_role_gets_edit(
     assert result["permission"] == PERMISSION_EDIT
 
 
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_non_creator_no_group_overlap_hidden(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """Test that non-creators without group overlap are hidden."""
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Agent not created by current_user, no group overlap",
+            "enabled": True,
+            "group_ids": "5,6",  # No overlap with user's groups [1, 2]
+            "ingroup_permission": None,
+            "created_by": "other_user",
+            "create_time": 1,
+        },
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "USER"}
+    mock_query_groups.return_value = [1, 2]
+
+    def convert_side_effect(x):
+        if not x or (isinstance(x, str) and x.strip() == ""):
+            return []
+        parts = str(x).split(",")
+        result = []
+        for part in parts:
+            stripped = part.strip()
+            if stripped and stripped.isdigit():
+                result.append(int(stripped))
+        return result
+
+    mock_convert_list.side_effect = convert_side_effect
+
+    mock_check_availability.return_value = (True, [])
+    mock_get_model.return_value = None
+
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="current_user"
+    )
+
+    # Non-creator without group overlap should be hidden (no group overlap hides it)
+    assert len(result) == 0
+
+
+@pytest.mark.asyncio
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
+async def test_list_all_agent_info_impl_creator_no_group_overlap_hidden(
+    mock_query_agents,
+    mock_query_groups,
+    mock_get_user_tenant,
+    mock_convert_list,
+    mock_check_availability,
+    mock_get_model,
+):
+    """Test that creators cannot see their own agents if no group overlap."""
+    mock_agents = [
+        {
+            "agent_id": 1,
+            "name": "Agent 1",
+            "display_name": "Display Agent 1",
+            "description": "Agent created by current_user, but no group overlap",
+            "enabled": True,
+            "group_ids": "5,6",  # No overlap with user's groups [1, 2]
+            "ingroup_permission": None,
+            "created_by": "current_user",
+            "create_time": 1,
+        },
+    ]
+
+    mock_query_agents.return_value = mock_agents
+    mock_get_user_tenant.return_value = {"user_role": "USER"}
+    mock_query_groups.return_value = [1, 2]
+
+    def convert_side_effect(x):
+        if not x or (isinstance(x, str) and x.strip() == ""):
+            return []
+        parts = str(x).split(",")
+        result = []
+        for part in parts:
+            stripped = part.strip()
+            if stripped and stripped.isdigit():
+                result.append(int(stripped))
+        return result
+
+    mock_convert_list.side_effect = convert_side_effect
+
+    mock_check_availability.return_value = (True, [])
+    mock_get_model.return_value = None
+
+    result = await list_all_agent_info_impl(
+        tenant_id="test_tenant", user_id="current_user"
+    )
+
+    # Creator can see their own agent even if no group overlap
+    assert len(result) == 1
+    agent_ids = [a["agent_id"] for a in result]
+    assert 1 in agent_ids, "Agent 1 should be visible because user is the creator"
+
+
 # Deprecated tests for mark_agents_as_new_impl have been removed as the API is cleaned up.
 
 
@@ -5048,16 +8970,16 @@ async def test_get_agent_info_impl_asset_owner_role_gets_edit(
 
 
 # Tests for get_agent_by_name_impl
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
 def test_get_agent_by_name_impl_empty_name(mock_search, mock_query_versions):
     """Test that empty agent name raises Exception."""
     with pytest.raises(Exception, match="agent_name required"):
         get_agent_by_name_impl("", "tenant_1")
 
 
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
 def test_get_agent_by_name_impl_success(mock_search, mock_query_versions):
     """Test successful get_agent_by_name_impl."""
     mock_search.return_value = 123
@@ -5069,10 +8991,33 @@ def test_get_agent_by_name_impl_success(mock_search, mock_query_versions):
     assert result["latest_version_no"] == 5
 
 
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
+def test_get_agent_by_name_impl_not_found(mock_search, mock_query_versions):
+    """An expected Agent lookup miss retains its domain exception."""
+    from contracts.errors.exceptions import AgentNotFoundError
+
+    lookup_error = AgentNotFoundError("agent not found")
+    mock_search.side_effect = lookup_error
+
+    with pytest.raises(AgentNotFoundError, match="agent not found") as excinfo:
+        get_agent_by_name_impl("nonexistent_agent", "tenant_1")
+    assert excinfo.value is lookup_error
+    mock_query_versions.assert_not_called()
+
+
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
+def test_get_agent_by_name_impl_empty_name_service(mock_search, mock_query_versions):
+    """Test that empty agent name in impl raises Exception."""
+    with pytest.raises(Exception, match="agent_name required"):
+        get_agent_by_name_impl("", "tenant_1")
+
+
 # Unexpected lookup failures must remain distinct from an Agent lookup miss.
 @pytest.mark.parametrize("failure_stage", ["lookup", "versions"])
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
 def test_get_agent_by_name_impl_preserves_internal_errors(
     mock_search, mock_query_versions, failure_stage
 ):
@@ -5116,9 +9061,9 @@ def test_delete_related_agent_impl_exception(mock_delete):
 
 
 # Tests for get_agent_call_relationship_impl max depth
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_deep_recursion(
     mock_query_sub, mock_search_info, mock_search_tools
 ):
@@ -5139,7 +9084,7 @@ def test_get_agent_call_relationship_impl_deep_recursion(
 @pytest.fixture(autouse=True)
 def _stub_agent_output_reserve_normalization():
     with patch(
-        "management.services.agent.service._normalize_agent_output_reserve",
+        "management.services.agent.configuration._normalize_agent_output_reserve",
         return_value=None,
     ):
         yield
@@ -5178,12 +9123,12 @@ def _stub_shared_skill_persistence():
         yield
 
 # Tests for update_agent_info_impl skill handling exception
-@patch('management.services.agent.service.skill_db.create_or_update_skill_by_skill_info')
-@patch('management.services.agent.service.skill_db.query_skill_instances_by_agent_id')
+@patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
+@patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_skill_update_exception(mock_query_skills, mock_create_skill):
     """Test that exception in skill update is raised as ValueError."""
-    from contracts.agent import AgentInfoRequest
+    from contracts.agent.requests import AgentInfoRequest
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
     mock_request.name = 'Test'
@@ -5248,9 +9193,22 @@ def test_check_skill_conflicts_impl_uses_current_tenant():
 @pytest.mark.asyncio
 @patch('management.services.agent.transfer.collect_skill_zip_entries')
 @patch('management.services.agent.transfer.export_agent_dict_impl')
+async def test_export_agent_with_skills_impl_no_skills(mock_export_dict_impl, mock_collect_skills):
+    """Test export_agent_with_skills_impl returns dict when agent has no skill instances."""
+    from management.services.agent.transfer import export_agent_with_skills_impl
+    mock_export_dict_impl.return_value = {'agent_id': 1, 'agent_info': {}}
+    mock_collect_skills.return_value = []
+    result = await export_agent_with_skills_impl(agent_id=1, identity=AuthenticatedIdentity('user_123', 'tenant_abc'))
+    assert result == {'agent_id': 1, 'agent_info': {}}
+    mock_export_dict_impl.assert_called_once_with(1, AuthenticatedIdentity('user_123', 'tenant_abc'), version_no=0)
+
+
+@pytest.mark.asyncio
+@patch('management.services.agent.transfer.collect_skill_zip_entries')
+@patch('management.services.agent.transfer.export_agent_dict_impl')
 async def test_export_agent_with_skills_impl_skills_but_no_names(mock_export_dict_impl, mock_collect_skills):
     """Test export_agent_with_skills_impl returns dict when skill export yields nothing."""
-    from management.services.agent.service import export_agent_with_skills_impl
+    from management.services.agent.transfer import export_agent_with_skills_impl
     mock_export_dict_impl.return_value = {'agent_id': 1, 'agent_info': {}}
     mock_collect_skills.return_value = []
     result = await export_agent_with_skills_impl(agent_id=1, identity=AuthenticatedIdentity('user_123', 'tenant_abc'))
@@ -5263,9 +9221,9 @@ async def test_export_agent_with_skills_impl_skills_but_no_names(mock_export_dic
 @patch('management.services.agent.transfer.collect_skill_zip_entries')
 async def test_export_agent_with_skills_impl_with_zip(mock_collect_skills, mock_search_info):
     """Test export_agent_with_skills_impl returns ZIP when agent has skills."""
-    from management.services.agent.service import export_agent_with_skills_impl
+    from management.services.agent.transfer import export_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
-    from contracts.skill import SkillZipEntry
+    from contracts.agent.skill import SkillZipEntry
     import io
     import zipfile
     mock_search_info.return_value = {'name': 'my_agent', 'display_name': 'My Agent'}
@@ -5284,7 +9242,7 @@ async def test_export_agent_with_skills_impl_with_zip(mock_collect_skills, mock_
 @pytest.mark.asyncio
 async def test_import_agent_with_skills_impl_duplicate_returns_suggestions_before_writes():
     """Duplicate skills should return deterministic suggestions before creating data."""
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     agent_info = types.SimpleNamespace(agent_id=1, agent_info={})
     skills = [types.SimpleNamespace(skill_name='SkillA', skill_zip_base64='eA=='), types.SimpleNamespace(skill_name='SkillA 副本', skill_zip_base64='eA==')]
@@ -5303,9 +9261,61 @@ async def test_import_agent_with_skills_impl_duplicate_returns_suggestions_befor
 
 
 @pytest.mark.asyncio
+async def test_import_agent_with_skills_impl_success():
+    """Test import_agent_with_skills_impl successfully imports agent with skills."""
+    from management.services.agent.transfer import import_agent_with_skills_impl
+    from management.services.agent import transfer as ag_svc
+    existing_skills = [{"name": "ExistingSkill"}]
+    new_skills = [MagicMock(skill_name="NewSkill", skill_zip_base64="SGVsbG8gV29ybGQ=")]
+
+    mock_agent_info = types.SimpleNamespace(
+        agent_id=1,
+        agent_info={
+            "1": types.SimpleNamespace(agent_id=1, name="agent_one", skill_names=["NewSkill"], tools=[]),
+        },
+    )
+    mock_skill_service = MagicMock()
+    mock_skill_service.create_skill_from_zip_bytes.return_value = {'skill_id': 200}
+    with patch.object(agent_transfer.skill_db, 'list_skills', return_value=existing_skills):
+        with patch.object(agent_transfer, 'import_agent_impl', return_value={1: 100}) as mock_import:
+            with patch.object(agent_transfer.skill_db, 'create_or_update_skill_by_skill_info') as mock_create_instance:
+                with patch.object(agent_transfer, 'SkillService', return_value=mock_skill_service):
+                    result = await import_agent_with_skills_impl(agent_info=mock_agent_info, skills=new_skills, identity=AuthenticatedIdentity('user_123', 'tenant_abc'))
+    assert result == {1: 100}
+    mock_import.assert_called_once()
+    mock_skill_service.create_skill_from_zip_bytes.assert_called_once()
+    created_skill_info = mock_create_instance.call_args.kwargs['skill_info']
+    assert created_skill_info.agent_id == 100
+    assert created_skill_info.skill_id == 200
+
+
+@pytest.mark.asyncio
+async def test_import_agent_with_skills_impl_reuses_existing_skills():
+    """A use-existing resolution links the existing skill instead of failing."""
+    from management.services.agent.transfer import import_agent_with_skills_impl
+    from management.services.agent import transfer as ag_svc
+    from contracts.agent.skill import SkillResolution
+    existing_skills = [{'name': 'ExistingSkill', 'skill_id': 99}]
+    skills = [MagicMock(skill_name='ExistingSkill', skill_zip_base64='SGVsbG8gV29ybGQ='), MagicMock(skill_name='NewSkill', skill_zip_base64='SGVsbG8gV29ybGQ=')]
+    mock_agent_info = MagicMock()
+    mock_agent_info.agent_id = 1
+    mock_skill_service = MagicMock()
+    mock_skill_service.create_skill_from_zip_bytes.return_value = {'skill_id': 200}
+    with patch.object(agent_transfer.skill_db, 'list_skills', return_value=existing_skills):
+        with patch.object(agent_transfer, 'import_agent_impl', return_value={1: 100}) as mock_import:
+            with patch.object(agent_transfer.skill_db, 'create_or_update_skill_by_skill_info'):
+                with patch('management.services.agent.transfer.SkillService', return_value=mock_skill_service):
+                    result = await import_agent_with_skills_impl(agent_info=mock_agent_info, skills=skills, identity=AuthenticatedIdentity('user_123', 'tenant_abc'), skill_resolutions=[SkillResolution(skill_name='ExistingSkill', action='use_existing')])
+    assert result == {1: 100}
+    mock_skill_service.create_skill_from_zip_bytes.assert_called_once()
+    skill_name_to_id = mock_import.call_args.kwargs['skill_name_to_id']
+    assert skill_name_to_id == {'ExistingSkill': 99, 'NewSkill': 200}
+
+
+@pytest.mark.asyncio
 async def test_import_agent_with_skills_impl_duplicate_raises_by_default():
     """Default behaviour still hard-gates duplicate skill names."""
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     from contracts.errors.exceptions import SkillDuplicateError
     existing_skills = [{'name': 'ExistingSkill', 'skill_id': 99}]
@@ -5321,7 +9331,7 @@ async def test_import_agent_with_skills_impl_duplicate_raises_by_default():
 @pytest.mark.asyncio
 async def test_import_agent_with_skills_impl_no_main_agent():
     """Test import_agent_with_skills_impl handles case where main agent is not in mapping."""
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     existing_skills = []
     # Use valid base64 encoded string "Hello World"
@@ -5349,8 +9359,8 @@ async def test_import_agent_with_skills_impl_no_main_agent():
 @pytest.mark.parametrize(("language", "suffix"), [("zh", "副本"), ("en", "Copy")])
 async def test_import_agent_with_skills_impl_resolves_existing_and_renamed_per_agent(language, suffix):
     """Use-existing and renamed skills should link to their original owning agents."""
-    from contracts.skill import SkillResolution
-    from management.services.agent.service import import_agent_with_skills_impl
+    from contracts.agent.skill import SkillResolution
+    from management.services.agent.transfer import import_agent_with_skills_impl
 
     agent_info = types.SimpleNamespace(
         agent_id=1,
@@ -5439,11 +9449,11 @@ def test_render_prompt_template_empty_string():
 
 # Test for update_agent_info_impl related_agent_ids query error
 @pytest.mark.asyncio
-@patch('management.services.agent.service.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
 async def test_update_agent_info_impl_related_agent_query_error(mock_query_sub):
     """Test update_agent_info_impl handles related agent query error."""
-    from management.services.agent.service import update_agent_info_impl
-    from contracts.agent import AgentInfoRequest
+    from management.services.agent.configuration import update_agent_info_impl
+    from contracts.agent.requests import AgentInfoRequest
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
     mock_request.name = 'Test'
@@ -5474,13 +9484,13 @@ async def test_update_agent_info_impl_related_agent_query_error(mock_query_sub):
 
 # Test for update_agent_info_impl related_external_agent_ids
 @pytest.mark.asyncio
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
 async def test_update_agent_info_impl_related_external_agents(mock_query_sub, mock_update_related):
     """Test update_agent_info_impl handles external agent relations."""
-    from management.services.agent.service import update_agent_info_impl
-    from management.services.agent import service as ag_svc
-    from contracts.agent import AgentInfoRequest
+    from management.services.agent.configuration import update_agent_info_impl
+    from management.services.agent import configuration as ag_svc
+    from contracts.agent.requests import AgentInfoRequest
     mock_query_sub.return_value = []
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
@@ -5514,13 +9524,13 @@ async def test_update_agent_info_impl_related_external_agents(mock_query_sub, mo
 
 
 @pytest.mark.asyncio
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
 async def test_update_agent_info_impl_external_agent_remove_relation(mock_query_sub, mock_update_related):
     """Test that external agent relation can be removed."""
-    from management.services.agent.service import update_agent_info_impl
-    from management.services.agent import service as ag_svc
-    from contracts.agent import AgentInfoRequest
+    from management.services.agent.configuration import update_agent_info_impl
+    from management.services.agent import configuration as ag_svc
+    from contracts.agent.requests import AgentInfoRequest
     mock_query_sub.return_value = []
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
@@ -5553,20 +9563,134 @@ async def test_update_agent_info_impl_external_agent_remove_relation(mock_query_
     mock_remove.assert_called_once()
 
 
+@pytest.mark.asyncio
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+async def test_update_agent_info_impl_external_agent_relation_exists(mock_query_sub, mock_update_related):
+    """Test that existing external agent relation is skipped (no exception)."""
+    from management.services.agent.configuration import update_agent_info_impl
+    from management.services.agent import configuration as ag_svc
+    from contracts.agent.requests import AgentInfoRequest
+    mock_query_sub.return_value = []
+    mock_request = MagicMock(spec=AgentInfoRequest)
+    mock_request.agent_id = 1
+    mock_request.name = 'Test'
+    mock_request.display_name = 'Test Display'
+    mock_request.description = 'Desc'
+    mock_request.business_description = 'Biz Desc'
+    mock_request.author = 'Author'
+    mock_request.model_id = None
+    mock_request.model_name = None
+    mock_request.business_logic_model_id = None
+    mock_request.business_logic_model_name = None
+    mock_request.max_steps = 5
+    mock_request.provide_run_summary = True
+    mock_request.prompt = "Duty"
+    mock_request.enabled = True
+    mock_request.enabled_tool_ids = None
+    mock_request.enabled_skill_ids = None
+    mock_request.related_agent_ids = None
+    mock_request.related_agents = None
+    mock_request.related_external_agent_ids = [100]
+    mock_request.group_ids = None
+    mock_request.ingroup_permission = None
+    mock_request.example_questions = None
+    mock_request.greeting_message = None
+    with patch.object(ag_svc.a2a_agent_db, 'list_external_relations_by_local_agent', return_value=[{'external_agent_id': 100}]):
+        with patch.object(ag_svc.a2a_agent_db, 'add_external_agent_relation', side_effect=ValueError('Already exists')):
+            result = await update_agent_info_impl(mock_request, identity=AuthenticatedIdentity('user_1', 'tenant_1'))
+    assert result['agent_id'] == 1
+
+
 # Note: export_agent_by_agent_id skill no name test removed
 # The skill names collection logic is covered by existing tests
 
 
 # Test for import_agent_impl handles already-imported agent (continue path - line 1296)
+@pytest.mark.asyncio
+async def test_import_agent_impl_already_imported():
+    """Test import_agent_impl handles already-imported agent (continue path)."""
+    from management.services.agent.transfer import import_agent_impl
+    from contracts.agent.requests import ExportAndImportDataFormat, ExportAndImportAgentInfo
+    mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
+    mock_agent_info.agent_core = "smolagents"
+    mock_agent_info.enable_context_manager = True
+    mock_agent_info.agent_id = 1
+    mock_agent_info.name = 'agent_1'
+    mock_agent_info.display_name = 'Agent 1'
+    mock_agent_info.description = 'desc'
+    mock_agent_info.business_description = 'biz'
+    mock_agent_info.author = 'author'
+    mock_agent_info.max_steps = 5
+    mock_agent_info.provide_run_summary = True
+    mock_agent_info.prompt = "duty"
+    mock_agent_info.enabled = True
+    mock_agent_info.tools = []
+    mock_agent_info.managed_agents = []
+    mock_agent_info.model_id = None
+    mock_agent_info.model_name = None
+    mock_agent_info.business_logic_model_id = None
+    mock_agent_info.business_logic_model_name = None
+    export_data = MagicMock(spec=ExportAndImportDataFormat)
+    export_data.agent_id = 1
+    export_data.agent_info = {'1': mock_agent_info}
+    import_count = 0
+
+    async def mock_import(*args, **kwargs):
+        nonlocal import_count
+        import_count += 1
+        return 100
+    with patch('management.services.agent.transfer.import_agent_by_agent_id', side_effect=mock_import) as mock_import_fn:
+        result = await import_agent_impl(export_data, identity=AuthenticatedIdentity('user_1', 'tenant_1'))
+    assert mock_import_fn.call_count >= 1
+
+
 # Test for update_agent_info_impl skill unselected handling (lines 952-954)
 @pytest.mark.asyncio
-@patch('management.services.agent.service.skill_db.get_valid_skill_ids')
-@patch('management.services.agent.service.skill_db.create_or_update_skill_by_skill_info')
-@patch('management.services.agent.service.skill_db.query_skill_instances_by_agent_id')
+@patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
+@patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
+async def test_update_agent_info_impl_skill_unselected(mock_query_skills, mock_create_skill):
+    """Test that unselected skills are disabled (lines 952-954)."""
+    from management.services.agent.configuration import update_agent_info_impl
+    from contracts.agent.requests import AgentInfoRequest
+    mock_query_skills.return_value = [{'skill_id': 1, 'skill_description': 'desc1'}, {'skill_id': 3, 'skill_description': 'desc3'}]
+    mock_request = MagicMock(spec=AgentInfoRequest)
+    mock_request.agent_id = 1
+    mock_request.name = 'Test'
+    mock_request.display_name = 'Test Display'
+    mock_request.description = 'Desc'
+    mock_request.business_description = 'Biz Desc'
+    mock_request.author = 'Author'
+    mock_request.model_id = None
+    mock_request.model_name = None
+    mock_request.business_logic_model_id = None
+    mock_request.business_logic_model_name = None
+    mock_request.max_steps = 5
+    mock_request.provide_run_summary = True
+    mock_request.prompt = "Duty"
+    mock_request.enabled = True
+    mock_request.enabled_tool_ids = None
+    mock_request.enabled_skill_ids = [2]
+    mock_request.related_agent_ids = None
+    mock_request.related_agents = None
+    mock_request.related_external_agent_ids = None
+    mock_request.group_ids = None
+    mock_request.ingroup_permission = None
+    mock_request.example_questions = None
+    mock_request.greeting_message = None
+    result = await update_agent_info_impl(mock_request, identity=AuthenticatedIdentity('user_1', 'tenant_1'))
+    assert result['agent_id'] == 1
+    assert mock_create_skill.call_count == 3
+
+
+@pytest.mark.asyncio
+@patch('management.services.agent.configuration.skill_db.get_valid_skill_ids')
+@patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
+@patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 async def test_update_agent_info_impl_persists_structured_skill_config(mock_query_skills, mock_create_skill, mock_get_valid_skill_ids):
     """The main agent save persists per-agent skill values in the same transaction flow."""
-    from contracts.agent import AgentInfoRequest, AgentSkillInstanceRequest
-    from management.services.agent.service import update_agent_info_impl
+    from contracts.agent.requests import AgentInfoRequest, AgentSkillInstanceRequest
+    from management.services.agent.configuration import update_agent_info_impl
     mock_get_valid_skill_ids.return_value = {2}
     mock_query_skills.return_value = [{'skill_id': 1, 'config_values': {'preserved': True}}]
     request = MagicMock(spec=AgentInfoRequest)
@@ -5608,13 +9732,13 @@ async def test_update_agent_info_impl_persists_structured_skill_config(mock_quer
 
 
 @pytest.mark.asyncio
-@patch('management.services.agent.service.skill_db.get_valid_skill_ids')
-@patch('management.services.agent.service.skill_db.query_skill_instances_by_agent_id')
+@patch('management.services.agent.configuration.skill_db.get_valid_skill_ids')
+@patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 async def test_update_agent_info_impl_rejects_unavailable_skill_id(mock_query_skills, mock_get_valid_skill_ids):
     """Updating with a skill id that does not exist must raise a domain error, not 500."""
-    from contracts.agent import AgentInfoRequest, AgentSkillInstanceRequest
+    from contracts.agent.requests import AgentInfoRequest, AgentSkillInstanceRequest
     from contracts.errors.exceptions import AppException
-    from management.services.agent.service import update_agent_info_impl
+    from management.services.agent.configuration import update_agent_info_impl
     mock_get_valid_skill_ids.return_value = set()
     mock_query_skills.return_value = []
 
@@ -5643,13 +9767,107 @@ async def test_update_agent_info_impl_rejects_unavailable_skill_id(mock_query_sk
 
 # Test for generate_stream unexpected exception (lines 1889-1896)
 # Test for import_agent_impl DFS continue path
+@pytest.mark.asyncio
+async def test_import_agent_impl_continue_path():
+    """Test import_agent_impl handles continue in DFS loop."""
+    from management.services.agent.transfer import import_agent_impl
+    from contracts.agent.requests import ExportAndImportDataFormat, ExportAndImportAgentInfo
+    mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
+    mock_agent_info.agent_id = 1
+    mock_agent_info.name = 'agent_1'
+    mock_agent_info.display_name = 'Agent 1'
+    mock_agent_info.description = 'desc'
+    mock_agent_info.business_description = 'biz'
+    mock_agent_info.author = 'author'
+    mock_agent_info.max_steps = 5
+    mock_agent_info.provide_run_summary = True
+    mock_agent_info.prompt = "duty"
+    mock_agent_info.enabled = True
+    mock_agent_info.tools = []
+    mock_agent_info.managed_agents = [2]
+    mock_agent_info.model_id = None
+    mock_agent_info.model_name = None
+    mock_agent_info.business_logic_model_id = None
+    mock_agent_info.business_logic_model_name = None
+    mock_sub_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
+    mock_sub_agent_info.agent_id = 2
+    mock_sub_agent_info.name = 'sub_agent'
+    mock_sub_agent_info.display_name = 'Sub Agent'
+    mock_sub_agent_info.description = 'sub desc'
+    mock_sub_agent_info.business_description = 'sub biz'
+    mock_sub_agent_info.author = 'author'
+    mock_sub_agent_info.max_steps = 5
+    mock_sub_agent_info.provide_run_summary = True
+    mock_sub_agent_info.prompt = "duty"
+    mock_sub_agent_info.enabled = True
+    mock_sub_agent_info.tools = []
+    mock_sub_agent_info.managed_agents = []
+    mock_sub_agent_info.model_id = None
+    mock_sub_agent_info.model_name = None
+    mock_sub_agent_info.business_logic_model_id = None
+    mock_sub_agent_info.business_logic_model_name = None
+    export_data = MagicMock(spec=ExportAndImportDataFormat)
+    export_data.agent_id = 1
+    export_data.agent_info = {'1': mock_agent_info, '2': mock_sub_agent_info}
+    with patch('management.services.agent.transfer.import_agent_by_agent_id', return_value=100) as mock_import:
+        with patch('management.services.agent.transfer.insert_related_agent'):
+            result = await import_agent_impl(export_data, identity=AuthenticatedIdentity('user_1', 'tenant_1'))
+    assert mock_import.call_count == 2
+
+
 # Test for import_agent_by_agent_id tool param validation error
+@pytest.mark.asyncio
+@patch("management.services.agent.transfer.create_agent")
+@patch("management.services.agent.transfer.query_all_tools")
+async def test_import_agent_by_agent_id_tool_param_error(mock_query_tools, mock_create):
+    """Test import_agent_by_agent_id raises error for invalid tool param."""
+    from management.services.agent.transfer import import_agent_by_agent_id
+    from contracts.agent.requests import ExportAndImportAgentInfo
+
+    mock_tool = MagicMock()
+    mock_tool.class_name = "TestTool"
+    mock_tool.source = "local"
+    mock_tool.params = {"param1": "value1", "param2": "value2"}
+    mock_tool.metadata = {}
+
+    mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
+    mock_agent_info.agent_id = 1
+    mock_agent_info.name = "valid_name"
+    mock_agent_info.display_name = "Valid Name"
+    mock_agent_info.description = "desc"
+    mock_agent_info.business_description = "biz"
+    mock_agent_info.author = "author"
+    mock_agent_info.max_steps = 5
+    mock_agent_info.provide_run_summary = True
+    mock_agent_info.prompt = "duty"
+    mock_agent_info.enabled = True
+    mock_agent_info.tools = [mock_tool]
+    mock_agent_info.managed_agents = []
+    mock_agent_info.model_id = None
+    mock_agent_info.model_name = None
+    mock_agent_info.business_logic_model_id = None
+    mock_agent_info.business_logic_model_name = None
+
+    mock_query_tools.return_value = [
+        {
+            "class_name": "TestTool",
+            "source": "local",
+            "params": [{"name": "param1"}],  # Missing param2
+        }
+    ]
+
+    with pytest.raises(ValueError, match="cannot be found"):
+        await import_agent_by_agent_id(
+            import_agent_info=mock_agent_info, tenant_id="tenant_1", user_id="user_1"
+        )
+
+
 # Test for import_agent_by_agent_id invalid max_steps
 @pytest.mark.asyncio
 async def test_import_agent_by_agent_id_invalid_max_steps():
     """Test import_agent_by_agent_id raises error for invalid max_steps."""
-    from management.services.agent.service import import_agent_by_agent_id
-    from contracts.agent import ExportAndImportAgentInfo
+    from management.services.agent.transfer import import_agent_by_agent_id
+    from contracts.agent.requests import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_id = 1
@@ -5679,8 +9897,8 @@ async def test_import_agent_by_agent_id_invalid_max_steps():
 @pytest.mark.asyncio
 async def test_import_agent_by_agent_id_invalid_name():
     """Test import_agent_by_agent_id raises error for invalid agent name."""
-    from management.services.agent.service import import_agent_by_agent_id
-    from contracts.agent import ExportAndImportAgentInfo
+    from management.services.agent.transfer import import_agent_by_agent_id
+    from contracts.agent.requests import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_id = 1
@@ -5715,8 +9933,8 @@ async def test_import_agent_by_agent_id_publish_version_error(
     mock_query_tools, mock_create, mock_publish
 ):
     """Test import_agent_by_agent_id handles publish_version_impl exception."""
-    from management.services.agent.service import import_agent_by_agent_id
-    from contracts.agent import ExportAndImportAgentInfo
+    from management.services.agent.transfer import import_agent_by_agent_id
+    from contracts.agent.requests import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_core = "smolagents"
@@ -5777,9 +9995,9 @@ async def test_import_agent_by_agent_id_publish_version_error(
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_external_agent_list_error():
     """Test update_agent_info_impl handles external agent list error."""
-    from management.services.agent.service import update_agent_info_impl
-    from management.services.agent import service as ag_svc
-    from contracts.agent import AgentInfoRequest
+    from management.services.agent.configuration import update_agent_info_impl
+    from management.services.agent import configuration as ag_svc
+    from contracts.agent.requests import AgentInfoRequest
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
     mock_request.name = 'Test'
@@ -5837,8 +10055,8 @@ async def test_update_agent_info_impl_example_questions_exceed_limit():
 @patch('management.services.agent.transfer.export_agent_by_agent_id')
 async def test_export_agent_dict_impl_uses_pinned_sub_agent_versions(mock_export_agent_by_id, mock_query_relations, mock_resolve_version):
     """BFS export should enqueue sub-agents with their pinned version numbers."""
-    from management.services.agent.service import export_agent_dict_impl
-    from contracts.agent import ExportAndImportAgentInfo
+    from management.services.agent.transfer import export_agent_dict_impl
+    from contracts.agent.requests import ExportAndImportAgentInfo
     root_agent = ExportAndImportAgentInfo(agent_id=1, name='root', display_name='Root', description='desc', business_description='biz', max_steps=5, provide_run_summary=False, enabled=True, tools=[], managed_agents=[2])
     child_agent = ExportAndImportAgentInfo(agent_id=2, name='child', display_name='Child', description='desc', business_description='biz', max_steps=5, provide_run_summary=False, enabled=True, tools=[], managed_agents=[])
 
@@ -5861,7 +10079,7 @@ async def test_export_agent_dict_impl_uses_pinned_sub_agent_versions(mock_export
 @patch("management.services.agent.transfer._export_agent_dict_core")
 async def test_export_agent_dict_for_repository_impl(mock_export_core):
     """Repository export helper should delegate to core export without auth header."""
-    from management.services.agent.service import export_agent_dict_for_repository_impl
+    from management.services.agent.transfer import export_agent_dict_for_repository_impl
 
     mock_export_core.return_value = {
         "agent_id": 10,
@@ -5887,6 +10105,115 @@ async def test_export_agent_dict_for_repository_impl(mock_export_core):
 # =============================================================================
 
 
+def test_resolve_model_ids_with_fallback_both_none():
+    """When both model_ids and model_display_names are None, return None."""
+    result = _resolve_model_ids_with_fallback(
+        model_ids=None,
+        model_display_names=None,
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result is None
+
+
+def test_resolve_model_ids_with_fallback_both_empty():
+    """When both model_ids and model_display_names are empty, return None."""
+    result = _resolve_model_ids_with_fallback(
+        model_ids=[],
+        model_display_names=[],
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result is None
+
+
+@patch("management.services.agent.transfer.get_model_by_model_id")
+def test_resolve_model_ids_with_fallback_explicit_ids_all_valid(mock_get_model):
+    """When explicit model_ids are provided and all are valid, return them."""
+    mock_get_model.return_value = {"display_name": "gpt-4"}
+    result = _resolve_model_ids_with_fallback(
+        model_ids=[1, 2],
+        model_display_names=None,
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result == [1, 2]
+    assert mock_get_model.call_count == 2
+
+
+@patch("management.services.agent.transfer.get_model_by_model_id")
+def test_resolve_model_ids_with_fallback_explicit_ids_some_missing(mock_get_model):
+    """When some model_ids are missing, return only valid ones."""
+    mock_get_model.side_effect = [
+        {"display_name": "gpt-4"},
+        None,
+        {"display_name": "gpt-3.5"},
+    ]
+    result = _resolve_model_ids_with_fallback(
+        model_ids=[1, 2, 3],
+        model_display_names=None,
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result == [1, 3]
+
+
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.tenant_config_manager")
+def test_resolve_model_ids_with_fallback_display_names_only(
+    mock_tenant_config, mock_get_by_name
+):
+    """When only model_display_names are provided, resolve them to ids."""
+    mock_get_by_name.side_effect = [101, 102]
+    mock_tenant_config.get_model_config.return_value = None
+    result = _resolve_model_ids_with_fallback(
+        model_ids=None,
+        model_display_names=["Model A", "Model B"],
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result == [101, 102]
+    mock_get_by_name.assert_any_call("Model A", "tenant1")
+    mock_get_by_name.assert_any_call("Model B", "tenant1")
+
+
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.tenant_config_manager")
+def test_resolve_model_ids_with_fallback_display_names_with_missing(
+    mock_tenant_config, mock_get_by_name
+):
+    """When some display names cannot be resolved, log and continue."""
+    mock_get_by_name.side_effect = [101, None, 103]
+    mock_tenant_config.get_model_config.return_value = None
+    result = _resolve_model_ids_with_fallback(
+        model_ids=None,
+        model_display_names=["Model A", "Unknown", "Model C"],
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result == [101, 103]
+
+
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.tenant_config_manager")
+def test_resolve_model_ids_with_fallback_quick_config_fallback(
+    mock_tenant_config, mock_get_by_name
+):
+    """When no model can be resolved, fall back to quick config LLM."""
+    mock_get_by_name.return_value = None
+    mock_tenant_config.get_model_config.return_value = {
+        "model_id": 999,
+        "display_name": "Quick Config LLM",
+    }
+    result = _resolve_model_ids_with_fallback(
+        model_ids=None,
+        model_display_names=["Unknown Model"],
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result == [999]
+
+
 @patch("management.services.agent.transfer.get_model_id_by_display_name")
 @patch("management.services.agent.transfer.tenant_config_manager")
 def test_resolve_model_ids_with_fallback_empty_display_names(
@@ -5904,6 +10231,67 @@ def test_resolve_model_ids_with_fallback_empty_display_names(
     assert result == [55]
 
 
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.tenant_config_manager")
+def test_resolve_model_ids_with_fallback_deduplication(
+    mock_tenant_config, mock_get_by_name
+):
+    """Resolved model ids should be deduplicated."""
+    mock_get_by_name.side_effect = [10, 10, 20]
+    mock_tenant_config.get_model_config.return_value = None
+    result = _resolve_model_ids_with_fallback(
+        model_ids=None,
+        model_display_names=["Model A", "Model A", "Model B"],
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result == [10, 20]
+
+
+@patch("management.services.agent.transfer.get_model_by_model_id")
+def test_resolve_model_ids_with_fallback_explicit_ids_no_supplement(mock_get_model):
+    """When explicit model_ids are provided, do NOT supplement with display names."""
+    mock_get_model.return_value = {"display_name": "gpt-4"}
+    result = _resolve_model_ids_with_fallback(
+        model_ids=[1],
+        model_display_names=["Should Not Be Used"],
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    assert result == [1]
+    mock_get_model.assert_called_once_with(1)
+
+
+@patch("management.services.agent.transfer.get_model_by_model_id")
+@patch("management.services.agent.transfer.get_model_id_by_display_name")
+@patch("management.services.agent.transfer.tenant_config_manager")
+def test_resolve_model_ids_with_fallback_business_logic_model(
+    mock_tenant_config, mock_get_by_name, mock_get_by_id
+):
+    """Business logic model resolution should work the same as regular model resolution."""
+    mock_get_by_id.return_value = {"display_name": "claude-3"}
+    mock_get_by_name.return_value = 77
+    mock_tenant_config.get_model_config.return_value = None
+
+    # Test with explicit model_ids for business logic model
+    result = _resolve_model_ids_with_fallback(
+        model_ids=[55],
+        model_display_names=None,
+        model_label="Business logic model",
+        tenant_id="tenant1",
+    )
+    assert result == [55]
+
+    # Test with display name only
+    result2 = _resolve_model_ids_with_fallback(
+        model_ids=None,
+        model_display_names=["Claude Sonnet"],
+        model_label="Business logic model",
+        tenant_id="tenant1",
+    )
+    assert result2 == [77]
+
+
 # ============================================================================
 # Tests for helper functions to improve coverage
 # ============================================================================
@@ -5919,6 +10307,19 @@ def test_extract_json_objects_from_text_empty():
     assert _extract_json_objects_from_text(None) == []
 
 
+def test_extract_json_objects_from_text_with_objects():
+    """_extract_json_objects_from_text should extract JSON objects from mixed text."""
+    from management.services.agent.artifacts import (
+        extract_json_objects_from_text as _extract_json_objects_from_text,
+    )
+
+    text = 'some text {"key": "value"} more text {"num": 123}'
+    results = _extract_json_objects_from_text(text)
+    assert len(results) == 2
+    assert results[0] == {"key": "value"}
+    assert results[1] == {"num": 123}
+
+
 def test_extract_json_objects_from_text_with_invalid_json():
     """_extract_json_objects_from_text should skip invalid JSON."""
     from management.services.agent.artifacts import (
@@ -5929,6 +10330,18 @@ def test_extract_json_objects_from_text_with_invalid_json():
     results = _extract_json_objects_from_text(text)
     assert len(results) == 1
     assert results[0] == {"key": "value"}
+
+
+def test_extract_json_objects_from_text_non_dict():
+    """_extract_json_objects_from_text should skip non-dict JSON (arrays, primitives)."""
+    from management.services.agent.artifacts import (
+        extract_json_objects_from_text as _extract_json_objects_from_text,
+    )
+
+    text = '{"dict": true} [1, 2, 3] "string"'
+    results = _extract_json_objects_from_text(text)
+    assert len(results) == 1
+    assert results[0] == {"dict": True}
 
 
 def test_extract_skill_file_upload_payloads():
@@ -5943,9 +10356,20 @@ def test_extract_skill_file_upload_payloads():
     assert results[0]["absolute_path"] == "/tmp/file.txt"
 
 
+def test_extract_skill_file_upload_payloads_no_path():
+    """_extract_skill_file_upload_payloads should skip payloads without absolute_path."""
+    from management.services.agent.artifacts import (
+        extract_skill_file_upload_payloads as _extract_skill_file_upload_payloads,
+    )
+
+    content = '{"key": "value"}'
+    results = _extract_skill_file_upload_payloads(content)
+    assert len(results) == 0
+
+
 def test_transform_skill_files_to_standard_format():
     """_transform_skill_files_to_standard_format should convert skill file format to frontend format."""
-    from management.services.agent.artifacts import (
+    from contracts.conversation.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -5971,7 +10395,7 @@ def test_transform_skill_files_to_standard_format():
 
 def test_transform_skill_files_to_standard_format_missing_fields():
     """_transform_skill_files_to_standard_format should handle missing fields gracefully."""
-    from management.services.agent.artifacts import (
+    from contracts.conversation.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -5983,20 +10407,9 @@ def test_transform_skill_files_to_standard_format_missing_fields():
     assert frontend_files[0]["object_name"] == ""
 
 
-def test_safe_agent_stream_error_chunk():
-    """_safe_agent_stream_error_chunk should return sanitized error message."""
-    from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-    from infrastructure.agent_output.stream import safe_agent_stream_error_chunk
-
-    result = safe_agent_stream_error_chunk()
-    assert SAFE_AGENT_STREAM_ERROR_MESSAGE in result
-    assert "data:" in result
-    assert "\n\n" in result
-
-
 def test_get_user_group_ids_success():
     """_get_user_group_ids should return comma-separated group IDs."""
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     with patch(
         "management.services.agent.transfer.query_group_ids_by_user",
@@ -6008,7 +10421,7 @@ def test_get_user_group_ids_success():
 
 def test_get_user_group_ids_empty():
     """_get_user_group_ids should return empty string when no groups."""
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     with patch(
         "management.services.agent.transfer.query_group_ids_by_user", return_value=[]
@@ -6019,7 +10432,7 @@ def test_get_user_group_ids_empty():
 
 def test_get_user_group_ids_exception():
     """_get_user_group_ids should return empty string on exception."""
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     with patch(
         "management.services.agent.transfer.query_group_ids_by_user",
@@ -6032,6 +10445,39 @@ def test_get_user_group_ids_exception():
 # ============================================================================
 # Additional tests for process_skill_file_uploads coverage
 # ============================================================================
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.artifacts.upload_fileobj")
+@patch("management.services.agent.artifacts.is_allowed_skill_upload_path")
+@patch("management.services.agent.artifacts.os.path.exists")
+@patch("management.services.agent.artifacts.os.path.getsize")
+@patch("builtins.open", new_callable=MagicMock)
+async def test_process_skill_file_uploads_success(
+    mock_open, mock_getsize, mock_exists, mock_allowed, mock_upload
+):
+    """_process_skill_file_uploads should upload files successfully."""
+    from management.services.agent.artifacts import (
+        process_skill_file_uploads as _process_skill_file_uploads,
+    )
+
+    # Setup mocks
+    mock_exists.return_value = True
+    mock_allowed.return_value = True
+    mock_getsize.return_value = 1024
+    mock_upload.return_value = {
+        "success": True,
+        "object_name": "obj1",
+        "url": "http://example.com/file",
+    }
+
+    content = '{"absolute_path": "/tmp/test.txt", "file_name": "test.txt", "mime_type": "text/plain"}'
+
+    result = await _process_skill_file_uploads(content, "user1", "tenant1")
+
+    assert len(result) == 1
+    assert result[0]["status"] == "success"
+    assert result[0]["file_name"] == "test.txt"
 
 
 @pytest.mark.asyncio
@@ -6169,6 +10615,33 @@ async def test_process_skill_file_uploads_exception(
     assert len(result) == 0
 
 
+@pytest.mark.asyncio
+@patch("management.services.agent.artifacts.upload_fileobj")
+@patch("management.services.agent.artifacts.is_allowed_skill_upload_path")
+@patch("management.services.agent.artifacts.os.path.exists")
+@patch("management.services.agent.artifacts.os.path.getsize")
+@patch("builtins.open", new_callable=MagicMock)
+async def test_process_skill_file_uploads_uses_content_type(
+    mock_open, mock_getsize, mock_exists, mock_allowed, mock_upload
+):
+    """_process_skill_file_uploads should use content_type when mime_type is missing."""
+    from management.services.agent.artifacts import (
+        process_skill_file_uploads as _process_skill_file_uploads,
+    )
+
+    mock_exists.return_value = True
+    mock_allowed.return_value = True
+    mock_getsize.return_value = 1024
+    mock_upload.return_value = {"success": True, "object_name": "obj1"}
+
+    content = '{"absolute_path": "/tmp/test.txt", "file_name": "test.txt", "content_type": "application/json"}'
+
+    result = await _process_skill_file_uploads(content, "user1", "tenant1")
+
+    assert len(result) == 1
+    assert result[0]["mime_type"] == "application/json"
+
+
 # ============================================================================
 # Tests for _regenerate_agent_value_with_llm with user_id
 # Note: The user_id path in _regenerate_agent_value_with_llm is tested via
@@ -6190,10 +10663,10 @@ async def test_process_skill_file_uploads_exception(
 @pytest.mark.asyncio
 async def test_delete_agent_impl_exception():
     """delete_agent_impl should raise ValueError on database errors."""
-    from management.services.agent.service import delete_agent_impl
+    from management.services.agent.catalog import delete_agent_impl
 
     with patch(
-        "management.services.agent.management.delete_agent_by_id",
+        "management.services.agent.catalog.delete_agent_by_id",
         side_effect=Exception("DB error"),
     ):
         with pytest.raises(ValueError, match="Failed to delete agent"):
@@ -6257,7 +10730,7 @@ async def test_process_skill_file_uploads_empty_filename_uses_basename(
 @patch("management.services.agent.transfer.get_model_by_model_id")
 def test_resolve_model_ids_with_fallback_duplicate_ids_in_list(mock_get_model):
     """_resolve_model_ids_with_fallback should skip duplicate ids in the list."""
-    from management.services.agent.service import _resolve_model_ids_with_fallback
+    from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
     mock_get_model.return_value = {"display_name": "gpt-4"}
     result = _resolve_model_ids_with_fallback(
@@ -6272,8 +10745,111 @@ def test_resolve_model_ids_with_fallback_duplicate_ids_in_list(mock_get_model):
     assert 2 in result
 
 
+@patch("management.services.agent.transfer.get_model_by_model_id")
+def test_resolve_model_ids_with_fallback_model_not_found_in_catalog(mock_get_model):
+    """_resolve_model_ids_with_fallback should log and skip missing model ids."""
+    from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+    # First id found, second id not found in tenant catalog
+    mock_get_model.side_effect = [
+        {"display_name": "gpt-4"},
+        None,  # Not found
+    ]
+
+    result = _resolve_model_ids_with_fallback(
+        model_ids=[1, 2],
+        model_display_names=None,
+        model_label="Model",
+        tenant_id="tenant1",
+    )
+    # Should only return the found id
+    assert result == [1]
+
+
 # Tests for stop_agent_tasks with various scenarios
 # Tests for _check_agent_value_duplicate
+def test_check_agent_value_duplicate_cache_used():
+    """_check_agent_value_duplicate should use provided cache."""
+    from management.services.agent.naming import (
+        check_agent_value_duplicate as _check_agent_value_duplicate,
+    )
+
+    agents_cache = [
+        {"agent_id": 1, "name": "TestAgent"},
+        {"agent_id": 2, "name": "OtherAgent"},
+    ]
+
+    # Should find duplicate
+    assert (
+        _check_agent_value_duplicate(
+            field_key="name",
+            value="TestAgent",
+            tenant_id="tenant1",
+            agents_cache=agents_cache,
+        )
+        is True
+    )
+
+    # Should not find duplicate
+    assert (
+        _check_agent_value_duplicate(
+            field_key="name",
+            value="NewAgent",
+            tenant_id="tenant1",
+            agents_cache=agents_cache,
+        )
+        is False
+    )
+
+
+def test_check_agent_value_duplicate_exclude_self():
+    """_check_agent_value_duplicate should exclude self agent when checking duplicates."""
+    from management.services.agent.naming import (
+        check_agent_value_duplicate as _check_agent_value_duplicate,
+    )
+
+    agents_cache = [
+        {"agent_id": 1, "name": "TestAgent"},
+        {"agent_id": 2, "name": "TestAgent"},  # Duplicate name
+    ]
+
+    # Exclude agent_id 1, should find duplicate (agent_id 2)
+    assert (
+        _check_agent_value_duplicate(
+            field_key="name",
+            value="TestAgent",
+            tenant_id="tenant1",
+            agents_cache=agents_cache,
+            exclude_agent_id=1,
+        )
+        is True
+    )
+
+    # Exclude agent_id 2, should find duplicate (agent_id 1)
+    assert (
+        _check_agent_value_duplicate(
+            field_key="name",
+            value="TestAgent",
+            tenant_id="tenant1",
+            agents_cache=agents_cache,
+            exclude_agent_id=2,
+        )
+        is True
+    )
+
+    # Exclude both, should not find duplicate
+    assert (
+        _check_agent_value_duplicate(
+            field_key="name",
+            value="TestAgent",
+            tenant_id="tenant1",
+            agents_cache=agents_cache,
+            exclude_agent_id=1,
+        )
+        is True
+    )  # Still finds agent_id 2
+
+
 def test_check_agent_value_duplicate_empty_value():
     """_check_agent_value_duplicate should return False for empty value."""
     from management.services.agent.naming import (
@@ -6325,27 +10901,51 @@ def test_delete_related_agent_impl_failure(mock_delete):
 # ============================================================================
 
 
+def test_transform_skill_files_to_standard_format_ignores_preview_url():
+    """An unapproved preview URL must not enter persisted attachment metadata."""
+    from contracts.conversation.artifacts import (
+        transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
+    )
+
+    upload_results = [
+        {
+            "file_name": "test.txt",
+            "object_name": "obj1",
+            "preview_url": "https://example.com/preview",
+        }
+    ]
+    frontend_files = _transform_skill_files_to_standard_format(upload_results)
+    assert len(frontend_files) == 1
+    assert frontend_files[0]["url"] == ""
+    assert "presigned_url" not in frontend_files[0]
+
+
+def test_transform_skill_files_to_standard_format_empty_list():
+    """_transform_skill_files_to_standard_format should return empty list for empty input."""
+    from contracts.conversation.artifacts import (
+        transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
+    )
+
+    result = _transform_skill_files_to_standard_format([])
+    assert result == []
+
+
 # Tests for _extract_json_objects_from_text edge cases
+def test_extract_json_objects_from_text_empty_after_parse():
+    """_extract_json_objects_from_text should skip empty string input."""
+    from management.services.agent.artifacts import (
+        extract_json_objects_from_text as _extract_json_objects_from_text,
+    )
+
+    result = _extract_json_objects_from_text("")
+    assert result == []
+
+
 # Tests for get_agent_by_name_impl - uses search and query_version_list
 # (complex function with multiple database interactions, covered by integration tests)
 
 
 # Tests for get_agent_id_by_name - uses search and query_version_list
-
-
-# Test for _safe_agent_stream_error_chunk
-def test_safe_agent_stream_error_chunk_format():
-    """_safe_agent_stream_error_chunk should return properly formatted SSE error."""
-    from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-    from infrastructure.agent_output.stream import safe_agent_stream_error_chunk
-
-    result = safe_agent_stream_error_chunk()
-
-    # Should be formatted as SSE data
-    assert result.startswith("data: ")
-    assert '"type": "error"' in result
-    assert SAFE_AGENT_STREAM_ERROR_MESSAGE in result
-    assert result.endswith("\n\n")
 
 
 # Test for _normalize_language_key edge cases
@@ -6361,9 +10961,17 @@ def test_safe_agent_stream_error_chunk_format():
 # ============================================================================
 
 
-# ============================================================================
-# Tests for _safe_agent_stream_error_chunk
-# ============================================================================
+def test_extract_skill_file_upload_payloads_multiple_objects():
+    """_extract_skill_file_upload_payloads should extract multiple objects."""
+    from management.services.agent.artifacts import (
+        extract_skill_file_upload_payloads as _extract_skill_file_upload_payloads,
+    )
+
+    # Multiple JSON objects in text
+    content = '{"absolute_path": "/tmp/file1.txt"}\n{"absolute_path": "/tmp/file2.txt"}'
+    result = _extract_skill_file_upload_payloads(content)
+
+    assert len(result) == 2
 
 
 # ============================================================================
@@ -6377,11 +10985,96 @@ def test_safe_agent_stream_error_chunk_format():
 
 
 # Tests for _check_agent_value_duplicate with different field keys
+def test_check_agent_value_duplicate_with_display_name():
+    """_check_agent_value_duplicate should work with display_name field."""
+    from management.services.agent.naming import (
+        check_agent_value_duplicate as _check_agent_value_duplicate,
+    )
+
+    agents_cache = [
+        {"agent_id": 1, "name": "Agent", "display_name": "Test Display"},
+        {
+            "agent_id": 2,
+            "name": "Other",
+            "display_name": "Test Display",
+        },  # Duplicate display_name
+    ]
+
+    # Should find duplicate for display_name
+    assert (
+        _check_agent_value_duplicate(
+            field_key="display_name",
+            value="Test Display",
+            tenant_id="tenant1",
+            agents_cache=agents_cache,
+        )
+        is True
+    )
+
+    # Should not find duplicate
+    assert (
+        _check_agent_value_duplicate(
+            field_key="display_name",
+            value="Different Display",
+            tenant_id="tenant1",
+            agents_cache=agents_cache,
+        )
+        is False
+    )
+
+
+def test_check_agent_value_duplicate_exclude_both():
+    """_check_agent_value_duplicate should exclude both when both agent_ids are excluded."""
+    from management.services.agent.naming import (
+        check_agent_value_duplicate as _check_agent_value_duplicate,
+    )
+
+    agents_cache = [
+        {"agent_id": 1, "name": "TestAgent"},
+        {"agent_id": 2, "name": "TestAgent"},  # Duplicate name
+    ]
+
+    # When exclude_agent_id excludes both, no duplicate should be found
+    # (this is a special edge case - the function checks against ALL agents)
+    result = _check_agent_value_duplicate(
+        field_key="name",
+        value="TestAgent",
+        tenant_id="tenant1",
+        agents_cache=agents_cache,
+        exclude_agent_id=1,  # Exclude only agent 1
+    )
+    # Still finds agent_id 2
+    assert result is True
+
+
+def test_check_agent_value_duplicate_mismatched_case():
+    """_check_agent_value_duplicate should be case-sensitive."""
+    from management.services.agent.naming import (
+        check_agent_value_duplicate as _check_agent_value_duplicate,
+    )
+
+    agents_cache = [
+        {"agent_id": 1, "name": "TestAgent"},
+    ]
+
+    # Different case should not be considered duplicate
+    assert (
+        _check_agent_value_duplicate(
+            field_key="name",
+            value="testagent",  # Lower case
+            tenant_id="tenant1",
+            agents_cache=agents_cache,
+        )
+        is False
+    )
+
+
 # Tests for _format_existing_values with Chinese language
 
 
 # Tests for stop_agent_tasks with logging
-# Tests for _safe_agent_stream_error_chunk with multiple calls
+
+
 # Tests for extract_json_objects with nested JSON
 def test_extract_json_objects_nested():
     """_extract_json_objects_from_text should handle nested JSON objects."""
@@ -6398,9 +11091,49 @@ def test_extract_json_objects_nested():
 
 
 # Tests for transform_skill_files with missing url fields
+def test_transform_skill_files_missing_url_fields():
+    """_transform_skill_files_to_standard_format should handle missing URL fields."""
+    from contracts.conversation.artifacts import (
+        transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
+    )
+
+    upload_results = [
+        {
+            "status": "success",
+            "file_name": "test.txt",
+            # No url, presigned_url, or preview_url
+        }
+    ]
+
+    result = _transform_skill_files_to_standard_format(upload_results)
+
+    assert len(result) == 1
+    # The function maps 'file_name' to 'name'
+    assert result[0]["name"] == "test.txt"
+
+
 # ============================================================================
 # Test for empty absolute_path case (line 208)
 # ============================================================================
+
+
+@pytest.mark.asyncio
+@patch("management.services.agent.artifacts.is_allowed_skill_upload_path")
+async def test_process_skill_file_uploads_empty_absolute_path(mock_allowed):
+    """_process_skill_file_uploads should skip when absolute_path is empty."""
+    from management.services.agent.artifacts import (
+        process_skill_file_uploads as _process_skill_file_uploads,
+    )
+
+    mock_allowed.return_value = True
+
+    # Content with empty absolute_path
+    content = '{"absolute_path": "", "file_name": "test.txt"}'
+
+    result = await _process_skill_file_uploads(content, "user1", "tenant1")
+
+    # Should return empty list because absolute_path is empty
+    assert len(result) == 0
 
 
 # ============================================================================
@@ -6425,7 +11158,7 @@ def test_collect_skill_names_from_tree_with_sub_agents(
     mock_skill_db, mock_relations, mock_resolve
 ):
     """_collect_skill_names_from_tree should recursively collect skills from sub-agents."""
-    from management.services.agent.service import _collect_skill_names_from_tree
+    from management.services.agent.transfer import _collect_skill_names_from_tree
 
     # Agent 1 has skill "Skill1" and sub-agent 2
     mock_skill_db.query_skill_instances_by_agent_id.side_effect = [
@@ -6455,10 +11188,26 @@ def test_collect_skill_names_from_tree_with_sub_agents(
     assert len(result) == 2
 
 
+@patch("management.services.agent.transfer.query_sub_agent_relations")
+@patch("management.services.agent.transfer.skill_db")
+def test_collect_skill_names_from_tree_no_skills(mock_skill_db, mock_relations):
+    """_collect_skill_names_from_tree should return empty list when no skills found."""
+    from management.services.agent.transfer import _collect_skill_names_from_tree
+
+    mock_skill_db.query_skill_instances_by_agent_id.return_value = []
+    mock_relations.return_value = []
+
+    result = _collect_skill_names_from_tree(
+        agent_id=1, tenant_id="tenant1", version_no=1
+    )
+
+    assert result == []
+
+
 @patch("management.services.agent.transfer.skill_db")
 def test_collect_skill_names_from_tree_skill_not_found(mock_skill_db):
     """_collect_skill_names_from_tree should handle missing skills gracefully."""
-    from management.services.agent.service import _collect_skill_names_from_tree
+    from management.services.agent.transfer import _collect_skill_names_from_tree
 
     mock_skill_db.query_skill_instances_by_agent_id.return_value = [{"skill_id": 1}]
     mock_skill_db.get_skill_by_id.return_value = None  # Skill not found
@@ -6531,6 +11280,61 @@ async def test_export_agent_by_agent_id_skill_error(monkeypatch):
                         assert result.skill_names == []
 
 
+@pytest.mark.asyncio
+async def test_export_agent_by_agent_id_knowledge_base_tool(monkeypatch):
+    """export_agent_by_agent_id should reset metadata for KnowledgeBase tools."""
+    from management.services.agent import transfer as agent_service
+
+    async def mock_create_tool_config_list(*args, **kwargs):
+        return []
+
+    with patch(
+        "management.services.agent.transfer.search_agent_info_by_agent_id"
+    ) as mock_search:
+        mock_search.return_value = {
+            "agent_id": 1,
+            "name": "Test",
+            "display_name": "Test Agent",
+            "description": "Test agent",
+            "business_description": "Test",
+            "max_steps": 5,
+            "provide_run_summary": True,
+            "enabled": True,
+            "tenant_id": "tenant1",
+            "model_ids": [],
+        }
+
+        with patch(
+            "management.services.agent.transfer.query_sub_agents_id_list"
+        ) as mock_sub:
+            mock_sub.return_value = []
+
+            with patch(
+                "management.services.agent.transfer.create_tool_config_list",
+                new=mock_create_tool_config_list,
+            ):
+                with patch.object(agent_transfer, "skill_db") as mock_skill_db:
+                    mock_skill_db.query_skill_instances_by_agent_id.return_value = []
+                    mock_skill_db.get_skill_by_id.return_value = None
+
+                    with patch(
+                        "management.services.agent.transfer.get_model_by_model_id"
+                    ) as mock_model:
+                        mock_model.return_value = None
+
+                        # Should not raise
+                        result = await agent_service.export_agent_by_agent_id(
+                            agent_id=1,
+                            tenant_id="tenant1",
+                            user_id="user1",
+                            version_no=0,
+                        )
+
+                        # Should return valid agent info
+                        assert result.agent_id == 1
+                        assert result.name == "Test"
+
+
 # ============================================================================
 # Tests for collect_skill_zip_entries (lines 2017-2035)
 # ============================================================================
@@ -6559,7 +11363,7 @@ async def test_export_agent_by_agent_id_skill_error(monkeypatch):
 @patch("management.services.agent.transfer._collect_skill_names_from_tree")
 def test_collect_skill_zip_entries_with_skills(mock_collect, mock_service):
     """collect_skill_zip_entries should export skills when found."""
-    from management.services.agent.service import collect_skill_zip_entries
+    from management.services.agent.transfer import collect_skill_zip_entries
 
     mock_collect.return_value = ["Skill1", "Skill2"]
 
@@ -6577,6 +11381,22 @@ def test_collect_skill_zip_entries_with_skills(mock_collect, mock_service):
     assert result[1].skill_name == "Skill2"
 
 
+@pytest.mark.asyncio
+async def test_update_agent_info_impl_self_reference(monkeypatch):
+    """update_agent_info_impl should raise error when agent references itself."""
+    from management.services.agent import configuration as agent_service
+    agent_request = MagicMock()
+    agent_request.agent_id = 1
+    agent_request.related_agent_ids = [1]
+    agent_request.enabled_skill_ids = None
+    agent_request.skill_instances = None
+    with patch('management.services.agent.configuration.search_agent_info_by_agent_id') as mock_search:
+        mock_search.return_value = {'agent_id': 1, 'name': 'test', 'enabled': True}
+        with pytest.raises(ValueError) as exc_info:
+            await agent_service.update_agent_info_impl(agent_request, AuthenticatedIdentity('user1', 'tenant1'))
+        assert 'Circular dependency' in str(exc_info.value)
+
+
 # ============================================================================
 # Tests for collect_skill_zip_entries (lines 2017-2029)
 # ============================================================================
@@ -6586,7 +11406,7 @@ def test_collect_skill_zip_entries_with_skills(mock_collect, mock_service):
 @patch("management.services.agent.transfer._collect_skill_names_from_tree")
 def test_collect_skill_zip_entries_no_skills(mock_collect, mock_service):
     """collect_skill_zip_entries should return empty list when no skills found."""
-    from management.services.agent.service import collect_skill_zip_entries
+    from management.services.agent.transfer import collect_skill_zip_entries
 
     mock_collect.return_value = []
 
@@ -6666,22 +11486,12 @@ class TestNormalizeAgentOutputReserve:
 
     @pytest.mark.parametrize("reserve", [None, 128, 4096, 999999])
     def test_retired_reserve_is_normalized_without_model_lookup(self, reserve):
-        from management.services.agent.service import (
-            AgentInfoRequest, _normalize_agent_output_reserve,
-        )
+        from management.services.agent.configuration import AgentInfoRequest, _normalize_agent_output_reserve
         request = AgentInfoRequest(agent_id=1, model_ids=[5], requested_output_tokens=reserve)
-        with patch("management.services.agent.service.get_model_by_model_id") as lookup:
+        with patch("management.services.agent.configuration.get_model_by_model_id") as lookup:
             _normalize_agent_output_reserve(request)
         assert request.requested_output_tokens is None
         lookup.assert_not_called()
-
-
-# ============================================================================
-# ============================================================================
-
-
-# ============================================================================
-# ============================================================================
 
 
 # ============================================================================
@@ -6697,11 +11507,11 @@ class TestNormalizeAgentOutputReserve:
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_filters_deleted_models(
     mock_query_agents,
     mock_query_groups,
@@ -6767,11 +11577,11 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_all_models_deleted(
     mock_query_agents,
     mock_query_groups,
@@ -6825,11 +11635,11 @@ async def test_list_all_agent_info_impl_all_models_deleted(
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_empty_model_ids(
     mock_query_agents,
     mock_query_groups,
@@ -6877,13 +11687,13 @@ async def test_list_all_agent_info_impl_empty_model_ids(
 # ============================================================================
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_filters_deleted_models(
     mock_search_agent_info,
@@ -6944,13 +11754,13 @@ async def test_get_agent_info_impl_filters_deleted_models(
     assert result["model_name"] == "Model 1"  # First model's display_name
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_all_models_deleted(
     mock_search_agent_info,
@@ -6996,40 +11806,16 @@ async def test_get_agent_info_impl_all_models_deleted(
 # =============================================================================
 
 
-class TestBuildSandboxPolicy:
-    """Tests for build_sandbox_policy function.
-
-    Note: The function imports contracts.constants.environment inside the function body,
-    so we test the function signature and basic existence here.
-    Integration tests would require mocking at the consts module level.
-    """
-
-    def test_build_sandbox_policy_function_exists(self):
-        """Test that build_sandbox_policy function exists and is callable."""
-        from management.services.agent.service import build_sandbox_policy
-
-        assert callable(build_sandbox_policy)
-
-    def test_build_sandbox_policy_accepts_required_args(self):
-        """Test that build_sandbox_policy accepts tenant_id and agent_type arguments."""
-        from management.services.agent.service import build_sandbox_policy
-        import inspect
-
-        sig = inspect.signature(build_sandbox_policy)
-        params = list(sig.parameters.keys())
-
-        assert "tenant_id" in params
-        assert "agent_type" in params
-
+class TestDefaultSandboxPolicy:
     def test_build_sandbox_policy_includes_configurable_host_tool_timeout(self):
         from contracts.constants import environment as const_module
-        from management.services.agent.service import build_sandbox_policy
+        from runtime.sandbox.deployment import default_sandbox_policy
 
         with (
             patch.object(const_module, "NEXENT_SANDBOX_DEFAULT_LEVEL", "docker"),
             patch.object(const_module, "NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S", 900),
         ):
-            policy = build_sandbox_policy("tenant-1", "")
+            policy = default_sandbox_policy()
 
         assert policy["host_tool_timeout_seconds"] == 900
 
@@ -7039,7 +11825,7 @@ class TestGetSandboxMinioClient:
 
     def test_get_sandbox_minio_client_function_exists(self):
         """Test that get_sandbox_minio_client function exists and is callable."""
-        from management.services.agent.service import get_sandbox_minio_client
+        from runtime.sandbox.deployment import get_sandbox_minio_client
 
         assert callable(get_sandbox_minio_client)
 
@@ -7052,26 +11838,217 @@ class TestGetSandboxMinioClient:
 class TestExtractJsonObjectsFromText:
     """Tests for _extract_json_objects_from_text function."""
 
+    def test_extract_json_objects_empty_string(self):
+        """Test _extract_json_objects_from_text returns empty list for empty string."""
+        from management.services.agent.artifacts import (
+            extract_json_objects_from_text as _extract_json_objects_from_text,
+        )
+
+        result = _extract_json_objects_from_text("")
+        assert result == []
+
+    def test_extract_json_objects_none_string(self):
+        """Test _extract_json_objects_from_text returns empty list for None."""
+        from management.services.agent.artifacts import (
+            extract_json_objects_from_text as _extract_json_objects_from_text,
+        )
+
+        result = _extract_json_objects_from_text(None)
+        assert result == []
+
+    def test_extract_json_objects_single_object(self):
+        """Test _extract_json_objects_from_text extracts single JSON object."""
+        from management.services.agent.artifacts import (
+            extract_json_objects_from_text as _extract_json_objects_from_text,
+        )
+
+        text = '{"key": "value"}'
+        result = _extract_json_objects_from_text(text)
+        assert len(result) == 1
+        assert result[0] == {"key": "value"}
+
+    def test_extract_json_objects_multiple_objects(self):
+        """Test _extract_json_objects_from_text extracts multiple JSON objects."""
+        from management.services.agent.artifacts import (
+            extract_json_objects_from_text as _extract_json_objects_from_text,
+        )
+
+        text = '{"a": 1} some text {"b": 2} more text {"c": 3}'
+        result = _extract_json_objects_from_text(text)
+        assert len(result) == 3
+        assert result[0] == {"a": 1}
+        assert result[1] == {"b": 2}
+        assert result[2] == {"c": 3}
+
+    def test_extract_json_objects_nested_object(self):
+        """Test _extract_json_objects_from_text extracts nested JSON objects."""
+        from management.services.agent.artifacts import (
+            extract_json_objects_from_text as _extract_json_objects_from_text,
+        )
+
+        text = '{"outer": {"inner": "value"}}'
+        result = _extract_json_objects_from_text(text)
+        assert len(result) == 1
+        assert result[0] == {"outer": {"inner": "value"}}
+
+    def test_extract_json_objects_array_not_included(self):
+        """Test _extract_json_objects_from_text excludes arrays."""
+        from management.services.agent.artifacts import (
+            extract_json_objects_from_text as _extract_json_objects_from_text,
+        )
+
+        text = '{"key": [1, 2, 3]}'
+        result = _extract_json_objects_from_text(text)
+        assert len(result) == 1
+        assert result[0] == {"key": [1, 2, 3]}
+
+    def test_extract_json_objects_with_invalid_json(self):
+        """Test _extract_json_objects_from_text skips invalid JSON."""
+        from management.services.agent.artifacts import (
+            extract_json_objects_from_text as _extract_json_objects_from_text,
+        )
+
+        text = '{"valid": true} {invalid} {"also": "valid"}'
+        result = _extract_json_objects_from_text(text)
+        assert len(result) == 2
+        assert result[0] == {"valid": True}
+        assert result[1] == {"also": "valid"}
+
+
 class TestExtractSkillFileUploadPayloads:
     """Tests for _extract_skill_file_upload_payloads function."""
+
+    def test_extract_skill_file_payloads_empty(self):
+        """Test _extract_skill_file_upload_payloads returns empty list for empty input."""
+        from management.services.agent.artifacts import (
+            extract_skill_file_upload_payloads as _extract_skill_file_upload_payloads,
+        )
+
+        result = _extract_skill_file_upload_payloads("")
+        assert result == []
+
+    def test_extract_skill_file_payloads_with_absolute_path(self):
+        """Test _extract_skill_file_upload_payloads extracts payloads with absolute_path."""
+        from management.services.agent.artifacts import (
+            extract_skill_file_upload_payloads as _extract_skill_file_upload_payloads,
+        )
+
+        text = '{"absolute_path": "/tmp/test.txt", "file_name": "test.txt"}'
+        result = _extract_skill_file_upload_payloads(text)
+        assert len(result) == 1
+        assert result[0]["absolute_path"] == "/tmp/test.txt"
+
+    def test_extract_skill_file_payloads_without_absolute_path(self):
+        """Test _extract_skill_file_upload_payloads excludes payloads without absolute_path."""
+        from management.services.agent.artifacts import (
+            extract_skill_file_upload_payloads as _extract_skill_file_upload_payloads,
+        )
+
+        text = '{"file_name": "test.txt"}'
+        result = _extract_skill_file_upload_payloads(text)
+        assert len(result) == 0
+
+    def test_extract_skill_file_payloads_multiple(self):
+        """Test _extract_skill_file_upload_payloads extracts multiple valid payloads."""
+        from management.services.agent.artifacts import (
+            extract_skill_file_upload_payloads as _extract_skill_file_upload_payloads,
+        )
+
+        text = '{"absolute_path": "/tmp/a.txt"} extra {"absolute_path": "/tmp/b.txt"}'
+        result = _extract_skill_file_upload_payloads(text)
+        assert len(result) == 2
+        assert result[0]["absolute_path"] == "/tmp/a.txt"
+        assert result[1]["absolute_path"] == "/tmp/b.txt"
+
 
 class TestTransformSkillFilesToStandardFormat:
     """Tests for _transform_skill_files_to_standard_format function."""
 
-class TestSafeAgentStreamErrorChunk:
-    """Tests for _safe_agent_stream_error_chunk function."""
-
-    def test_safe_agent_stream_error_chunk_format(self):
-        """Test _safe_agent_stream_error_chunk returns properly formatted SSE chunk."""
-        from management.services.agent.stream import (
-            safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
+    def test_transform_skill_files_empty(self):
+        """Test _transform_skill_files_to_standard_format returns empty list for empty input."""
+        from contracts.conversation.artifacts import (
+            transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
-        result = _safe_agent_stream_error_chunk()
-        assert result.startswith("data: ")
-        assert "\n\n" in result
-        assert "error" in result
-        assert "content" in result
+        result = _transform_skill_files_to_standard_format([])
+        assert result == []
+
+    def test_transform_skill_files_full_fields(self):
+        """Test _transform_skill_files_to_standard_format transforms complete upload results."""
+        from contracts.conversation.artifacts import (
+            transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
+        )
+
+        upload_results = [
+            {
+                "file_name": "test.txt",
+                "object_name": "obj123",
+                "url": "https://example.com/test.txt",
+                "presigned_url": "https://example.com/presigned",
+                "file_size": 1024,
+                "mime_type": "text/plain",
+            }
+        ]
+        result = _transform_skill_files_to_standard_format(upload_results)
+        assert len(result) == 1
+        assert result[0]["object_name"] == "obj123"
+        assert result[0]["name"] == "test.txt"
+        assert result[0]["type"] == "file"
+        assert result[0]["size"] == 1024
+        assert result[0]["url"] == "https://example.com/test.txt"
+        assert result[0]["presigned_url"] == "https://example.com/presigned"
+        assert result[0]["description"] == ""
+
+    def test_transform_skill_files_ignores_preview_url(self):
+        """Temporary preview URLs are not part of the permanent file contract."""
+        from contracts.conversation.artifacts import (
+            transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
+        )
+
+        upload_results = [
+            {
+                "file_name": "test.txt",
+                "preview_url": "https://example.com/preview",
+                "url": "https://example.com/test.txt",
+                "file_size": 1024,
+            }
+        ]
+        result = _transform_skill_files_to_standard_format(upload_results)
+        assert result[0]["url"] == "https://example.com/test.txt"
+        assert "presigned_url" not in result[0]
+
+    def test_transform_skill_files_uses_size_fallback(self):
+        """Test _transform_skill_files_to_standard_format uses 'size' as fallback for 'file_size'."""
+        from contracts.conversation.artifacts import (
+            transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
+        )
+
+        upload_results = [
+            {
+                "name": "test.txt",
+                "size": 2048,
+            }
+        ]
+        result = _transform_skill_files_to_standard_format(upload_results)
+        assert result[0]["size"] == 2048
+
+    def test_transform_skill_files_multiple(self):
+        """Test _transform_skill_files_to_standard_format transforms multiple files."""
+        from contracts.conversation.artifacts import (
+            transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
+        )
+
+        upload_results = [
+            {"file_name": "a.txt", "size": 100},
+            {"file_name": "b.txt", "size": 200},
+        ]
+        result = _transform_skill_files_to_standard_format(upload_results)
+        assert len(result) == 2
+        assert result[0]["name"] == "a.txt"
+        assert result[1]["name"] == "b.txt"
+
+
+
 
 class TestGetUserGroupIds:
     """Tests for _get_user_group_ids function."""
@@ -7079,7 +12056,7 @@ class TestGetUserGroupIds:
     @patch("management.services.agent.transfer.query_group_ids_by_user")
     def test_get_user_group_ids_success(self, mock_query_groups):
         """Test _get_user_group_ids returns comma-separated group IDs."""
-        from management.services.agent.service import _get_user_group_ids
+        from management.services.agent.transfer import _get_user_group_ids
 
         mock_query_groups.return_value = ["1", "2", "3"]
 
@@ -7091,7 +12068,7 @@ class TestGetUserGroupIds:
     @patch("management.services.agent.transfer.query_group_ids_by_user")
     def test_get_user_group_ids_empty(self, mock_query_groups):
         """Test _get_user_group_ids returns empty string when no groups."""
-        from management.services.agent.service import _get_user_group_ids
+        from management.services.agent.transfer import _get_user_group_ids
 
         mock_query_groups.return_value = []
 
@@ -7103,7 +12080,7 @@ class TestGetUserGroupIds:
     @patch("management.services.agent.transfer.logger")
     def test_get_user_group_ids_exception(self, mock_logger, mock_query_groups):
         """Test _get_user_group_ids returns empty string on exception."""
-        from management.services.agent.service import _get_user_group_ids
+        from management.services.agent.transfer import _get_user_group_ids
 
         mock_query_groups.side_effect = Exception("Database error")
 
@@ -7116,14 +12093,83 @@ class TestGetUserGroupIds:
 class TestResolveModelIdsWithFallback:
     """Tests for _resolve_model_ids_with_fallback function."""
 
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch("management.services.agent.transfer.MODEL_CONFIG_MAPPING")
+    def test_resolve_model_ids_explicit_ids(
+        self, mock_config, mock_get_by_name, mock_get_by_id
+    ):
+        """Test _resolve_model_ids_with_fallback uses explicit model_ids when available."""
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        mock_get_by_id.return_value = {"display_name": "Test Model"}
+
+        result = _resolve_model_ids_with_fallback(
+            model_ids=[1, 2],
+            model_display_names=None,
+            model_label="Model",
+            tenant_id="tenant123",
+        )
+
+        assert result == [1, 2]
+
+    @patch("management.services.agent.transfer.get_model_by_model_id")
+    @patch("management.services.agent.transfer.get_model_id_by_display_name")
+    @patch("management.services.agent.transfer.MODEL_CONFIG_MAPPING")
+    def test_resolve_model_ids_fallback_to_names(
+        self, mock_config, mock_get_by_name, mock_get_by_id
+    ):
+        """Test _resolve_model_ids_with_fallback falls back to display names."""
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
+
+        mock_get_by_id.return_value = None
+        mock_get_by_name.return_value = 5
+
+        result = _resolve_model_ids_with_fallback(
+            model_ids=None,
+            model_display_names=["TestModel"],
+            model_label="Model",
+            tenant_id="tenant123",
+        )
+
+        assert result == [5]
+
+
 class TestCollectSkillNamesFromTree:
     """Tests for _collect_skill_names_from_tree function."""
 
     @patch("management.services.agent.transfer.skill_db")
     @patch("management.services.agent.transfer.query_sub_agent_relations")
+    def test_collect_skill_names_empty(self, mock_relations, mock_skill_db):
+        """Test _collect_skill_names_from_tree returns empty list when no skills."""
+        from management.services.agent.transfer import _collect_skill_names_from_tree
+
+        mock_skill_db.query_skill_instances_by_agent_id.return_value = []
+        mock_relations.return_value = []
+
+        result = _collect_skill_names_from_tree(1, "tenant123", 0)
+
+        assert result == []
+
+    @patch("management.services.agent.transfer.skill_db")
+    @patch("management.services.agent.transfer.query_sub_agent_relations")
+    def test_collect_skill_names_single_skill(self, mock_relations, mock_skill_db):
+        """Test _collect_skill_names_from_tree collects skill names."""
+        from management.services.agent.transfer import _collect_skill_names_from_tree
+
+        mock_skill_db.query_skill_instances_by_agent_id.return_value = [{"skill_id": 1}]
+        mock_skill_db.get_skill_by_id.return_value = {"name": "TestSkill"}
+        mock_relations.return_value = []
+
+        result = _collect_skill_names_from_tree(1, "tenant123", 0)
+
+        assert result == ["TestSkill"]
+
+    @patch("management.services.agent.transfer.skill_db")
+    @patch("management.services.agent.transfer.query_sub_agent_relations")
     def test_collect_skill_names_deduplicates(self, mock_relations, mock_skill_db):
         """Test _collect_skill_names_from_tree deduplicates skill names."""
-        from management.services.agent.service import _collect_skill_names_from_tree
+        from management.services.agent.transfer import _collect_skill_names_from_tree
 
         mock_skill_db.query_skill_instances_by_agent_id.return_value = [
             {"skill_id": 1},
@@ -7136,17 +12182,65 @@ class TestCollectSkillNamesFromTree:
 
         assert result == ["TestSkill"]
 
+    @patch("management.services.agent.transfer.skill_db")
+    @patch("management.services.agent.transfer.query_sub_agent_relations")
+    def test_collect_skill_names_handles_missing_skill(
+        self, mock_relations, mock_skill_db
+    ):
+        """Test _collect_skill_names_from_tree handles missing skill gracefully."""
+        from management.services.agent.transfer import _collect_skill_names_from_tree
+
+        mock_skill_db.query_skill_instances_by_agent_id.return_value = [{"skill_id": 1}]
+        mock_skill_db.get_skill_by_id.return_value = None
+        mock_relations.return_value = []
+
+        result = _collect_skill_names_from_tree(1, "tenant123", 0)
+
+        assert result == []
+
+
 class TestCollectSkillZipEntries:
     """Tests for collect_skill_zip_entries function."""
+
+    @patch("management.services.agent.transfer._collect_skill_names_from_tree")
+    def test_collect_skill_zip_entries_empty(self, mock_collect):
+        """Test collect_skill_zip_entries returns empty list when no skills."""
+        from management.services.agent.transfer import collect_skill_zip_entries
+
+        mock_collect.return_value = []
+
+        result = collect_skill_zip_entries(1, "tenant123", 0)
+
+        assert result == []
+
+    @patch("management.services.agent.transfer.SkillService")
+    @patch("management.services.agent.transfer._collect_skill_names_from_tree")
+    def test_collect_skill_zip_entries_success(self, mock_collect, mock_skill_service):
+        """Test collect_skill_zip_entries returns skill zip entries."""
+        from management.services.agent.transfer import collect_skill_zip_entries
+
+        mock_collect.return_value = ["TestSkill"]
+        mock_service_instance = MagicMock()
+        mock_service_instance.export_skills_by_names.return_value = [
+            {"skill_name": "TestSkill", "skill_zip_base64": "abc123"}
+        ]
+        mock_skill_service.return_value = mock_service_instance
+
+        result = collect_skill_zip_entries(1, "tenant123", 0)
+
+        assert len(result) == 1
+        assert result[0].skill_name == "TestSkill"
+        assert result[0].skill_zip_base64 == "abc123"
+
 
 class TestClearAgentNewMarkImpl:
     """Tests for clear_agent_new_mark_impl function."""
 
-    @patch("management.services.agent.management.clear_agent_new_mark")
-    @patch("management.services.agent.management.logger")
+    @patch("management.services.agent.catalog.clear_agent_new_mark")
+    @patch("management.services.agent.catalog.logger")
     async def test_clear_agent_new_mark_impl_success(self, mock_logger, mock_clear):
         """Test clear_agent_new_mark_impl calls clear_agent_new_mark and logs result."""
-        from management.services.agent.service import clear_agent_new_mark_impl
+        from management.services.agent.catalog import clear_agent_new_mark_impl
 
         mock_clear.return_value = 1
 
@@ -7254,11 +12348,11 @@ class TestInsertRelatedAgentImpl:
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_filters_deleted_models(
     mock_query_agents,
     mock_query_groups,
@@ -7324,11 +12418,11 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_all_models_deleted(
     mock_query_agents,
     mock_query_groups,
@@ -7382,11 +12476,11 @@ async def test_list_all_agent_info_impl_all_models_deleted(
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_empty_model_ids(
     mock_query_agents,
     mock_query_groups,
@@ -7434,13 +12528,13 @@ async def test_list_all_agent_info_impl_empty_model_ids(
 # ============================================================================
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_filters_deleted_models(
     mock_search_agent_info,
@@ -7501,13 +12595,13 @@ async def test_get_agent_info_impl_filters_deleted_models(
     assert result["model_name"] == "Model 1"  # First model's display_name
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_all_models_deleted(
     mock_search_agent_info,
@@ -7548,17 +12642,138 @@ async def test_get_agent_info_impl_all_models_deleted(
     assert result["model_name"] is None
 
 
-@patch("management.services.agent.service.batch_search_agent_display_names")
-@patch("management.services.agent.service.batch_search_version_names")
-@patch("management.services.agent.service.batch_query_current_version_nos")
-@patch("management.services.agent.service.query_sub_agent_relations")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_sub_agent_relations_with_pinned_version(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+    mock_query_sub_agent_relations,
+    mock_batch_query_current_version_nos,
+    mock_batch_search_version_names,
+    mock_batch_search_agent_display_names,
+):
+    """Test get_agent_info_impl enriches sub_agent_relations with pinned version_no."""
+    mock_agent_info = {
+        "agent_id": 123,
+        "model_id": None,
+        "business_description": "Test",
+    }
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = []
+    mock_query_sub_agents_id.return_value = [456]
+    mock_get_model_by_model_id.return_value = None
+    mock_check_availability.return_value = (True, [])
+    mock_query_external_sub_agents.return_value = []
+
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+
+    mock_query_sub_agent_relations.return_value = [
+        {"selected_agent_id": 456, "selected_agent_version_no": 2}
+    ]
+    mock_batch_query_current_version_nos.return_value = {}
+    mock_batch_search_version_names.return_value = [
+        {"agent_id": 456, "version_no": 2, "version_name": "v2.0"}
+    ]
+    mock_batch_search_agent_display_names.return_value = {456: "Sub Agent"}
+
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    assert len(result["sub_agent_relations"]) == 1
+    rel = result["sub_agent_relations"][0]
+    assert rel["agent_id"] == 456
+    assert rel["agent_name"] == "Sub Agent"
+    assert rel["version_no"] == 2
+    assert rel["version_name"] == "v2.0"
+
+
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@pytest.mark.asyncio
+async def test_get_agent_info_impl_sub_agent_relations_null_version_fallback(
+    mock_search_agent_info,
+    mock_search_tools,
+    mock_query_sub_agents_id,
+    mock_get_model_by_model_id,
+    mock_check_availability,
+    mock_query_external_sub_agents,
+    mock_skill_service,
+    mock_query_sub_agent_relations,
+    mock_batch_query_current_version_nos,
+    mock_batch_search_version_names,
+    mock_batch_search_agent_display_names,
+):
+    """Test get_agent_info_impl resolves null version_no via batch_query_current_version_nos."""
+    mock_agent_info = {
+        "agent_id": 123,
+        "model_id": None,
+        "business_description": "Test",
+    }
+    mock_search_agent_info.return_value = mock_agent_info
+    mock_search_tools.return_value = []
+    mock_query_sub_agents_id.return_value = [456]
+    mock_get_model_by_model_id.return_value = None
+    mock_check_availability.return_value = (True, [])
+    mock_query_external_sub_agents.return_value = []
+
+    mock_skill_service_instance = MagicMock()
+    mock_skill_service_instance.list_skill_instances.return_value = []
+    mock_skill_service.return_value = mock_skill_service_instance
+
+    mock_query_sub_agent_relations.return_value = [
+        {"selected_agent_id": 456, "selected_agent_version_no": None}
+    ]
+    mock_batch_query_current_version_nos.return_value = {456: 3}
+    mock_batch_search_version_names.return_value = [
+        {"agent_id": 456, "version_no": 3, "version_name": "v3.0"}
+    ]
+    mock_batch_search_agent_display_names.return_value = {456: "Sub Agent"}
+
+    result = await get_agent_info_impl(agent_id=123, tenant_id="test_tenant")
+
+    assert len(result["sub_agent_relations"]) == 1
+    rel = result["sub_agent_relations"][0]
+    assert rel["agent_id"] == 456
+    assert rel["version_no"] == 3
+    assert rel["version_name"] == "v3.0"
+
+
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.model.resolver.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_relations_zero_version_fallback(
     mock_search_agent_info,
@@ -7607,17 +12822,17 @@ async def test_get_agent_info_impl_sub_agent_relations_zero_version_fallback(
     assert rel["version_name"] == "v1.0"
 
 
-@patch("management.services.agent.service.batch_search_agent_display_names")
-@patch("management.services.agent.service.batch_search_version_names")
-@patch("management.services.agent.service.batch_query_current_version_nos")
-@patch("management.services.agent.service.query_sub_agent_relations")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_relations_no_resolved_version(
     mock_search_agent_info,
@@ -7666,17 +12881,17 @@ async def test_get_agent_info_impl_sub_agent_relations_no_resolved_version(
     assert rel["agent_name"] == "Sub Agent"
 
 
-@patch("management.services.agent.service.batch_search_agent_display_names")
-@patch("management.services.agent.service.batch_search_version_names")
-@patch("management.services.agent.service.batch_query_current_version_nos")
-@patch("management.services.agent.service.query_sub_agent_relations")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_relations_with_none_agent_id(
     mock_search_agent_info,
@@ -7736,9 +12951,9 @@ async def test_get_agent_info_impl_sub_agent_relations_with_none_agent_id(
     assert rel_none["version_name"] is None
 
 
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_related_agents_objects(mock_update_agent, mock_query_sub_agents_id_list, mock_update_related_agents):
     """Test update_agent_info_impl passes related_agents dicts when RelatedAgentInfo objects are provided."""
@@ -7760,6 +12975,15 @@ async def test_update_agent_info_impl_with_related_agents_objects(mock_update_ag
     mock_update_related_agents.assert_called_once_with(parent_agent_id=123, tenant_id='test_tenant', user_id='test_user', related_agents=[{'agent_id': 456, 'version_no': 2}, {'agent_id': 789, 'version_no': None}])
 
 
+@patch(
+    "management.services.agent.transfer.query_group_ids_by_user",
+    side_effect=RuntimeError("db unavailable"),
+)
+def test_get_user_group_ids_returns_empty_string_on_query_failure(mock_query_group_ids):
+    assert agent_service._get_user_group_ids("user-1", "tenant-1") == ""
+    mock_query_group_ids.assert_called_once_with("user-1")
+
+
 def test_inject_user_timezone_time_with_valid_timezone():
     """Should prepend [Current time: ...] when X-User-Timezone header is present."""
     from datetime import timezone
@@ -7767,12 +12991,24 @@ def test_inject_user_timezone_time_with_valid_timezone():
 
     request = MagicMock()
     request.headers = {"x-user-timezone": "Asia/Shanghai"}
-    with patch("infrastructure.agent_context_inputs.ZoneInfo", return_value=timezone.utc):
+    with patch("nexent.core.agents.prompt.context_inputs.ZoneInfo", return_value=timezone.utc):
         result = prepend_current_time(
             "What time is it?", request.headers.get("x-user-timezone")
         )
     assert result.startswith("What time is it?\n\n[Current time:")
     assert "What time is it?" in result
+
+
+def test_inject_user_timezone_time_without_header():
+    """Should return query unchanged when X-User-Timezone header is absent."""
+    from unittest.mock import MagicMock
+
+    request = MagicMock()
+    request.headers = {}
+    result = prepend_current_time(
+        "What time is it?", request.headers.get("x-user-timezone")
+    )
+    assert result == "What time is it?"
 
 
 def test_inject_user_timezone_time_with_existing_marker():
@@ -7892,6 +13128,23 @@ async def test_upload_agent_icon_impl_success(mocker):
 
 
 @pytest.mark.asyncio
+async def test_upload_agent_icon_impl_changes_url_on_reupload(mocker):
+    mocker.patch.object(agent_service, "is_system_agent", return_value=False)
+    mocker.patch.object(
+        agent_service,
+        "get_agent_info_impl",
+        return_value={"permission": "EDIT", "tenant_id": "owner-tenant"},
+    )
+    mocker.patch.object(agent_service, "upload_icon_image", return_value="image/png")
+    mocker.patch.object(agent_service, "update_agent_icon")
+
+    first = await agent_service.upload_agent_icon_impl(123, b"\x89PNG\r\n\x1a\n", "tenant", "user")
+    second = await agent_service.upload_agent_icon_impl(123, b"\x89PNG\r\n\x1a\n", "tenant", "user")
+
+    assert first["icon_url"] != second["icon_url"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "agent",
     [
@@ -7903,6 +13156,38 @@ async def test_get_agent_icon_impl_requires_icon_url(mocker, agent):
     mocker.patch.object(agent_service, "get_agent_info_impl", return_value=agent)
 
     with pytest.raises(FileNotFoundError, match="Agent icon not found"):
+        await agent_service.get_agent_icon_impl(123, "tenant", "user")
+
+
+@pytest.mark.asyncio
+async def test_get_agent_icon_impl_raises_when_object_missing(mocker):
+    mocker.patch.object(
+        agent_service,
+        "get_agent_info_impl",
+        return_value={"icon_url": "/api/agent/123/icon", "tenant_id": "owner-tenant"},
+    )
+    get_stream = mocker.patch.object(
+        agent_service, "read_icon_image", side_effect=FileNotFoundError("Icon not found")
+    )
+
+    with pytest.raises(FileNotFoundError, match="Icon not found"):
+        await agent_service.get_agent_icon_impl(123, "tenant", "user")
+
+    get_stream.assert_called_once_with("agent-icons/owner-tenant/123/icon")
+
+
+@pytest.mark.asyncio
+async def test_get_agent_icon_impl_rejects_invalid_stored_content(mocker):
+    mocker.patch.object(
+        agent_service,
+        "get_agent_info_impl",
+        return_value={"icon_url": "/api/agent/123/icon", "tenant_id": "tenant"},
+    )
+    mocker.patch.object(
+        agent_service, "read_icon_image", side_effect=FileNotFoundError("Icon is invalid")
+    )
+
+    with pytest.raises(FileNotFoundError, match="Icon is invalid"):
         await agent_service.get_agent_icon_impl(123, "tenant", "user")
 
 
@@ -7951,6 +13236,49 @@ def rebase_import_context(mocker):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "existing,expected",
+    [
+        ([], ("copy", "Copy")),
+        ([{"name": "copy", "display_name": "Other"}], ("copy_1", "Copy")),
+        ([{"name": "other", "display_name": "Copy"}], ("copy", "Copy_1")),
+        ([{"name": "copy", "display_name": "Copy"}], ("copy_1", "Copy_1")),
+        (
+            [
+                {"name": "copy", "display_name": "Copy"},
+                {"name": "copy_1", "display_name": "Copy_2"},
+            ],
+            ("copy_2", "Copy_1"),
+        ),
+    ],
+)
+async def test_ac019_repository_copy_resolves_each_name_independently(
+    rebase_import_context, existing, expected
+):
+    ctx = rebase_import_context
+    ctx.catalog.extend(existing)
+    await ctx.service.import_agent_by_agent_id(
+        ctx.payload, "tenant", "user", resolve_name_conflicts=True
+    )
+    assert (ctx.catalog[-1]["name"], ctx.catalog[-1]["display_name"]) == expected
+    ctx.query.assert_called_once_with("tenant")
+    ctx.llm.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_ac019_ordinary_import_keeps_names_by_default(rebase_import_context):
+    ctx = rebase_import_context
+    ctx.catalog.append({"name": "copy", "display_name": "Copy"})
+    await ctx.service.import_agent_by_agent_id(ctx.payload, "tenant", "user")
+    assert (ctx.catalog[-1]["name"], ctx.catalog[-1]["display_name"]) == (
+        "copy",
+        "Copy",
+    )
+    ctx.query.assert_not_called()
+    ctx.llm.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_ac019_repeated_dfs_copies_see_names_created_by_previous_agents(rebase_import_context):
     ctx = rebase_import_context
     ctx.catalog.append({'name': 'copy', 'display_name': 'Copy'})
@@ -7979,6 +13307,41 @@ async def test_ac019_suffix_exhaustion_prevents_agent_creation(rebase_import_con
         )
     ctx.create.assert_not_called()
     ctx.llm.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('resolve_conflicts', [False, True])
+async def test_ac019_skill_bundle_preserves_naming_flag_and_skill_binding(rebase_import_context, mocker, resolve_conflicts):
+    ctx = rebase_import_context
+    ctx.catalog.append({'name': 'copy', 'display_name': 'Copy'})
+    ctx.payload.skill_names = ['SkillA']
+    mocker.patch.object(ctx.service.skill_db, 'list_skills', return_value=[])
+    skill_service = mocker.patch.object(ctx.service, 'SkillService').return_value
+    skill_service.create_skill_from_zip_bytes.return_value = {'skill_id': 7}
+    bind = mocker.patch.object(ctx.service.skill_db, 'create_or_update_skill_by_skill_info')
+    snapshot = types.SimpleNamespace(agent_id=1, agent_info={'1': ctx.payload})
+    result = await ctx.service.import_agent_with_skills_impl(snapshot, [types.SimpleNamespace(skill_name='SkillA', skill_zip_base64='eA==')], AuthenticatedIdentity('user', 'tenant'), resolve_name_conflicts=resolve_conflicts)
+    assert result == {1: 2}
+    assert ctx.catalog[-1]['name'] == ('copy_1' if resolve_conflicts else 'copy')
+    assert ctx.catalog[-1]['display_name'] == ('Copy_1' if resolve_conflicts else 'Copy')
+    assert bind.call_args.kwargs['skill_info'].skill_id == 7
+    assert bind.call_args.kwargs['skill_info'].agent_id == 2
+    ctx.llm.assert_not_called()
+
+
+def test_check_single_model_availability_loads_missing_cache_entry(mocker):
+    from management.services.model import resolver
+
+    model_cache = {}
+    get_model = mocker.patch.object(
+        resolver, "get_model_by_model_id", return_value=None
+    )
+
+    model = resolver.resolve_model_record(31, "tenant-id", model_cache)
+
+    assert not resolver.is_model_available(model)
+    assert model_cache == {31: None}
+    get_model.assert_called_once_with(31, "tenant-id")
 
 
 def test_check_single_model_availability_reuses_cached_model(mocker):

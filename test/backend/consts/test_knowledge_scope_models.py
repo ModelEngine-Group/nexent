@@ -5,7 +5,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.knowledge import AidpKnowledgeScopeRequest, AidpMetadataFilterRequest, ConversationKnowledgeScopeRequest, ConversationKnowledgeScopeUpdateRequest, LocalKnowledgeScopeRequest
+from contracts.knowledge.scope import AidpKnowledgeScopeRequest, AidpMetadataFilterRequest, ConversationKnowledgeScopeRequest, ConversationKnowledgeScopeUpdateRequest, LocalKnowledgeScopeRequest
 
 
 def test_local_norm_indent_deduplicate_and_reject():
@@ -204,7 +204,7 @@ def test_invalid_ontology_conditions_never_become_filename_filters(condition):
 
 
 def test_named_conditions_round_trip_through_signed_options_and_fusion_payload():
-    from contracts.agentos import ScopedSharedAidpMetadataFilter
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
     from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
 
     conditions = [
@@ -240,7 +240,7 @@ def test_named_conditions_round_trip_through_signed_options_and_fusion_payload()
       for kind in ("string", "number", "date") for op in ("empty", "not_empty")],
 ])
 def test_metadata_operator_wire_contract(kind, op, value, wire_op, wire_value):
-    from contracts.agentos import ScopedSharedAidpMetadataFilter
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
     from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
 
     condition = {"field_name": "字段", "field_type": kind, "operator": op}
@@ -263,12 +263,15 @@ def test_metadata_operator_wire_contract(kind, op, value, wire_op, wire_value):
     ("date", "after", "2026-02-29"), ("date", "before", "1796054400000"),
 ])
 def test_invalid_filter_values_rejected_before_search(kind, op, value):
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
     from nexent.core.ext_components.aidp.metadata_filter import normalize_metadata_filter
 
     item = {"field_name": "field", "field_type": kind, "operator": op, "value": value}
     request = {"enabled": True, "conditions": [item]}
     with pytest.raises(ValidationError):
         AidpMetadataFilterRequest.model_validate(request)
+    with pytest.raises(ValidationError):
+        ScopedSharedAidpMetadataFilter.model_validate(request)
     with pytest.raises(ValueError):
         normalize_metadata_filter(request)
 

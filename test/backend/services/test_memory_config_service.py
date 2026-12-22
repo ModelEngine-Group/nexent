@@ -11,8 +11,8 @@ from enum import Enum
 # Ensure backend modules can be imported and avoid real MinIO init
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-# Stub contracts.agent for MemoryAgentShareMode
-consts_model = types.ModuleType("contracts.agent")
+# Stub contracts.agent.requests for MemoryAgentShareMode
+consts_model = types.ModuleType("contracts.agent.requests")
 class MemoryAgentShareMode(str, Enum):
     ALWAYS = "always"
     ASK = "ask"

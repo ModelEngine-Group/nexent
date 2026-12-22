@@ -11,18 +11,20 @@ import pytest
 from fastapi import FastAPI
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from contracts.agentos import AgentOperation
-from contracts.authentication import NorthboundContext
+from agentos.protocol import AgentOperation
+from contracts.access.authentication import NorthboundContext
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeQueueTimeoutError, RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from management.api import northbound
+from contracts.errors.exceptions import RuntimeQueueTimeoutError
+from agentos.errors import RuntimeUpstreamError
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
+from management.api.northbound import routes as northbound
 from management.api.agent import conversation_run
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.api import conversation_run as runtime_conversation_run
-from runtime.api import northbound_chat as runtime_northbound_chat
+from runtime.api.agent import conversation as runtime_conversation_run
+from runtime.api.northbound import chat as runtime_northbound_chat
 
 
 @pytest.mark.stage("D2")

@@ -2,22 +2,37 @@
 
 """Canonical prompt naming and compatibility at Agent boundaries."""
 
+from tools.nl2agent.draft.fields import AgentDraftFields
 import json
 from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
-from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
-from contracts.agent import AgentImportRequest, AgentInfoRequest, ExportAndImportAgentInfo
+from runtime.agentos.creator.config import build_nl2agent_system_prompt
+from contracts.agent.requests import AgentImportRequest, AgentInfoRequest, ExportAndImportAgentInfo
 from infrastructure.rdb.orm import as_dict, filter_property
-from management.db.agent.models import AgentInfo
-from contracts.agent_prompt import normalize_imported_agent_bundle, normalize_imported_agent_prompt
+from infrastructure.rdb.agent_record import AgentInfo
+from contracts.agent.prompt import normalize_imported_agent_bundle, normalize_imported_agent_prompt
 from management.services.repository.agent.listing import _extract_root_agent_from_snapshot
 from nexent.core.utils.observer import MessageObserver
-from management.services.agent import nl2agent as service
-from management.services.agent import nl2agent_tools as tools
-from services.nl2agent_prompt_service import build_verified_bound_resources_context
+from management.services.agent.nl2agent import drafts as service
+from management.services.agent.nl2agent import tools as tools
+from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
+
+
+def test_request_and_tool_accept_only_canonical_prompt():
+    key = "prompt"
+    text = "  Responsibilities\nConstraints\nTool rules\nExample\n"
+    request = AgentInfoRequest.model_validate({key: text})
+    patch = AgentDraftFields.model_validate({key: text})
+    assert request.model_dump(exclude_unset=True) == {"prompt": text}
+    assert patch.model_dump(exclude_unset=True) == {"prompt": text}
+    assert patch.model_fields_set == {"prompt"}
+    for model in (AgentInfoRequest, AgentDraftFields, ExportAndImportAgentInfo):
+        properties = model.model_json_schema()["properties"]
+        assert "prompt" in properties
+        assert "duty_prompt" not in properties
 
 
 @pytest.mark.parametrize("fields", [
@@ -27,7 +42,13 @@ from services.nl2agent_prompt_service import build_verified_bound_resources_cont
 ])
 def test_tool_rejects_invalid_or_ambiguous_patch(fields):
     with pytest.raises(ValidationError):
-        tools.AgentDraftFields.model_validate(fields)
+        AgentDraftFields.model_validate(fields)
+
+
+@pytest.mark.parametrize("key", ["duty_prompt", "constraint_prompt", "constraints_prompt", "few_shots_prompt", "few_shot_prompts"])
+def test_tool_schema_rejects_unknown_fields(key):
+    with pytest.raises(ValidationError):
+        AgentDraftFields.model_validate({"prompt": "New", key: "Old"})
 
 
 @pytest.mark.parametrize("key", ["prompt", "duty_prompt"])
@@ -63,7 +84,7 @@ def test_orm_serialization_and_filtering_use_canonical_column():
 
 @pytest.mark.asyncio
 async def test_partial_prompt_save_proposes_confirmation_without_overwriting_fields(mocker):
-    from services import nl2agent_prompt_service
+    from management.services.agent.nl2agent import prompt_service as nl2agent_prompt_service
 
     original = "# Role\nResearch\n# Constraints\nUse sources"
     merged = original.replace("Use sources", "Use verified sources")

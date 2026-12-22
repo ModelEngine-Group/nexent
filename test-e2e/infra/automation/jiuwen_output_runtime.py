@@ -13,13 +13,15 @@ from jiuwen_context_runtime import context_database as context_database
 
 
 async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
-    from contracts.agentos import AgentResume, AgentRunReference
-    from contracts.conversation import MessageSource
+    from agentos.protocol import AgentResume, AgentRunReference
+    from contracts.conversation.messages import MessageSource
     from management.db.conversation.repository import (
         create_conversation, create_conversation_message, get_conversation_history,
     )
-    from management.services.agent import agentos_events, prepared_projection, runtime_client
-    from management.services.agent.agentos_events import present_public_resume
+    from management.services.agent.runtime import events as agentos_events
+    from management.services.agent.prepared import projection as prepared_projection
+    from management.services.agent.runtime import client as runtime_client
+    from management.services.agent.runtime.events import present_public_resume
 
     # Match the fixed Management deployment to the actual root runtime under test.
     monkeypatch.setattr(runtime_client, "NEXENT_AGENT_CORE", info.agent_config.agent_core)
@@ -30,7 +32,7 @@ async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
                                  "content": "Current task"}, "owner")
     info.conversation_id, info.user_id = conversation, "owner"
     reference = AgentRunReference(conversation_id=conversation, run_id=metrics_run_id or uuid.uuid4().hex)
-    from runtime.agentos.prepared_run import _execution_record
+    from runtime.agentos.prepared.run import _execution_record
 
     values = []
     for event in output:
@@ -93,8 +95,8 @@ async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
         if metrics_run_id is not None:
             import time
 
-            from infrastructure.agentos_identity import ServicePrincipal
-            from runtime.agentos import conversation_projection
+            from agentos.identity import ServicePrincipal
+            from runtime.agentos.conversation import projection as conversation_projection
 
             turn = SimpleNamespace(reference=reference, assistant_message_id=projected.assistant_message_id,
                                    user_id="owner", tenant_id="spike-tenant", message_source=MessageSource.CHAT,

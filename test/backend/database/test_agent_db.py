@@ -78,9 +78,9 @@ utils_mock.auth_utils.get_current_user_id_from_token = MagicMock(return_value="t
 
 # 将模拟的utils模块添加到sys.modules中
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
 
-# Stub management.utils.serialization to satisfy imports in management.db.agent.repository
+# Stub infrastructure.rdb.serialization to satisfy imports in management.db.agent.repository
 str_utils_mock = MagicMock()
 str_utils_mock.convert_list_to_string = MagicMock(
     side_effect=lambda items: "" if items is None else ",".join(str(i) for i in items)
@@ -88,7 +88,7 @@ str_utils_mock.convert_list_to_string = MagicMock(
 str_utils_mock.convert_string_to_list = MagicMock(
     side_effect=lambda s: [] if not s else [int(x) for x in str(s).split(",") if str(x).strip().isdigit()]
 )
-sys.modules['management.utils.serialization'] = str_utils_mock
+sys.modules['infrastructure.rdb.serialization'] = str_utils_mock
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -152,7 +152,25 @@ for module_name, function_name in (
     setattr(collaborator, function_name, MagicMock())
     sys.modules[module_name] = collaborator
 
-from management.db.agent.repository import search_agent_info_by_agent_id, search_agent_id_by_agent_name, find_agent_id_by_agent_name, search_blank_sub_agent_by_main_agent_id, query_sub_agents_id_list, query_sub_agent_relations, resolve_sub_agent_version_no, create_agent, _enforce_tenant_agent_limit, update_agent, delete_agent_by_id, query_all_agent_info_by_tenant_id, insert_related_agent, delete_related_agent, delete_agent_relationship, update_related_agents, batch_search_agent_display_names
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from management.db.agent.repository import (
+    search_agent_id_by_agent_name,
+    find_agent_id_by_agent_name,
+    search_blank_sub_agent_by_main_agent_id,
+    query_sub_agents_id_list,
+    query_sub_agent_relations,
+    resolve_sub_agent_version_no,
+    create_agent,
+    _enforce_tenant_agent_limit,
+    update_agent,
+    delete_agent_by_id,
+    query_all_agent_info_by_tenant_id,
+    insert_related_agent,
+    delete_related_agent,
+    delete_agent_relationship,
+    update_related_agents,
+    batch_search_agent_display_names,
+)
 from contracts.errors.exceptions import TenantResourceLimitError
 
 
@@ -204,8 +222,9 @@ class MockAgentRelation:
         self.selected_agent_version_no = selected_agent_version_no
 
 @pytest.fixture
-def mock_session():
+def mock_session(monkeypatch):
     """创建模拟的数据库会话"""
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.query_current_version_no", agent_version_db_mock.query_current_version_no)
     mock_session = MagicMock()
     mock_query = MagicMock()
     mock_session.query.return_value = mock_query
@@ -1093,7 +1112,7 @@ def test_insert_related_agent_without_selected_agent_version_no(monkeypatch, moc
     monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
     monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
     monkeypatch.setattr("management.db.agent.repository.AgentRelation", mock_agent_relation_init)
-    monkeypatch.setattr("management.db.agent.version.query_current_version_no", lambda *_, **__: 3)
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.query_current_version_no", lambda *_, **__: 3)
 
     result = insert_related_agent(1, 2, "tenant1", "user1")
 

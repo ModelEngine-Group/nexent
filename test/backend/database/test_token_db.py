@@ -1,12 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import token_usage
 import inspect
 from unittest.mock import patch
 
 import pytest
 
+from infrastructure.rdb import session_access
 from management.db.identity import token as token_db
-from management.db.identity.models import UserTokenInfo, UserTokenUsageLog
+from infrastructure.rdb.credential_records import UserTokenInfo
+from infrastructure.rdb.token_usage import UserTokenUsageLog
 
 
 class MockQuery:
@@ -90,6 +93,7 @@ def mock_db_session(mock_session):
     from infrastructure.rdb import token_usage
 
     with patch.object(token_db, 'get_db_session', return_value=mock_session), \
+            patch.object(session_access, 'get_db_session', return_value=mock_session), \
             patch.object(token_usage, 'get_db_session', return_value=mock_session):
         yield mock_session
 
@@ -152,14 +156,14 @@ class TestGetTokenByAccessKey:
         token = UserTokenInfo(token_id=1, access_key="nexent-key1", user_id="user123", delete_flag="N")
         mock_db_session._tokens.append(token)
 
-        result = token_db.get_token_by_access_key("nexent-key1")
+        result = session_access.get_token_by_access_key("nexent-key1")
         assert result is not None
         assert result["access_key"] == "nexent-key1"
         assert result["user_id"] == "user123"
 
     def test_get_token_by_access_key_not_found(self, mock_db_session):
         """Test token retrieval with non-existent access key."""
-        result = token_db.get_token_by_access_key("nexent-nonexistent")
+        result = session_access.get_token_by_access_key("nexent-nonexistent")
         assert result is None
 
 
@@ -261,7 +265,7 @@ class TestLogTokenUsage:
 
     def test_log_token_usage_success(self, mock_db_session):
         """Test successful token usage logging."""
-        result = token_db.log_token_usage(
+        result = token_usage.log_token_usage(
             token_id=1,
             call_function_name="run_chat",
             related_id=123,
@@ -274,7 +278,7 @@ class TestLogTokenUsage:
 
     def test_log_token_usage_without_metadata(self, mock_db_session):
         """Test token usage logging without metadata."""
-        result = token_db.log_token_usage(
+        result = token_usage.log_token_usage(
             token_id=1,
             call_function_name="get_agent_info_list",
             related_id=None,

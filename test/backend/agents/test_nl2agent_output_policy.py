@@ -5,7 +5,7 @@ import pytest
 
 from nexent.core.agents.contracts.config import AgentConfig
 
-from runtime.agentos.agent_creator_config import create_nl2agent_agent_config
+from runtime.agentos.creator.config import create_nl2agent_agent_config
 
 
 @pytest.mark.parametrize("strict", [False, True])

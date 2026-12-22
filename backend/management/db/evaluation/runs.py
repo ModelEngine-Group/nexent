@@ -8,7 +8,7 @@ from sqlalchemy import Float, func, select
 from sqlalchemy.orm import Session
 
 from contracts.errors.codes import ErrorCode
-from contracts.evaluation import EvalRunStatus
+from contracts.evaluation.requests import EvalRunStatus
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session

@@ -8,8 +8,8 @@ from fastapi import FastAPI, Request
 
 from contracts.constants import environment
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from gateway.utils.configuration import GatewaySettings
+from permission.identity.middleware import GatewayIdentityMiddleware
 
 CARD = "/nb/a2a/example/.well-known/agent-card.json"
 KEY = "local-gateway-agent-card-unit-signing-key"

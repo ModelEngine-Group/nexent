@@ -7,11 +7,11 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentActiveRun, AgentRunReference, AgentRunState
-from contracts.errors.exceptions import RuntimeServiceUnavailableError
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import AgentActiveRun, AgentRunReference, AgentRunState
+from agentos.errors import RuntimeServiceUnavailableError
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from runtime.agentos import conversation_resume
+from runtime.agentos.conversation import resume as conversation_resume
 
 _ACTOR = ServicePrincipal("actor", "tenant")
 _REF = AgentRunReference(conversation_id=42, run_id="a" * 32)

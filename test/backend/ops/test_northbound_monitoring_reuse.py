@@ -19,10 +19,11 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.exceptions import LimitExceededError
-from ops.api import application, monitoring
-from ops.api.monitoring import OpsPrincipal, ops_principal
+from ops.api import application
+from ops.api.monitoring import routes as monitoring
+from ops.api.monitoring.routes import OpsPrincipal, ops_principal
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SNAPSHOT = REPO_ROOT / "backend" / "gateway" / "exposure" / "registry.json"
@@ -223,7 +224,7 @@ def test_nb_refresh_actions_are_rate_limited_per_tenant(nb_client, monkeypatch):
     async def exhausted(_tenant_id):
         raise LimitExceededError("Query rate exceeded limit. Please try again later")
 
-    monkeypatch.setattr("backend.http.server.northbound.check_and_consume_rate_limit", exhausted)
+    monkeypatch.setattr("web.server.northbound.check_and_consume_rate_limit", exhausted)
     # The domain 429 travels the shared catch-all exception handler, which the
     # TestClient would re-raise by default; the probe only inspects the
     # delivered response, as the real client receives it.
@@ -295,16 +296,16 @@ def test_session_mount_keeps_the_internal_contract(nb_client, monkeypatch):
 # API-key usage accounting: same ledger, same writer, fail-open.
 # ---------------------------------------------------------------------------
 
-def test_accounting_shims_keep_one_definition():
-    """Management re-exports point at the shared implementations, not copies."""
-    from backend.http.server.northbound import record_api_key_usage as shared_record
+def test_management_uses_shared_accounting():
+    """Management records API usage through the shared ledger."""
+    from web.server.northbound import record_api_key_usage as shared_record
     from infrastructure.rdb import token_usage as shared_module
     from management.db.identity import models as management_models
     from management.db.identity import token as management_token
-    from management.services.permission.identity import northbound as management_northbound
+    from management.api.identity import dependency as management_northbound
 
-    assert management_models.UserTokenUsageLog is shared_module.UserTokenUsageLog
-    assert management_token.log_token_usage is shared_module.log_token_usage
+    assert not hasattr(management_models, "UserTokenUsageLog")
+    assert not hasattr(management_token, "log_token_usage")
     assert management_northbound.record_api_key_usage is shared_record
     # One table, registered once, on the shared base.
     assert shared_module.UserTokenUsageLog.__tablename__ == "user_token_usage_log_t"
@@ -312,7 +313,7 @@ def test_accounting_shims_keep_one_definition():
 
 def test_record_api_key_usage_writes_the_same_ledger_fields(monkeypatch):
     """The moved accounting keeps the exact ledger call, route template and fail-open."""
-    from backend.http.server import northbound as shared
+    from web.server import northbound as shared
 
     captured = {}
 
@@ -355,7 +356,7 @@ def test_record_api_key_usage_writes_the_same_ledger_fields(monkeypatch):
 
 
 def test_record_api_key_usage_skips_legacy_self_accounting_routes(monkeypatch):
-    from backend.http.server import northbound as shared
+    from web.server import northbound as shared
 
     calls = []
     monkeypatch.setattr(shared, "log_token_usage", lambda **kwargs: calls.append(kwargs))
@@ -394,7 +395,7 @@ def test_nb_lane_accounts_usage_through_the_ops_lane(nb_client, monkeypatch):
     assert len(submitted) == 1
     lane, fn, args = submitted[0]
     assert lane == "control-io"
-    from backend.http.server.northbound import record_api_key_usage
+    from web.server.northbound import record_api_key_usage
     assert fn is record_api_key_usage
     principal, request = args
     assert (principal.user_id, principal.tenant_id, principal.token_id) == ("partner-user", "tenantA", 7)
@@ -448,7 +449,7 @@ def test_nb_lane_rejects_a_session_kind_gateway_identity(nb_client, monkeypatch)
 # ---------------------------------------------------------------------------
 
 def test_error_body_falls_back_to_a_phrase_for_unknown_status():
-    from backend.ops.api.northbound_envelope import _error_body
+    from backend.ops.api.northbound.envelope import _error_body
 
     body = _error_body(None, 419, "req-1")
     assert body == {"code": "HTTP_419", "message": "Request failed", "status": 419,
@@ -459,7 +460,7 @@ def test_error_body_falls_back_to_a_phrase_for_unknown_status():
 
 @pytest.mark.asyncio
 async def test_envelope_middleware_passes_non_json_and_undecodable_bodies_through():
-    from backend.ops.api.northbound_envelope import NorthboundEnvelopeMiddleware
+    from backend.ops.api.northbound.envelope import NorthboundEnvelopeMiddleware
 
     async def drive(app, *, content_type, body):
         sent = []
@@ -496,7 +497,7 @@ async def test_envelope_middleware_passes_non_json_and_undecodable_bodies_throug
 
 @pytest.mark.asyncio
 async def test_envelope_middleware_reassembles_chunked_bodies_and_forwards_other_messages():
-    from backend.ops.api.northbound_envelope import NorthboundEnvelopeMiddleware
+    from backend.ops.api.northbound.envelope import NorthboundEnvelopeMiddleware
 
     sent = []
     forwarded = []
@@ -527,7 +528,7 @@ async def test_envelope_middleware_reassembles_chunked_bodies_and_forwards_other
 
 
 def test_audit_helpers_cover_the_fail_open_paths():
-    from backend.http.server import security_audit
+    from web.server import security_audit
 
     assert security_audit._compact(None) == ""
     entry = security_audit.format_audit_entry(
@@ -546,7 +547,7 @@ def test_audit_helpers_cover_the_fail_open_paths():
 async def test_rate_limit_degrades_to_process_memory_without_the_redis_adapter(monkeypatch):
     import sys as sys_module
 
-    from backend.http.server import northbound as shared
+    from web.server import northbound as shared
 
     # A None entry makes the lazy import raise ImportError: the adapter is
     # treated as unavailable and the in-process bucket keeps protecting.
@@ -556,7 +557,7 @@ async def test_rate_limit_degrades_to_process_memory_without_the_redis_adapter(m
 
 
 def test_record_usage_skips_legacy_self_accounting_paths(monkeypatch):
-    from backend.http.server import northbound as shared
+    from web.server import northbound as shared
 
     calls = []
     monkeypatch.setattr(shared, "log_token_usage", lambda **kw: calls.append(kw))
@@ -636,7 +637,7 @@ def test_nb_refresh_status_hides_foreign_tokens_in_every_domain(nb_client, domai
 
 
 def test_error_body_preserves_top_level_code_and_extras():
-    from backend.ops.api.northbound_envelope import _error_body
+    from backend.ops.api.northbound.envelope import _error_body
 
     body = _error_body({"code": "RATE_LIMIT_EXCEEDED", "message": "slow down",
                         "retryable": True}, 429, "req-x")
@@ -646,7 +647,7 @@ def test_error_body_preserves_top_level_code_and_extras():
 
 
 def test_audit_record_survives_a_broken_logger(monkeypatch):
-    from backend.http.server import security_audit
+    from web.server import security_audit
 
     class BrokenLogger:
         def error(self, *_args, **_kwargs):
@@ -670,7 +671,7 @@ def test_record_api_key_usage_records_gate_templates_verbatim(monkeypatch):
     gone (gates own their /nb/v1 prefix), so verbatim recording is both the
     real behavior and the published contract.
     """
-    from backend.http.server import northbound as shared
+    from web.server import northbound as shared
 
     captured = {}
     monkeypatch.setattr(shared, "log_token_usage",
@@ -723,7 +724,7 @@ async def test_action_guard_throttles_only_api_key_principals(monkeypatch):
     async def fake_limit(tenant_id):
         calls.append(tenant_id)
 
-    monkeypatch.setattr("backend.http.server.northbound.check_and_consume_rate_limit", fake_limit)
+    monkeypatch.setattr("web.server.northbound.check_and_consume_rate_limit", fake_limit)
     session_principal = OpsPrincipal(kind="session", user=monitoring.CurrentUser("op", "t", "OPS"))
     await monitoring.nb_action_guard(None, session_principal)
     assert calls == []  # session lane never throttled
@@ -775,7 +776,7 @@ def test_uncaught_500_on_nb_paths_returns_the_contract_body(nb_client, monkeypat
 
 def test_ledger_request_id_matches_the_envelope_request_id(nb_client, monkeypatch):
     """Without an X-Request-Id header the usage row carries the envelope's id."""
-    from backend.http.server import northbound as shared
+    from web.server import northbound as shared
 
     client, _, _ = nb_client
     client.app.dependency_overrides.pop(ops_principal, None)

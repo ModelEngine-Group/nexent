@@ -11,7 +11,7 @@ iteration, and the audit-dependency signature rule.
 from fastapi import APIRouter, Depends
 import pytest
 
-from contracts.northbound_exposure import (
+from contracts.integration.exposure import (
     NbCapability,
     gate_has_audit_dependency,
     iter_declared_capabilities,

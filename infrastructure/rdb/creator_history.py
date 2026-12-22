@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import func, insert, select, update
 
-from contracts.agent import WorkbenchSessionConfig
+from contracts.agent.requests import WorkbenchSessionConfig
 from infrastructure.rdb.agent_execution import require_execution_assistant
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking

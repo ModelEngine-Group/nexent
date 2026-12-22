@@ -8,7 +8,7 @@ from unittest.mock import Mock, call
 from uuid import UUID, uuid4
 
 import pytest
-from infrastructure.trace.trajectory_store import CaptureIdentity
+from nexent.monitor.trajectory.store import CaptureIdentity
 from ops.db.trajectory import statistics as database
 from ops.services.trajectory.statistics import (
     StatisticsRefresher,

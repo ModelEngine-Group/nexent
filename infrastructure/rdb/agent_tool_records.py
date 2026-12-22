@@ -7,7 +7,7 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import ValidationError
 from sqlalchemy import select
 
-from infrastructure.local_tool_catalog import (
+from tools.local.catalog import (
     apply_local_tool_descriptions,
     get_local_tools_description_zh,
 )

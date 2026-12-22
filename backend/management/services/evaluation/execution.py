@@ -2,13 +2,13 @@
 
 from typing import Any
 
-from contracts.agentos import ChatMessage, EvaluationAgentResult, EvaluationAgentRun
+from agentos.protocol import EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
-from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
-from contracts.errors.exceptions import AppException, RuntimeUpstreamError
+from contracts.evaluation.requests import EvalCaseStatus, EvalPassStatus, EvalRunStatus
+from contracts.errors.exceptions import AppException
+from agentos.errors import RuntimeUpstreamError
 
-import adapters.jiuwen_sdk_adapter as adapter
 import asyncio
 import json
 import threading
@@ -22,12 +22,11 @@ from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
 from management.db.evaluation.sets import get_evaluation_set_cases_all, materialize_virtual_evaluation_set_for_run
 from management.db.evaluation.evaluator import get_evaluator
-from infrastructure.evaluation_scoring import EMPTY_ANSWER_REASON as _EMPTY_ANSWER_REASON
+from nexent.core.agents.evaluation.scoring import EMPTY_ANSWER_REASON as _EMPTY_ANSWER_REASON
 from management.services.evaluation.common import logger
 from management.services.evaluation.dispatch import EvaluationSubmissionError
-from management.clients.model import invoke_chat_messages, invoke_chat_prompt_in_worker
+from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
-from nexent.core.concurrency import run_blocking
 
 # Refresh interval for the run heartbeat while cases execute.  Kept well below
 # the maintenance reaper's stale threshold so active runs are never reaped.
@@ -180,7 +179,7 @@ async def _run_agent_to_final_answer(
     conversation_id: int | None = None,
 ) -> tuple[str, list[dict]]:
     """Run agent once; return (final_answer_text, [all_observer_events])."""
-    from management.services.agent.runtime_client import forward_evaluation_case
+    from management.services.agent.runtime.client import forward_evaluation_case
 
     result = await forward_evaluation_case(
         EvaluationAgentRun(
@@ -853,10 +852,8 @@ def execute_agent_evaluation_run(
 from typing import Any
 
 from management.services.evaluation.case_generation import _generate_test_queries
-from management.services.evaluation.scoring import (
-    _is_all_pass,
-    _score_with_evaluators,
-)
+from management.services.evaluation.rules import _is_all_pass
+from management.services.evaluation.scoring import _score_with_evaluators
 
 
 async def _evaluate_query(
@@ -910,41 +907,19 @@ async def _evaluate_query(
         score = {ev["name"]: 0.0 for ev in evaluators.values() if ev.get("name")}
         reason = {ev["name"]: _EMPTY_ANSWER_REASON for ev in evaluators.values() if ev.get("name")}
         return answer_text, events, score, reason
-    if evaluators:
-        score, reason = _score_with_evaluators(
-            evaluators=evaluators,
-            judge_system_prompt=judge_system_prompt,
-            tenant_id=tenant_id,
-            query=query,
-            expected=expected,
-            actual=answer_text,
-            judge_model_id=judge_model_id,
-            runtime_events=runtime_events or events,
-            context_window=context_window,
-            conversation_history=history,
-            user_id=user_id,
-        )
-    else:
-        def invoke_judge(messages):
-            return asyncio.run(invoke_chat_messages(
-                model_id=judge_model_id,
-                messages=[ChatMessage(role=message.role, content=message.content or "") for message in messages],
-                user_id=user_id,
-                tenant_id=tenant_id,
-            ))
-
-        score, reason = await run_blocking(
-            "agent-evaluation-semantic-judge",
-            adapter.evaluate_semantic_consistency,
-            lane="model-tool-io",
-            owner="management",
-            question=query,
-            expected_answer="",
-            model_answer=answer_text,
-            judge_invoker=invoke_judge,
-        )
-        score = {"semantic_consistency": score}
-        reason = {"semantic_consistency": reason}
+    score, reason = _score_with_evaluators(
+        evaluators=evaluators,
+        judge_system_prompt=judge_system_prompt,
+        tenant_id=tenant_id,
+        query=query,
+        expected=expected,
+        actual=answer_text,
+        judge_model_id=judge_model_id,
+        runtime_events=runtime_events or events,
+        context_window=context_window,
+        conversation_history=history,
+        user_id=user_id,
+    )
     return answer_text, events, score, reason
 
 

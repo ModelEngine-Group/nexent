@@ -14,8 +14,8 @@ from sqlalchemy import inspect, select
 from management.db.models import AgentInfo
 from model_controls.nl2agent_evidence import tool_receipt
 from model_controls.runtime import runtime_fixture
-from management.services.agent import nl2agent as nl2agent_service
-from runtime.agentos import nl2agent_draft_tools
+from management.services.agent.nl2agent import drafts as nl2agent_service
+from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 
 pytestmark = [pytest.mark.case_id("NL2A-INPUT-D3-001"), pytest.mark.stage("D3")]
 
@@ -107,7 +107,7 @@ def test_search_reports_limit_and_accepts_complete_batch(monkeypatch):
 
 def test_search_reads_later_repository_pages_and_rejects_stalled_cursor(monkeypatch):
     from management.services.repository.mcp import service as mcp_repository
-    from management.services.skill import skill_repository, transfer
+    from management.services.skill import repository as skill_repository, transfer
 
     page_calls = []
     cursor_calls = []

@@ -8,21 +8,27 @@ from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
 from fastapi import HTTPException
+from starlette.responses import StreamingResponse
 
 logger = logging.getLogger(__name__)
 
-_S3_PRESIGN_PARAMETERS = (
-    "X-Amz-Algorithm",
-    "X-Amz-Credential",
-    "X-Amz-Date",
-    "X-Amz-Expires",
-    "X-Amz-SignedHeaders",
-    "X-Amz-Signature",
-)
+
+class ObjectStreamingResponse(StreamingResponse):
+    """Close the owned SI producer even when send fails before background cleanup."""
+
+    def __init__(self, stream, **kwargs):
+        self._owner = stream
+        super().__init__(stream, **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._owner.aclose()
 
 
-def build_storage_proxy_url(presigned_url: str, storage_endpoint: Optional[str]) -> httpx.URL:
-    """Pin the request authority to configured storage without rewriting its signature."""
+def legacy_storage_object_name(presigned_url: str, storage_endpoint: str, bucket: str) -> str:
+    """Extract a key for reauthorization; never forward the signed URL."""
     try:
         origin = httpx.URL(storage_endpoint or "")
         if (
@@ -50,17 +56,14 @@ def build_storage_proxy_url(presigned_url: str, storage_endpoint: Optional[str])
             status_code=HTTPStatus.BAD_REQUEST, detail="presigned_url must use the configured storage endpoint"
         ) from None
 
-    parameters = target.params
-    if parameters.get("X-Amz-Algorithm") != "AWS4-HMAC-SHA256" or any(
-        len(parameters.get_list(name)) != 1 or not parameters[name] for name in _S3_PRESIGN_PARAMETERS
+    selected_bucket, separator, key = target.path.removeprefix("/").partition("/")
+    if (
+        not separator or not bucket or selected_bucket != bucket
+        or not key or "\x00" in key or "\\" in key
+        or any(part in {"", ".", ".."} for part in key.split("/"))
     ):
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST, detail="A valid S3 SigV4 presigned URL is required"
-        )
-
-    # Storage verifies the signature and permissions using the untouched request path and query.
-    return origin.copy_with(raw_path=target.raw_path)
-
+        raise HTTPException(HTTPStatus.BAD_REQUEST, detail="Invalid storage object reference")
+    return key
 
 def build_content_disposition_header(filename: Optional[str], inline: bool = False) -> str:
     """

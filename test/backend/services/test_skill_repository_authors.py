@@ -3,8 +3,8 @@
 """Skill author display metadata must never replace operational creator IDs."""
 
 import pytest
-from management.services.permission.identity import display
-from management.services.skill import skill_repository as service
+from management.services.identity import display
+from management.services.skill import repository as service
 
 
 @pytest.fixture

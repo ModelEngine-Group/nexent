@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import time
 from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
@@ -20,9 +21,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, Decision
 from opentelemetry.trace import Link, SpanContext, Status, StatusCode, TraceFlags
 
-from infrastructure.trace.trajectory_otlp import span_request
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from nexent.monitor.trajectory.otlp import span_request
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from nexent.monitor.span_processor import MonitoringSpanProcessor
 
@@ -59,7 +60,7 @@ def test_archive_only_records_known_core(capture, core):
         capture.metadata.extra_metadata["core_type"] = core
     with capture.tracer.start_as_current_span("agent.run"):
         pass
-    assert capture.processor.force_flush(5000)
+    assert capture.processor.force_flush()
     run, = capture.store.manifest(capture.identity)["runs"]
     assert run["core_type"] == (core if core in ("jiuwen", "smolagents") else None)
 
@@ -99,7 +100,7 @@ def test_parent_hierarchy_full_content_and_terminal_archive(capture):
         with capture.tracer.start_as_current_span("tool", attributes={"openinference.span.kind": "TOOL"}) as tool:
             tool.set_attribute("output.value", "工具结果")
             tool.add_event("tool.done", {"result_size": 4})
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     meta = capture.store.manifest(capture.identity)
     assert meta["runs"][0]["capture_state"] == "ready"
     assert meta["runs"][0]["business_status"] == "completed"
@@ -132,7 +133,7 @@ def test_periodic_flush_writes_only_ended_spans_before_root_publication(capture,
         spans = bodies(capture)
         assert [span["name"] for span in spans] == ["tool"]
         assert attrs(spans[0])["output.value"] == "tool result"
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     run, = capture.store.manifest(capture.identity)["runs"]
     assert run["capture_state"] == "ready" and run["business_status"] == "completed"
     assert run["publication_no"] == 1
@@ -149,13 +150,13 @@ def test_root_end_does_not_publish_until_active_descendant_ends(capture):
     with capture.tracer.start_as_current_span("agent.run"):
         child = capture.tracer.start_span("tool")
     try:
-        assert capture.processor.force_flush(2000)
+        assert capture.processor.force_flush()
         pending, = capture.store.manifest(capture.identity)["runs"]
         assert pending["capture_state"] == "writing" and pending["publication_no"] is None
         assert [span["name"] for span in bodies(capture)] == ["agent.run"]
     finally:
         child.end()
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     run, = capture.store.manifest(capture.identity)["runs"]
     assert run["capture_state"] == "ready" and run["publication_no"] == 1
     assert [span["name"] for span in bodies(capture)] == ["agent.run", "tool"]
@@ -166,7 +167,7 @@ def test_server_message_identity_reaches_root_and_manifest(capture):
     capture.store.source_query = lambda identity, upper: ["11"]
     with capture.tracer.start_as_current_span("agent.run"):
         pass
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     meta = capture.store.manifest(capture.identity)
     assert meta["source_message_ids"] == ["11"]
     assert meta["captured_from_start"] and not meta["has_uncaptured_history"]
@@ -177,7 +178,8 @@ def test_server_message_identity_reaches_root_and_manifest(capture):
 
 def test_local_span_duration_is_monotonic_and_does_not_change_remote_span(capture, monkeypatch):
     clock = SimpleNamespace(value=10.0)
-    monkeypatch.setattr("infrastructure.trace.trajectory_processor.time.perf_counter", lambda: clock.value)
+    monkeypatch.setattr("nexent.monitor.trajectory.processor.time",
+                        SimpleNamespace(perf_counter=lambda: clock.value, monotonic=time.monotonic))
     remote = InMemorySpanExporter()
     capture.provider.add_span_processor(MonitoringSpanProcessor(SimpleSpanProcessor(remote)))
     with capture.tracer.start_as_current_span("agent.run"):
@@ -185,7 +187,7 @@ def test_local_span_duration_is_monotonic_and_does_not_change_remote_span(captur
         with capture.tracer.start_as_current_span("tool", attributes={"openinference.span.kind": "TOOL"}):
             clock.value = 10.5
         clock.value = 11.0
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     spans = {body["name"]: attrs(body) for body in bodies(capture)}
     assert spans["agent.run"]["nexent.duration_ms"] == pytest.approx(1000)
     assert spans["tool"]["nexent.duration_ms"] == pytest.approx(300)
@@ -196,10 +198,11 @@ def test_local_span_duration_is_monotonic_and_does_not_change_remote_span(captur
 @pytest.mark.parametrize("elapsed", [-1.0, float("nan"), float("inf")])
 def test_invalid_local_clock_keeps_completed_business_and_unknown_duration(capture, monkeypatch, elapsed):
     clock = SimpleNamespace(value=10.0)
-    monkeypatch.setattr("infrastructure.trace.trajectory_processor.time.perf_counter", lambda: clock.value)
+    monkeypatch.setattr("nexent.monitor.trajectory.processor.time",
+                        SimpleNamespace(perf_counter=lambda: clock.value, monotonic=time.monotonic))
     with capture.tracer.start_as_current_span("agent.run"):
         clock.value += elapsed
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     root = next(body for body in bodies(capture) if body["name"] == "agent.run")
     assert "nexent.duration_ms" not in attrs(root)
     assert attrs(root)["nexent.availability.duration_ms"] == "not_captured"
@@ -209,10 +212,11 @@ def test_invalid_local_clock_keeps_completed_business_and_unknown_duration(captu
 @pytest.mark.parametrize("duration", [0, 7])
 def test_sdk_reported_duration_takes_priority_over_local_observer(capture, monkeypatch, duration):
     clock = SimpleNamespace(value=10.0)
-    monkeypatch.setattr("infrastructure.trace.trajectory_processor.time.perf_counter", lambda: clock.value)
+    monkeypatch.setattr("nexent.monitor.trajectory.processor.time",
+                        SimpleNamespace(perf_counter=lambda: clock.value, monotonic=time.monotonic))
     with capture.tracer.start_as_current_span("agent.run", attributes={"nexent.duration_ms": duration}):
         clock.value = 11.0
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     root = next(body for body in bodies(capture) if body["name"] == "agent.run")
     assert float(attrs(root)["nexent.duration_ms"]) == duration
 
@@ -220,12 +224,13 @@ def test_sdk_reported_duration_takes_priority_over_local_observer(capture, monke
 @pytest.mark.parametrize("prefix", ["", "nexent.local."])
 def test_sdk_unavailable_duration_prevents_local_fallback(capture, monkeypatch, prefix):
     clock = SimpleNamespace(value=10.0)
-    monkeypatch.setattr("infrastructure.trace.trajectory_processor.time.perf_counter", lambda: clock.value)
+    monkeypatch.setattr("nexent.monitor.trajectory.processor.time",
+                        SimpleNamespace(perf_counter=lambda: clock.value, monotonic=time.monotonic))
     with capture.tracer.start_as_current_span(
         "agent.run", attributes={f"{prefix}nexent.availability.duration_ms": "not_captured"},
     ):
         clock.value = 11.0
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     root = next(body for body in bodies(capture) if body["name"] == "agent.run")
     assert attrs(root)["nexent.availability.duration_ms"] == "not_captured"
     assert "nexent.duration_ms" not in attrs(root)
@@ -268,7 +273,7 @@ def test_invocation_ownership_survives_technical_spans_and_remote_projection(cap
             with capture.tracer.start_as_current_span("agent.subagent.sibling", attributes={"openinference.span.kind": "AGENT"}):
                 pass
         root_record = root.attributes["nexent.local.nexent.record_id"]
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     spans = {span["name"]: attrs(span) for span in bodies(capture)}
     assert spans["agent.run"]["nexent.invocation_id"] == root_record
     assert "nexent.parent_invocation_id" not in spans["agent.run"]
@@ -296,7 +301,7 @@ def test_invocation_ownership_survives_technical_spans_and_remote_projection(cap
 @pytest.mark.parametrize("business_status", ["completed", "failed", "cancelled", "interrupted"])
 @pytest.mark.parametrize("serialization_failed", [False, True])
 def test_root_capture_preserves_business_outcome(capture, monkeypatch, business_status, serialization_failed):
-    from infrastructure.trace import trajectory_processor as module
+    from nexent.monitor.trajectory import processor as module
 
     def fail_serialization(span, **kwargs):
         raise ValueError("Controlled invalid URL or unsupported local payload")
@@ -307,7 +312,7 @@ def test_root_capture_preserves_business_outcome(capture, monkeypatch, business_
         root.set_attribute("nexent.business_status", business_status)
         if business_status == "failed":
             root.set_status(Status(StatusCode.ERROR, "Controlled business error"))
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     run = capture.store.manifest(capture.identity)["runs"][0]
     assert run["business_status"] == business_status
     assert run["capture_state"] == ("incomplete" if serialization_failed else "ready")
@@ -321,7 +326,7 @@ def test_revoked_capture_releases_writer_and_seals_only_confirmed_content(captur
     with capture.tracer.start_as_current_span("agent.run") as root:
         with capture.tracer.start_as_current_span("tool") as tool:
             tool.set_attribute("nexent.local.input.value", "authorized-input")
-        assert capture.processor.force_flush(2000)
+        assert capture.processor.force_flush()
         before = maintenance.manifest(capture.identity)["runs"][0]
 
         def deny(_):
@@ -330,7 +335,7 @@ def test_revoked_capture_releases_writer_and_seals_only_confirmed_content(captur
         capture.store.authorize = deny
         root.set_attributes({"nexent.local.input.value": "revoked-input",
                              "nexent.local.output.value": "revoked-output"})
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     run = maintenance.manifest(capture.identity)["runs"][0]
     assert run["confirmed_bytes"] == before["confirmed_bytes"] > 0
     assert run["confirmed_sha256"] == before["confirmed_sha256"]
@@ -348,7 +353,7 @@ def test_shutdown_recovers_an_unfinished_root_with_only_ended_children(capture):
         root.set_attribute("nexent.local.input.value", "unfinished root input")
         with capture.tracer.start_as_current_span("model") as model:
             model.set_attribute("nexent.local.output.value", "completed answer")
-        assert capture.processor.force_flush(2000)
+        assert capture.processor.force_flush()
         before, = capture.store.manifest(capture.identity)["runs"]
         capture.processor.shutdown()
     run, = capture.store.manifest(capture.identity)["runs"]
@@ -368,7 +373,7 @@ def test_overflow_is_explicit_incomplete_and_does_not_block_business(capture):
         root.set_attribute("output.value", "x" * 4096)
         result = "business completed"
     assert result == "business completed"
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     run = capture.store.manifest(capture.identity)["runs"][0]
     assert run["capture_state"] == "incomplete"
     assert run["safe_error"] == "capture_gap"
@@ -377,14 +382,14 @@ def test_overflow_is_explicit_incomplete_and_does_not_block_business(capture):
 def test_failed_root_retains_failed_business_status(capture):
     with capture.tracer.start_as_current_span("agent.run") as root:
         root.set_status(Status(StatusCode.ERROR, "controlled failure"))
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     assert capture.store.manifest(capture.identity)["runs"][0]["business_status"] == "failed"
 
 
 def test_dropped_event_attributes_mark_local_archive_incomplete(capture):
     with capture.tracer.start_as_current_span("agent.run") as root:
         root.add_event("observed", {f"key-{number}": number for number in range(200)})
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     run = capture.store.manifest(capture.identity)["runs"][0]
     assert run["capture_state"] == "incomplete" and run["safe_error"] == "otel_dropped_data"
     root_body = next(span for span in bodies(capture) if span["name"] == "agent.run")
@@ -394,7 +399,7 @@ def test_dropped_event_attributes_mark_local_archive_incomplete(capture):
 def test_otlp_json_decodes_against_official_schema(capture):
     with capture.tracer.start_as_current_span("agent.run") as root:
         root.add_event("observed", {"count": 7})
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
 
     def protobuf_json(value):
         if isinstance(value, list):
@@ -488,7 +493,7 @@ def test_remote_private_filter_preserves_otel_dropped_counts(public_order):
 
 
 def test_force_flush_waits_until_span_end_to_persist_all_content(capture, mocker):
-    encode = mocker.patch("infrastructure.trace.trajectory_processor.span_request", wraps=span_request)
+    encode = mocker.patch("nexent.monitor.trajectory.processor.span_request", wraps=span_request)
     with capture.tracer.start_as_current_span("agent.run") as root:
         root.set_attribute("nexent.local.input.value", "stable-input")
         for text in ("partial-", "partial-answer"):
@@ -497,7 +502,7 @@ def test_force_flush_waits_until_span_end_to_persist_all_content(capture, mocker
                 "nexent.local.nexent.reasoning.value": "growing-thought",
                 "nexent.local.nexent.raw.value": '{"stream":["raw-chunk"]}',
             })
-            assert capture.processor.force_flush(2000)
+            assert capture.processor.force_flush()
             run, = capture.store.manifest(capture.identity)["runs"]
             assert run["confirmed_bytes"] == 0 and run["publication_no"] is None
             assert bodies(capture) == []
@@ -507,7 +512,7 @@ def test_force_flush_waits_until_span_end_to_persist_all_content(capture, mocker
             "nexent.local.nexent.reasoning.value": "final-thought",
             "nexent.local.nexent.raw.value": '{"response":"complete"}',
         })
-    assert capture.processor.force_flush(2000)
+    assert capture.processor.force_flush()
     encode.assert_called_once()
     final, = bodies(capture)
     assert final["name"] == "agent.run"

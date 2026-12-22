@@ -6,9 +6,9 @@ import asyncio
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import PreparedAgentCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import creator_run
+from agentos.protocol import PreparedAgentCreatorRun
+from agentos.identity import ServicePrincipal
+from management.services.agent.creator import run as creator_run
 
 
 @pytest.mark.stage("D5")
