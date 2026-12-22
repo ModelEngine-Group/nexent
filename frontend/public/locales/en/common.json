@@ -1,5 +1,7 @@
 {
   "resourceVersions": {
+    "unbound": "Not bound",
+    "rollbackTarget": "Rollback target",
     "agent": "Choose an agent to manage",
     "references": "Referenced by drafts or saved versions of {{count}} agents",
     "title": "Resource versions",
@@ -6414,6 +6416,7 @@
   "evolution.session_gap": "The case is missing earlier turns.",
   "evolution.missing_attachment": "An attachment required for the case is unavailable.",
   "evolution.external_agent_not_replayable": "The external agent cannot be replayed.",
+  "evolution.tool_service_unavailable": "Could not load MCP tools. Check the service status, address and credentials in tool management, then test the connection and retry.",
   "evolution.tool_not_replayable": "A bound tool does not support replay.",
   "evolution.snapshot_changed": "The execution dependencies have changed.",
   "evolution.missing_targets": "No target cases are available for validation.",

@@ -115,6 +115,7 @@ export function useEvolutionError() {
         "agent_edit_required",
         "source_evaluation_mismatch",
         "source_case_changed",
+        "tool_service_unavailable",
         "tool_not_replayable",
         "missing_attachment",
         "input_unavailable",

@@ -216,3 +216,20 @@ def test_tool_edits_do_not_replace_pending_skill_package(monkeypatch):
     assert writer.call_args.kwargs["resource_edits"] == {("skill", 8): package, ("tool", 7): True}
     assert tool.description_override == "Search the archive"
     assert tool.params == {"top_k": 3, "token": "private"}
+
+
+def test_only_unedited_verification_defaults_match_a_legacy_draft():
+    from management.db.agent.version import draft_matches
+    from nexent.core.agents.contracts.config import AgentVerificationConfig
+
+    def state(config):
+        return ({"verification_config": config}, [], [], [])
+
+    defaults = AgentVerificationConfig().model_dump(mode="json")
+    assert draft_matches(state(None), state(defaults))
+    assert draft_matches(state(defaults), state(None))
+    defaults["guardrail_config"] = {"enabled": False, "rules": [], "default_action": "pass"}
+    assert draft_matches(state(defaults), state(None))
+    for change in ({"enabled": True}, {"pass_score": 0.6}, {"unknown": True},
+                   {"guardrail_config": {"enabled": False, "rules": [{"name": "custom"}]}}):
+        assert not draft_matches(state(dict(defaults, **change)), state(None))

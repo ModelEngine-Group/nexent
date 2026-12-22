@@ -1880,7 +1880,7 @@ def test_compare_versions_api_success(mocker, mock_auth_header):
 
     assert response.status_code == 200
     mock_compare_versions.assert_called_once_with(
-        agent_id=123, tenant_id="test_tenant_id", version_no_a=1, version_no_b=2
+        agent_id=123, tenant_id="test_tenant_id", user_id="test_user_id", version_no_a=1, version_no_b=2
     )
     assert response.json()["success"] is True
 

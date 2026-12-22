@@ -2195,3 +2195,10 @@ def batch_list_collaborators(monkeypatch):
         return Context()
 
     monkeypatch.setattr(svc, "load_agent_list_context", context)
+
+
+def test_compare_uses_viewer_for_both_resource_snapshots():
+    with patch("management.services.agent.versions._get_version_detail_or_draft", return_value={}) as detail:
+        compare_versions_impl(1, "tenant1", 2, 1, user_id="viewer")
+        assert [c.args for c in detail.call_args_list] == [(1, "tenant1", 2), (1, "tenant1", 1)]
+        assert all(c.kwargs == {"user_id": "viewer"} for c in detail.call_args_list)

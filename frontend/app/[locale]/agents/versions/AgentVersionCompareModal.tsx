@@ -24,7 +24,6 @@ import {
   AlertTriangle,
   RotateCcw,
   FileText,
-  Wrench,
   Bot,
   PencilLine,
 } from "lucide-react";
@@ -33,6 +32,7 @@ import type {
   AgentVersionDetail,
   VersionCompareResponse,
 } from "@/services/agentVersionService";
+import { ResourceComparison } from "./ResourceComparison";
 import type { Agent } from "@/types/agentConfig";
 import { Thread } from "@/app/newchat/assistant-ui/thread";
 import { Composer, type ChatMode } from "@/app/newchat/assistant-ui/composer";
@@ -143,6 +143,7 @@ export default function AgentVersionCompareModal({
           danger
           icon={<RotateCcw size={14} />}
           loading={rollbackLoading}
+          disabled={loading || !compareData?.success || !versionA || !versionB || isCompareStreaming}
           onClick={onRollbackConfirm}
         >
           {t("agent.version.confirmRollback")}
@@ -285,37 +286,6 @@ export default function AgentVersionCompareModal({
               ),
             },
             {
-              key: "tools",
-              field: (
-                <Flex align="center" gap={6}>
-                  <Wrench size={14} className="text-gray-400" />
-                  <span>{t("agent.version.field.tools")}</span>
-                </Flex>
-              ),
-              current: (
-                <Tag
-                  color={
-                    version_a.tools?.length !== version_b.tools?.length
-                      ? "orange"
-                      : "default"
-                  }
-                >
-                  {version_a.tools?.length || 0}
-                </Tag>
-              ),
-              version: (
-                <Tag
-                  color={
-                    version_a.tools?.length !== version_b.tools?.length
-                      ? "green"
-                      : "default"
-                  }
-                >
-                  {version_b.tools?.length || 0}
-                </Tag>
-              ),
-            },
-            {
               key: "sub_agents",
               field: (
                 <Flex align="center" gap={6}>
@@ -351,13 +321,22 @@ export default function AgentVersionCompareModal({
           ];
 
           return (
-            <Table
-              dataSource={data}
-              columns={columns}
-              pagination={false}
-              size="small"
-              bordered
-            />
+            <>
+              <Table
+                dataSource={data}
+                columns={columns}
+                pagination={false}
+                size="small"
+                bordered
+              />
+              <ResourceComparison
+                left={version_a}
+                right={version_b}
+                leftLabel={resolveVersionLabel(leftVersionNo)}
+                rightLabel={resolveVersionLabel(rightVersionNo)}
+                rollback={showRollback}
+              />
+            </>
           );
         })()
       ) : loading ? (
@@ -570,7 +549,7 @@ export default function AgentVersionCompareModal({
         body: "flex min-h-0 flex-1 flex-col",
       }}
     >
-      {onChangeVersionA && onChangeVersionB && (
+      {!showRollback && onChangeVersionA && onChangeVersionB && (
         <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <Select
             aria-label={t("agent.version.compareVersionA")}

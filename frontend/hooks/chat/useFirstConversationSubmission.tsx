@@ -76,13 +76,22 @@ export function useFirstConversationSubmission({
     const linkedId = new URLSearchParams(window.location.search).get("conversation_id");
     if (pending?.conversationId && pending.conversationId === linkedId) {
       setTitleReceipt({ id: pending.id, conversationId: linkedId });
-    } else if (canRestore) setRestoring(pending);
-  }, [canRestore, checked, ready, storageKey]);
+    } else if (canRestore && !(entrypoint === "chat" && new URLSearchParams(window.location.search).has("agent_id"))) {
+      setRestoring(pending);
+    }
+  }, [canRestore, checked, entrypoint, ready, storageKey]);
 
   const handle = useMemo(() => ({
     begin(body: string, text: string) {
       if (entrypoint === "chat") clearFirstConversationRoute();
-      const pending = readPending(storageKey);
+      const url = new URL(window.location.href);
+      const fresh = entrypoint === "chat" && url.searchParams.has("agent_id");
+      if (fresh) {
+        // Consume the new-chat request once. A retry or reload can recover this send.
+        url.searchParams.delete("agent_id");
+        window.history.replaceState(window.history.state, "", url);
+      }
+      const pending = fresh ? null : readPending(storageKey);
       if (pending?.body === body) return pending.id;
       const record = { id: "first-" + safeUUID().replace(/-/g, ""), body, text };
       writePending(storageKey, record);

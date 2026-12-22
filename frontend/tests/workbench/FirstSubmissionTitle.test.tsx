@@ -80,3 +80,21 @@ it("keeps polling a reopened receipt until the stored title arrives", async () =
     vi.useRealTimers();
   }
 });
+
+
+it("starts a linked agent without recovering a previous send and preserves retries", async () => {
+  const key = JSON.stringify(["first-conversation", "chat", identity]);
+  const id = "first-" + "a".repeat(32);
+  sessionStorage.setItem(key, JSON.stringify({ id, body: "{}", text: "Hi", conversationId: "94" }));
+  window.history.replaceState(null, "", "/newchat?agent_id=48&entry=automation");
+  const read = vi.spyOn(conversationService, "getFirstSubmission").mockResolvedValue(receipt);
+  const { result } = renderHook(() => useFirstConversationSubmission({
+    identity, entrypoint: "chat", ready: true, canRestore: true, onTitle: vi.fn(),
+  }));
+  expect(read).not.toHaveBeenCalled();
+  const next = result.current.handle.begin("{}", "Hi");
+  expect(next).not.toBe(id);
+  expect(window.location.search).toBe("?entry=automation");
+  expect(result.current.handle.begin("{}", "Hi")).toBe(next);
+  sessionStorage.removeItem(key);
+});

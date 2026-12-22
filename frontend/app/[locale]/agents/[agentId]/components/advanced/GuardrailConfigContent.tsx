@@ -192,14 +192,14 @@ const GuardrailConfigContent = forwardRef<
 
   const [draft, setDraft] = useState<GuardrailConfig>(config);
   const [selectedKeys, setSelectedKeys] = useState<number[]>([]);
-  const isSynchronizingExternalConfig = useRef(false);
+  const editedLocally = useRef(false);
 
   useEffect(() => {
     setDraft((current) => {
       if (JSON.stringify(current) === JSON.stringify(config)) {
         return current;
       }
-      isSynchronizingExternalConfig.current = true;
+      editedLocally.current = false;
       return config;
     });
   }, [config]);
@@ -233,12 +233,10 @@ const GuardrailConfigContent = forwardRef<
     getDraft: () => draft,
   }), [draft]);
 
-  // Do not write an external update back through the previous draft.
+  // Hydration (including a missing guardrail config) must never enqueue a draft save.
   useEffect(() => {
-    if (isSynchronizingExternalConfig.current) {
-      isSynchronizingExternalConfig.current = false;
-      return;
-    }
+    if (!editedLocally.current) return;
+    editedLocally.current = false;
     onConfigChange?.(draft);
   }, [draft, onConfigChange]);
 
@@ -289,6 +287,7 @@ const GuardrailConfigContent = forwardRef<
   );
 
   const updateDraft = useCallback((updater: (prev: GuardrailConfig) => GuardrailConfig) => {
+    editedLocally.current = true;
     setDraft(updater);
   }, []);
 

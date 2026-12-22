@@ -178,6 +178,8 @@ async def freeze_execution(*, agent_id: int | None, agent_version_no: int | None
     _check_resources(prepared.resource)
     attachments = await _files_for(cases, user_id, tenant_id)
     profile = await _agentos_client().evaluation_profile(prepared, user_id, tenant_id)
+    if profile.get("reason") == "tool_service_unavailable":
+        raise ValueError("tool_service_unavailable")
     if not profile["replayable"]:
         raise ValueError("tool_not_replayable")
     payload = prepared.model_dump(mode="json")

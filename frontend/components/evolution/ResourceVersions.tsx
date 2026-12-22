@@ -16,7 +16,6 @@ import {
   Select,
   Spin,
   Tag,
-  message,
 } from "antd";
 import {
   resourceRequest,
@@ -66,7 +65,9 @@ export function ResourceDifference({ preview }: { preview: Preview }) {
 function Picker({
   agent,
   binding,
+  notify,
 }: {
+  notify: (text: string) => void;
   agent: number;
   binding: ResourceBinding;
 }) {
@@ -106,7 +107,7 @@ function Picker({
         adopt,
       }),
     onSuccess: (_, action) => {
-      message.success(t(action === "apply" ? "saved" : "changed"));
+      notify(t(action === "apply" ? "saved" : "changed"));
       select(undefined);
       setAdopt([]);
       void client.invalidateQueries({ queryKey: ["resourceVersions", agent] });
@@ -158,6 +159,7 @@ function Picker({
           placeholder={t("pick")}
           disabled={save.isPending}
           onChange={(key) => {
+            notify("");
             select(key);
             setAdopt([]);
             save.reset();
@@ -269,18 +271,42 @@ function AgentSelector({ select }: { select: (value: number) => void }) {
   );
 }
 
-export function ResourceVersions({
-  agent: fixedAgent,
-  kind,
-  liveVersion,
-}: {
+type VersionProps = {
   agent?: number;
   liveVersion?: number;
   kind?: ResourceKind;
-}) {
+};
+
+export function ResourceVersions(props: VersionProps) {
   const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
-  const title = t(kind || "title");
   const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        size={props.agent ? "small" : "middle"}
+        type={props.agent && props.kind ? "link" : "default"}
+        onClick={() => setOpen(true)}
+      >
+        {t(props.kind || "title")}
+      </Button>
+      <ResourceVersionDrawer
+        {...props}
+        open={open}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  );
+}
+
+export function ResourceVersionDrawer({
+  agent: fixedAgent,
+  kind,
+  liveVersion,
+  open,
+  onClose,
+}: VersionProps & { open: boolean; onClose: () => void }) {
+  const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
+  const [notice, notify] = useState("");
   const [selected, setSelected] = useState<number>();
   const agent = fixedAgent ?? selected;
   const list = useQuery({
@@ -292,53 +318,62 @@ export function ResourceVersions({
   });
   const rows = list.data?.items.filter((item) => !kind || item.kind === kind);
   return (
-    <>
-      <Button
-        size={fixedAgent ? "small" : "middle"}
-        type={fixedAgent && kind ? "link" : "default"}
-        onClick={() => setOpen(true)}
-      >
-        {title}
-      </Button>
-      <Drawer
-        open={open}
-        onClose={() => {
-          setOpen(false);
-          setSelected(undefined);
-        }}
-        destroyOnHidden
-        title={title}
-        extra={
-          fixedAgent && liveVersion && kind ? (
-            <VersionContents
-              agentId={fixedAgent}
-              version={liveVersion}
-              tab={kind}
+    <Drawer
+      open={open}
+      onClose={() => {
+        onClose();
+        notify("");
+        setSelected(undefined);
+      }}
+      destroyOnHidden
+      title={t(kind || "title")}
+      extra={
+        fixedAgent && liveVersion && kind ? (
+          <VersionContents
+            agentId={fixedAgent}
+            version={liveVersion}
+            tab={kind}
+          />
+        ) : null
+      }
+      size="min(740px, 100vw)"
+    >
+      <Flex vertical gap={16}>
+        <div className="text-sm text-gray-500">{t("scope")}</div>
+        {!fixedAgent && open && (
+          <AgentSelector
+            select={(value) => {
+              notify("");
+              setSelected(value);
+            }}
+          />
+        )}
+        {notice && (
+          <Alert
+            type="success"
+            showIcon
+            title={notice}
+            closable
+            onClose={() => notify("")}
+          />
+        )}
+        {!agent ? null : list.isLoading ? (
+          <Spin />
+        ) : list.isError ? (
+          <Alert type="error" title={t("error")} />
+        ) : rows?.length ? (
+          rows.map((row) => (
+            <Picker
+              key={[agent, row.kind, row.binding_id, row.revision].join(":")}
+              agent={agent}
+              binding={row}
+              notify={notify}
             />
-          ) : null
-        }
-        size="min(740px, 100vw)"
-      >
-        <Flex vertical gap={16}>
-          <div className="text-sm text-gray-500">{t("scope")}</div>
-          {!fixedAgent && open && <AgentSelector select={setSelected} />}
-          {!agent ? null : list.isLoading ? (
-            <Spin />
-          ) : list.isError ? (
-            <Alert type="error" title={t("error")} />
-          ) : rows?.length ? (
-            rows.map((row) => (
-              <Picker
-                key={[agent, row.kind, row.binding_id, row.revision].join(":")}
-                agent={agent}
-                binding={row}
-              />
-            ))
-          ) : (
-            <Empty description={t("empty")} />
-          )}
-        </Flex>
-      </Drawer>
-    </>
+          ))
+        ) : (
+          <Empty description={t("empty")} />
+        )}
+      </Flex>
+    </Drawer>
   );
 }

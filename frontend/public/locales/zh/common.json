@@ -1,5 +1,7 @@
 {
   "resourceVersions": {
+    "unbound": "未绑定",
+    "rollbackTarget": "回滚目标",
     "agent": "选择要管理的智能体",
     "references": "已有 {{count}} 个智能体的草稿或历史版本引用此资源版本",
     "title": "资源版本",
@@ -6342,6 +6344,7 @@
   "evolution.session_gap": "多轮用例缺少前序对话。",
   "evolution.missing_attachment": "用例所需的附件不可用。",
   "evolution.external_agent_not_replayable": "无法复现该外部智能体的执行过程。",
+  "evolution.tool_service_unavailable": "无法读取 MCP 工具列表。请在工具管理中检查服务是否在线、地址和认证配置是否有效，连接测试通过后重试。",
   "evolution.tool_not_replayable": "绑定的工具不支持复评执行。",
   "evolution.snapshot_changed": "执行依赖已变更，请重新核对。",
   "evolution.missing_targets": "没有可用于验证的目标用例。",

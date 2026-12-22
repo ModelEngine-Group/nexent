@@ -47,10 +47,11 @@ const sidebarState = vi.hoisted(() => ({
 }));
 const queryClientMock = vi.hoisted(() => ({
   ensureQueryData: vi.fn().mockResolvedValue(undefined),
-  fetchQuery: vi.fn(({ queryFn }: { queryFn: () => Promise<unknown> }) =>
-    queryFn()
+  fetchQuery: vi.fn(({ queryFn }: { queryFn: (context: { signal: AbortSignal }) => Promise<unknown> }) =>
+    queryFn({ signal: new AbortController().signal })
   ),
   getQueryState: vi.fn(),
+  getQueryData: vi.fn(),
   removeQueries: vi.fn(),
   invalidateQueries: vi.fn().mockResolvedValue(undefined),
   getQueriesData: vi.fn(() => []),
@@ -95,7 +96,7 @@ vi.mock("@assistant-ui/react", async (importOriginal) => {
   };
 });
 
-const usePublishedAgentList = vi.fn(() => ({
+const publishedAgentsFixture = vi.fn(() => ({
   isLoading: false,
   agents: [agent],
 }));
@@ -166,8 +167,13 @@ vi.mock("../../app/[locale]/newchat/assistant-ui/threadlist-sidebar", () => ({
   },
 }));
 
-vi.mock("@/hooks/agent/usePublishedAgentList", () => ({
-  usePublishedAgentList: () => usePublishedAgentList(),
+vi.mock("@/services/agentConfigService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/agentConfigService")>()),
+  fetchPublishedAgentForChat: async (id: number) => {
+    const { agents, isLoading } = publishedAgentsFixture();
+    if (isLoading) return new Promise(() => {});
+    return agents.find(item => item.agent_id === id) ?? null;
+  },
 }));
 vi.mock("@/hooks/chat/useConversationAgentHistory", () => ({
   useConversationAgentHistory: () => ({ data: undefined }),
@@ -180,6 +186,7 @@ vi.mock("@/hooks/useConfig", () => ({
 }));
 
 vi.mock("@/services/conversationService", () => ({
+  CONVERSATION_HISTORY_TURN_LIMIT: 20,
   conversationService: {
     getKnowledgeCapabilities: vi.fn().mockResolvedValue(null),
     getById: vi.fn().mockResolvedValue({}),
@@ -193,11 +200,18 @@ vi.mock("react-i18next", () => ({
 const CONVERSATION_KEY = "nexent_last_chat_conversation_id";
 const AGENT_KEY = "nexent_last_chat_agent_id";
 
+function renderPage() {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  return render(<Home />, {
+    wrapper: ({children}) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
+
 describe("newchat refresh restore wiring", () => {
   it.each([true, false])(
     "keeps the mounted chat through list refresh while running=%s",
     async (isRunning) => {
-      const page = render(<Home />);
+      const page = renderPage();
       await userEvent.click(await screen.findByText("select agent"));
       const draft = screen.getByRole("textbox", { name: "chat draft" });
       runtimeState.thread.isRunning = isRunning;
@@ -213,7 +227,7 @@ describe("newchat refresh restore wiring", () => {
 
   it("still gates chat on missing identity and active history loading", async () => {
     runtimeState.threads.mainThreadId = undefined;
-    const page = render(<Home />);
+    const page = renderPage();
     expect(
       screen.getByText("Agent list").closest("[aria-busy]")
     ).toHaveAttribute("aria-busy", "true");
@@ -231,7 +245,7 @@ describe("newchat refresh restore wiring", () => {
   });
 
   beforeEach(() => {
-    usePublishedAgentList.mockReturnValue({
+    publishedAgentsFixture.mockReturnValue({
       isLoading: false,
       agents: [agent],
     });
@@ -277,7 +291,7 @@ describe("newchat refresh restore wiring", () => {
 
   it("keeps the discovery sidebar hidden until the saved conversation restores", async () => {
     window.sessionStorage.setItem(CONVERSATION_KEY, "77");
-    const page = render(<Home />);
+    const page = renderPage();
 
     expect(await screen.findByText("sidebar restoring")).toBeVisible();
     expect(screen.queryByText("discovery sidebar")).toBeNull();
@@ -303,7 +317,7 @@ describe("newchat refresh restore wiring", () => {
     // Refresh on a conversation whose Agent was the last published one deleted:
     // agents=[] must not block the confirmed-deleted read-only restore.
     window.sessionStorage.setItem(CONVERSATION_KEY, "285");
-    usePublishedAgentList.mockReturnValue({ isLoading: false, agents: [] });
+    publishedAgentsFixture.mockReturnValue({ isLoading: false, agents: [] });
     queryClientMock.getQueriesData.mockReturnValue([
       [
         ["agentConversationGroups", ""],
@@ -340,7 +354,7 @@ describe("newchat refresh restore wiring", () => {
       thread: { isLoading: false, isRunning: false },
     };
 
-    render(<Home />);
+    renderPage();
 
     expect(await screen.findByText("Agent chat: Gone")).toBeVisible();
     expect(sidebarState.selectedAgentId).toBe("8");
@@ -439,7 +453,7 @@ describe("newchat refresh restore wiring", () => {
     window.sessionStorage.setItem(CONVERSATION_KEY, "77");
     // Agents are still loading: no view has been established yet, so the
     // marker must survive this window for a second refresh to restore.
-    usePublishedAgentList.mockReturnValue({ isLoading: true, agents: [] });
+    publishedAgentsFixture.mockReturnValue({ isLoading: true, agents: [] });
     try {
       render(
         <QueryClientProvider
@@ -453,7 +467,7 @@ describe("newchat refresh restore wiring", () => {
 
       expect(window.sessionStorage.getItem(CONVERSATION_KEY)).toBe("77");
     } finally {
-      usePublishedAgentList.mockImplementation(() => ({
+      publishedAgentsFixture.mockImplementation(() => ({
         isLoading: false,
         agents: [agent],
       }));
@@ -492,12 +506,12 @@ describe("newchat refresh restore wiring", () => {
   });
 
   it("keeps an explicit Agent selection while the previous thread metadata is still visible", async () => {
-    usePublishedAgentList.mockReturnValue({
+    publishedAgentsFixture.mockReturnValue({
       isLoading: false,
       agents: [agent, secondAgent],
     });
     const user = userEvent.setup();
-    const page = render(<Home />);
+    const page = renderPage();
     await user.click(screen.getByText("select agent"));
     expect(screen.getByText("Agent chat: Fixed Agent")).toBeVisible();
     runtimeState.threads.threadItems = [
@@ -552,7 +566,7 @@ describe("newchat refresh restore wiring", () => {
   });
 
   it("does not load knowledge capabilities when entering an agent chat", async () => {
-    render(<Home />);
+    renderPage();
     await userEvent.click(screen.getByText("select agent"));
     await screen.findByText("Agent chat: Fixed Agent");
     expect(conversationService.getKnowledgeCapabilities).not.toHaveBeenCalled();

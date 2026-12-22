@@ -691,8 +691,18 @@ def draft_matches(draft, snapshot):
 
     def state(rows):
         agent, tools, relations, skills = rows
+        from nexent.core.agents.contracts.config import AgentVerificationConfig, GuardrailConfig
+
+        fields = business(agent)
+        # A legacy null uses the same disabled defaults as the settings form.
+        # Compare the entire object, including rules and any unknown keys.
+        verification = fields.get("verification_config")
+        defaults = AgentVerificationConfig().model_dump(mode="json")
+        form_defaults = dict(defaults, guardrail_config=GuardrailConfig().model_dump(mode="json"))
+        if verification in (None, defaults, form_defaults):
+            fields.pop("verification_config", None)
         return (
-            business(agent),
+            fields,
             {row["tool_instance_id"]: business(row) for row in tools},
             {row["relation_id"]: business(row) for row in relations},
             {row["skill_instance_id"]: business(row) for row in skills},

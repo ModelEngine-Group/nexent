@@ -178,6 +178,8 @@ const PersistentChatHome: FC = () => {
   const [restoreViewTarget, setRestoreViewTarget] = useState<
     LastChatViewState | null | undefined
   >(undefined);
+  const [linkedThreadReady, setLinkedThreadReady] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(false);
   const consumedDeepLinkRef = useRef(false);
   // Read once at mount: what (if anything) should this refresh restore? Deep
   // links win, so this is null whenever the URL carries linking parameters.
@@ -203,7 +205,7 @@ const PersistentChatHome: FC = () => {
       agentId && Number.isInteger(Number(agentId)) && Number(agentId) > 0
         ? Number(agentId)
         : null;
-    setDeepLinkedAgentId(validAgentId);
+    setDeepLinkedAgentId(threadId ? null : validAgentId);
     setRestoreViewTarget(
       threadId
         ? { conversationId: threadId }
@@ -239,13 +241,18 @@ const PersistentChatHome: FC = () => {
     ? Number(lastChatView.agentId)
     : null;
   const startupAgentId = deepLinkedAgentId ?? blankRestoreId;
-  const startupAgent = useQuery(publishedAgentForChatOptions(identity, startupAgentId));
+  const startupAgent = useQuery({
+    ...publishedAgentForChatOptions(identity, startupAgentId),
+    // The link may immediately follow a release or rollback.
+    ...(deepLinkedAgentId !== null ? { refetchOnMount: "always" as const, staleTime: 0 } : {}),
+  });
+
+  const linkedAgentUnavailable = deepLinkedAgentId !== null && !linkedThreadReady &&
+    !startupAgent.isFetching && (startupAgent.isError || Number(startupAgent.data?.id) !== deepLinkedAgentId);
 
   const handleAgentSelected = useCallback(
     async (agent: Agent) => {
-      // Reflect the selection before awaiting the runtime thread switch so a
-      // deep-linked Agent opens its chat right away instead of waiting for the
-      // thread list runtime to settle.
+      // Keep manual selection responsive while the runtime switches threads.
       setSelectedAgent(agent);
       log.log(`[Home] Agent selected: ${agent.display_name || agent.name}`);
       try {
@@ -258,11 +265,18 @@ const PersistentChatHome: FC = () => {
   );
 
   useEffect(() => {
-    if (deepLinkedAgentId == null || consumedDeepLinkRef.current || startupAgent.isLoading) return;
+    if (deepLinkedAgentId == null || consumedDeepLinkRef.current || startupAgent.isFetching) return;
+    const agent = startupAgent.data;
+    if (!agent || linkedAgentUnavailable) return;
     consumedDeepLinkRef.current = true;
-    if (hasPendingFirstConversation(identity, "chat")) return;
-    if (startupAgent.data) void handleAgentSelected(startupAgent.data);
-  }, [deepLinkedAgentId, handleAgentSelected, identity, startupAgent.data, startupAgent.isLoading]);
+    void startAgentConversation(runtime, deepLinkedAgentId).then(() => {
+      setSelectedAgent(agent);
+      setLinkedThreadReady(true);
+    }).catch((error) => {
+      log.error("[Home] Failed to open linked agent:", error);
+      setLinkFailed(true);
+    });
+  }, [deepLinkedAgentId, linkedAgentUnavailable, runtime, startupAgent.data, startupAgent.isFetching]);
 
   useEffect(() => {
     if (blankRestoreId == null || didRestoreLastAgentRef.current || startupAgent.isLoading) return;
@@ -291,8 +305,15 @@ const PersistentChatHome: FC = () => {
                 conversationDetails={conversationDetails}
                 automationEntry={automationEntry}
                 runtime={runtime}
-                selectedAgent={selectedAgent}
+                selectedAgent={
+                  deepLinkedAgentId !== null && !linkedThreadReady
+                    ? startupAgent.data ?? null
+                    : selectedAgent
+                }
                 restoreViewTarget={restoreViewTarget}
+                linkedAgentId={deepLinkedAgentId}
+                linkedThreadReady={linkedThreadReady}
+                linkFailed={linkFailed || linkedAgentUnavailable}
                 setSelectedAgent={setSelectedAgent}
                 isLoadingStartupAgent={
                   restoreViewTarget === undefined || startupAgent.isLoading
@@ -319,6 +340,9 @@ const HomeContent: FC<{
   automationEntry: boolean;
   runtime: AssistantRuntime;
   selectedAgent: Agent | null;
+  linkedAgentId: number | null;
+  linkedThreadReady: boolean;
+  linkFailed: boolean;
   restoreViewTarget: LastChatViewState | null | undefined;
   setSelectedAgent: Dispatch<SetStateAction<Agent | null>>;
   isLoadingStartupAgent: boolean;
@@ -332,6 +356,9 @@ const HomeContent: FC<{
   runtime,
   selectedAgent,
   restoreViewTarget,
+  linkedAgentId,
+  linkedThreadReady,
+  linkFailed,
   setSelectedAgent,
   isLoadingStartupAgent,
   identity,
@@ -373,7 +400,9 @@ const HomeContent: FC<{
   const threadReady = runtimeMainThreadId !== undefined && !isThreadLoading;
   const pendingSelection = useRef<{ id: string; loaded: boolean } | null>(null);
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
-  const ready = threadReady && switchingTo === null;
+  const [linkConfigured, setLinkConfigured] = useState(false);
+  const openingLink = linkedAgentId !== null && !linkConfigured;
+  const ready = threadReady && switchingTo === null && restoreViewTarget !== undefined && !openingLink;
   const selectHistoryThread = useCallback(async (id: string, selected?: () => void) => {
     const request = { id, loaded: false };
     pendingSelection.current = request;
@@ -517,7 +546,7 @@ const HomeContent: FC<{
   }, []);
   const { handle: firstSubmissionHandle, discardReceipt, ...firstSubmission } = useFirstConversationSubmission({
     identity, entrypoint: "chat", ready: ready && restoreViewTarget !== undefined,
-    canRestore: !restoreViewTarget?.conversationId && !(Number(activeConversationId) > 0),
+    canRestore: linkedAgentId === null && !restoreViewTarget?.conversationId && !(Number(activeConversationId) > 0),
     onTitle: showSavedTitle,
   });
   const knowledgeScopeKey = JSON.stringify([
@@ -840,7 +869,7 @@ const HomeContent: FC<{
   // can update the selected Agent before the runtime leaves the old thread.
   const deletedHistoryMeta = useDeletedHistoryAgentMeta(queryClient, activeAgentId);
   useEffect(() => {
-    if (!shouldRestoreAgentRef.current || !activeThreadId) return;
+    if (openingLink || !shouldRestoreAgentRef.current || !activeThreadId) return;
 
     const agentId = activeAgentId;
     if (agentId === undefined || agentId === null) return;
@@ -869,6 +898,7 @@ const HomeContent: FC<{
     activeThreadId,
     activeAgentId,
     historyAgent.data,
+    openingLink,
     deletedHistoryMeta,
     setSelectedAgent,
   ]);
@@ -928,6 +958,8 @@ const HomeContent: FC<{
       (activeConversationId !== selection.id && activeThreadId !== selection.id) ||
       (activeAgentId != null && Number(activeAgentId) !== Number(selectedAgent?.id))
     )) return;
+    if (openingLink && (!linkedThreadReady || !threadReady || hasServerConversation ||
+      Number(selectedAgent?.id) !== linkedAgentId || Number(activeAgentId) !== linkedAgentId)) return;
     const applied = applyComposerRunConfig(runtime, activeThreadId, {
       firstSubmission: firstSubmissionHandle,
       ...(selectedAgent?.id ? { agentId: selectedAgent.id } : {}),
@@ -967,6 +999,7 @@ const HomeContent: FC<{
           }
         : {}),
     });
+    if (applied && openingLink) setLinkConfigured(true);
     if (applied && selection && pendingSelection.current === selection) {
       pendingSelection.current = null;
       setSwitchingTo(null);
@@ -977,6 +1010,9 @@ const HomeContent: FC<{
     activeAgentId,
     threadReady,
     selectionVersion,
+    linkedAgentId,
+    linkedThreadReady,
+    openingLink,
     firstSubmissionHandle,
     activeConversationId,
     activeThreadId,
@@ -1133,9 +1169,14 @@ const HomeContent: FC<{
     [runtime, setSelectedAgent, t]
   );
 
+  if (linkFailed) {
+    return <div role="alert" className="p-6">{t("chatInterface.errorFetchingConversationDetailsError")}</div>;
+  }
+
   return (
     <HistoryThreadSelectionContext.Provider value={historySelection}>
     <div
+      inert={openingLink}
       data-agent-chat-page
       className={`relative flex w-full h-full [&:has([data-floating-sidebar-trigger])_[data-agent-landing-title]]:pl-10 [&:has([data-agent-landing-title])_[data-floating-sidebar-trigger]]:top-[22px] ${toolbarStyles.page}`}
     >

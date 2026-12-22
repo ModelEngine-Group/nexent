@@ -730,6 +730,7 @@ def compare_versions_impl(
     tenant_id: str,
     version_no_a: int,
     version_no_b: int,
+    user_id: Optional[str] = None,
 ) -> dict:
     """
     Compare two versions and return their differences.
@@ -738,9 +739,9 @@ def compare_versions_impl(
     """
     _ensure_system_agent_hidden(agent_id, tenant_id)
     # Get version A detail (handles version 0 as draft)
-    version_a = _get_version_detail_or_draft(agent_id, tenant_id, version_no_a)
+    version_a = _get_version_detail_or_draft(agent_id, tenant_id, version_no_a, user_id=user_id)
     # Get version B detail (handles version 0 as draft)
-    version_b = _get_version_detail_or_draft(agent_id, tenant_id, version_no_b)
+    version_b = _get_version_detail_or_draft(agent_id, tenant_id, version_no_b, user_id=user_id)
 
     # Calculate differences
     differences = []
@@ -886,10 +887,11 @@ def _get_version_detail_or_draft(
     else:
         # Get published version detail (already includes skills from get_version_detail_impl)
         result = get_version_detail_impl(agent_id, tenant_id, version_no)
-        if user_id:
-            from management.services.evolution.publication import enrich_version
 
-            enrich_version(result, agent_id, version_no, user_id, tenant_id)
+    if user_id:
+        from management.services.evolution.publication import enrich_version
+
+        enrich_version(result, agent_id, version_no, user_id, tenant_id)
 
     # Get model names from model_ids array
     detail_model_ids = result.get("model_ids") or []

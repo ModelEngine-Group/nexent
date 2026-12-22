@@ -119,13 +119,17 @@ def create_evaluation_router() -> APIRouter:
     async def evaluation_profile(request: Request):
         if request.scope.get(PRINCIPAL_KEY) is None:
             return JSONResponse({"code": "AGENTOS_UNAUTHORIZED"}, status_code=401)
-        from runtime.agentos.evolution import runtime_profile, verify_replay
+        from runtime.agentos.evolution import ToolDiscoveryError, runtime_profile, verify_replay
 
         try:
             payload = PreparedEvaluationRun.model_validate_json(request.scope[BODY_KEY])
         except ValidationError:
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
-        return {**runtime_profile(), "replayable": await verify_replay(payload, request.scope[PRINCIPAL_KEY])}
+        try:
+            replayable = await verify_replay(payload, request.scope[PRINCIPAL_KEY])
+        except ToolDiscoveryError:
+            return {**runtime_profile(), "replayable": False, "reason": "tool_service_unavailable"}
+        return {**runtime_profile(), "replayable": replayable}
 
     @router.post(AgentOperation.EVALUATION_CASE.value, include_in_schema=False)
     async def run_prepared_case(request: Request):

@@ -822,8 +822,9 @@ async def compare_versions_api(
     Compare two versions and return their differences
     """
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         result = compare_versions_impl(
+            user_id=user_id,
             agent_id=agent_id,
             tenant_id=tenant_id,
             version_no_a=request.version_no_a,

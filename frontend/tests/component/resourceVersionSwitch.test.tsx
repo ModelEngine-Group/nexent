@@ -7,6 +7,8 @@ import {
   ResourceDifference,
   ResourceVersions,
 } from "@/components/evolution/ResourceVersions";
+import { ResourceComparison } from "../../app/[locale]/agents/versions/ResourceComparison";
+import type { ToolInstance } from "@/services/agentVersionService";
 import { resourceRequest } from "@/services/resourceVersionService";
 
 vi.mock("@/services/resourceVersionService", () => ({
@@ -118,4 +120,52 @@ it("shows one current version and keeps management actions collapsed", async () 
   fireEvent.click(manage);
   expect(screen.getByRole("button", { name: "share" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "disable" })).toBeTruthy();
+});
+
+it("compares pinned versions even when resource counts and presets are unchanged", () => {
+  const tool: ToolInstance = {
+    agent_id: 46,
+    tenant_id: "tenant",
+    user_id: "user",
+    enabled: true,
+    version_no: 1,
+    delete_flag: "N",
+    tool_instance_id: 7,
+    tool_id: 6,
+    name: "archive",
+    resource_version_no: 9,
+    description_override: "live search",
+    visible_params: { top_k: 3 },
+    params: { secret: "never-display" },
+  };
+  const { container } = render(
+    <ResourceComparison
+      leftLabel="A"
+      rightLabel="B"
+      rollback
+      left={{
+        skills: [{ skill_id: 1, resource_version_no: 3, content: "free" }],
+        tools: [tool],
+      }}
+      right={{
+        skills: [{ skill_id: 1, resource_version_no: 1, content: "fixed" }],
+        tools: [
+          {
+            ...tool,
+            resource_version_no: 6,
+            description_override: "legacy search",
+          },
+        ],
+      }}
+    />
+  );
+  expect(container.querySelectorAll("summary")).toHaveLength(2);
+  for (const version of ["v3", "v1", "v9", "v6"])
+    expect(screen.getByText(version)).toBeTruthy();
+  for (const summary of container.querySelectorAll("summary"))
+    fireEvent.click(summary);
+  expect(screen.getByText("legacy search")).toBeVisible();
+  expect(screen.getByText("free")).toBeVisible();
+  expect(screen.getAllByText("top_k = 3")).toHaveLength(2);
+  expect(container.textContent).not.toContain("never-display");
 });

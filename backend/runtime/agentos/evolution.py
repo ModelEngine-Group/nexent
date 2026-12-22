@@ -39,6 +39,10 @@ def runtime_profile():
     return {"core": environment.NEXENT_AGENT_CORE, "runtime_build": _build_id()}
 
 
+class ToolDiscoveryError(Exception):
+    """The live MCP endpoint could not provide replay annotations."""
+
+
 async def verify_replay(payload, actor):
     """Discover live MCP annotations for the frozen root and child bindings."""
     import asyncio
@@ -54,9 +58,14 @@ async def verify_replay(payload, actor):
         if any(binding.tool_id == "mcp" for binding in current.tools):
             await run_blocking("evaluation-mcp", tools.materialize, current, owner="runtime", lane="control-io")
     for host in tools.hosts.values():
-        async with asyncio.timeout(environment.MCP_REQUEST_TIMEOUT_SECONDS):
-            if not await supports_read_only_replay(host):
-                return False
+        try:
+            async with asyncio.timeout(environment.MCP_REQUEST_TIMEOUT_SECONDS):
+                if not await supports_read_only_replay(host):
+                    return False
+        except Exception as exc:
+            # MCP transports can wrap network errors in an ExceptionGroup.
+            # Never send host URLs, headers or upstream messages to clients.
+            raise ToolDiscoveryError from exc
     return True
 
 

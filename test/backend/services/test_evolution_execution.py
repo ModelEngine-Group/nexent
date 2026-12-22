@@ -149,6 +149,9 @@ async def test_shared_aidp_replay_keeps_the_signed_binding_and_runtime_check(moc
     client.evaluation_profile.return_value = {"replayable": False}
     with pytest.raises(ValueError, match="tool_not_replayable"):
         await execution.freeze_execution(**args)
+    client.evaluation_profile.return_value = {"replayable": False, "reason": "tool_service_unavailable"}
+    with pytest.raises(ValueError, match="tool_service_unavailable"):
+        await execution.freeze_execution(**args)
 
 
 @pytest.mark.parametrize("name", ["ind_aidp_search", "sdk_local:aidp_search", "send_email"])
@@ -613,3 +616,41 @@ def test_evaluation_tool_result_is_correlated_and_has_no_raw_body():
         assert result["type"] == "tool_result" and result["tool_call_id"] == call["tool_call_id"]
         assert result["is_error"] == (number <= 0)
         assert result["result"] and "private" not in str(result)
+
+
+def test_tool_discovery_errors_are_distinct_from_unsafe_replay(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from nexent.core.agents.resources import mcp
+    from runtime.agentos import prepared_mcp
+    from runtime.agentos.evolution import ToolDiscoveryError, verify_replay
+
+    payload = SimpleNamespace(resource=SimpleNamespace(tools=[], subagents=[]))
+    monkeypatch.setattr(prepared_mcp, "PreparedMCP", lambda actor: SimpleNamespace(hosts={"a": {}}))
+    probe = AsyncMock(side_effect=[False, TimeoutError("private address"), True])
+    monkeypatch.setattr(mcp, "supports_read_only_replay", probe)
+    assert asyncio.run(verify_replay(payload, None)) is False
+    with pytest.raises(ToolDiscoveryError) as error:
+        asyncio.run(verify_replay(payload, None))
+    assert "private" not in str(error.value)
+    assert asyncio.run(verify_replay(payload, None)) is True
+
+
+@pytest.mark.asyncio
+async def test_runtime_profile_reports_discovery_failure_without_transport_details(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from runtime.agentos import evaluation, evolution
+
+    route = next(r for r in evaluation.create_evaluation_router().routes
+                 if r.path == evaluation.AgentOperation.EVALUATION_PROFILE.value)
+    monkeypatch.setattr(evolution, "runtime_profile", lambda: {"core": "jiuwen"})
+    monkeypatch.setattr(evolution, "verify_replay", AsyncMock(side_effect=evolution.ToolDiscoveryError("private")))
+    request = SimpleNamespace(scope={evaluation.PRINCIPAL_KEY: object(),
+                                     evaluation.BODY_KEY: _prepared().model_dump_json()})
+    assert await route.endpoint(request) == {
+        "core": "jiuwen", "replayable": False, "reason": "tool_service_unavailable",
+    }
