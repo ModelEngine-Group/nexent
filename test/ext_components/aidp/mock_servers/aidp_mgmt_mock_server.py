@@ -2357,11 +2357,10 @@ def list_knowledge_bases(
     if end < len(all_items):
         next_link = f"{_KB_PREFIX}?page={page + 1}&page_size={page_size}"
 
-    # Real AIDP returns `total_count` = current page count (len(items)), not
-    # the true total. Use the Count endpoint for the true total.
+    # The list total includes all keyword matches, even on an empty page.
     return JSONResponse(content={
         "value": items,
-        "total_count": len(items),
+        "total_count": len(all_items),
         "next_link": next_link,
     })
 

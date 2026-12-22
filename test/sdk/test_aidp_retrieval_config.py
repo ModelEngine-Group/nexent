@@ -206,6 +206,23 @@ def test_trace_switch_is_independent_of_reranking(method, enabled):
         assert "graph_search_config" not in payload
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("+9007199254740993", 9007199254740993), ("-9007199254740993", -9007199254740993),
+    ("1.", 1.0), ("+.5", 0.5), ("-1.25e2", -125.0),
+])
+def test_numeric_filter_preserves_value(text, expected):
+    condition = {"field_name": "count", "field_type": "number", "operator": ">=", "value": text}
+    request = build_metadata_condition(normalize_metadata_filter({"enabled": True, "conditions": [condition]}))
+    assert request["conditions"][0]["value"] == expected
+
+
+@pytest.mark.parametrize("text", ["9007199254740993.", "1.234567890123456789", "1e-400", "1e309"])
+def test_numeric_filter_rejects_lossy_conversion(text):
+    condition = {"field_name": "count", "field_type": "number", "operator": ">=", "value": text}
+    with pytest.raises(ValueError):
+        normalize_metadata_filter({"enabled": True, "conditions": [condition]})
+
+
 def test_second_precision_metadata_filter_keeps_the_requested_condition():
     field = "中" * 21 + "a"
     date = "2026-12-19 10:30:10"
@@ -215,6 +232,9 @@ def test_second_precision_metadata_filter_keeps_the_requested_condition():
         "logical_operator": "or",
         "conditions": [{"name": field, "comparison_operator": "before", "value": date}],
     }
-    for invalid in ({"field_name": field + "a"}, {"value": "2026-02-30 10:30:10"}, {"value": date + ".999"}):
+    for invalid in (
+        {"field_name": field + "a"}, {"value": "2026-02-30 10:30:10"},
+        {"value": date + ".999"}, {"value": date + "+08:00"}, {"value": date + "-05:00"},
+    ):
         with pytest.raises(ValueError):
             normalize_metadata_filter({**config, "conditions": [{**condition, **invalid}]})

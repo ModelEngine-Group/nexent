@@ -8711,6 +8711,7 @@
   "aidpKnowledge.ontologyEntityPropertiesHelp": "Record each characteristic as a separate property to describe the entity clearly and fully. For example, add brand, screen size, and battery capacity as properties of a smartphone, then enter a value for each.",
   "aidpKnowledge.ontologyEntityPropertiesOptional": "Extended properties",
   "aidpKnowledge.ontologyEntityPropertyName": "Property name",
+  "aidpKnowledge.ontologyEntityPropertyNameFallback": "No property name was provided. Showing the API name “{{apiName}}”.",
   "aidpKnowledge.ontologyPropertyApiNameHint": "Identifies this property in API requests and primary property references.",
   "aidpKnowledge.ontologyEntityPropertyNameHelp": "Name of the property, used to distinguish fields on the same entity.",
   "aidpKnowledge.ontologyEntityPropertyNameRequired": "The property name is required",

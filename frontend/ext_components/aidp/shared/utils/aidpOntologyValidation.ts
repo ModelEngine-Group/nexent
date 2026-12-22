@@ -4,7 +4,6 @@
 
 import type { TFunction } from "i18next";
 
-export const ONTOLOGY_NAME_MAX_CHARS = 64;
 export const ONTOLOGY_NAME_MAX_BYTES = 64;
 export const ONTOLOGY_DESCRIPTION_MAX_CHARS = 512;
 export const ONTOLOGY_DESCRIPTION_MAX_BYTES = 512;
@@ -12,7 +11,6 @@ export const METADATA_FIELD_NAME_MAX_BYTES = 64;
 export const METADATA_FIELD_LIMIT = 20;
 export const ENTITY_API_NAME_MAX_CHARS = 64;
 export const ENTITY_NAME_MAX_BYTES = 64;
-export const ENTITY_DESCRIPTION_MAX_CHARS = 512;
 export const ENTITY_DESCRIPTION_MAX_BYTES = 512;
 export const RULE_LIMIT = 100;
 export const RULE_NAME_MAX_BYTES = 128;

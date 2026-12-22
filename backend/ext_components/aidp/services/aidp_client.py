@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import time
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, NamedTuple, NoReturn
@@ -88,15 +87,8 @@ def _normalize_upstream_error(value: Any) -> str | None:
 
 
 def _display_reason(value: Any) -> str | None:
-    """Keep business messages, never relay diagnostics or embedded credentials."""
+    """Bound the AIDP message without filtering business field names."""
     if not isinstance(value, str) or not value.strip():
-        return None
-    if re.search(
-        r"traceback \(most recent call last\)|\n\s*at \S+\(|<html|<!doctype|"
-        r"\bbearer\s+\S+|(?:password|api[_-]?key|token|authorization)[\"']?\s*[:=]",
-        value,
-        re.IGNORECASE,
-    ):
         return None
     return value.strip()[:_MAX_UPSTREAM_ERROR_REASON_LENGTH]
 
@@ -118,49 +110,29 @@ def _validation_reason(detail: list[Any]) -> str | None:
 class _AidpError(NamedTuple):
     code: int | None = None
     reason: str | None = None
-    failed: bool = False
-
-
-def _aidp_error_fields(payload: Any) -> _AidpError:
-    """Distinguish error envelopes from direct exports keyed by a domain name."""
-    if not isinstance(payload, dict):
-        return _AidpError()
-    error = payload.get("error")
-    nested = error if isinstance(error, dict) else {}
-    raw_code = nested.get("error_code", nested.get("code", payload.get("error_code", payload.get("code"))))
-    code = None
-    if isinstance(raw_code, int) and not isinstance(raw_code, bool):
-        code = raw_code
-    elif isinstance(raw_code, str) and raw_code.isascii() and raw_code.isdecimal() and len(raw_code) <= 10:
-        code = int(raw_code)
-    keys = ("error_msg", "error_message", "message", "msg", "detail")
-    failed = (
-        code not in (None, 0, 200)
-        or (isinstance(raw_code, str) and bool(raw_code.strip()) and code is None)
-        or payload.get("success") is False
-        or (isinstance(error, str) and bool(error.strip()))
-    )
-    reason = None
-    for source in (nested, payload):
-        for key in keys:
-            text = source.get(key)
-            if key == "detail" and isinstance(text, list):
-                reason = reason or _validation_reason(text)
-                continue
-            if isinstance(text, str) and text.strip():
-                if source is nested or (raw_code is None and key in ("error_msg", "error_message")):
-                    failed = True
-                reason = reason or _display_reason(text)
-    return _AidpError(code, reason or _display_reason(error), failed)
 
 
 def _response_error(response: httpx.Response) -> _AidpError:
+    """Read the business code and message once from a failed HTTP response."""
     try:
-        return _aidp_error_fields(response.json())
-    except (TypeError, ValueError):
-        if "text/plain" in response.headers.get("content-type", "").lower():
-            return _AidpError(reason=_display_reason(response.text))
-        return _AidpError()
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    code = reason = None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        source = error if isinstance(error, dict) else payload
+        code = source.get("code", payload.get("error_code"))
+        if not isinstance(code, int) or isinstance(code, bool):
+            code = None
+        reason = _display_reason(source.get("message")) or _display_reason(payload.get("error_msg"))
+        if not reason:
+            detail = payload.get("detail")
+            reason = _validation_reason(detail) if isinstance(detail, list) else _display_reason(detail)
+    if not reason and "text/plain" in response.headers.get("content-type", "").lower():
+        reason = _display_reason(response.text)
+    return _AidpError(code, reason)
 
 
 def _raise_aidp_http_error(

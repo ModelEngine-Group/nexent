@@ -8699,6 +8699,7 @@
   "aidpKnowledge.ontologyEntityPropertiesHelp": "将实体的不同特征分别记录为属性，便于清晰、完整地描述实体。例如，为「智能手机」添加「品牌」「屏幕尺寸」「电池容量」等属性，并填写对应的属性值。",
   "aidpKnowledge.ontologyEntityPropertiesOptional": "扩展属性",
   "aidpKnowledge.ontologyEntityPropertyName": "属性名称",
+  "aidpKnowledge.ontologyEntityPropertyNameFallback": "未填写属性名称，当前显示英文标识“{{apiName}}”",
   "aidpKnowledge.ontologyPropertyApiNameHint": "供接口和主属性引用的属性标识。",
   "aidpKnowledge.ontologyEntityPropertyNameHelp": "属性的名称，用于区分同一实体下的不同属性。",
   "aidpKnowledge.ontologyEntityPropertyNameRequired": "属性名称不能为空",

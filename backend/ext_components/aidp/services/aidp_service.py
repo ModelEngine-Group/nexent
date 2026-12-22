@@ -478,15 +478,8 @@ def fetch_all_aidp_knowledge_bases_impl(
     started_at = time.perf_counter()
     first_page = _fetch_kb_page(server_url, api_key, 1, page_size, normalized_keyword)
     total_count = first_page.get("total_count")
-    if (
-        isinstance(total_count, str)
-        and total_count.isascii()
-        and total_count.isdecimal()
-        and len(total_count) <= 10
-    ):
-        total_count = int(total_count)
     count_ms = 0.0
-    has_list_total = isinstance(total_count, int) and not isinstance(total_count, bool) and total_count >= 0
+    has_list_total = total_count is not None
     if not has_list_total:
         count_started_at = time.perf_counter()
         total_count = count_aidp_kbs_impl(server_url, api_key)

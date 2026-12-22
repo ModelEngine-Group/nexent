@@ -666,7 +666,7 @@ def normalize_export_result(payload: Any) -> dict[str, Any]:
         )
         data = unwrap_payload(payload)
     domain_name = next(iter(data), None) if isinstance(data, dict) else None
-    if not isinstance(domain_name, str) or not isinstance(data[domain_name], dict):
+    if not isinstance(domain_name, str):
         # A malformed upstream body is a value error for the HTTP layer, not a
         # Python type error raised by the caller.
         raise ValueError("AIDP export response does not contain a domain document")  # noqa: TRY004

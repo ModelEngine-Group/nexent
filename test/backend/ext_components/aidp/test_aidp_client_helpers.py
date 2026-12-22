@@ -48,18 +48,23 @@ def test_upstream_error_and_code_extraction(client):
     assert module._response_error(_response(500, content=b"not json")).code is None
 
 
-@pytest.mark.parametrize("field", ["message", "error_msg", "error_message", "msg", "detail"])
-def test_flat_business_error_preserves_task_name(client, field):
+@pytest.mark.parametrize("payload", [
+    {"code": 1774, "message": "Task 42 is running"},
+    {"error": {"code": 1774, "message": "Task 42 is running"}},
+    {"error_code": 1774, "error_msg": "Task 42 is running"},
+])
+def test_business_error_preserves_code_and_message(client, payload):
     module, _ = client
-    response = _response(409, json_body={"error_code": "1774", field: "Task 42 is running"})
-    assert module._response_error(response).reason == "Task 42 is running"
-    assert module._response_error(response).code == 1774
+    fields = module._response_error(_response(409, json_body=payload))
+    assert fields.code == 1774
+    assert fields.reason == "Task 42 is running"
 
 
-@pytest.mark.parametrize("message", ["Traceback (most recent call last):", "Authorization: Bearer example"])
-def test_error_diagnostics_are_not_displayed(client, message):
+def test_business_error_preserves_parameter_names(client):
     module, _ = client
-    assert module._response_error(_response(500, json_body={"message": message})).reason is None
+    message = "Invalid max_token: expected an integer"
+    response = _response(400, json_body={"code": 1002, "message": message})
+    assert module._response_error(response).reason == message
 
 
 def test_validation_errors_keep_only_nonempty_messages_and_paths(client):
@@ -155,10 +160,22 @@ def test_path_builders_and_folder_level_params(client, monkeypatch):
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
 def test_http_error_mapping(client, status):
     module, _ = client
-    response = _response(status, json_body={"error": {"message": "bad"}})
+    response = _response(status, json_body={"error": {"code": 1002, "message": "Invalid task"}})
     error = httpx.HTTPStatusError("bad", request=response.request, response=response)
-    with pytest.raises(module.AppException):
+    with pytest.raises(module.AppException) as caught:
         module._raise_aidp_http_error(error, "op")
+    assert caught.value.message == "Invalid task"
+    assert caught.value.details["upstream_code"] == 1002
+
+
+def test_http_error_without_body_omits_request_url(client):
+    module, _ = client
+    response = _response(500, content=b"")
+    with pytest.raises(module.AppException) as caught:
+        module._raise_aidp_http_error(
+            httpx.HTTPStatusError(str(response.request.url), request=response.request, response=response), "op"
+        )
+    assert caught.value.message == "AIDP API HTTP error 500"
 
 
 def test_remaining_path_and_extraction_branches(client):

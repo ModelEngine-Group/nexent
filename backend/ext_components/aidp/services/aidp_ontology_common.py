@@ -126,7 +126,6 @@ def _ontology_request(
                 reason,
                 details={
                     "upstream_status": status,
-                    "upstream_reason": upstream_reason,
                     "upstream_code": upstream_code,
                     "operation": operation,
                 },
@@ -140,7 +139,7 @@ def _ontology_request(
                 status,
                 reason,
             )
-            details = {"upstream_status": status, "upstream_reason": upstream_reason, "operation": operation}
+            details = {"upstream_status": status, "operation": operation}
             if upstream_code is not None:
                 details["upstream_code"] = upstream_code
             raise AppException(

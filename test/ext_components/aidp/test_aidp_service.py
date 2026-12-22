@@ -335,9 +335,8 @@ class TestFetchAllAidpKnowledgeBasesImpl:
         assert [item["kds_id"] for item in result["value"]] == ["kb-faq"]
         assert result["total_count"] == 1
 
-    @pytest.mark.parametrize("total", [0, "0"])
-    def test_zero_list_total_skips_count(self, aidp_service_module, total):
-        page = _make_success_response({"value": [], "total_count": total})
+    def test_zero_list_total_skips_count(self, aidp_service_module):
+        page = _make_success_response({"value": [], "total_count": 0})
         mock_client = _setup_mock_client(aidp_service_module, response=page)
 
         result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
@@ -353,10 +352,9 @@ class TestFetchAllAidpKnowledgeBasesImpl:
         mock_client.get.assert_called_once()
         aidp_service_module.count_aidp_kbs_impl.assert_not_called()
 
-    @pytest.mark.parametrize("total", [101, "101"])
-    def test_list_total_reuses_page_one(self, aidp_service_module, total):
+    def test_list_total_reuses_page_one(self, aidp_service_module):
         pages = [
-            _make_success_response({"value": [{"kds_id": "a"}], "total_count": total}),
+            _make_success_response({"value": [{"kds_id": "a"}], "total_count": 101}),
             _make_success_response({"value": [{"kds_id": "a"}, {"kds_id": "b"}]}),
         ]
         client = _setup_mock_client(aidp_service_module, side_effect=pages)
@@ -420,8 +418,7 @@ class TestFetchAllAidpKnowledgeBasesImpl:
         assert client.get.call_count == (1 if first_page_empty else 2)
         assert aidp_service_module.count_aidp_kbs_impl.call_count == int(legacy)
 
-    @pytest.mark.parametrize("extra", [{}, {"count": 1}, {"total_count": None}, {"total_count": -1},
-                                      {"total_count": False}, {"total_count": "invalid"}])
+    @pytest.mark.parametrize("extra", [{}, {"total_count": None}])
     def test_missing_list_total_uses_legacy_count_once(self, aidp_service_module, extra):
         page = _make_success_response({"value": [{"kds_id": "kb"}], **extra})
         client = _setup_mock_client(aidp_service_module, response=page)

@@ -174,9 +174,22 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                           key={`${property.api_name}-${index}`}
                           className={styles.propertyTableRow}
                         >
-                          <AidpOverflowText>
-                            {property.display_name || "—"}
-                          </AidpOverflowText>
+                          {!property.display_name && property.api_name ? (
+                            <Tooltip
+                              title={t(
+                                "aidpKnowledge.ontologyEntityPropertyNameFallback",
+                                {
+                                  apiName: property.api_name,
+                                }
+                              )}
+                            >
+                              <span tabIndex={0}>{property.api_name}</span>
+                            </Tooltip>
+                          ) : (
+                            <AidpOverflowText>
+                              {property.display_name || "—"}
+                            </AidpOverflowText>
+                          )}
                           <AidpOverflowText>
                             {property.api_name || "—"}
                           </AidpOverflowText>
