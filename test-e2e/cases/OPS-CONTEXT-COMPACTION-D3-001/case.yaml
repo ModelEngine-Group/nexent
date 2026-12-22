@@ -25,10 +25,17 @@ case:
       handoff. Publish through real PostgreSQL and Elasticsearch. Use two root Agents in one conversation.
     expected: The Ops range shows 3 of 4 compressed and 4 applications, and the original Agent/date filters retain
       the correct subsets after replay.
+  - order: 2
+    action: Fail the first handoff after Ops commits its batch. Drain subsequent eligible turns for both tenants
+      before making the first turn eligible for replay.
+    expected: The first record stays queued with a future retry time while subsequent eligible records are acknowledged.
+      Replay reuses the original batch ID and does not publish a duplicate.
   expected_results:
   - The Ops range shows 3 of 4 compressed and 4 applications, and the original Agent/date filters retain the correct
     subsets after replay. Two valid latest estimates produce 140 Tokens saved and 14% savings. A range without valid estimates
     preserves known counts and returns a null savings amount and rate.
+  - A failed handoff leaves a durable deferred row, permits another tenant to make progress, and reuses the original
+    batch when replayed.
   forbidden_side_effects:
   - Do not return or process a different tenant's turn.
   acceptance:
@@ -41,6 +48,11 @@ case:
     - 1
     forbidden_side_effects:
     - 1
+  - id: AC-02
+    description: Other eligible turns proceed during backoff. Replay acknowledges the first record and keeps the
+      original Ops batch ID.
+    steps: [2]
+    expected_results: [2]
   integration_boundary:
   - Runtime confirmation outbox, PostgreSQL ingest, Elasticsearch publication and Ops read
   observations:

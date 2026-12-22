@@ -10,3 +10,4 @@ implementations:
   selector: test_confirmed_turns_retry_and_publish_with_root_attribution
 acceptance_bindings:
   AC-01: [test_confirmed_turns_retry_and_publish_with_root_attribution]
+  AC-02: [test_confirmed_turns_retry_and_publish_with_root_attribution]

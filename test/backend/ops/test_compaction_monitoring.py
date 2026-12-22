@@ -69,14 +69,15 @@ def test_failed_handoff_keeps_entry_and_retry_uses_same_id(turn, mocker):
     fact = compaction_outbox.compaction_fact(
         turn, {"ops_compaction_scope": scope}, {"run_id": "root", "compaction": {"applied_count": 2}},
     )
-    row = SimpleNamespace(payload=fact.model_dump(mode="json"))
+    row = SimpleNamespace(payload=fact.model_dump(mode="json"), tenant_id=fact.tenant_id, run_id=fact.fact_id,
+                          attempt_count=0)
     session = mocker.Mock()
     session.scalar.return_value = row
     mocker.patch.object(compaction_outbox, "get_db_session", return_value=nullcontext(session))
     store = mocker.Mock()
     store.enqueue.side_effect = [RuntimeError("unavailable"), None]
-    with pytest.raises(RuntimeError, match="unavailable"):
-        compaction_outbox.dispatch_compaction(store, ZoneInfo("UTC"))
+    assert compaction_outbox.dispatch_compaction(store, ZoneInfo("UTC"))
+    assert row.attempt_count == 1
     session.delete.assert_not_called()
     assert compaction_outbox.dispatch_compaction(store, ZoneInfo("UTC"))
     assert store.enqueue.call_args_list[0] == store.enqueue.call_args_list[1]

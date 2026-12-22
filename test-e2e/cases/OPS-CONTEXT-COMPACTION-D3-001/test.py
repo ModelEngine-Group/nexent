@@ -3,7 +3,7 @@
 
 import json
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -90,7 +90,7 @@ def _confirmed_turn(sessions, message_id, tenant, agent, count, started, estimat
     assert conversation_turn_metrics.finalize_turn_metrics(turn) == canonical
 
 
-def test_confirmed_turns_retry_and_publish_with_root_attribution(storage):
+def test_confirmed_turns_retry_and_publish_with_root_attribution(storage, monkeypatch):
     sessions, service = storage
     for message, tenant, agent, count, started, estimate in [
         (1, "tenant-a", 21, 1, "2026-12-13T17:00:00Z", {"before_tokens": 100, "after_tokens": 50}),
@@ -101,16 +101,45 @@ def test_confirmed_turns_retry_and_publish_with_root_attribution(storage):
     ]:
         _confirmed_turn(sessions, message, tenant, agent, count, started, estimate)
 
+    now = datetime.now(timezone.utc)
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now if tz is None else now.astimezone(tz)
+
+    monkeypatch.setattr(compaction_outbox, "datetime", FixedClock)
+    first_handoff = []
+
     def interrupted_handoff(*args):
+        first_handoff.append(args)
         service.store.enqueue(*args)
         raise ConnectionError("Simulated interruption after Ops commits the batch")
 
-    with pytest.raises(ConnectionError, match="after Ops commits"):
-        compaction_outbox.dispatch_compaction(SimpleNamespace(enqueue=interrupted_handoff), service.zone)
+    assert compaction_outbox.dispatch_compaction(SimpleNamespace(enqueue=interrupted_handoff), service.zone)
+    outbox = compaction_outbox.CompactionOutbox
+    queued_key = ("tenant-a", "compaction-1")
     with sessions() as session:
-        assert session.scalar(select(func.count()).select_from(compaction_outbox.CompactionOutbox)) == 5
-    for _ in range(5):
+        assert session.scalar(select(func.count()).select_from(outbox)) == 5
+        deferred = session.get(outbox, queued_key)
+        assert deferred.attempt_count == 1
+        retry_at = deferred.next_attempt_at
+        assert retry_at > now
+    for _ in range(4):
         assert compaction_outbox.dispatch_compaction(service.store, service.zone)
+    assert not compaction_outbox.dispatch_compaction(service.store, service.zone)
+    with sessions() as session:
+        assert [(row.tenant_id, row.run_id) for row in session.scalars(select(outbox))] == [queued_key]
+
+    now = retry_at
+    replayed = []
+
+    def retry_handoff(*args):
+        replayed.append(args)
+        service.store.enqueue(*args)
+
+    assert compaction_outbox.dispatch_compaction(SimpleNamespace(enqueue=retry_handoff), service.zone)
+    assert replayed == first_handoff
     assert not compaction_outbox.dispatch_compaction(service.store, service.zone)
 
     for _ in range(4):

@@ -1,11 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Atomically queue confirmed chat compaction and hand it off to Ops."""
 
-from datetime import datetime
+import logging
+from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import String, TIMESTAMP, func, select
+from sqlalchemy import Integer, String, TIMESTAMP, func, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -13,6 +14,16 @@ from infrastructure.monitoring.contracts import MAX_LONG, stable_key
 from infrastructure.monitoring.facts import CompactionFact
 from infrastructure.rdb.base import SCHEMA, SimpleTableBase
 from infrastructure.rdb.client import get_db_session
+
+
+logger = logging.getLogger(__name__)
+_MAX_ATTEMPTS = 8
+_INITIAL_RETRY_SECONDS = 30
+_MAX_RETRY_SECONDS = 900
+
+
+class _InvalidCompactionIdentity(ValueError):
+    """An outbox fact does not refer to the tenant and run that own the row."""
 
 
 class CompactionOutbox(SimpleTableBase):
@@ -23,6 +34,15 @@ class CompactionOutbox(SimpleTableBase):
     run_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     payload: Mapped[dict] = mapped_column(JSONB)
     queued_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, server_default="0", comment="Delivery failures since enqueue or release for replay",
+    )
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), comment="Earliest eligible delivery time",
+    )
+    quarantined_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), comment="Time automatic delivery stopped pending operator release",
+    )
 
 
 def compaction_fact(turn, payload: dict, metrics: dict) -> CompactionFact | None:
@@ -57,17 +77,43 @@ def enqueue_compaction(session, fact: CompactionFact) -> None:
 
 
 def dispatch_compaction(store, zone) -> bool:
-    """Retry the same batch ID if the handoff succeeded before a process stopped."""
+    """Attempt one eligible delivery and retain its batch identity across retries."""
     model = CompactionOutbox
     with get_db_session() as session:
-        row = session.scalar(select(model).order_by(
-            model.queued_at, model.tenant_id, model.run_id,
+        row = session.scalar(select(model).where(
+            model.quarantined_at.is_(None), model.next_attempt_at <= datetime.now(timezone.utc),
+        ).order_by(
+            model.next_attempt_at, model.queued_at, model.tenant_id, model.run_id,
         ).limit(1).with_for_update(skip_locked=True))
         if row is None:
             return False
-        fact = CompactionFact.model_validate(row.payload)
-        batch_id = uuid5(NAMESPACE_URL, stable_key("ops-compaction", fact.tenant_id, fact.fact_id))
-        payload = "[" + fact.model_dump_json(exclude_none=True) + "]"
-        store.enqueue(batch_id, fact.tenant_id, fact.fact_kind, payload, [fact.statistic_day(zone)])
-        session.delete(row)
-        return True
+        batch_id = uuid5(NAMESPACE_URL, stable_key("ops-compaction", row.tenant_id, row.run_id))
+        try:
+            fact = CompactionFact.model_validate(row.payload)
+            if (fact.tenant_id, fact.fact_id) != (row.tenant_id, row.run_id):
+                raise _InvalidCompactionIdentity("Compaction fact does not match the outbox record")
+            payload = "[" + fact.model_dump_json(exclude_none=True) + "]"
+            store.enqueue(batch_id, fact.tenant_id, fact.fact_kind, payload, [fact.statistic_day(zone)])
+        except Exception as error:
+            # The store owns its transaction. Keep the outbox row locked until the failure state commits.
+            error_type = type(error).__name__
+            row.attempt_count += 1
+            attempts = row.attempt_count
+            now = datetime.now(timezone.utc)
+            quarantined = isinstance(error, (ValidationError, _InvalidCompactionIdentity)) or attempts >= _MAX_ATTEMPTS
+            if quarantined:
+                row.quarantined_at = now
+            else:
+                delay = min(_INITIAL_RETRY_SECONDS * 2 ** (attempts - 1), _MAX_RETRY_SECONDS)
+                row.next_attempt_at = now + timedelta(seconds=delay)
+        else:
+            session.delete(row)
+            return True
+
+    if quarantined:
+        logger.error("Compaction outbox record quarantined batch_id=%s attempts=%s error=%s",
+                     batch_id, attempts, error_type)
+    else:
+        logger.warning("Compaction outbox delivery deferred batch_id=%s attempts=%s error=%s",
+                       batch_id, attempts, error_type)
+    return True
