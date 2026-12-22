@@ -9,24 +9,41 @@ from types import SimpleNamespace as Record
 from unittest.mock import MagicMock
 
 import pytest
+from agentos.identity import ServicePrincipal
 from agentos.protocol import PreparedAgentRun
 from contracts.constants import environment
 from fastapi import HTTPException
-from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, ShellPolicy
-from runtime.agentos.prepared import evaluation as prepared
-from runtime.agentos import shell_files, shell_session
-
-from web.server import agent_attachments
 from nexent.core.agents.orchestration.builtin_tools import build_plan_tool_configs
-from agentos.identity import ServicePrincipal
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, ShellPolicy
+from runtime.agentos import shell_files, shell_session
+from runtime.agentos.prepared import evaluation as prepared
+
 from infrastructure.rdb import conversation_files as records
 from test.backend.app.test_agentos_prepared_evaluation import (
     evaluation_payload,
     model_record,
 )
+from web.server import agent_attachments
 
 
-@pytest.mark.skipif(os.name != "posix" or os.getuid() != 0, reason="Linux Runtime owns session directories")
+@pytest.fixture
+def runtime_permissions(mocker):
+    """Only the deployed root Runtime changes workspace ownership."""
+    if os.name == "posix" and os.geteuid() == 0:
+        return
+    from runtime.sandbox import workspace
+
+    def docker_directories(run, execution_gid):
+        for area in ("inputs", "outputs", "tmp", ".cache"):
+            (run / area).mkdir(parents=True, exist_ok=True)
+
+    mocker.patch.object(workspace, "prepare_docker_task", side_effect=docker_directories)
+    mocker.patch.object(workspace.KubernetesWorkspace, "_directory",
+                        lambda self, path, mode: path.mkdir(parents=True, exist_ok=True))
+    mocker.patch.object(workspace.KubernetesWorkspace, "_set_permissions")
+
+
+@pytest.mark.usefixtures("runtime_permissions")
 @pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
 @pytest.mark.parametrize("provider", ["docker", "session", "kubernetes"])
 @pytest.mark.parametrize("access", ["read", "write", "python"])
@@ -154,7 +171,7 @@ def inputs(monkeypatch, mocker):
 
 
 @pytest.mark.parametrize("url", [
-    "s3://wrong/attachments/alice/doc", "s3://test/attachments/other/doc",
+    r"s3://test/attachments/alice/bad\path", "s3://wrong/attachments/alice/doc", "s3://test/attachments/other/doc",
     "s3://test/attachments/alice/../doc", "s3://test/attachments/alice//doc",
     "s3://test/attachments/doc", "s3://test/workspace/alice/" + "a" * 32 + "/outputs/doc",
     "s3://test/workspace/alice/bad/outputs/doc", "s3://test/knowledge_base/doc", "https://example.invalid/file",
@@ -165,6 +182,16 @@ def test_reject_before_storage(inputs, url):
     with pytest.raises(PermissionError):
         shell_files.plan_inputs(payload, actor, storage)
     storage.get_file_size_strict.assert_not_called()
+
+
+def test_missing_current_upload_is_not_silently_omitted(inputs):
+    payload, actor, storage, _ = inputs
+    payload.input.attachment_refs = [Record(name="doc", url="s3://test/attachments/alice/doc")]
+    storage.get_file_size_strict.return_value = None
+    with pytest.raises(HTTPException) as exc:
+        shell_files.plan_inputs(payload, actor, storage, preflight=True)
+    assert exc.value.status_code == 404
+    assert exc.value.detail == {"code": "ATTACHMENT_NOT_FOUND"}
 
 
 def test_limits_stable_order_and_no_duplicate_download(inputs):
@@ -303,7 +330,10 @@ def test_release_never_follows_a_changed_workspace(tmp_path):
     sibling.mkdir(parents=True)
     info = Record(_sandbox_commands=CommandAccess(ShellAccess.READ, lambda _: True, str(original)),
                   _retain_workspace=False, workspace_path=str(sibling), workspace_run_id=run)
-    info.sandbox_config = Record(task_state=SandboxRunState(info))
+    info.sandbox_config = Record(task_state=None)
+    shell_session.release_turn(info)
+    assert original.exists() and sibling.exists()
+    info.sandbox_config.task_state = SandboxRunState(info)
     shell_session.release_turn(info)
     assert original.exists() and sibling.exists()
     info.workspace_path = str(original)
