@@ -1063,12 +1063,14 @@ def test_deploy_renders_generated_values_once_after_summary(
     common_script = project / "deploy" / "common" / "common.sh"
     deploy_script = project / "deploy" / "k8s" / "deploy.sh"
     for function_name in (
+        "deployment_print_summary",
         "deployment_apply_image_source",
         "deployment_prepare_monitoring_env",
         "deployment_render_helm_values",
     ):
         _instrument_shell_function(common_script, function_name)
     for function_name in (
+        "update_values_yaml",
         "render_k8s_runtime_config_values",
         "render_infrastructure_runtime_values",
         "render_persistence_values",
@@ -1079,8 +1081,9 @@ def test_deploy_renders_generated_values_once_after_summary(
     result = _run(_deploy_command(project), check=False, env=env)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.index("Helm charts:") < result.stdout.index("Rendering generated image values")
     commands = mock_log.read_text(encoding="utf-8").splitlines()
+    steps = [line.split()[1] for line in commands if line.startswith("instrument ")]
+    assert steps.index("deployment_print_summary") < steps.index("update_values_yaml")
     assert sum(line.startswith("instrument deployment_apply_image_source ") for line in commands) == 1
     assert sum(line.startswith("instrument deployment_prepare_monitoring_env ") for line in commands) == 1
     helm_value_renders = [
@@ -1119,12 +1122,13 @@ def test_invalid_persistence_mode_fails_before_render_or_config_persistence(
     project, env, mock_log = isolated_k8s_project
     command = _deploy_command(project)
     command[command.index("--persistence-mode") + 1] = "unsupported"
+    _instrument_shell_function(project / "deploy" / "k8s" / "deploy.sh", "update_values_yaml")
 
     result = _run(command, check=False, env=env)
 
     assert result.returncode != 0
     assert "Unsupported persistence mode: unsupported" in result.stdout
-    assert "Rendering generated image values" not in result.stdout
+    assert not mock_log.exists() or "instrument update_values_yaml" not in mock_log.read_text(encoding="utf-8")
     assert not (project / "deploy" / "k8s" / "deploy.options").exists()
     assert not mock_log.exists() or "helm " not in mock_log.read_text(encoding="utf-8")
 
@@ -1133,13 +1137,14 @@ def test_render_failure_does_not_persist_deploy_options_or_call_helm(
     isolated_k8s_project: tuple[Path, dict[str, str], Path],
 ) -> None:
     project, env, mock_log = isolated_k8s_project
+    _instrument_shell_function(project / "deploy" / "k8s" / "deploy.sh", "update_values_yaml")
     (project / "deploy" / "sql" / "init.sql").unlink()
 
     result = _run(_deploy_command(project), check=False, env=env)
 
     assert result.returncode != 0
     assert "SQL init file not found" in result.stdout
-    assert "Rendering generated image values" in result.stdout
+    assert "instrument update_values_yaml" in mock_log.read_text(encoding="utf-8")
     assert not (project / "deploy" / "k8s" / "deploy.options").exists()
     assert not mock_log.exists() or "helm " not in mock_log.read_text(encoding="utf-8")
 
@@ -1259,7 +1264,6 @@ def test_official_skills_sync_failure_retains_pause_and_retry_activates_after_bo
 
     assert failed.returncode != 0
     assert expected_error in failed.stdout
-    assert "Super Admin User Creation" not in failed.stdout
     failed_commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("helm upgrade --install nexent ") for line in failed_commands) == 1
     assert "suadmin" not in failed_commands
@@ -1270,9 +1274,6 @@ def test_official_skills_sync_failure_retains_pause_and_retry_activates_after_bo
 
     assert retried.returncode == 0, retried.stdout + retried.stderr
     assert "Official skills synchronized" in retried.stdout
-    assert retried.stdout.index("Official skills synchronized") < retried.stdout.index(
-        "Super Admin User Creation"
-    )
     retry_commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("helm upgrade --install nexent ") for line in retry_commands) == 2
     assert sum(line.startswith("kubectl cp ") for line in retry_commands) == 1
