@@ -361,3 +361,32 @@ export function missingDependencies(
     ),
   ];
 }
+
+/**
+ * Expand the select-all toggle into a persisted grant on save: when every
+ * real point of a resource is selected, the backend full_scope point must
+ * accompany them, otherwise check() downgrades the role to SCOPED and
+ * "edit all in tenant" affordances stay off despite the UI showing 全选.
+ * The toggle itself never enters the draft, so this is the only place the
+ * stored grant is derived.
+ */
+export function permissionsForSave(
+  permissions: Set<string>,
+  index: CatalogIndex
+): string[] {
+  const result = new Set(permissions);
+  const byResource = new Map<string, { real: string[]; scope?: string }>();
+  for (const point of index.pointByCode.values()) {
+    const resourceKey = pointResource(point.code);
+    const entry = byResource.get(resourceKey) ?? { real: [] };
+    if (pointAction(point.code) === "full_scope") entry.scope = point.code;
+    else entry.real.push(point.code);
+    byResource.set(resourceKey, entry);
+  }
+  for (const { real, scope } of byResource.values()) {
+    if (scope && real.length > 0 && real.every((code) => permissions.has(code))) {
+      result.add(scope);
+    }
+  }
+  return [...result];
+}

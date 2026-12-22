@@ -16,7 +16,7 @@ import {
 
 import type { RoleListQuery } from "./useRoleListQuery";
 import type { RoleDraft, RoleDrawerMode } from "./roleConstants";
-import { missingDependencies } from "./roleDraft";
+import { missingDependencies, permissionsForSave } from "./roleDraft";
 import { displayRoleName, localizeError } from "./roleUtils";
 
 export interface RoleMutationsInput {
@@ -85,7 +85,7 @@ export function useRoleMutations({
           tenant_id: tenantId,
           role_name: name,
           description: draft.description.trim() || undefined,
-          permissions: [...draft.permissions],
+          permissions: permissionsForSave(draft.permissions, index),
           menus: [...menus],
           hidden_tabs: [...draft.hiddenTabs],
           user_ids: selectedUserIds,
@@ -99,7 +99,7 @@ export function useRoleMutations({
           tenant_id: tenantId,
           role_name: name,
           description: draft.description.trim(),
-          permissions: [...draft.permissions],
+          permissions: permissionsForSave(draft.permissions, index),
           menus: [...menus],
           hidden_tabs: [...draft.hiddenTabs],
         });

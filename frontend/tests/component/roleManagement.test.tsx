@@ -26,6 +26,7 @@ import {
   type RoleDraft,
 } from "@/app/resource-manage/components/resources/role/roleConstants";
 import {
+  permissionsForSave,
   setDraftPermissions,
   setDraftTabHidden,
   toggleDraftMenu,
@@ -415,6 +416,41 @@ describe("role draft rules", () => {
       "model:use",
     ]);
     expect([...draft.menus]).toEqual(["/knowledges"]);
+  });
+
+  it("persists full_scope on save when every real point of the resource is held", () => {
+    const catalogWithScope: PermissionPage[] = CATALOG.map((page) =>
+      page.key === "kb"
+        ? {
+            ...page,
+            resources: page.resources.map((resource) => ({
+              ...resource,
+              points: [
+                ...resource.points,
+                point("kb", "full_scope", ["kb:view"]),
+              ],
+            })),
+          }
+        : page
+    );
+    const scopedIndex = buildCatalogIndex(catalogWithScope);
+    const { draft } = toggleDraftPermission(
+      createEmptyDraft(),
+      "kb:full_scope",
+      true,
+      scopedIndex
+    );
+    // The draft never stores the toggle itself...
+    expect(draft.permissions.has("kb:full_scope")).toBe(false);
+    // ...but the save payload must carry it so check() yields FULL_SCOPE.
+    const saved = permissionsForSave(draft.permissions, scopedIndex);
+    expect(saved).toContain("kb:full_scope");
+    // Removing one real point drops the persisted scope grant again.
+    const partial = new Set(draft.permissions);
+    partial.delete("kb:create");
+    expect(permissionsForSave(partial, scopedIndex)).not.toContain("kb:full_scope");
+    // Resources without a full_scope point are untouched.
+    expect(permissionsForSave(new Set(["model:view"]), scopedIndex)).toEqual(["model:view"]);
   });
 
   it("does not open the model menu when a cross-resource dependency is pulled in", () => {
