@@ -122,6 +122,8 @@ def publish_version_impl(
     source_type: str = SOURCE_TYPE_NORMAL,
     source_version_no: Optional[int] = None,
     allow_system: bool = False,
+    resource_candidate=None,
+    resource_edits=None,
 ) -> dict:
     """
     Publish a new version
@@ -156,6 +158,12 @@ def publish_version_impl(
 
             validate_publication(session, tenant_id, agent_id, skills_draft)
 
+        pins = []
+        if any("skill_version_id" in r or "tool_config_version_id" in r for r in [*skills_draft, *tools_draft]):
+            from management.services.agent.resource_versions import publish_bindings
+
+            pins = publish_bindings(session, tools_draft, skills_draft, user_id,
+                                    candidate=resource_candidate, edits=resource_edits)
         # Calculate new version number
         new_version_no = get_next_version_no(agent_id, tenant_id, db_session=session)
 
@@ -268,6 +276,8 @@ def publish_version_impl(
         "message": "Version published successfully",
     }
 
+    if pins:
+        result["resource_versions"] = pins
     if a2a_agent_info:
         result["a2a_agent"] = a2a_agent_info
     if a2a_agent_card:

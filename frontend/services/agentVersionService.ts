@@ -9,6 +9,7 @@ import { getAuthHeaders } from "@/lib/auth";
  */
 export interface ToolInstance {
   tool_instance_id: number;
+  resource_version_no?: number;
   tool_id: number;
   agent_id: number;
   params: Record<string, any>;
@@ -61,6 +62,7 @@ export interface Agent {
   tools: ToolInstance[];
   skills?: Array<{
     skill_id: number;
+    resource_version_no?: number;
     name?: string;
     description?: string;
     content?: string;

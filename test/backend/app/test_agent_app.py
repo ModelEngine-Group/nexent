@@ -2112,7 +2112,7 @@ def test_get_version_detail_api_exception(mocker, mock_auth_header):
     assert "Get version detail error" in response.json()["detail"]
 
 
-def test_rollback_version_api_success(mocker, mock_auth_header):
+def test_rollback_version_api_success(mocker, mock_auth_header, editable_publication):
     """Test rollback_version_api success case."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_rollback_version = mocker.patch(
@@ -2137,7 +2137,7 @@ def test_rollback_version_api_success(mocker, mock_auth_header):
     assert response.json()["success"] is True
 
 
-def test_rollback_version_api_bad_request(mocker, mock_auth_header):
+def test_rollback_version_api_bad_request(mocker, mock_auth_header, editable_publication):
     """Test rollback_version_api with ValueError."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_rollback_version = mocker.patch(
@@ -2155,7 +2155,7 @@ def test_rollback_version_api_bad_request(mocker, mock_auth_header):
     assert response.json()["detail"] == "Version not found"
 
 
-def test_rollback_version_api_exception(mocker, mock_auth_header):
+def test_rollback_version_api_exception(mocker, mock_auth_header, editable_publication):
     """Test rollback_version_api with general exception."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_rollback_version = mocker.patch(
@@ -2635,3 +2635,12 @@ def isolate_latest_review_projection(monkeypatch):
     module = types.ModuleType("management.services.repository.reviews")
     module.attach_latest_reviews = MagicMock()
     monkeypatch.setitem(sys.modules, "management.services.repository.reviews", module)
+
+
+def test_rollback_version_api_rejects_read_only(mocker, mock_auth_header, editable_publication):
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("user", "tenant"))
+    rollback = mocker.patch("management.api.agent.agent.rollback_version_impl")
+    editable_publication.side_effect = AgentDraftEditError("agent_read_only")
+    response = config_client.post("/agent/123/versions/1/rollback", headers=mock_auth_header)
+    assert response.status_code == 403
+    rollback.assert_not_called()

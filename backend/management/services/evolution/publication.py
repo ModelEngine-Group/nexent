@@ -8,9 +8,11 @@ from pathlib import Path
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from contracts.constants.constants import PERMISSION_PRIVATE
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, WorkbenchConfigVersionConflict
-from infrastructure.skill_execution import capture_skill_files, derived_skill_name, skill_path_segment
+from infrastructure.rdb.resource_versions import pinned_files
+from infrastructure.skill_execution import capture_skill_files, derived_skill_name, overlay_skill, skill_path_segment
 from management.db.agent.version import (
     draft_bindings, query_current_version_no, require_unmodified_draft, search_version_by_version_no,
 )
@@ -32,6 +34,15 @@ logger = logging.getLogger(__name__)
 
 def enrich_version(detail, agent_id, version_no, user, tenant):
     """Attach displayable binding fields and the actual release link, if authorized."""
+    from infrastructure.rdb.client import get_db_session
+    from infrastructure.rdb.resource_versions import checked_version
+
+    for kind, field in (("skill", "skill_version_id"), ("tool", "tool_config_version_id")):
+        for binding in detail.get(kind + "s", []):
+            if binding.get(field):
+                with get_db_session() as session:
+                    version = checked_version(session, tenant, kind, binding[kind + "_id"], binding[field])
+                    binding["resource_version_no"] = version.version_no
     tools = detail.get("tools", [])
     definitions = bound_tools([row["tool_id"] for row in tools])
     for row in tools:
@@ -51,6 +62,9 @@ def enrich_version(detail, agent_id, version_no, user, tenant):
     for row in detail.get("skills", []):
         skill = get_skill_by_id(row["skill_id"], tenant)
         if skill:
+            if row.get("skill_version_id"):
+                guide = SkillLoader.parse(pinned_files(tenant, row)["SKILL.md"].decode("utf-8-sig"))
+                skill = dict(skill, description=guide["description"], content=guide["content"])
             row.update(name=skill["name"], description=skill["description"])
             if _can_edit_skill(skill, user):
                 row["content"] = skill["content"]
@@ -159,7 +173,7 @@ def apply_tool(row, definition, changes):
             row.params = {**row.params, path.removeprefix("params."): after}
 
 
-def skill_copy(changes, candidate_id, user, tenant):
+def skill_copy(changes, candidate_id, user, tenant, binding=None):
     """Derive one resource per binding, preserving the other field and its bundled files."""
     first = changes[0]
     if first["component"] == "new_skill":
@@ -173,7 +187,9 @@ def skill_copy(changes, candidate_id, user, tenant):
     if not source or not _can_edit_skill(source, user):
         fail("skill_edit_required", ErrorCode.COMMON_FORBIDDEN)
     name = source["name"]
-    files = capture_skill_files(tenant, name)
+    files = (pinned_files(tenant, vars(binding)) if binding is not None and binding.skill_version_id
+             else capture_skill_files(tenant, name))
+    original = files
     text = files["SKILL.md"].decode("utf-8-sig")
     fields = SkillLoader.parse(text)
     _, content = SkillLoader._split_frontmatter(text)
@@ -197,6 +213,10 @@ def skill_copy(changes, candidate_id, user, tenant):
                 or data[key] != change["before"]):
             conflict("skill_binding_changed")
         data[key] = validate_value(change, change["after"])
+    if binding is not None:
+        rendered = overlay_skill(dict(instance_id=first["binding_id"], skill_id=source["skill_id"], name=name),
+                                 original, changes)
+        return {"files": rendered, "validated": [c["field_path"] for c in changes if c["component"] == "skill_script"]}
     return data, {k: v for k, v in files.items() if k != "SKILL.md"}
 
 
@@ -227,9 +247,10 @@ def replace_mount(config, source_id, new_id):
     return {**config, "skill_mounts": mounts}
 
 
-def _bind_agent(session, draft, changes, bindings, created, note, user, tenant):
+def _bind_agent(session, draft, changes, bindings, created, note, user, tenant, candidate=None, edits=None):
     from management.services.agent.versions import publish_version_impl
 
+    edits = dict(edits or {})
     by_tool = defaultdict(list)
     for change in changes:
         if change["component"] == "prompt":
@@ -241,12 +262,13 @@ def _bind_agent(session, draft, changes, bindings, created, note, user, tenant):
     if by_tool:
         tools = {t.tool_instance_id: t for t in draft_bindings(session, ToolInstance, draft.agent_id, tenant)}
         definitions = bound_tools([row.tool_id for row in tools.values()])
-        for binding, edits in by_tool.items():
+        for binding, tool_edits in by_tool.items():
             tool = tools.get(binding)
             if not tool or tool.tool_id not in definitions:
                 conflict("tool_binding_changed")
-            apply_tool(tool, definitions[tool.tool_id], edits)
+            apply_tool(tool, definitions[tool.tool_id], tool_edits)
             tool.updated_by = user
+            edits[("tool", binding)] = True
     for key, skill_id in created.items():
         if key is None:
             session.add(SkillInstance(agent_id=draft.agent_id, tenant_id=tenant, skill_id=skill_id, user_id=user,
@@ -255,11 +277,22 @@ def _bind_agent(session, draft, changes, bindings, created, note, user, tenant):
             bindings[key].skill_id, bindings[key].updated_by = skill_id, user
     draft.updated_by = user
     session.flush()
+    if None in created:
+        binding = next(b for b in draft_bindings(session, SkillInstance, draft.agent_id, tenant)
+                       if b.skill_id == created[None])
+        files = capture_skill_files(tenant, get_skill_by_id(binding.skill_id, tenant)["name"])
+        approved = next(change["after"] for change in changes if change["component"] == "new_skill")
+        scripts = {path: code.encode() for path, code in (approved.get("files") or {}).items()
+                   if path.startswith("scripts/")}
+        if scripts != {path: data for path, data in files.items() if path.startswith("scripts/")}:
+            conflict("skill_binding_changed")
+        edits[("skill", binding.skill_instance_id)] = dict(files=files, validated=list(scripts))
     try:
-        result = publish_version_impl(agent_id=draft.agent_id, tenant_id=tenant, user_id=user, release_note=note)
+        result = publish_version_impl(agent_id=draft.agent_id, tenant_id=tenant, user_id=user,
+                                      release_note=note, resource_candidate=candidate, resource_edits=edits)
     except ValueError as exc:
         raise AppException(ErrorCode.AGENT_EVOLUTION_INVALID, details={"reason": "invalid_agent_version"}) from exc
-    return {"agent_version_no": result["version_no"]}
+    return {"agent_version_no": result["version_no"], "resource_versions": result.get("resource_versions", [])}
 
 
 async def publish(session, task, candidate, changes: list[dict], user: str, tenant: str) -> dict:
@@ -285,7 +318,16 @@ async def publish(session, task, candidate, changes: list[dict], user: str, tena
             if key is not None and (key not in bindings or bindings[key].skill_id != edits[0]["skill_id"]):
                 conflict("skill_binding_changed")
 
-    copies = {key: skill_copy(edits, candidate.candidate_id, user, tenant) for key, edits in by_skill.items()}
+    pinned = {}
+    copies = {}
+    for key, edits in by_skill.items():
+        if workbench or key is None:
+            copies[key] = skill_copy(edits, candidate.candidate_id, user, tenant)
+        else:
+            pinned[("skill", key)] = skill_copy(edits, candidate.candidate_id, user, tenant, bindings[key])
+    if not workbench and None in copies:
+        # A new catalog entry must not inherit edit access for all creator groups.
+        copies[None][0]["ingroup_permission"] = PERMISSION_PRIVATE
     created = {key: _create_skill(data, files, user, tenant) for key, (data, files) in copies.items()}
     release = {"report_evaluation_id": report_id, "components": list(dict.fromkeys(c["component"] for c in changes))}
     if created:
@@ -311,7 +353,8 @@ async def publish(session, task, candidate, changes: list[dict], user: str, tena
                 )
                 written = {"workbench_version": result["workbench_config_version"]}
             else:
-                written = _bind_agent(session, draft, changes, bindings, created, candidate.release_note, user, tenant)
+                written = _bind_agent(session, draft, changes, bindings, created, candidate.release_note, user, tenant,
+                                      candidate.candidate_id, pinned)
     except (AppException, WorkbenchConfigVersionConflict, SQLAlchemyError, ValueError, OSError) as exc:
         if not created:
             raise

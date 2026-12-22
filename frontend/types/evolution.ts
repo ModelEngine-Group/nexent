@@ -181,6 +181,13 @@ export interface Target {
   skill_id?: number;
 }
 export interface Release {
+  resource_versions?: Array<{
+    kind: "skill" | "tool";
+    name: string;
+    binding_id: number;
+    version_no: number;
+    previous_no?: number;
+  }>;
   agent_version_no?: number;
   skill_id?: number;
   skill_ids?: number[];

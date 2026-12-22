@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ResourceVersions } from "@/components/evolution/ResourceVersions";
 import { VersionContents } from "@/components/evolution/VersionContents";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "next/navigation";
@@ -719,6 +720,9 @@ export default function AgentConfig({
                               tab="skill"
                             />
                           ) : null}
+                          {agentId && !isReadOnly ? (
+                            <ResourceVersions agent={agentId} kind="skill" />
+                          ) : null}
                           {actions}
                         </>
                       }
@@ -750,6 +754,9 @@ export default function AgentConfig({
                               version={currentVersionNo}
                               tab="tool"
                             />
+                          ) : null}
+                          {agentId && !isReadOnly ? (
+                            <ResourceVersions agent={agentId} kind="tool" />
                           ) : null}
                           {actions}
                         </>

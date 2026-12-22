@@ -14,6 +14,7 @@ from contracts.errors.exceptions import ValidationError
 from infrastructure.agent_preparation_tools import read_runtime_tool_records
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_skill_rows
+from infrastructure.rdb.resource_versions import pinned_files
 from infrastructure.skill_execution import (
     capture_skill_files, model_readable_skill_files, skill_execution_revision, skill_path_segment, validate_skill_context,
 )
@@ -109,7 +110,7 @@ def materialize_skill_tools(
             revision_row = dict(row)
             owner = revision_row.pop("owner_tenant_id") if workbench_refs else tenant
             files = model_readable_skill_files(
-                capture_skill_files(owner, name), shared=bool(row.get("shared_tool") or row.get("uses_shared_tool_config")),
+                (pinned_files(owner, row) if row.get("skill_version_id") else capture_skill_files(owner, name)), shared=bool(row.get("shared_tool") or row.get("uses_shared_tool_config")),
             )
             revision = skill_execution_revision(tenant, resource.agent_id, resource.version_no, revision_row, files)
         except (KeyError, OSError, TypeError, ValueError) as exc:

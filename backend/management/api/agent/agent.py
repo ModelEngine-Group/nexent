@@ -10,6 +10,7 @@ import logging
 from http import HTTPStatus
 from urllib.parse import quote
 from typing import Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi import APIRouter, Body, File, Header, HTTPException, Path, Query, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from nexent.core.concurrency import run_blocking
@@ -798,6 +799,8 @@ async def publish_version_api(
     except AgentDraftEditError as exc:
         status = HTTPStatus.FORBIDDEN if exc.code in {"agent_read_only", "agent_deleted"} else HTTPStatus.NOT_FOUND
         raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
+    except AppException:
+        raise
     except ResourceBindingError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": exc.code}) from exc
     except ValidationError as exc:
@@ -832,6 +835,33 @@ async def compare_versions_api(
     except Exception as e:
         logger.error(f"Compare versions error: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Compare versions error.")
+
+
+class ResourceSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["skill", "tool"]
+    action: Literal["preview", "apply", "share", "withdraw", "disable", "enable"]
+    binding_id: int = Field(gt=0)
+    version_id: int = Field(gt=0)
+    revision: str = Field(max_length=64)
+    token: str = Field(default="", max_length=64)
+    adopt: list[Literal["top_k", "threshold"]] = Field(default_factory=list, max_length=2)
+
+
+@agent_config_router.get("/{agent_id}/resource-versions")
+def list_resource_versions(agent_id: int, authorization: Optional[str] = Header(None)):
+    from management.services.agent.resource_versions import resource_versions
+
+    user, tenant = get_current_user_id(authorization)
+    return resource_versions(agent_id, tenant, user)
+
+
+@agent_config_router.post("/{agent_id}/resource-versions")
+def select_resource_version(agent_id: int, selection: ResourceSelection, authorization: Optional[str] = Header(None)):
+    from management.services.agent.resource_versions import resource_versions
+
+    user, tenant = get_current_user_id(authorization)
+    return resource_versions(agent_id, tenant, user, selection)
 
 
 @agent_config_router.get("/{agent_id}/versions", response_model=VersionListResponse)
@@ -926,6 +956,10 @@ async def rollback_version_api(
     """
     try:
         user_id, tenant_id = get_current_user_id(authorization)
+        await run_blocking(
+            "agent-rollback-authorize", require_agent_draft_edit,
+            agent_id=agent_id, tenant_id=tenant_id, user_id=user_id, owner="management",
+        )
         result = rollback_version_impl(
             agent_id=agent_id,
             tenant_id=tenant_id,
@@ -939,6 +973,9 @@ async def rollback_version_api(
             details={"agent_id": agent_id, "version_no": version_no},
         )
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except AgentDraftEditError as exc:
+        status = HTTPStatus.FORBIDDEN if exc.code in {"agent_read_only", "agent_deleted"} else HTTPStatus.NOT_FOUND
+        raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
     except AppException:
         raise
     except ValueError as e:

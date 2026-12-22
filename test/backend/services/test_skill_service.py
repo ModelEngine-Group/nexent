@@ -378,6 +378,7 @@ database_skill_db_mock.get_skill_by_name = mock_get_skill_by_name
 database_skill_db_mock.get_skill_by_id = mock_get_skill_by_id
 database_skill_db_mock.create_skill = mock_create_skill
 database_skill_db_mock.update_skill = mock_update_skill
+database_skill_db_mock.require_unpinned_skill = MagicMock()
 database_skill_db_mock.delete_skill = mock_delete_skill
 database_skill_db_mock.get_tool_ids_by_names = mock_get_tool_ids_by_names
 database_skill_db_mock.get_tool_names_by_skill_name = mock_get_tool_names_by_skill_name
@@ -1116,6 +1117,19 @@ class TestSkillServiceDeleteSkill:
         lookup.assert_called_once_with("shared-skill", "test-tenant")
         manager.resolve_tenant_dir.assert_not_called()
         delete.assert_not_called()
+
+    def test_pinned_skill_cannot_be_deleted_before_version_check(self, mocker):
+        mocker.patch.object(skill_service.skill_db, "get_skill_by_name",
+                            return_value={"skill_id": 1, "created_by": "owner"})
+        mocker.patch.object(skill_service.skill_db, "require_unpinned_skill",
+                            side_effect=ValueError("skill_version_in_use"))
+        delete = mocker.patch.object(skill_service.skill_db, "delete_skill")
+        remove = mocker.patch("shutil.rmtree")
+        service = create_test_service("test-tenant")
+        with pytest.raises(SkillException, match="skill_version_in_use"):
+            service.delete_skill("shipping", user_id="owner")
+        delete.assert_not_called()
+        remove.assert_not_called()
 
     def test_delete_skill_allows_existing_tenant_manager(self, mocker):
         mocker.patch.object(skill_permission, "_get_user_role", return_value=("ADMIN",))

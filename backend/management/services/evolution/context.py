@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from contracts.evolution_skill import check_script, script_digest
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AgentDraftEditError, AgentNotFoundError, AppException, ForbiddenError
+from infrastructure.rdb.resource_versions import pinned_files
 from infrastructure.skill_execution import capture_skill_files
 from management.db.agent.version import query_agent_snapshot, query_current_version_no, search_version_by_version_no
 from management.db.evaluation.evaluator import get_evaluator
@@ -137,7 +138,7 @@ def root_targets(agent, bindings, resource, user, tenant, unavailable=None, *, s
         skill = get_skill_by_id(binding["skill_id"], tenant)
         if not skill or not _can_edit_skill(skill, user):
             continue
-        files = capture_skill_files(tenant, skill["name"])
+        files = (pinned_files(tenant, binding) if binding.get("skill_version_id") else capture_skill_files(tenant, skill["name"]))
         text = files["SKILL.md"].decode("utf-8-sig")
         fields = SkillLoader.parse(text)
         _, body = SkillLoader._split_frontmatter(text)

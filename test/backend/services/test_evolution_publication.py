@@ -169,6 +169,7 @@ async def test_partial_release_retains_skill_and_does_not_publish_or_rebind(monk
     assert result["skill_id"] == 12 and result["reason"] == "binding_changed"
     assert "agent_version_no" not in result and "published_at" not in result
     create.assert_called_once()
+    assert create.call_args.args[0]["ingroup_permission"] == "PRIVATE"
     bind.assert_called_once()
 
 
@@ -195,3 +196,23 @@ def test_version_rule_rejection_is_an_invalid_publication(monkeypatch):
         release._bind_agent(Mock(), draft, [], {}, {}, "", "u", "t")
     assert exc.value.error_code == release.ErrorCode.AGENT_EVOLUTION_INVALID
     assert exc.value.details["reason"] == "invalid_agent_version"
+
+
+def test_tool_edits_do_not_replace_pending_skill_package(monkeypatch):
+    from management.services.agent import versions
+
+    tool = Row(tool_instance_id=7, tool_id=6, description_override="Old",
+               parameter_description_overrides={}, params={"top_k": 3, "token": "private"})
+    monkeypatch.setattr(release, "draft_bindings", lambda *_: [tool])
+    monkeypatch.setattr(release, "bound_tools", lambda *_: {6: dict(tool_id=6, name="search")})
+    writer = Mock(return_value={"version_no": 4, "resource_versions": [dict(version_id=9)]})
+    monkeypatch.setattr(versions, "publish_version_impl", writer)
+    package = {"files": {"SKILL.md": b"new"}, "validated": []}
+    change = dict(component="tool_description", tool_id=6, binding_id=7, field_path="description",
+                  before="Old", after="Search the archive")
+    result = release._bind_agent(Mock(), Row(agent_id=2), [change], {}, {}, "", "user", "tenant",
+                                 11, {("skill", 8): package})
+    assert result == {"agent_version_no": 4, "resource_versions": [dict(version_id=9)]}
+    assert writer.call_args.kwargs["resource_edits"] == {("skill", 8): package, ("tool", 7): True}
+    assert tool.description_override == "Search the archive"
+    assert tool.params == {"top_k": 3, "token": "private"}

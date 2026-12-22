@@ -11,7 +11,7 @@ import yaml
 
 from contracts.constants import environment
 from contracts.evolution_skill import check_script, script_digest
-from infrastructure.skill_execution import derived_skill_name
+from infrastructure.skill_execution import overlay_skill
 from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
 from nexent.skills.skill_loader import SkillLoader
 
@@ -109,43 +109,6 @@ def overlay_tool(tool, row, changes):
     return bound
 
 
-def overlay_skill(row, files, changes, *, candidate_id=None):
-    """Copy only the authorized guide; all scripts and other metadata survive."""
-    edits = [d for d in changes if d["component"].startswith("skill_") and d["binding_id"] == row["instance_id"]]
-    if not edits:
-        return files
-    text = files["SKILL.md"].decode("utf-8-sig")
-    parsed = SkillLoader.parse(text)
-    frontmatter, body = SkillLoader._split_frontmatter(text)
-    meta = yaml.safe_load(SkillLoader._fix_yaml_frontmatter(frontmatter))
-    if parsed["name"] != row["name"]:
-        raise ValueError("skill_name_changed")
-    files = files.copy()
-    for change in edits:
-        if change["skill_id"] != row["skill_id"]:
-            raise ValueError("skill_binding_changed")
-        if change["component"] == "skill_description" and change["field_path"] == "description":
-            meta["description"] = change["after"]
-        elif change["component"] == "skill_content" and change["field_path"] == "content":
-            body = change["after"]
-        elif change["component"] == "skill_script":
-            path = change["field_path"]
-            if files.get(path) != change["before"].encode():
-                raise ValueError("skill_script_changed")
-            check_script(path, change["after"])
-            files[path] = change["after"].encode()
-        else:
-            raise ValueError("unknown_skill_change")
-    if candidate_id is not None:
-        meta["name"] = derived_skill_name(row["name"], candidate_id, row["instance_id"])
-    header = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)
-    content = f"---\n{header}---\n{body}"
-    checked = SkillLoader.parse(content)
-    if checked["description"] != meta["description"] or checked["content"] != body.strip():
-        raise ValueError("skill_render_mismatch")
-    return {**files, "SKILL.md": content.encode()}
-
-
 def _message_text(parts):
     if isinstance(parts, str):
         return parts
@@ -233,7 +196,7 @@ class EvaluationProbe:
         return self.stage_skill(dict(record, instance_id=None, skill_id=None), {"SKILL.md": text.encode(), **files})
 
     def stage_skill(self, row, files):
-        files = overlay_skill(row, files, self.scope.changes, candidate_id=self.scope.candidate_id)
+        files = overlay_skill(row, files, self.scope.changes, candidate_id=self.scope.candidate_id if row.get("owner_tenant_id") else None)
         guide = SkillLoader.parse(files["SKILL.md"].decode("utf-8-sig"))
         name = guide["name"]
         if name in self.skills:

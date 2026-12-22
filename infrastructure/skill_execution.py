@@ -112,3 +112,44 @@ def model_readable_skill_files(files: dict[str, bytes], *, shared: bool) -> dict
         **{name: content for name, content in files.items() if name.casefold() != "config/config.yaml"},
         "config/config.yaml": b"{}\n",
     }
+
+
+def overlay_skill(row, files, changes, *, candidate_id=None):
+    """Copy only the authorized guide; all scripts and other metadata survive."""
+    import yaml
+    from contracts.evolution_skill import check_script
+    from nexent.skills.skill_loader import SkillLoader
+
+    edits = [d for d in changes if d["component"].startswith("skill_") and d["binding_id"] == row["instance_id"]]
+    if not edits:
+        return files
+    text = files["SKILL.md"].decode("utf-8-sig")
+    parsed = SkillLoader.parse(text)
+    frontmatter, body = SkillLoader._split_frontmatter(text)
+    meta = yaml.safe_load(SkillLoader._fix_yaml_frontmatter(frontmatter))
+    if parsed["name"] != row["name"]:
+        raise ValueError("skill_name_changed")
+    files = files.copy()
+    for change in edits:
+        if change["skill_id"] != row["skill_id"]:
+            raise ValueError("skill_binding_changed")
+        if change["component"] == "skill_description" and change["field_path"] == "description":
+            meta["description"] = change["after"]
+        elif change["component"] == "skill_content" and change["field_path"] == "content":
+            body = change["after"]
+        elif change["component"] == "skill_script":
+            path = change["field_path"]
+            if files.get(path) != change["before"].encode():
+                raise ValueError("skill_script_changed")
+            check_script(path, change["after"])
+            files[path] = change["after"].encode()
+        else:
+            raise ValueError("unknown_skill_change")
+    if candidate_id is not None:
+        meta["name"] = derived_skill_name(row["name"], candidate_id, row["instance_id"])
+    header = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False)
+    content = f"---\n{header}---\n{body}"
+    checked = SkillLoader.parse(content)
+    if checked["description"] != meta["description"] or checked["content"] != body.strip():
+        raise ValueError("skill_render_mismatch")
+    return {**files, "SKILL.md": content.encode()}

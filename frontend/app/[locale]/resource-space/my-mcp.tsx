@@ -2,6 +2,8 @@
 
 "use client";
 
+import { ResourceVersions } from "@/components/evolution/ResourceVersions";
+
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
 import { REPOSITORY_DEPLOYMENT_FILTERS } from "@/const/resourceRepository";
 
@@ -641,6 +643,7 @@ export function MyMcp({
           presentation ? (
             <>
               {actions}
+              <ResourceVersions kind="tool" />
               {batchControls}
               <Button onClick={() => setBatchMode(!batchMode)}>
                 {t(batchMode ? "mcpTools.mine.exitBatch" : "mcpTools.mine.batchActions")}

@@ -17,14 +17,16 @@ def read_bound_catalog_tools(agent_id: int, version_no: int, tenant_id: str, nam
 
     statement = _bound_catalog_tools(agent_id, version_no, tenant_id, names, source)
     with get_db_session() as session:
-        return [dict(row) for row in session.execute(statement).mappings()]
+        from infrastructure.rdb.resource_versions import check_tools
+
+        return check_tools(session, tenant_id, session.execute(statement).mappings(), source)
 
 
 def _bound_catalog_tools(agent_id: int, version_no: int, tenant_id: str, names: list[str], source: str):
     tool, instance = ToolInfo, ToolInstance
     return select(
         instance.tool_instance_id, instance.params.label("instance_params"), tool.tool_id, tool.name,
-        instance.description_override, instance.parameter_description_overrides,
+        instance.description_override, instance.parameter_description_overrides, instance.tool_config_version_id,
         tool.class_name, tool.source, tool.usage, tool.params, tool.description, tool.inputs, tool.output_type,
     ).join(instance, instance.tool_id == tool.tool_id).where(
         instance.agent_id == agent_id, instance.version_no == version_no, instance.tenant_id == tenant_id,

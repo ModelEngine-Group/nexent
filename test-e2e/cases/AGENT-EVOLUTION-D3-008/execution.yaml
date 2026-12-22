@@ -1,0 +1,21 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D3-008
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_resource_versions
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Exercise the release writer and binding resolver against isolated storage.
+acceptance_bindings:
+  AC-062:
+  - test_resource_versions
+  AC-063:
+  - test_resource_versions
+  AC-064:
+  - test_resource_versions
+  AC-065:
+  - test_resource_versions

@@ -12,6 +12,7 @@
 - D3 [AGENT-EVOLUTION-D3-005](../../cases/AGENT-EVOLUTION-D3-005/case.yaml) · active
 - D3 [AGENT-EVOLUTION-D3-006](../../cases/AGENT-EVOLUTION-D3-006/case.yaml) · active
 - D3 [AGENT-EVOLUTION-D3-007](../../cases/AGENT-EVOLUTION-D3-007/case.yaml) · active
+- D3 [AGENT-EVOLUTION-D3-008](../../cases/AGENT-EVOLUTION-D3-008/case.yaml) · active
 - D4 [AGENT-EVOLUTION-D4-001](../../cases/AGENT-EVOLUTION-D4-001/case.yaml) · active
 - D4 [AGENT-EVOLUTION-D4-002](../../cases/AGENT-EVOLUTION-D4-002/case.yaml) · active
 - D4 [AGENT-EVOLUTION-D4-003](../../cases/AGENT-EVOLUTION-D4-003/case.yaml) · active

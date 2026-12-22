@@ -10,6 +10,7 @@ from contracts.evolution_skill import SkillDraft
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_skill_rows
+from infrastructure.rdb.resource_versions import pinned_files
 from infrastructure.skill_execution import capture_skill_files
 from management.clients.model import invoke_chat_messages, invoke_chat_prompt
 from management.db.skill.repository import get_skill_by_id
@@ -60,7 +61,7 @@ def _bound_skill(reply):
     skill = get_skill_by_id(sid, tenant)
     if not skill or not _can_edit_skill(skill, user):
         return None
-    text = capture_skill_files(tenant, binding["name"])["SKILL.md"].decode("utf-8-sig")
+    text = (pinned_files(tenant, binding) if binding.get("skill_version_id") else capture_skill_files(tenant, binding["name"]))["SKILL.md"].decode("utf-8-sig")
     _, body = SkillLoader._split_frontmatter(text)
     if SkillLoader.parse(text)["name"] != binding["name"]:
         return None

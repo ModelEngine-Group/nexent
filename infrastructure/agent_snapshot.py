@@ -41,6 +41,7 @@ from infrastructure.rdb.mcp_execution_records import (
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
 from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
+from infrastructure.rdb.resource_versions import pinned_files
 from infrastructure.skill_execution import capture_skill_files, model_readable_skill_files, skill_execution_revision, validate_skill_context
 from infrastructure.tool_caller_identity import resolve_tool_user_context
 from nexent.core.agents.prompt.composer import EXECUTOR_CONTEXT_IDS
@@ -181,7 +182,7 @@ def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=())
             revision=skill_execution_revision(
                 tenant_id, agent.agent_id, agent.version_no, row,
                 model_readable_skill_files(
-                    capture_skill_files(tenant_id, row["name"]), shared=bool(row.get("uses_shared_tool_config")),
+                    (pinned_files(tenant_id, row) if row.get("skill_version_id") else capture_skill_files(tenant_id, row["name"])), shared=bool(row.get("uses_shared_tool_config")),
                 ),
             ),
         )

@@ -84,6 +84,7 @@ def create_or_update_tool_by_tool_info(
         raise ValueError("System Agent is managed by the platform")
 
     tool_info_dict = tool_info.__dict__ | {"tenant_id": tenant_id, "user_id": user_id, "version_no": version_no}
+    tool_info_dict.pop("tool_config_version_id", None)
     if is_skill_dependency_only is not None:
         tool_info_dict["is_skill_dependency_only"] = is_skill_dependency_only
 

@@ -760,6 +760,11 @@ def restore_agent_draft(
         require_collaborator_snapshots(session, tenant_id, [
             row for row in target_relation_snapshots if (row.get("selected_agent_version_no") or 0) > 0
         ])
+        if any(r.get("skill_version_id") or r.get("tool_config_version_id")
+               for r in [*target_tool_snapshots, *target_skill_snapshots]):
+            from management.services.agent.resource_versions import validate_restore
+
+            validate_restore(session, target_tool_snapshots, target_skill_snapshots)
         # 1. Hard-delete current draft tools to free up (tool_instance_id, version_no=0) keys
         session.execute(
             delete(ToolInstance).where(

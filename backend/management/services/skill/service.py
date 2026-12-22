@@ -819,6 +819,8 @@ class SkillService(SkillArchiveOperations):
             ):
                 raise ForbiddenError(_SKILL_UPDATE_FORBIDDEN_MESSAGE)
             _validate_skill_access_update(existing, skill_data, user_id)
+            if "name" in skill_data and skill_data["name"] != existing["name"]:
+                skill_db.require_unpinned_skill(existing["skill_id"], tenant_id)
 
             local_dir = self._resolve_local_skills_dir_for_overlay() if by_id else None
             if by_id and local_dir and "name" in skill_data:
@@ -937,6 +939,7 @@ class SkillService(SkillArchiveOperations):
             if not _can_manage_skill_access(skill, user_id):
                 raise ForbiddenError("Not authorized to delete this skill")
 
+            skill_db.require_unpinned_skill(skill["skill_id"], effective_tenant_id)
             # Delete local skill files from filesystem
             skill_dir = _resolve_local_skill_path(
                 self._local_skills_dir(effective_tenant_id),
@@ -988,6 +991,12 @@ class SkillService(SkillArchiveOperations):
                 skill_id = skill_instance.get("skill_id")
                 skill = skill_db.get_skill_by_id(skill_id, tenant_id)
                 if skill:
+                    if skill_instance.get("skill_version_id"):
+                        from infrastructure.rdb.resource_versions import pinned_files
+                        from nexent.skills.skill_loader import SkillLoader
+
+                        guide = SkillLoader.parse(pinned_files(tenant_id, skill_instance)["SKILL.md"].decode("utf-8-sig"))
+                        skill = dict(skill, description=guide["description"], content=guide["content"])
                     effective_config_values = {}
                     if not skill_instance.get("uses_shared_tool_config"):
                         schemas = skill.get("config_schemas") or []

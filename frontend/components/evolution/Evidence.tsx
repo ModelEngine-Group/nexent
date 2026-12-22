@@ -116,6 +116,12 @@ export function ReleaseInfo({
             {e("workbench_mount")} · v{release.workbench_version}
           </Tag>
         )}
+        {release.resource_versions?.map((item) => (
+          <Tag key={item.kind + item.binding_id}>
+            {e("group." + item.kind)} · {item.name} ·{" "}
+            {item.previous_no && "v" + item.previous_no + " → "}v{item.version_no}
+          </Tag>
+        ))}
         {skills.map((id) => (
           <Tag key={id}>
             {e("group.skill")} #{id}

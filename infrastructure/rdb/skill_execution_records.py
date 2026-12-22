@@ -78,6 +78,7 @@ class SkillInstance(TableBase):
     __tablename__ = "ag_skill_instance_t"
     __table_args__ = {"schema": SCHEMA}
 
+    skill_version_id = Column(Integer, comment="Immutable resource version")
     skill_instance_id = Column(
         Integer,
         Sequence("ag_skill_instance_t_skill_instance_id_seq", schema=SCHEMA),
@@ -139,19 +140,37 @@ def read_bound_skills(agent_id: int, version_no: int, tenant_id: str) -> list[di
         select(
             SkillInstance.skill_instance_id, SkillInstance.skill_id, SkillInfo.skill_name, SkillInfo.skill_description,
             SkillInfo.config_values, SkillInstance.config_values, SkillInstance.uses_shared_tool_config,
-            SkillInstance.selected_tool_ids,
+            SkillInstance.selected_tool_ids, SkillInstance.skill_version_id,
         )
         .join(SkillInfo, SkillInfo.skill_id == SkillInstance.skill_id)
         .where(*bound_skill_predicates(agent_id, version_no, tenant_id))
     )
     with get_db_session() as session:
-        return [
-            {"instance_id": instance_id, "skill_id": skill_id, "name": name, "description": description,
-             "config": {} if shared else {**(defaults or {}), **(overrides or {})},
-             **({"uses_shared_tool_config": True} if shared else {}),
-             **({"selected_tool_ids": selected} if selected is not None else {})}
-            for instance_id, skill_id, name, description, defaults, overrides, shared, selected in session.execute(statement)
-        ]
+        from infrastructure.rdb.resource_versions import checked_version, fingerprint
+
+        result = []
+        for row in session.execute(statement):
+            instance_id, skill_id, name, description, defaults, overrides, shared, selected = row[:8]
+            pin = row[8] if len(row) > 8 else None
+            if pin:
+                manifest = checked_version(session, tenant_id, "skill", skill_id, pin).manifest
+                if name != manifest["name"]:
+                    raise ValueError("skill_identity_changed")
+                description = manifest["description"]
+                dependencies = session.scalars(select(SkillToolRelation.tool_id).filter_by(
+                    skill_id=skill_id, delete_flag="N",
+                )).all()
+                schema = session.scalar(select(SkillInfo.config_schemas).filter_by(skill_id=skill_id))
+                if fingerprint([schema, sorted(dependencies)]) != manifest["contract"]:
+                    raise ValueError("skill_dependencies_changed")
+            result.append({
+                "instance_id": instance_id, "skill_id": skill_id, "name": name, "description": description,
+                "config": {} if shared else {**(defaults or {}), **(overrides or {})},
+                **({"skill_version_id": pin} if pin else {}),
+                **({"uses_shared_tool_config": True} if shared else {}),
+                **({"selected_tool_ids": selected} if selected is not None else {}),
+            })
+        return result
 
 
 def read_tool_skill_pairs(agent_id: int, version_no: int, tenant_id: str, *, db_session=None) -> list[tuple[dict, dict]]:

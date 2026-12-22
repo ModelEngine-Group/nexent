@@ -100,6 +100,7 @@ def create_or_update_skill_by_skill_info(
     skill_info_dict = skill_info_dict.copy()
     if not allow_system and is_system_agent(skill_info_dict.get("agent_id"), tenant_id) is True:
         raise ValueError("System Agent is managed by the platform")
+    skill_info_dict.pop("skill_version_id", None)
     skill_info_dict.setdefault("tenant_id", tenant_id)
     skill_info_dict.setdefault("user_id", user_id)
     skill_info_dict.setdefault("version_no", version_no)
@@ -847,6 +848,16 @@ def update_skill_by_id(
         return result
 
 
+def require_unpinned_skill(skill_id: int, tenant_id: str, *, db_session=None):
+    """Protect historical and draft references before catalog removal or rename."""
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        if session.scalar(select(SkillInstance.skill_version_id).where(
+            SkillInstance.tenant_id == tenant_id, SkillInstance.skill_id == skill_id,
+            SkillInstance.delete_flag == "N", SkillInstance.skill_version_id.is_not(None),
+        ).limit(1)) is not None:
+            raise ValueError("skill_version_in_use")
+
+
 def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = None) -> bool:
     """Soft delete a skill for a tenant (mark as deleted).
 
@@ -870,6 +881,7 @@ def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = No
             return False
 
         skill_id = skill.skill_id
+        require_unpinned_skill(skill_id, tenant_id, db_session=session)
         skill.delete_flag = "Y"
         skill.update_time = datetime.now()
         if updated_by:

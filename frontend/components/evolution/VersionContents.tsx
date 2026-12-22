@@ -58,8 +58,9 @@ function Tool({ tool }: { tool: ToolInstance }) {
       size="small"
       title={
         (tool.name || tool.origin_name || e("group.tool")) +
-        " · #" +
-        tool.tool_instance_id
+        (tool.resource_version_no
+          ? " · v" + tool.resource_version_no
+          : " · #" + tool.tool_instance_id)
       }
     >
       <Flex vertical gap={8} className="whitespace-pre-wrap break-words">
@@ -122,7 +123,10 @@ function VersionView({
                   key={skill.skill_id}
                   size="small"
                   title={
-                    (skill.name || e("group.skill")) + " · #" + skill.skill_id
+                    (skill.name || e("group.skill")) +
+                    (skill.resource_version_no
+                      ? " · v" + skill.resource_version_no
+                      : " · #" + skill.skill_id)
                   }
                 >
                   {skill.description}

@@ -255,6 +255,7 @@ export const API_ENDPOINTS = {
     icon: (agentId: number, revision?: string | null) =>
       `${API_BASE_URL}/agent/${agentId}/icon${revision ? `?v=${encodeURIComponent(revision)}` : ""}`,
     versions: {
+      resources: (agentId: number) => `${API_BASE_URL}/agent/${agentId}/resource-versions`,
       version: (agentId: number, versionNo: number) =>
         `${API_BASE_URL}/agent/${agentId}/versions/${versionNo}`,
       detail: (agentId: number, versionNo: number) =>
