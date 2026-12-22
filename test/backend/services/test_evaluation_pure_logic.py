@@ -333,3 +333,281 @@ class TestCodeEvaluatorSandboxIsolation:
             "compile",
         ):
             assert name not in evaluation_sandbox_runner.ALLOWED_BUILTINS
+
+
+# ---------------------------------------------------------------------------
+# Sandbox child-process runner: error envelopes and signature branches. These
+# run the runner module in-process (the subprocess path itself cannot report
+# coverage) so every failure envelope stays covered by the patch gate.
+# ---------------------------------------------------------------------------
+
+class TestEvaluationSandboxRunnerEnvelopes:
+    @pytest.fixture
+    def runner(self):
+        from nexent.core.agents.evaluation import evaluation_sandbox_runner
+
+        return evaluation_sandbox_runner
+
+    def test_error_envelope_accepts_plain_string(self, runner):
+        assert runner._error("crash", "boom") == {
+            "ok": False, "stage": "crash", "error_type": "Error", "message": "boom",
+        }
+
+    def test_error_envelope_uses_exception_type(self, runner):
+        outcome = runner._error("exec", ValueError("bad"))
+        assert outcome["error_type"] == "ValueError" and outcome["message"] == "bad"
+
+    def test_check_signature_missing_evaluate(self, runner):
+        outcome = runner._check_signature({})
+        assert outcome["ok"] is False
+        assert outcome["error_type"] == "MissingEvaluate"
+
+    def test_check_signature_missing_parameters(self, runner):
+        local_vars: dict = {}
+        exec(compile("def evaluate(query):\n    return None\n", "<t>", "exec"), {}, local_vars)
+        outcome = runner._check_signature(local_vars)
+        assert outcome["ok"] is False
+        assert outcome["error_type"] == "MissingParameters"
+        assert "expected" in outcome["message"]
+
+    def test_check_signature_non_introspectable_callable(self, runner):
+        class Weird:
+            __signature__ = 123  # invalid signature object -> inspect raises TypeError
+
+            def __call__(self, *args, **kwargs):
+                return {}
+
+        outcome = runner._check_signature({"evaluate": Weird()})
+        assert outcome["ok"] is True
+        assert outcome["result"]["signature_introspectable"] is False
+
+    def test_run_evaluate_missing_fn_raises(self, runner):
+        with pytest.raises(TypeError):
+            runner._run_evaluate({}, {"mode": "evaluate"})
+
+    def test_run_evaluate_non_dict_result_raises(self, runner):
+        local_vars: dict = {}
+        exec(compile(
+            "def evaluate(query, expected, actual, runtime_events):\n    return 'nope'\n",
+            "<t>", "exec"), {}, local_vars)
+        with pytest.raises(TypeError):
+            runner._run_evaluate(local_vars, {"mode": "evaluate"})
+
+    def test_run_evaluate_normalises_result(self, runner):
+        local_vars: dict = {}
+        exec(compile(
+            "def evaluate(query, expected, actual, runtime_events):\n    return {'score': 1, 'reason': 'ok'}\n",
+            "<t>", "exec"), {}, local_vars)
+        outcome = runner._run_evaluate(local_vars, {})
+        assert outcome == {"ok": True, "result": {"score": 1.0, "reason": "ok"}}
+
+    def test_run_payload_exec_failure_envelope(self, runner):
+        outcome = runner.run_payload({"mode": "validate", "code": "import os\n"})
+        assert outcome["ok"] is False and outcome["stage"] == "exec"
+
+    def test_run_payload_evaluate_error_envelope(self, runner):
+        code = "def evaluate(query, expected, actual, runtime_events):\n    raise RuntimeError('nope')\n"
+        outcome = runner.run_payload({"mode": "evaluate", "code": code, "query": "q"})
+        assert outcome["ok"] is False
+        assert outcome["stage"] == "evaluate"
+        # The error type depends on the runner's builtin whitelist; the branch
+        # under test is the evaluate-stage envelope itself.
+        assert outcome["error_type"]
+
+    def test_run_payload_evaluate_non_dict_envelope(self, runner):
+        code = "def evaluate(query, expected, actual, runtime_events):\n    return 'x'\n"
+        outcome = runner.run_payload({"mode": "evaluate", "code": code})
+        assert outcome["ok"] is False and outcome["stage"] == "evaluate"
+
+    def test_run_payload_validate_ok(self, runner):
+        code = (
+            "def evaluate(query, expected, actual, runtime_events, **kwargs):\n"
+            "    return {'score': 1.0, 'reason': 'ok'}\n"
+        )
+        outcome = runner.run_payload({"mode": "validate", "code": code})
+        assert outcome["ok"] is True
+        assert outcome["result"]["has_var_keyword"] is True
+
+    def test_main_writes_result_envelope(self, runner, monkeypatch, capsys):
+        import io as _io
+        import json as _json
+
+        payload = _json.dumps({
+            "mode": "validate",
+            "code": "def evaluate(query, expected, actual, runtime_events):\n    return {'score': 1.0}\n",
+        })
+        monkeypatch.setattr("sys.stdin", _io.StringIO(payload))
+        assert runner.main() == 0
+        assert _json.loads(capsys.readouterr().out.strip())["ok"] is True
+
+    def test_standalone_execution_covers_entrypoint(self, runner):
+        """Run the child script exactly as the parent does: python -I, JSON on stdin."""
+        import json as _json
+        import subprocess as _subprocess
+        import sys as _sys
+
+        payload = _json.dumps({
+            "mode": "evaluate",
+            "code": "def evaluate(query, expected, actual, runtime_events):\n    return {'score': 0.5, 'reason': 'r'}\n",
+            "query": "q", "expected": "e", "actual": "a", "runtime_events": [],
+        })
+        completed = _subprocess.run(
+            [_sys.executable, "-I", str(runner.__file__)],
+            input=payload, capture_output=True, encoding="utf-8", timeout=60,
+        )
+        assert completed.returncode == 0
+        envelope = _json.loads(completed.stdout.strip())
+        assert envelope == {"ok": True, "result": {"score": 0.5, "reason": "r"}}
+
+
+class TestSandboxDriverEnvelopes:
+    """The parent-side sandbox driver must never raise on child failures."""
+
+    @pytest.fixture
+    def scoring(self):
+        from nexent.core.agents.evaluation import scoring as engine_scoring
+
+        return engine_scoring
+
+    @pytest.fixture
+    def fake_subprocess(self, monkeypatch, scoring):
+        import subprocess as real_subprocess
+        from types import SimpleNamespace
+
+        holder = {}
+
+        def fake_run(args, **kwargs):
+            if holder.get("raise") is not None:
+                raise holder["raise"]
+            return SimpleNamespace(
+                returncode=holder.get("returncode", 0),
+                stdout=holder.get("stdout", "{}"),
+                stderr=holder.get("stderr", ""),
+            )
+
+        monkeypatch.setattr(
+            scoring, "subprocess",
+            SimpleNamespace(run=fake_run, TimeoutExpired=real_subprocess.TimeoutExpired),
+        )
+        return holder
+
+    def test_timeout_envelope(self, scoring, fake_subprocess):
+        import subprocess as subprocess_module
+
+        fake_subprocess["raise"] = subprocess_module.TimeoutExpired(cmd="x", timeout=1)
+        outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
+        assert outcome == {
+            "ok": False, "stage": "timeout", "error_type": "TimeoutExpired",
+            "message": "sandbox execution exceeded the configured timeout",
+        }
+
+    def test_driver_envelope(self, scoring, fake_subprocess):
+        fake_subprocess["raise"] = OSError("spawn failed")
+        outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
+        assert outcome["ok"] is False and outcome["stage"] == "driver"
+        assert outcome["error_type"] == "OSError"
+
+    def test_crash_envelope_on_nonzero_exit(self, scoring, fake_subprocess):
+        fake_subprocess["returncode"] = 1
+        fake_subprocess["stdout"] = ""
+        fake_subprocess["stderr"] = "boom-tail"
+        outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
+        assert outcome["ok"] is False and outcome["stage"] == "crash"
+        assert "boom-tail" in outcome["message"]
+
+    def test_crash_envelope_on_empty_stdout(self, scoring, fake_subprocess):
+        fake_subprocess["stdout"] = "   "
+        outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
+        assert outcome["ok"] is False and outcome["stage"] == "crash"
+
+    def test_crash_envelope_on_invalid_json(self, scoring, fake_subprocess):
+        fake_subprocess["stdout"] = "not json"
+        outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
+        assert outcome["ok"] is False and outcome["stage"] == "crash"
+
+    def test_crash_envelope_on_non_dict_result(self, scoring, fake_subprocess):
+        fake_subprocess["stdout"] = "[1]"
+        outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
+        assert outcome["ok"] is False and outcome["stage"] == "crash"
+
+
+class TestExtractJsonObjectTolerance:
+    @pytest.fixture
+    def scoring(self):
+        from nexent.core.agents.evaluation import scoring as engine_scoring
+
+        return engine_scoring
+
+    def test_direct_parse_non_object_falls_through(self, scoring):
+        assert scoring._extract_json_object("[1, 2]") is None
+        assert scoring._extract_json_object('"just text"') is None
+
+    def test_invalid_fence_then_brace_scan_recovers(self, scoring):
+        text = 'try:\n```json\nnope\n```\nthen {"score": 1}\n'
+        assert scoring._extract_json_object(text) == {"score": 1}
+
+    def test_brace_scan_skips_unparseable_fragments(self, scoring):
+        assert scoring._extract_json_object("noise {1: 2} tail") is None
+
+    def test_brace_scan_handles_escaped_quotes(self, scoring):
+        text = 'x {"a": "say \\"hi\\""} y'
+        assert scoring._extract_json_object(text) == {"a": 'say "hi"'}
+
+
+class TestValidateScanRejections:
+    """Stage-2 AST scans reject dangerous code before the sandbox runs."""
+
+    def test_validate_rejects_shell_calls(self):
+        code = "import subprocess\n\ndef evaluate(query, expected, actual, runtime_events):\n    return {'score': 1}\n"
+        with pytest.raises(AppException):
+            validate_code_evaluator(code)
+
+    def test_validate_rejects_dunder_introspection(self):
+        code = "x = object.__class__\n\ndef evaluate(query, expected, actual, runtime_events):\n    return {'score': 1}\n"
+        with pytest.raises(AppException):
+            validate_code_evaluator(code)
+
+
+class TestRaiseValidationErrorBranches:
+    """The authoring-time error mapping covers every sandbox failure stage."""
+
+    @pytest.fixture
+    def rules(self):
+        from management.services.evaluation import rules
+
+        return rules
+
+    def test_signature_missing_parameters_lists_them(self, rules):
+        with pytest.raises(AppException) as excinfo:
+            rules._raise_validation_error(
+                {"stage": "signature", "error_type": "MissingParameters", "message": "expected"},
+                5,
+            )
+        assert "missing required parameters" in str(excinfo.value)
+
+    def test_signature_without_evaluate_function(self, rules):
+        with pytest.raises(AppException) as excinfo:
+            rules._raise_validation_error({"stage": "signature", "message": ""}, 5)
+        assert "Code must define an 'evaluate" in str(excinfo.value)
+
+    def test_sandbox_crash_maps_to_internal_error(self, rules):
+        with pytest.raises(AppException) as excinfo:
+            rules._raise_validation_error({"stage": "crash", "message": "segfault"}, 5)
+        assert excinfo.value.error_code == ErrorCode.SYSTEM_INTERNAL_ERROR
+
+
+class TestRunPayloadSignatureEnvelope:
+    """run_payload must turn a crashing signature check into an envelope."""
+
+    def test_run_payload_signature_error_envelope(self, monkeypatch):
+        from nexent.core.agents.evaluation import evaluation_sandbox_runner as runner
+
+        def _boom(local_vars):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(runner, "_check_signature", _boom)
+        code = "def evaluate(query, expected, actual, runtime_events):\n    return {'score': 1}\n"
+        outcome = runner.run_payload({"mode": "validate", "code": code})
+        assert outcome["ok"] is False
+        assert outcome["stage"] == "signature"
+        assert outcome["error_type"] == "RuntimeError"

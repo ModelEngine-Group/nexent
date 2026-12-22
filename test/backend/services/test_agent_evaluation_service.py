@@ -3039,3 +3039,68 @@ class TestTrialRunEvaluatorImpl:
                 service_module.trial_run_evaluator_impl("t1", "u1", 1, 2, "q", 99, [1])
             )
         eval_mock.assert_not_called()
+
+
+class TestHeartbeatSeams:
+    """The heartbeat seams delegate to the managed ThreadManager."""
+
+    def test_summarize_judge_failures_ignores_non_dict_score(self, service_module):
+        assert service_module._summarize_judge_failures("not-a-dict", None) == ""
+        assert service_module._summarize_judge_failures(None, None) == ""
+
+    def test_start_stop_heartbeat_use_thread_manager(self, service_module, monkeypatch):
+        import management.thread_management as thread_management
+        from types import SimpleNamespace
+
+        manager = MagicMock()
+        manager.register_service.return_value = SimpleNamespace(execution_id="exec-1")
+        monkeypatch.setattr(thread_management, "config_thread_manager", manager)
+
+        # The fixture binds thread-spawning fakes for the heartbeat seams; this
+        # test exercises the real seams (captured at collection time, before
+        # any fixture binding) — the next fixture setup re-applies the fakes.
+        # The fixture has bound doubles onto the split-module family; fetch
+        # the REAL seams from a private fresh reimport (same stub environment
+        # the fixture uses for its own fresh import of this module family).
+        saved_execution = sys.modules.get("management.services.evaluation.execution")
+        monkeypatch.delitem(sys.modules, "management.services.evaluation.execution", raising=False)
+        try:
+            execution_module = importlib.import_module("management.services.evaluation.execution")
+            real_start_heartbeat = execution_module._start_heartbeat
+            real_stop_heartbeat = execution_module._stop_heartbeat
+        finally:
+            if saved_execution is not None:
+                sys.modules["management.services.evaluation.execution"] = saved_execution
+            else:
+                sys.modules.pop("management.services.evaluation.execution", None)
+        bind_import_attribute(service_module, '_start_heartbeat', real_start_heartbeat)
+        bind_import_attribute(service_module, '_stop_heartbeat', real_stop_heartbeat)
+
+        # The stubbed concurrency package may lack ManagedThreadSpec; the seam
+        # only reads spec attributes, so a namespace stand-in is enough.
+        concurrency_pkg = sys.modules.get("nexent.core.concurrency")
+        if concurrency_pkg is not None and not hasattr(concurrency_pkg, "ManagedThreadSpec"):
+            monkeypatch.setattr(
+                concurrency_pkg, "ManagedThreadSpec",
+                lambda **kwargs: SimpleNamespace(**kwargs), raising=False,
+            )
+
+        assert service_module._start_heartbeat(9, "t1") == "exec-1"
+
+        spec = manager.register_service.call_args.args[0]
+        assert spec.task_name == "evaluation-heartbeat-9"
+        assert spec.owner == "management.services.evaluation.execution"
+        assert spec.pass_cancel_event is True
+        assert spec.daemon is True
+        assert manager.register_service.call_args.args[1:] == (
+            execution_module._heartbeat_loop, 9, "t1",
+        )
+        manager.start_service.assert_called_once_with("exec-1")
+
+        service_module._stop_heartbeat("exec-1")
+        manager.cancel.assert_called_once_with(
+            "exec-1",
+            reason="evaluation run finished",
+            wait_timeout=5,
+            mark_stuck_on_timeout=False,
+        )
