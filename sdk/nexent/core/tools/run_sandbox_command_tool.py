@@ -79,6 +79,13 @@ class RunWritableSandboxCommandTool(RunSandboxCommandTool):
         "command": {"type": "string", "description": (
             "ls, head, tail, cat, grep, wc, mkdir, touch, cp, mv, rm, rmdir or write_file."
         )},
+        "args": {
+            **RunSandboxCommandTool.inputs["args"],
+            "description": (
+                "Individual options and operands. For write_file pass exactly one path, "
+                "e.g. ['outputs/report.txt']. Put the text in content, never in args."
+            ),
+        },
         "mode": {"type": "string", "nullable": True, "description": "Only for write_file. create, overwrite or append."},
         "content": {"type": "string", "nullable": True, "description": "Only for write_file. Literal UTF-8 text."},
     }

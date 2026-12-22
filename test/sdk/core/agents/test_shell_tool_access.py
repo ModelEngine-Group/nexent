@@ -97,6 +97,7 @@ def test_smolagents_dispatch_and_revocation(shell_run, transport, mocker, access
         assert "upload_to_s3" not in tools
         tool = tools[COMMAND]
         assert ("content" in tool.inputs) == (access != "read")
+        assert ("write_file" in tool.inputs["args"]["description"]) == (access != "read")
         _wrap_tool_for_observer(tool, info.observer, "test")
         executor = agent.executor
         executor.send_tools(tools)
@@ -190,6 +191,9 @@ def test_jiuwen_registered_abilities_follow_grant(shell_run, mocker, transport, 
         tool, = [item for item in host.call_args.kwargs["tools"] if item.card.name == COMMAND]
         assert tool.card.input_params["additionalProperties"] is False
         assert ("content" in tool.card.input_params["properties"]) == (access != "read")
+        if access != "read":
+            hint = tool.card.input_params["properties"]["args"]["description"]
+            assert "write_file" in hint and "one path" in hint and "content" in hint
         result = asyncio.run(tool.invoke({"command": "cat", "args": ["inputs/sample"]}))
         assert json.loads(result)["status"] == "success"
         assert adapter.resources.agent.python_executor is None
