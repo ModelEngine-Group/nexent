@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import ValidationError
 
-from backend.http.client import (
+from web.client import (
     create_httpx_client,
     create_verified_httpx_client,
 )
-from contracts.tool import (
+from contracts.agent.tool import (
     AddMcpServiceRequest,
     TestMcpConnectionRequest,
     UpdateMcpServiceRequest,
@@ -49,7 +49,7 @@ def test_connection_test_request_ssl_verify_preference(value):
 # HTTP client factories
 # ============================================================================
 
-@patch("backend.http.client.AsyncClient")
+@patch("web.client.AsyncClient")
 def test_verified_factory_verifies_peer_certificate(constructor):
     create_verified_httpx_client(headers={"X-Key": "1"}, timeout=5)
     constructor.assert_called_once_with(
@@ -58,7 +58,7 @@ def test_verified_factory_verifies_peer_certificate(constructor):
     )
 
 
-@patch("backend.http.client.AsyncClient")
+@patch("web.client.AsyncClient")
 def test_internal_factory_skips_peer_certificate(constructor):
     create_httpx_client(headers={"X-Key": "1"}, timeout=5)
     constructor.assert_called_once_with(

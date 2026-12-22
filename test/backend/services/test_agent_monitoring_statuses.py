@@ -5,7 +5,7 @@
 import pytest
 from fastapi import HTTPException
 
-from management.api.agent import agent as agent_api
+from management.api.agent import configuration as agent_api
 from management.services.agent import versions
 
 
@@ -49,7 +49,7 @@ async def test_agent_monitoring_status_inventory_scope(mocker, roles, target, al
 
     mocker.patch.object(agent_api, "run_management_read", side_effect=run_read)
     mocker.patch.object(agent_api, "get_current_user_context", return_value=("viewer", "viewer-tenant", roles))
-    mocker.patch("permissions.resource_access.has_permission", return_value=roles != ("USER",))
+    mocker.patch("permission.resources.access.has_permission", return_value=roles != ("USER",))
     rows = [{"agent_id": 1, "enabled": False, "is_available": None}]
     list_statuses = mocker.patch.object(agent_api, "list_agent_monitoring_statuses", return_value=rows)
     if allowed:

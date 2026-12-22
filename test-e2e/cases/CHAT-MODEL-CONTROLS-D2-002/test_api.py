@@ -58,7 +58,7 @@ async def test_configured_model_failure_names_pinned_agent(monkeypatch, root_id)
 
     import httpx
 
-    from backend.http.server.app_factory import create_app
+    from web.server.app_factory import create_app
     from management.api.agent import conversation_run
     from management.services.agent.preparation import compiler
 

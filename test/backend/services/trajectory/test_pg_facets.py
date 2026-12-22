@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from management.db.agent.models import AgentInfo
-from management.db.base import TableBase
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.base import TableBase
 from ops.db.trajectory.queries import ExecutionCatalog
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import ProgrammingError

@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from infrastructure.agent_output.stream import AssistantMessageProjection, canonicalize_assistant_units
+from web.server.message_stream import AssistantMessageProjection, canonicalize_assistant_units
 
 
 def native(sequence, content, **extra):

@@ -12,8 +12,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import AgentRequest
-from contracts.agentos import (
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import (
     REPLAY_COUNT_HEADER,
     AgentLegacyResume,
     AgentResume,
@@ -26,14 +26,15 @@ from contracts.agentos import (
     PreparedEphemeralRun,
     WorkbenchDebugSkillLookup,
 )
-from contracts.conversation import MessageSource
-from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeServiceUnavailableError
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
+from contracts.conversation.messages import MessageSource
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
+from agentos.errors import RuntimeServiceUnavailableError
+from tools.snapshot.model_bindings import create_model_config_from_record
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
 from nexent.core.concurrency.errors import ThreadCapacityExceeded
-from runtime.agentos import conversation_ingress, conversation_preparation, conversation_projection
+from runtime.agentos.conversation import ingress as conversation_ingress, preparation as conversation_preparation, projection as conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
 ACTOR = ServicePrincipal("owner", "tenant")

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.agent_preparation_tools import merge_runtime_tool_records
+from tools.snapshot.bindings import merge_runtime_tool_records
 from infrastructure.knowledge_tool_parameters import project_knowledge_params, project_knowledge_tool, storage_knowledge_params
 
 

@@ -1,19 +1,18 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import automation_execution
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
-from contracts.agentos import TrackedBackgroundResult
-from contracts.automation_ingress import AutomationManualCompletion
-from contracts.errors.exceptions import (
-    AgentRunAlreadyActiveError, AutomationNotFoundError, RunModelControlsError,
-    RuntimeServiceUnavailableError, RuntimeUpstreamError,
-)
-from management.services.agent.prepared_projection import ProjectedRun
+from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop
+from agentos.protocol import TrackedBackgroundResult
+from agentos.ingress.automation import AutomationManualCompletion
+from contracts.errors.exceptions import AgentRunAlreadyActiveError, AutomationNotFoundError, RunModelControlsError
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.agent.automation import ProjectedRun
 from management.services.automation import runner
 
 
@@ -90,7 +89,7 @@ async def test_manual_snapshot_is_returned_only_after_projection_binding(automat
     ))
     fail = mocker.patch.object(executor, "_fail_run", return_value={**run, "status": "FAILED"})
     bind = mocker.patch.object(executor, "_bind_run_projection", return_value=state != "lost_binding")
-    load = mocker.patch.object(runner.agent_automation_db, "get_run", return_value=final)
+    load = mocker.patch.object(automation_execution, "get_run", return_value=final)
 
     result, compiled, remaining = await executor.prepare_manual_run(task)
 
@@ -117,9 +116,9 @@ async def test_manual_completion_checks_ownership_and_bound_projection(automatio
     if state != "unbound":
         run["projection_message_index"] = 9
     reference = REFERENCE.model_copy(update={"run_id": "b" * 32}) if state == "foreign_reference" else REFERENCE
-    load = mocker.patch.object(runner.agent_automation_db, "get_run",
+    load = mocker.patch.object(automation_execution, "get_run",
                               return_value=None if state == "missing_run" else run)
-    lookup = mocker.patch.object(runner.agent_automation_db, "get_task",
+    lookup = mocker.patch.object(automation_execution, "get_task",
                                 return_value=None if state == "missing_task" else task)
     project = mocker.patch.object(executor, "_project_prepared_run")
     payload = AutomationManualCompletion(run_id=run["run_id"], reference=reference, outcome="project")
@@ -143,8 +142,8 @@ async def test_manual_completion_projects_or_records_terminal_outcome(automation
     executor, run, task, client = automation
     run["projection_message_index"] = 9
     task["timeout_seconds"] = 12
-    mocker.patch.object(runner.agent_automation_db, "get_run", return_value=run)
-    lookup = mocker.patch.object(runner.agent_automation_db, "get_task", return_value=task)
+    mocker.patch.object(automation_execution, "get_run", return_value=run)
+    lookup = mocker.patch.object(automation_execution, "get_task", return_value=task)
     projection = ProjectedRun(31, "completed", [])
     project = mocker.patch.object(executor, "_project_prepared_run", return_value=projection,
                                   side_effect=RuntimeServiceUnavailableError("offline") if defer_projection else None)
@@ -191,7 +190,7 @@ async def test_automation_records_projection_before_dispatch_and_keeps_uncertain
         }]
         raise RuntimeServiceUnavailableError("lost response")
 
-    mocker.patch.object(runner.agent_automation_db, "update_run", side_effect=persist)
+    mocker.patch.object(automation_execution, "update_run", side_effect=persist)
     client.start_prepared_run.side_effect = lose_ack
     result = await executor._execute_active_run(run, task)
     assert result["status"] == "RUNNING" and result["projection_message_index"] == 9
@@ -239,11 +238,37 @@ async def test_automation_missing_projection_index_does_not_launch_legacy_run(au
 
 
 @pytest.mark.asyncio
+async def test_source_is_recorded_before_resource_compilation_failure(automation, mocker):
+    executor, run, task, client = automation
+    writes = []
+
+    def persist(run_id, values, user_id, *, expected_statuses, tenant_id):
+        assert (run_id, user_id, tenant_id, expected_statuses) == (run["run_id"], *ACTOR, ["RUNNING"])
+        writes.append(values)
+        return {**run, **values}
+
+    async def failed_compile(request, reference, user, tenant, **kwargs):
+        assert writes == [{"generated_prompt": "question", "user_message_id": 31}]
+        assert reference == REFERENCE and kwargs["current_user_message_id"] == 31
+        raise RuntimeServiceUnavailableError("compile interrupted")
+
+    mocker.patch.object(automation_execution, "update_run", side_effect=persist)
+    mocker.patch.object(runner, "prepare_conversation_snapshot", side_effect=failed_compile)
+    fallback = mocker.patch.object(runner, "forward_tracked_background")
+    with pytest.raises(RuntimeServiceUnavailableError):
+        await executor._execute_active_run(run, task)
+    assert run["user_message_id"] == 31 and run["runtime_run_id"] == REFERENCE.run_id
+    assert run.get("projection_message_index") is None
+    fallback.assert_not_awaited()
+    client.start_prepared_run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_lost_source_write_stops_preparation_before_runtime(automation, mocker):
     executor, run, task, client = automation
-    mocker.patch.object(runner.agent_automation_db, "update_run", return_value=None)
+    mocker.patch.object(automation_execution, "update_run", return_value=None)
     current = {**run, "status": "CANCELED"}
-    mocker.patch.object(runner.agent_automation_db, "get_run", return_value=current)
+    mocker.patch.object(automation_execution, "get_run", return_value=current)
     compile_run = mocker.patch.object(runner, "prepare_conversation_snapshot", side_effect=AssertionError("not persisted"))
     fallback = mocker.patch.object(runner, "forward_tracked_background")
     assert await executor._execute_active_run(run, task) == current
@@ -262,7 +287,7 @@ async def test_preparation_retry_reuses_the_source_prompt_and_runtime_id(automat
     load = mocker.patch.object(runner.automation_conversation_adapter, "load_run_prompt", return_value={
         "user_message_id": 31, "assistant_message_index": 9, "history": [],
     })
-    mocker.patch.object(runner.agent_automation_db, "update_run", side_effect=lambda _id, values, *_args, **_kw: {**run, **values})
+    mocker.patch.object(automation_execution, "update_run", side_effect=lambda _id, values, *_args, **_kw: {**run, **values})
 
     async def interrupted(request, reference, user, tenant, **kwargs):
         assert request.query == "original instruction" and reference == REFERENCE
@@ -279,11 +304,27 @@ async def test_preparation_retry_reuses_the_source_prompt_and_runtime_id(automat
 
 
 @pytest.mark.asyncio
+async def test_first_preparation_preserves_existing_instruction_normalization(automation, mocker):
+    executor, run, task, _ = automation
+    task["instruction"] = " question \n"
+    mocker.patch.object(automation_execution, "update_run", side_effect=lambda _id, values, *_args, **_kw: {**run, **values})
+
+    async def interrupted(request, *_args, **_kwargs):
+        assert request.query == "question"
+        raise RuntimeServiceUnavailableError("preparation interrupted")
+
+    mocker.patch.object(runner, "prepare_conversation_snapshot", side_effect=interrupted)
+    with pytest.raises(RuntimeServiceUnavailableError):
+        await executor._execute_active_run(run, task)
+    assert runner.validate_bindings_available.await_args.kwargs["instruction"] == " question \n"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("acknowledged", [False, True])
 async def test_background_handoff_refreshes_projection_ownership_without_losing_lease(automation, mocker, acknowledged):
     executor, run, task, _ = automation
     run["_lease_owner"] = "scheduler-original"
-    mocker.patch.object(runner.agent_automation_db, "update_run", side_effect=lambda _id, values, *_args, **_kw: {**run, **values})
+    mocker.patch.object(automation_execution, "update_run", side_effect=lambda _id, values, *_args, **_kw: {**run, **values})
     mocker.patch.object(runner, "prepare_conversation_snapshot", return_value=None)
     current = {key: value for key, value in run.items() if not key.startswith("_")}
 
@@ -295,7 +336,7 @@ async def test_background_handoff_refreshes_projection_ownership_without_losing_
         return TrackedBackgroundResult(**REFERENCE.model_dump(), assistant_message_id=61, chunks=3)
 
     mocker.patch.object(runner, "forward_tracked_background", side_effect=handoff)
-    mocker.patch.object(runner.agent_automation_db, "get_run", side_effect=lambda *_: current.copy())
+    mocker.patch.object(automation_execution, "get_run", side_effect=lambda *_: current.copy())
     finish = mocker.patch.object(executor, "_finish_prepared_projection", return_value={"status": "SUCCEEDED"})
     legacy_finish = mocker.patch.object(executor, "_finish_run", side_effect=AssertionError("unfenced task finalization"))
     if acknowledged:
@@ -314,7 +355,7 @@ async def test_recovery_uses_the_original_reference_and_never_dispatches(automat
     executor, run, task, client = automation
     run["projection_message_index"] = 9
     client.inspect_run.return_value = SimpleNamespace(**REFERENCE.model_dump(), status="completed")
-    mocker.patch.object(runner.agent_automation_db, "get_task", return_value=task)
+    mocker.patch.object(automation_execution, "get_task", return_value=task)
     project = mocker.patch.object(executor, "_project_prepared_run", return_value=ProjectedRun(55, "completed", 2))
     finish = mocker.patch.object(executor, "_finish_prepared_projection")
     await executor.recover_prepared_run(run)
@@ -362,7 +403,7 @@ async def test_recovery_fences_missing_expired_run_before_advancing(automation, 
     run["started_at"] -= timedelta(seconds=6)
     client.inspect_run.side_effect = RuntimeUpstreamError(404, b"", {})
     client.stop_run = AsyncMock(return_value=SimpleNamespace(**REFERENCE.model_dump(), status="stopped"))
-    mocker.patch.object(runner.agent_automation_db, "get_task", return_value=task)
+    mocker.patch.object(automation_execution, "get_task", return_value=task)
     finish = mocker.patch.object(executor, "_finish_run")
     await executor.recover_prepared_run(run)
     client.stop_run.assert_awaited_once_with(AgentStop(**REFERENCE.model_dump(), prevent_start=True), *ACTOR)
@@ -378,8 +419,8 @@ def test_canceled_projection_preserves_status_and_advances_the_occurrence(automa
         finished_at=datetime.now(timezone.utc), error_message="Canceled by owner",
     )
     mocker.patch.object(executor, "_advance_scheduled_task", return_value=(1, None, "COMPLETED"))
-    mocker.patch.object(runner.agent_automation_db, "get_task", return_value=task)
-    finish = mocker.patch.object(runner.agent_automation_db, "finish_prepared_run", return_value=run)
+    mocker.patch.object(automation_execution, "get_task", return_value=task)
+    finish = mocker.patch.object(automation_execution, "finish_prepared_run", return_value=run)
 
     assert executor._finish_prepared_projection(run, task, ProjectedRun(55, "stopped", 2)) == run
 
@@ -397,8 +438,8 @@ async def test_background_refresh_failure_keeps_outcome_pending(automation, mock
     executor, run, task, client = automation
     run["_lease_owner"] = "scheduler-original"
     mocker.patch.object(runner, "prepare_conversation_snapshot", return_value=None)
-    mocker.patch.object(runner.agent_automation_db, "update_run", side_effect=lambda _id, values, *_args, **_kw: {**run, **values})
-    mocker.patch.object(runner.agent_automation_db, "get_run", side_effect=SQLAlchemyError("unavailable"))
+    mocker.patch.object(automation_execution, "update_run", side_effect=lambda _id, values, *_args, **_kw: {**run, **values})
+    mocker.patch.object(automation_execution, "get_run", side_effect=SQLAlchemyError("unavailable"))
     mocker.patch.object(runner, "forward_tracked_background", return_value=TrackedBackgroundResult(
         **REFERENCE.model_dump(), assistant_message_id=55, chunks=2,
     ))

@@ -64,7 +64,7 @@ def test_ut_be_tlm_034_platform_defaults_match_deployment_example():
     assert RUNTIME_AGENT_THREAD_MAX_WORKERS == 200
     assert RUNTIME_MCP_TOOL_TIMEOUT_SECONDS == 60
 
-    from runtime.thread_management import runtime_thread_manager
+    from runtime.execution.threads import runtime_thread_manager
     lanes = {lane.name: lane for lane in runtime_thread_manager.snapshot().lanes}
     from management.thread_management import config_thread_manager
     config_lanes = {lane.name: lane for lane in config_thread_manager.snapshot().lanes}

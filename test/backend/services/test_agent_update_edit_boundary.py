@@ -4,12 +4,13 @@
 
 import pytest
 
-from contracts.agent import AgentInfoRequest
-from contracts.authentication import AuthenticatedIdentity
-from contracts.errors.exceptions import AgentNotFoundError, AppException, ForbiddenError, ValidationError
-from infrastructure import agent_debug_access
-from management.services.agent import authorization, service
+from contracts.agent.requests import AgentInfoRequest
+from management.services.agent import configuration as service
+from permission.authorization import agent_debug as agent_debug_access
+from management.services.agent import authorization
 from management.services.skill import shared_tool
+from contracts.access.authentication import AuthenticatedIdentity
+from contracts.errors.exceptions import AgentNotFoundError, AppException, ForbiddenError, ValidationError
 
 
 @pytest.fixture
@@ -158,7 +159,7 @@ async def test_mixed_tool_save_commits_only_after_all_updates(boundary, mocker, 
 
 @pytest.mark.asyncio
 async def test_resource_save_rejects_published_version_but_metadata_skips_resource_lock(mocker):
-    from management.db import repository_transactions
+    from management.db.repository import transactions as repository_transactions
 
     transaction = mocker.patch.object(repository_transactions, "repository_unit_of_work")
     update = mocker.patch.object(service, "update_agent_info_impl")

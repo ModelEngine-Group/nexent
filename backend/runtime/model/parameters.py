@@ -3,7 +3,7 @@
 
 from fastapi import HTTPException
 
-from contracts.agentos import model_binding_owner
+from agentos.protocol import model_binding_owner
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
 from nexent.core.model_service.profiles.runtime_parameters import merge_agent_parameters, merge_runtime_parameters
 

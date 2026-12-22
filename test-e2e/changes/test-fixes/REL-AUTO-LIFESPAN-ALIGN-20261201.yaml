@@ -13,7 +13,7 @@ change:
     lifespan. AC-01, step 1, expected result 1, test_data and the feature description are
     updated to the current chain; the workbench_enabled parameter is retired. The fixture
     and startup_probe patch the actual current lookup sites (northbound_application
-    manager and default registration, system configuration runtime, management.recovery
+    manager and default registration, system configuration runtime, management.services.system.recovery
     northbound/upload boundaries, application-bound recover_config_tasks and
     start_eval_maintenance, automation scheduler, prepared_turn, creator_runtime stream
     shutdown, NEXENT_RECOVERY_MODE=startup) and add the model-tool-io lane used by

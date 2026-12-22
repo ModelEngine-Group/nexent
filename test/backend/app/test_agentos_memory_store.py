@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure import agent_snapshot
+from tools.snapshot import compiler as agent_snapshot
 
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock
@@ -8,12 +8,13 @@ from unittest.mock import ANY, AsyncMock, Mock
 import pytest
 from pydantic import ValidationError
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentMemoryReceipt, AgentMemoryStore, AgentMemoryStored, AgentResource, PreparedMemorySearch, ToolBinding,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.memory.embedding_model import EmbeddingModelInfo
-from runtime.agentos import memory, prepared_memory
+from runtime.agentos.memory import router as memory
+from runtime.agentos.prepared import memory as prepared_memory
 
 
 @pytest.fixture
@@ -203,7 +204,7 @@ def test_long_term_memory_survives_presearch_failure_in_a_persistent_snapshot():
 
 
 def test_short_term_memory_still_requires_search_binding():
-    from contracts.agentos import EvaluationAgentOptions
+    from agentos.protocol import EvaluationAgentOptions
 
     resource = AgentResource(
         agent_id=8, version_no=1, name="child", description="", prompt_templates={},

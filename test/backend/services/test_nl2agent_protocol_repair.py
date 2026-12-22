@@ -2,18 +2,29 @@
 
 """Target Agent protocol policy, shared by both NL2Agent creator entries."""
 
+from tools.nl2agent.draft.fields import AgentDraftFields
+from tools.nl2agent.draft.validation import _requires_policy_clarification
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
-from management.services.agent import nl2agent as service
-from management.services.agent import nl2agent_tools as tools
-from services.nl2agent_prompt_service import build_verified_bound_resources_context
+from runtime.agentos.creator.config import build_nl2agent_system_prompt
+from management.services.agent.nl2agent import drafts as service
+from management.services.agent.nl2agent import tools as tools
+from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 
 FIELD = "enable_protocol_repair_retry"
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_explicit_boolean_patch_preserves_false_and_unrelated_fields(mocker, value):
+    mocker.patch.object(service, "require_agent_draft_edit", return_value={"name": "test_assistant"})
+    update = mocker.patch.object(service, "update_agent_draft_fields", return_value=1)
+    result = service.save_agent_draft_fields_impl(42, AgentDraftFields(**{FIELD: value}), "tenant", "user")
+    update.assert_called_once_with(agent_id=42, tenant_id="tenant", fields={FIELD: value})
+    assert result["updated_fields"] == [FIELD]
 
 
 @pytest.mark.parametrize("value", [None, "true", "false", "yes", 0, 1, [], {}])
@@ -27,6 +38,13 @@ async def test_invalid_policy_never_authorizes_or_writes(mocker, value):
     assert "<nl2a_state>" not in result
     auth.assert_not_called()
     update.assert_not_called()
+
+
+def test_omitted_policy_does_not_reset_existing_setting(mocker):
+    mocker.patch.object(service, "require_agent_draft_edit", return_value={FIELD: True})
+    update = mocker.patch.object(service, "update_agent_draft_fields", return_value=1)
+    service.save_agent_draft_fields_impl(42, AgentDraftFields(description="New purpose"), "tenant", "user")
+    assert update.call_args.kwargs["fields"] == {"description": "New purpose"}
 
 
 @pytest.mark.parametrize("draft,expected", [({}, False), ({FIELD: False}, False), ({FIELD: True}, True)])
@@ -44,6 +62,23 @@ def authorized_tool(mocker):
     mocker.patch.object(tools, "get_http_request", return_value=SimpleNamespace(headers={"Authorization": "Bearer test"}))
     mocker.patch.object(tools, "authenticate_identity", return_value=SimpleNamespace(user_id="user", tenant_id="tenant"))
     mocker.patch.object(service, "require_agent_draft_edit", return_value={"name": "test_assistant"})
+
+
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.asyncio
+async def test_policy_tool_emits_save_without_generation_completion(mocker, authorized_tool, value):
+    update = mocker.patch.object(service, "update_agent_draft_fields", return_value=1)
+    complete = mocker.patch.object(service, "validate_agent_generation_complete_impl", new_callable=AsyncMock)
+    result = await tools.save_agent_draft_fields(42, {FIELD: value})
+    body, event = result.split("\n", 1)
+    assert json.loads(body)["updated_fields"] == [FIELD]
+    assert json.loads(event.removeprefix("<nl2a_state>").removesuffix("</nl2a_state>")) == {
+        "event": "agent_draft_fields_saved", "agent_id": 42, "updated_fields": [FIELD],
+    }
+    assert "agent_generation_completed" not in result
+    assert "prompt_generation_failed" not in result
+    update.assert_called_once_with(agent_id=42, tenant_id="tenant", fields={FIELD: value})
+    complete.assert_not_awaited()
 
 
 @pytest.mark.parametrize("code", ["agent_not_found", "agent_read_only", "agent_context_mismatch"])
@@ -64,6 +99,19 @@ async def test_policy_storage_failure_does_not_emit_success(mocker, authorized_t
     assert json.loads(result)["code"] == "draft_save_failed"
     assert json.loads(result)["retryable"] is True
     assert "<nl2a_state>" not in result
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_bilingual_policy_prompt_preserves_scope_and_explicit_intent(language):
+    prompt = build_nl2agent_system_prompt(language)
+    assert FIELD in prompt
+    assert "update_execution_policy" in prompt
+    assert 'enable_protocol_repair_retry=True' in prompt
+    assert 'requirement_clarification' in prompt
+    assert ('模型服务请求重试' in prompt or 'model-service request retries' in prompt)
+    assert ('保留可信草稿当前值' in prompt or 'preserve its verified draft value' in prompt)
+    assert ('四个生成字段之外的其他字段都不能' not in prompt)
+    assert ('any other field outside the four generated fields are not editable' not in prompt)
 
 
 def test_creator_tool_schema_advertises_boolean_policy():
@@ -96,6 +144,13 @@ def test_policy_preparation_does_not_confirm_full_generation_requirements(langua
             or "full generation still requires the user to confirm the requirements card" in prompt)
 
 
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_ambiguous_retry_is_checked_before_policy_intent(language):
+    prompt = build_nl2agent_system_prompt(language)
+    assert ("歧义检查优先于" in prompt or "Check ambiguity BEFORE" in prompt)
+    assert ("当前值、历史任务" in prompt or "current value, past tasks" in prompt)
+
+
 @pytest.mark.parametrize("query,expected", [
     ("只关闭重试，不更改其他配置。", True),
     ("Turn off retries", True),
@@ -107,7 +162,7 @@ def test_policy_preparation_does_not_confirm_full_generation_requirements(langua
     ('{"type":"nl2agent_card_action","agent_id":42,"answers":{"retry_scope":"yes"}}', False),
 ])
 def test_ambiguous_retry_request_is_conservative(query, expected):
-    assert service._requires_policy_clarification(query) is expected
+    assert _requires_policy_clarification(query) is expected
 
 
 @pytest.mark.parametrize("value", [True, False])

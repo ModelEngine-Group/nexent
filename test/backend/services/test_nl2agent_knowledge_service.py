@@ -7,12 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from management.services.knowledge_base.recommendation import (
-    load_visible_knowledge,
-    merge_selection,
-    rank_knowledge,
-    selection_values,
-)
+from management.services.knowledge_base.recommendation import load_visible_knowledge
+from tools.nl2agent.resources.knowledge_ranking import merge_selection, rank_knowledge
+from tools.nl2agent.binding_facts import selection_values
 
 
 def kb(value, name="Expense policy", **extra):
@@ -119,44 +116,29 @@ def test_rank_uses_summary_and_keeps_embedding_group_and_aidp_cap():
     )
 
 
-def test_local_catalog_reads_only_authorized_indices_and_stored_summary(mocker):
-    core = mocker.patch(
-        "management.services.knowledge_base.common.get_vector_db_core",
-        return_value=object(),
-    ).return_value
-    query = mocker.patch(
-        "management.services.knowledge_base.service.ElasticSearchService.list_indices",
-        return_value={"indices": ["allowed"]},
-    )
-    metadata = mocker.patch(
-        "management.db.knowledge_base.repository.get_knowledge_metadata_by_index_names",
-        return_value=[
-            {
-                "knowledge_id": 1,
-                "index_name": "allowed",
-                "knowledge_name": "Company records",
-                "knowledge_describe": "Expense policy",
-                "embedding_model_id": 9,
-            },
-            {"knowledge_id": 2, "index_name": "forbidden", "knowledge_name": "Private"},
-        ],
-    )
-    result = load_visible_knowledge("knowledge_base_search", user_id="u", tenant_id="t")
-    query.assert_any_call(
-        user_id="u", target_tenant_id="t", include_stats=False, vdb_core=core
-    )
-    assert all(call.kwargs["user_id"] == "u" for call in query.call_args_list)
-    metadata.assert_called_once_with(["allowed"])
-    assert [item["binding_value"] for item in result] == ["allowed"]
-    assert (
-        rank_knowledge(
-            result, ["Expense policy"], [], tool_name="knowledge_base_search"
-        )[0]["id"]
-        == "1"
-    )
+def test_merge_selection_keeps_settings_and_serializes_aidp_strings():
+    config = [{"name": "top_k", "type": "number", "required": False, "value": 7}]
+    result = merge_selection(config, "aidp_search", ["001"])
+    assert result[0] == config[0]
+    assert json.loads(result[-1]["value"]) == ["001"]
+    assert len(config) == 1
 
 
-def test_aidp_catalog_preserves_authorized_string_ids_and_filters_inactive(mocker):
+@pytest.mark.asyncio
+async def test_local_catalog_reads_only_authorized_indices_and_stored_summary(mocker):
+    query = mocker.patch('management.services.knowledge_base.recommendation.visible_knowledge_records',
+        return_value=[{'knowledge_id':1,'index_name':'allowed','knowledge_name':'Company records',
+            'knowledge_describe':'Expense policy'}])
+    result = await load_visible_knowledge('knowledge_base_search', user_id='u', tenant_id='t')
+    assert query.await_count == 1
+    assert (query.await_args.args[0].user_id,query.await_args.args[0].tenant_id)==('u','t')
+    assert [item['binding_value'] for item in result]==['allowed']
+    assert rank_knowledge(result,['Expense policy'],[],tool_name='knowledge_base_search')[0]['id']=='1'
+
+
+
+@pytest.mark.asyncio
+async def test_aidp_catalog_preserves_authorized_string_ids_and_filters_inactive(mocker):
     mocker.patch(
         "management.services.knowledge_base.scope._resolve_aidp_access_snapshot",
         return_value=SimpleNamespace(
@@ -174,7 +156,11 @@ def test_aidp_catalog_preserves_authorized_string_ids_and_filters_inactive(mocke
             ]
         ),
     )
-    result = load_visible_knowledge("aidp_search", user_id="u", tenant_id="t")
+    async def blocking(name, action, *args, **kwargs):
+        kwargs.pop('lane'); kwargs.pop('owner')
+        return action(*args, **kwargs)
+    mocker.patch('management.services.knowledge_base.recommendation.run_blocking', side_effect=blocking)
+    result = await load_visible_knowledge("aidp_search", user_id="u", tenant_id="t")
     assert len(result) == 1
     assert result[0]["binding_value"] == "0001"
 
@@ -184,8 +170,8 @@ def test_aidp_catalog_preserves_authorized_string_ids_and_filters_inactive(mocke
 async def test_recommendation_enriches_real_card_and_preserves_current_binding(
     mocker, tool_name
 ):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from management.services.agent.nl2agent import drafts as service
+    from contracts.nl2agent.resource_tools import ResourceCandidate
 
     field = "kds_list" if tool_name == "aidp_search" else "index_names"
     actual = {
@@ -217,7 +203,7 @@ async def test_recommendation_enriches_real_card_and_preserves_current_binding(
         ],
     )
     loader = mocker.patch.object(
-        service, "run_blocking", AsyncMock(return_value=[kb("bound"), kb("001")])
+        service, "load_visible_knowledge", AsyncMock(return_value=[kb("bound"), kb("001")])
     )
     supplied = ResourceCandidate(
         candidate_ref="tool:7",
@@ -252,8 +238,8 @@ async def test_recommendation_enriches_real_card_and_preserves_current_binding(
 
 @pytest.mark.asyncio
 async def test_no_match_keeps_generic_and_provider_error_is_retryable(mocker):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from management.services.agent.nl2agent import drafts as service
+    from contracts.nl2agent.resource_tools import ResourceCandidate
 
     actual = {
         "candidate_ref": "tool:7",
@@ -270,7 +256,7 @@ async def test_no_match_keeps_generic_and_provider_error_is_retryable(mocker):
     )
     mocker.patch.object(service, "query_all_enabled_tool_instances", return_value=[])
     loader = mocker.patch.object(
-        service, "run_blocking", AsyncMock(return_value=[kb("weather", "Weather data")])
+        service, "load_visible_knowledge", AsyncMock(return_value=[kb("weather", "Weather data")])
     )
     supplied = ResourceCandidate(
         candidate_ref="tool:7",
@@ -321,8 +307,8 @@ def test_metadata_bulk_read_skips_empty_and_returns_active_query(mocker):
 async def test_installed_search_carries_matched_intent_to_concrete_recommendation(
     mocker,
 ):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceRequirement
+    from management.services.agent.nl2agent import drafts as service
+    from contracts.nl2agent.resource_tools import ResourceRequirement
 
     actual = {
         "candidate_ref": "tool:7",
@@ -342,7 +328,7 @@ async def test_installed_search_carries_matched_intent_to_concrete_recommendatio
         service, "_load_installed_resource_catalog", AsyncMock(return_value=[actual])
     )
     mocker.patch.object(service, "query_all_enabled_tool_instances", return_value=[])
-    mocker.patch.object(service, "run_blocking", AsyncMock(return_value=[kb("001")]))
+    mocker.patch.object(service, "load_visible_knowledge", AsyncMock(return_value=[kb("001")]))
     fallback = mocker.patch.object(
         service,
         "require_agent_draft_edit",

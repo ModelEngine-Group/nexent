@@ -5,8 +5,8 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
-from gateway.identity.policy import allows_pending_password_change
+from gateway.utils.configuration import GatewaySettings
+from permission.identity.policy import allows_pending_password_change
 
 
 @pytest.mark.parametrize(("method", "path"), [

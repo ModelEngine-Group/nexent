@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from contracts.agentos import (
+from agentos.protocol import (
     AgentResource,
     EvaluationAgentOptions,
     ModelBindings,
@@ -18,13 +18,13 @@ from contracts.agentos import (
     RunModelBinding,
 )
 from nexent.memory.models import MemorySearchRequest, MemorySearchResult
-from runtime.agentos import memory_preparation as preparation
-from runtime.agentos import prepared_evaluation, prepared_memory
+from runtime.agentos.memory import preparation
+from runtime.agentos.prepared import evaluation as prepared_evaluation, memory as prepared_memory
 from contracts.constants import environment
 from nexent.core.agents.prompt import AgentPromptComposer
 from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload, model_record
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.memory_prompt import PromptMemorySettings
 from test.common.memory_trace import memory_trace
 
@@ -198,7 +198,7 @@ async def test_pg_failure_is_unavailable_instead_of_an_empty_scope(mocker):
 
 @pytest.mark.asyncio
 async def test_empty_scope_exports_correlated_presearch_without_query_text(mocker, memory_trace):
-    mocker.patch("infrastructure.memory.telemetry.environment.MONITORING_TRACE_CONTENT_MODE", "metrics")
+    mocker.patch("plugins.memory.telemetry.environment.MONITORING_TRACE_CONTENT_MODE", "metrics")
 
     async def optional(name, fn, *args, deadline):
         if name == "prompt-memory-settings":

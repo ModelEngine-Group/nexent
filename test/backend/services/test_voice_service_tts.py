@@ -76,10 +76,10 @@ def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=N
         _shared_tts.generate_speech = AsyncMock(side_effect=tts_exc)
 
     patches = [
-        patch("runtime.model.voice.VolcSTTModel", return_value=_shared_stt),
-        patch("runtime.model.voice.AliSTTModel", return_value=_shared_stt),
-        patch("runtime.model.voice.VolcTTSModel", return_value=_shared_tts),
-        patch("runtime.model.voice.AliTTSModel", return_value=_shared_tts),
+        patch("nexent.core.models.voice.VolcSTTModel", return_value=_shared_stt),
+        patch("nexent.core.models.voice.AliSTTModel", return_value=_shared_stt),
+        patch("nexent.core.models.voice.VolcTTSModel", return_value=_shared_tts),
+        patch("nexent.core.models.voice.AliTTSModel", return_value=_shared_tts),
     ]
     return patches, _shared_stt, _shared_tts
 
@@ -91,6 +91,113 @@ from runtime.model.voice import VoiceService
 # ---------------------------------------------------------------------------
 # Tests: _get_tts_model_from_config
 # ---------------------------------------------------------------------------
+
+class TestGetTTSModelFromConfig:
+    """Tests for _get_tts_model_from_config."""
+
+    def test_volc_model_selection_with_volc_factory(self):
+        """Test that Volc TTS model is selected when model_factory is 'volc'."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            model = service._get_tts_model_from_config(
+                model_factory="volc",
+                model_appid="test_appid",
+                access_token="test_token",
+                speed_ratio=1.0
+            )
+            assert model is not None
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    def test_volc_model_selection_with_volcano_factory(self):
+        """Test that Volc TTS model is selected when model_factory is 'volcano'."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            model = service._get_tts_model_from_config(
+                model_factory="volcano",
+                model_appid="test_appid",
+                access_token="test_token"
+            )
+            assert model is not None
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    def test_volc_model_selection_from_base_url(self):
+        """Test that Volc TTS model is auto-detected from base_url containing openspeech.bytedance.com."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            model = service._get_tts_model_from_config(
+                base_url="wss://openspeech.bytedance.com/api/v1/tts"
+            )
+            assert model is not None
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    def test_ali_tts_model_default_settings(self):
+        """Test that Ali TTS model is used by default when no factory specified."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            model = service._get_tts_model_from_config()
+            assert model is not None
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    def test_ali_tts_model_with_api_key_and_model(self):
+        """Test that Ali TTS model is selected with explicit api_key and model parameters."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            model = service._get_tts_model_from_config(
+                api_key="test_api_key",
+                model="qwen3-tts-flash",
+                speed_ratio=1.2
+            )
+            assert model is not None
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    def test_volc_tts_model_with_custom_base_url(self):
+        """Test Volc TTS model with custom base_url."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            model = service._get_tts_model_from_config(
+                model_factory="volc",
+                model_appid="test_appid",
+                access_token="test_token",
+                base_url="wss://custom.volc.com/api/tts"
+            )
+            assert model is not None
+        finally:
+            for p in reversed(patches):
+                p.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +288,27 @@ class TestGetTTSModelFromTenantConfig:
             for p in reversed(patches):
                 p.stop()
 
+    def test_exception_handling(self):
+        """Test _get_tts_model_from_tenant_config handles exceptions gracefully."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+
+            with patch('runtime.model.voice.get_bound_model') as mock_config_mgr:
+                mock_config_mgr.side_effect = Exception("Database error")
+
+                with patch.object(service, '_get_tts_model_from_config') as mock_get_model:
+                    mock_get_model.return_value = MockTTSModel()
+                    result = service._get_tts_model_from_tenant_config("test_tenant_id")
+                    assert result is not None
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+
 # ---------------------------------------------------------------------------
 # Tests: generate_tts_speech
 # ---------------------------------------------------------------------------
@@ -217,6 +345,33 @@ class TestGenerateTTSSpeech:
                 p.stop()
 
     @pytest.mark.asyncio
+    async def test_with_explicit_tts_config_ali_with_api_key(self):
+        """Test generate_tts_speech with explicit Ali TTS config containing api_key."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models(tts_success=True)
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            tts_config = {
+                "api_key": "test_api_key",
+                "model": "qwen3-tts-flash",
+                "speed_ratio": 1.2
+            }
+            result = await service.generate_tts_speech(
+                "Hello world",
+                stream=True,
+                tts_config=tts_config
+            )
+            chunks = []
+            async for chunk in result:
+                chunks.append(chunk)
+            assert chunks == [b"chunk_1", b"chunk_2", b"chunk_3"]
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    @pytest.mark.asyncio
     async def test_with_tenant_id(self):
         """Test generate_tts_speech with tenant_id to pull model from tenant config."""
         _reset_singleton()
@@ -236,6 +391,21 @@ class TestGenerateTTSSpeech:
                 p.stop()
 
     @pytest.mark.asyncio
+    async def test_empty_text_raises_voice_service_exception(self):
+        """Test generate_tts_speech raises VoiceServiceException for empty text."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models()
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            with pytest.raises(VoiceServiceException, match="No text provided for TTS generation"):
+                await service.generate_tts_speech("")
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    @pytest.mark.asyncio
     async def test_none_text_raises_voice_service_exception(self):
         """Test generate_tts_speech raises VoiceServiceException when text is None."""
         _reset_singleton()
@@ -249,6 +419,39 @@ class TestGenerateTTSSpeech:
         finally:
             for p in reversed(patches):
                 p.stop()
+
+    @pytest.mark.asyncio
+    async def test_tts_connection_error_raises_tts_connection_exception(self):
+        """Test generate_tts_speech raises TTSConnectionException on connection failure."""
+        _reset_singleton()
+        exc = TTSConnectionException("TTS connection failed")
+        patches, _, _ = _mock_all_models(tts_exc=exc)
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            with pytest.raises(TTSConnectionException, match="TTS connection failed"):
+                await service.generate_tts_speech("Hello world")
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    @pytest.mark.asyncio
+    async def test_general_error_raises_tts_connection_exception(self):
+        """Test generate_tts_speech wraps general errors in TTSConnectionException."""
+        _reset_singleton()
+        exc = RuntimeError("unexpected error")
+        patches, _, _ = _mock_all_models(tts_exc=exc)
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            with pytest.raises(TTSConnectionException, match="unexpected error"):
+                await service.generate_tts_speech("Hello world")
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
 
 # ---------------------------------------------------------------------------
 # Tests: stream_tts_to_websocket
@@ -303,10 +506,10 @@ class TestStreamTTSToWebSocket:
 
         _shared_tts = SyncIterTTSModel()
         patches = [
-            patch("runtime.model.voice.VolcTTSModel", return_value=_shared_tts),
-            patch("runtime.model.voice.AliTTSModel", return_value=_shared_tts),
-            patch("runtime.model.voice.VolcSTTModel", return_value=MockSTTModel()),
-            patch("runtime.model.voice.AliSTTModel", return_value=MockSTTModel()),
+            patch("nexent.core.models.voice.VolcTTSModel", return_value=_shared_tts),
+            patch("nexent.core.models.voice.AliTTSModel", return_value=_shared_tts),
+            patch("nexent.core.models.voice.VolcSTTModel", return_value=MockSTTModel()),
+            patch("nexent.core.models.voice.AliSTTModel", return_value=MockSTTModel()),
         ]
         for p in patches:
             p.start()
@@ -317,6 +520,40 @@ class TestStreamTTSToWebSocket:
                 mock_ws, "Hello world", tts_config={"api_key": "test"}
             )
             assert mock_ws.send_bytes.call_count == 2
+            mock_ws.send_json.assert_called_once_with({"status": "completed"})
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    @pytest.mark.asyncio
+    async def test_success_with_single_chunk(self):
+        """Test stream_tts_to_websocket handles single non-iterable chunk."""
+
+        class SingleChunkTTSModel:
+            """Minimal mock that returns bytes directly from generate_speech."""
+
+            def __init__(self):
+                self.check_connectivity = AsyncMock(return_value=True)
+
+            async def generate_speech(self, text: str, stream: bool = False):
+                return b"single_audio_chunk"
+
+        _reset_singleton()
+        _shared_tts = SingleChunkTTSModel()
+        patches = [
+            patch("nexent.core.models.voice.VolcTTSModel", return_value=_shared_tts),
+            patch("nexent.core.models.voice.AliTTSModel", return_value=_shared_tts),
+            patch("nexent.core.models.voice.VolcSTTModel", return_value=MockSTTModel()),
+            patch("nexent.core.models.voice.AliSTTModel", return_value=MockSTTModel()),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            mock_ws = self._connected_ws()
+            await service.stream_tts_to_websocket(
+                mock_ws, "Hello world", tts_config={"api_key": "test"}
+            )
             mock_ws.send_json.assert_called_once_with({"status": "completed"})
         finally:
             for p in reversed(patches):
@@ -346,6 +583,24 @@ class TestStreamTTSToWebSocket:
 
 class TestCheckTTSConnectivity:
     """Tests for check_tts_connectivity."""
+
+    @pytest.mark.asyncio
+    async def test_success_returns_true(self):
+        """Test check_tts_connectivity returns True on successful connection."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models(tts_success=True)
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            result = await service.check_tts_connectivity(
+                api_key="test_key",
+                model="qwen3-tts-flash"
+            )
+            assert result is True
+        finally:
+            for p in reversed(patches):
+                p.stop()
 
     @pytest.mark.asyncio
     async def test_failure_raises(self):
@@ -379,6 +634,25 @@ class TestCheckTTSConnectivity:
                 await service.check_tts_connectivity(
                     api_key="test_key"
                 )
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    @pytest.mark.asyncio
+    async def test_volc_factory_success(self):
+        """Test check_tts_connectivity with Volcano TTS factory."""
+        _reset_singleton()
+        patches, _, _ = _mock_all_models(tts_success=True)
+        for p in patches:
+            p.start()
+        try:
+            service = VoiceService()
+            result = await service.check_tts_connectivity(
+                model_factory="volc",
+                model_appid="test_appid",
+                access_token="test_token"
+            )
+            assert result is True
         finally:
             for p in reversed(patches):
                 p.stop()

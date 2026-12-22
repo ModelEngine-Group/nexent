@@ -30,12 +30,12 @@ from nexent.core.concurrency.context import (
 )
 
 import contracts.constants.environment as env_constants
-import management.api.application as config_app
-import management.api.northbound_application as northbound_app
-import management.recovery as startup_recovery
-import management.services.agent.prepared_turn as prepared_turn
+import management.api.system.application as config_app
+import management.api.northbound.application as northbound_app
+import management.services.system.recovery as startup_recovery
+import management.services.agent.prepared.turn as prepared_turn
 import management.services.automation.scheduler as automation_scheduler
-import management.services.conversation.creator_runtime as creator_runtime
+import management.services.conversation.creator.runtime as creator_runtime
 import management.services.evaluation.maintenance as evaluation_maintenance
 import management.services.memory.dreaming.scheduler as memory_scheduler
 from shared.case_evidence import write_case_evidence
@@ -257,10 +257,10 @@ async def test_startup_order_and_recovery_boundaries(lifecycle):
                     'validate_external', 'dreaming_start', 'automation_start', 'prepared_turn_start']
         assert lifecycle.calls == expected
         assert lifecycle.run_calls == [
-            ('control-io', 'recover-northbound-tasks', 'management.api.northbound_application'),
+            ('control-io', 'recover-northbound-tasks', 'management.api.northbound.application'),
             ('model-tool-io', 'model-outlet-upgrade', 'sdk'),
-            ('control-io', 'recover-config-tasks', 'management.api.application'),
-            ('control-io', 'recover-automation-runs', 'management.api.application'),
+            ('control-io', 'recover-config-tasks', 'management.api.system.application'),
+            ('control-io', 'recover-automation-runs', 'management.api.system.application'),
         ]
         assert lifecycle.manager.state is ManagerState.RUNNING
         assert get_default_thread_manager() is lifecycle.manager

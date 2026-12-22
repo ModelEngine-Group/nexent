@@ -4,7 +4,7 @@
 from datetime import datetime
 from hashlib import md5
 
-from infrastructure.memory.telemetry import memory_facts, memory_payload, memory_sample, memory_span, memory_text
+from plugins.memory.telemetry import memory_facts, memory_payload, memory_sample, memory_span, memory_text
 from infrastructure.rdb.client import bound_ambient_session, get_db_session
 from management.db.memory import dreaming as jobs, long_term, record
 from nexent.memory.dreaming import DreamingMemoryUnit, build_user_memory_summary

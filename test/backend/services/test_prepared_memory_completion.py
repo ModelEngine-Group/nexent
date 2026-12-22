@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from infrastructure.memory.extraction import FaMemoryExtractor
+from runtime.agentos.memory.extraction import FaMemoryExtractor
 from infrastructure.rdb import conversation_memory_completion as queue
-from runtime.agentos import memory_completion as completion
+from runtime.agentos.memory import completion
 from test.common.memory_trace import memory_trace
 
 JOB = queue.MemoryJob("a" * 32, queue.FINAL_ANSWER, 7, "b" * 32, 1, None)
@@ -126,8 +126,8 @@ async def test_later_publication_does_not_replace_executed_memory_policy(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("version", [0, 1])
 async def test_fa_facade_forwards_executed_version_to_backend(monkeypatch, version):
-    from contracts.agentos import AgentMemoryReceipt
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.protocol import AgentMemoryReceipt
+    from agentos.identity import ServicePrincipal
 
     store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=19, event="ADD"))
     deliver = AsyncMock()
@@ -227,7 +227,7 @@ async def test_extraction_retries_only_the_item_above_the_character_limit(retry_
     ("I plan to walk on 2026-12-18", "I plan to walk on 2026-12-19", False),
 ])
 async def test_fa_deduplication_uses_normalized_content(monkeypatch, first_content, later_content, same_fact):
-    from contracts.agentos import AgentMemoryReceipt
+    from agentos.protocol import AgentMemoryReceipt
 
     store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=19, event="ADD"))
     monkeypatch.setattr(completion, "get_memory_store_service", lambda: SimpleNamespace(store=store))

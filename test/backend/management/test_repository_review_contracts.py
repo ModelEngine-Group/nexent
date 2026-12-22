@@ -5,7 +5,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.review import ReviewDecisionRequest, ReviewListItem, ReviewListQuery, ReviewPagination
+from contracts.system.review import ReviewDecisionRequest, ReviewListItem, ReviewListQuery, ReviewPagination
 
 
 @pytest.mark.parametrize("decision", ["approve", "reject"])

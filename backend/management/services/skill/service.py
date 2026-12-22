@@ -17,16 +17,16 @@ import yaml
 from contracts.constants.environment import ROOT_DIR
 from infrastructure.knowledge_tool_parameters import knowledge_skill_tool_name, skill_knowledge_params
 from infrastructure.rdb.client import get_db_session
-from infrastructure.skill_execution import read_skill_directory
-from infrastructure.skill_local_config import overlay_skill_config_files
+from tools.skill.execution import read_skill_directory
+from tools.skill.local_config import overlay_skill_config_files
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, ResourceBindingError, SkillException
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.services.skill.local_config import SkillConfigPaths
+from tools.skill.cache import skill_yaml_cache
 from management.services.skill.official_archive import invalid_official_skill_manifest, resolve_official_skill_tool
-from management.services.skill.yaml_cache import skill_yaml_cache
 from nexent.skills import SkillManager
 from nexent.skills.skill_loader import SkillLoader
 from nexent.skills.text_codec import DecodedSkillFile, decode_skill_text
@@ -57,20 +57,12 @@ from management.services.skill.files import (
     _zip_members,
     get_skill_manager,
 )
-from management.services.skill.params import (
+from tools.skill.configuration import (
     _apply_inline_comment_to_scalar,
-    _ast_literal_eval,
     _comment_from_map_block_header,
     _comment_text_from_token,
     _commented_tree_to_plain,
-    _extract_arg_from_add_argument,
-    _find_zip_member_config_yaml,
-    _find_zip_member_schema_yaml,
     _flatten_ca_comment_to_text,
-    _get_skill_inputs_from_code,
-    _get_skill_inputs_from_zip,
-    _get_type_name,
-    _is_add_argument_call,
     _is_before_next_sibling_comment_token,
     _params_dict_to_storable,
     _parse_skill_params_from_config_bytes,
@@ -78,25 +70,33 @@ from management.services.skill.params import (
     _parse_yaml_fallback_pyyaml,
     _parse_yaml_ruamel_plain,
     _parse_yaml_with_ruamel_merge_eol_comments,
-    _read_params_from_zip_config_yaml,
-    _read_schema_yaml_from_zip,
     _ruamel_tree_to_plain,
     _tooltip_for_commented_map_key,
     _tooltip_for_commented_seq_index,
     _tuple_slot2,
 )
-from management.db.repository_transactions import repository_unit_of_work
+from management.services.skill.params import (
+    _ast_literal_eval,
+    _extract_arg_from_add_argument,
+    _find_zip_member_config_yaml,
+    _find_zip_member_schema_yaml,
+    _get_skill_inputs_from_code,
+    _get_skill_inputs_from_zip,
+    _get_type_name,
+    _is_add_argument_call,
+    _read_params_from_zip_config_yaml,
+    _read_schema_yaml_from_zip,
+)
+from management.db.repository.transactions import repository_unit_of_work
 from management.services.skill.permission import (
     _apply_default_skill_permission_fields,
     _can_edit_skill,
     _can_manage_skill_access,
     _get_user_role,
     _has_skill_access_changes,
-    _to_group_id_set,
     _validate_skill_access_update,
-    can_view_skill,
-    resolve_skill_permission,
 )
+from permission.authorization.workbench_skills import _to_group_id_set, can_view_skill, resolve_skill_permission
 
 __all__ = (
     "UnsupportedSkillFilePreview",
@@ -692,7 +692,7 @@ class SkillService(SkillArchiveOperations):
             raise
         if source_repository_id is not None:
             from sqlalchemy import select
-            from management.db.skill.models import SkillRepository
+            from infrastructure.rdb.skill_execution_records import SkillRepository
             from management.db.skill.catalog import increment_skill_repository_downloads
 
             try:
@@ -1400,19 +1400,3 @@ class SkillService(SkillArchiveOperations):
 
 
 # ============== Skill List Initialization ==============
-
-from management.services.skill.transfer import (
-    get_official_skills_with_status as get_official_skills_with_status,
-)
-from management.services.skill.transfer import (
-    init_skill_list_for_tenant as init_skill_list_for_tenant,
-)
-from management.services.skill.transfer import (
-    install_skills_for_tenant as install_skills_for_tenant,
-)
-from management.services.skill.transfer import (
-    install_skills_from_zip_for_tenant as install_skills_from_zip_for_tenant,
-)
-from management.services.skill.transfer import (
-    update_skill_list as update_skill_list,
-)

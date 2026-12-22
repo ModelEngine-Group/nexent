@@ -15,12 +15,13 @@ from pydantic import ValidationError
 from redis.exceptions import RedisError
 from starlette.requests import ClientDisconnect
 
-from contracts.agentos import PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
+from agentos.protocol import PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-from infrastructure.agent_output.agentos_events import present_ephemeral_stream
-from infrastructure.agentos_identity import ServicePrincipal
+from web.server.agentos_events import present_ephemeral_stream
+from agentos.identity import ServicePrincipal
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import ephemeral, prepared_evaluation
+from runtime.agentos.lifecycle import ephemeral
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32

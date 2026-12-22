@@ -5,23 +5,25 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.tool import ToolParamsRequest
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
+from agentos.settings import ToolParamsRequest
 from contracts.errors.exceptions import ValidationError
 from management.services.knowledge_base.scope import (
     ResolvedKnowledgeScope,
-    STATIC_SCOPE_PATTERN,
-    _merge_tool_params,
-    _parse_list,
-    _resolve_aidp_override,
     _resolve_local_override,
-    _tool_default,
     _walk_agent_tree,
-    build_runtime_knowledge_resources,
     get_agent_knowledge_capabilities,
     resolve_root_version,
     resolve_knowledge_scope,
     resolve_executable_knowledge_scope,
+)
+from permission.authorization.knowledge_scope import (
+    STATIC_SCOPE_PATTERN,
+    _merge_tool_params,
+    _parse_list,
+    _resolve_aidp_override,
+    _tool_default,
+    build_runtime_knowledge_resources,
 )
 
 
@@ -489,7 +491,7 @@ def test_runtime_resources_only_describe_effective_source():
 
 @pytest.mark.parametrize("legacy", [None, {}, {"top_k": 0}, {"top_k": 99}, {"api_key": "unused"}])
 def test_retired_retrieval_config_is_not_part_of_knowledge_scope(legacy):
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     raw = {"local": {"mode": "override", "knowledge_ids": ["12"]},
            "aidp": {"mode": "disabled"}, "retrieval_config": legacy}
@@ -504,7 +506,7 @@ def test_retired_retrieval_config_is_not_part_of_knowledge_scope(legacy):
 
 
 def test_runtime_local_scope_rejects_ambiguous_index_names(mocker):
-    from infrastructure import agent_knowledge_scope as runtime_scope
+    from permission.authorization import knowledge_scope as runtime_scope
 
     read = mocker.patch.object(runtime_scope, "read_knowledge_search_records", return_value=[
         {"index_name": "duplicate", "tenant_id": "tenant"},
@@ -521,7 +523,7 @@ def test_runtime_local_scope_rejects_ambiguous_index_names(mocker):
 
 
 def test_runtime_scope_clears_aidp_list_when_catalog_is_unavailable(mocker):
-    from infrastructure import agent_knowledge_scope as runtime_scope
+    from permission.authorization import knowledge_scope as runtime_scope
 
     unavailable = mocker.Mock(side_effect=OSError("catalog unavailable"))
     scope = ConversationKnowledgeScopeRequest.model_validate({

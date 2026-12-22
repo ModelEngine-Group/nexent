@@ -16,7 +16,7 @@ case:
     configuration: Synthetic saved profile and key; owned stalled HTTP server; disconnect, checker error and caller cancellation variants.
   steps:
   - order: 1
-    action: Start validation through the actual probe and shared HTTP transport; wait until the provider has received its request, then disconnect or raise in the disconnect checker or cancel the caller.
+    action: Start validation through signed AgentOS and the Runtime HTTP probe; wait until the provider has received its request, then disconnect or raise in the disconnect checker or cancel the caller.
     expected: The expected cancellation or checker error propagates and the child probe is awaited.
   - order: 2
     action: Inspect connectivity writes, concurrency ownership and child tasks; release and close the owned provider and join its thread.

@@ -23,8 +23,8 @@ from shared.trajectory_exchange import Catalog, http_app
 from shared.trajectory_otlp import archived_requests, indexed_spans, portable_protobuf, telemetry_receiver
 
 import nexent.core.tools as tools
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import CaptureIdentity, RunWriter, TrajectoryFileStore
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import CaptureIdentity, RunWriter, TrajectoryFileStore
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.orchestration.entry import agent_run
@@ -35,7 +35,7 @@ from nexent.monitor import (
     AgentRunMetadata, MonitoringConfig, agent_monitoring_context, get_agent_monitoring_context, get_monitoring_manager,
 )
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 pytestmark = [pytest.mark.case_id("CHAT-TRAJECTORY-JIUWEN-IO-D3-001"), pytest.mark.stage("D3")]
 CONVERSATION = "/trajectory/conversations/123"

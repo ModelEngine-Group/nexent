@@ -9,18 +9,18 @@ from fastapi import HTTPException
 from sqlalchemy import JSON, MetaData, create_engine, insert, select, text, update
 from sqlalchemy.orm import Session
 
-from contracts.agentos import AgentRunReference, EvaluationSkillTool
+from agentos.protocol import AgentRunReference, EvaluationSkillTool
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import workbench_skill_records
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
-from infrastructure.skill_execution import capture_skill_files
+from tools.skill.execution import capture_skill_files
 from management.services.agent import workbench
-from infrastructure.agent_snapshot import _export_resource
+from tools.snapshot.compiler import _export_resource
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
-from runtime.agentos import prepared_evaluation, prepared_skills
+from runtime.agentos.prepared import evaluation as prepared_evaluation, skills as prepared_skills
 
 
 pytestmark = [pytest.mark.case_id("WB-CONTROLS-D3-001"), pytest.mark.stage("D3")]

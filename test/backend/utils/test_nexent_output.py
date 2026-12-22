@@ -4,12 +4,12 @@
 import json
 
 import pytest
-from management.services.conversation.nexent_output import (
+from nexent.core.agents.output.stream_adapter import (
     NexentOutputAdapter,
     NexentSSEAdapter,
     adapt_nexent_stream,
-    normalize_nexent_history,
 )
+from management.services.conversation.history_projection import normalize_nexent_history
 
 
 def event(kind, sequence, **fields):

@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from infrastructure import nl2agent_resource_flow as shared_flow
-from infrastructure import nl2agent_semantic_retrieval as retrieval
-from services.nl2agent_state_service import ResourceScope
+from tools.nl2agent.resources import flow as shared_flow
+from runtime.model import resource_embeddings
+from tools.nl2agent.resources import semantic_retrieval as retrieval
+from infrastructure.redis.nl2agent_state import ResourceScope
 
 
 def resource(index, name=None):
@@ -20,20 +21,25 @@ def resource(index, name=None):
             "resource_type": "tool", "source": "LOCAL_TOOL", "config": [{"value": "secret"}]}
 
 
+@pytest.mark.parametrize("size,expected", [(0, 0), (2, 2), (5, 3), (80, 3), (1000, 3)])
+def test_candidate_budget(size, expected):
+    assert retrieval.candidate_budget(size) == expected
+
+
 async def test_es_ranking_threshold_excludes_names_and_caps_ties(environment):
     _, adapter, _ = environment
     adapter.get_embeddings.side_effect = lambda inputs, **kw: [
         [-1., 0.] if text.startswith("deepseek_search\n") else [1., 0.] for text in inputs]
     catalog = [resource(i) for i in range(80)]
     catalog[-1] = resource(79, "deepseek_search")
-    model = await retrieval.resolve_model("tenant")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
     result = await retrieval.retrieve("tenant", model, {"r1": "Use deepseek_search"}, catalog, [], None)
     ranked = result["r1"]["installed"]
     assert len(ranked) == 3
     assert "tool:79" not in [row[1]["candidate_ref"] for row in ranked]
     assert ranked[0][1]["candidate_ref"] == "tool:0"
     assert len({row[1]["candidate_ref"] for row in ranked}) == 3
-    from infrastructure.nl2agent_resource_flow import _candidate
+    from tools.nl2agent.resources.flow import _candidate
     assert _candidate(catalog[-1], -1.0)["retrieval_score"] == 0.0
 
 
@@ -81,20 +87,38 @@ def environment(mocker):
     mocker.patch.object(retrieval, "get_bound_model", return_value=config)
     adapter = MagicMock()
     adapter.get_embeddings.side_effect = lambda inputs, **kw: [[1.0, 0.0] for _ in inputs]
-    mocker.patch.object(retrieval, "create_embedding_model", return_value=adapter)
+    mocker.patch.object(resource_embeddings, "create_embedding_model", return_value=adapter)
     return config, adapter, cache
+
+
+async def test_cache_reuses_resources_but_query_is_fresh(environment):
+    config, adapter, cache = environment
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    catalog = [resource(1)]
+    result = await retrieval.retrieve("tenant", model, {"r1": "联网搜索"}, catalog, [], None)
+    assert result["r1"]["installed"][0][1]["name"] == "tool_1"
+    first = adapter.get_embeddings.call_count
+    await retrieval.retrieve("tenant", model, {"r1": "联网搜索"}, catalog, [], None)
+    assert adapter.get_embeddings.call_count == first + 1
+    assert all("secret" not in json.dumps(call.args) for call in adapter.get_embeddings.call_args_list)
+    assert len(cache) == 1
+    catalog[0]["description"] = "Changed capability"
+    await retrieval.retrieve("tenant", model, {"r1": "联网搜索"}, catalog, [], None)
+    assert len(cache) == 1
+    await retrieval.retrieve("other-tenant", model, {"r1": "联网搜索"}, catalog, [], None)
+    assert len(cache) == 2
 
 
 async def test_no_model_does_not_build_adapter(environment, mocker):
     mocker.patch.object(retrieval, "get_bound_model", return_value={})
-    builder = mocker.patch.object(retrieval, "create_embedding_model")
-    assert await retrieval.resolve_model("tenant") is None
+    builder = mocker.patch.object(resource_embeddings, "create_embedding_model")
+    assert await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model) is None
     builder.assert_not_called()
 
 
 async def test_provider_error_is_not_silently_empty(environment):
     _, adapter, _ = environment
-    model = await retrieval.resolve_model("tenant")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
     adapter.get_embeddings.side_effect = TimeoutError("private endpoint")
     with pytest.raises(TimeoutError):
         await retrieval.retrieve("tenant", model, {"r1": "联网搜索"}, [resource(1)], [], None)
@@ -116,9 +140,20 @@ def test_progress_is_scoped_bounded_and_safe(mocker):
     assert read_progress(scope, 1) == []
 
 
+async def test_model_change_invalidates_same_dimension_cache(environment):
+    config, adapter, cache = environment
+    first = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    await retrieval.retrieve("tenant", first, {"r1": "search"}, [resource(1)], [], None)
+    config["model_name"] = "different-model-same-dimension"
+    second = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    assert first[1] != second[1]
+    await retrieval.retrieve("tenant", second, {"r1": "search"}, [resource(1)], [], None)
+    assert len(cache) == 2 and adapter.get_embeddings.call_count == 4
+
+
 @pytest.fixture
 def workflow(mocker):
-    from services import nl2agent_resource_flow as flow
+    from management.services.agent.nl2agent import resource_flow as flow
     state = {}
     scope = ResourceScope("tenant", "user", 1, "2", "run")
     async def update(_scope, change):
@@ -135,7 +170,7 @@ def workflow(mocker):
 
 
 async def test_hybrid_union_is_not_truncated_after_each_route(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
     candidates = [(0.8, resource(i)) for i in range(6)]
@@ -153,7 +188,7 @@ async def test_hybrid_union_is_not_truncated_after_each_route(workflow, mocker):
 
 
 async def test_embedding_failure_resumes_text_without_retrying_embedding(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     resolver = mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
     provider = mocker.patch.object(shared_flow.semantic, "retrieve", side_effect=TimeoutError("private"))
@@ -176,7 +211,7 @@ def test_name_fragment_does_not_bypass_threshold(workflow, mocker):
 
 
 async def test_hybrid_deduplicates_without_comparing_scores(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=object())
     mocker.patch.object(shared_flow, "_rank", side_effect=lambda *a, **kw: [shared_flow._candidate(resource(1), .51)] if a[2] else [])
@@ -190,7 +225,7 @@ async def test_hybrid_deduplicates_without_comparing_scores(workflow, mocker):
 
 
 async def test_no_model_flow_never_calls_vector_path(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     mocker.patch.object(shared_flow.semantic, "resolve_model", return_value=None)
     provider = mocker.patch.object(shared_flow.semantic, "retrieve")
@@ -205,7 +240,7 @@ async def test_no_model_flow_never_calls_vector_path(workflow, mocker):
 
 
 async def test_resolution_error_does_not_claim_configured_semantic_failure(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
     flow, state, scope = workflow
     mocker.patch.object(shared_flow.semantic, "resolve_model", side_effect=RuntimeError("model config unreadable"))
     provider = mocker.patch.object(shared_flow.semantic, "retrieve")
@@ -216,10 +251,99 @@ async def test_resolution_error_does_not_claim_configured_semantic_failure(workf
     assert state["requirements"]["r1"]["retrieval_method"] == "text"
 
 
+async def test_irrelevant_changes_reuse_documents_without_rewriting(environment):
+    config, adapter, cache = environment
+    catalog = [resource(1), resource(2)]
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    await retrieval.retrieve("tenant", model, {"r1": "search"}, catalog, [], None)
+    previous = dict(cache)
+    config.update(api_key="rotated", display_name="renamed", update_time="later", chunk_batch=2)
+    catalog[0].update(config=[{"value": "new private value"}], update_time="later")
+    changed_model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    assert changed_model[1] == model[1]
+    await retrieval.retrieve("tenant", changed_model, {"r1": "search"}, catalog, [], None)
+    assert adapter.get_embeddings.call_count == 3
+    assert cache == previous
+    catalog[0]["description"] = "Changed capability"
+    await retrieval.retrieve("tenant", changed_model, {"r1": "search"}, catalog, [], None)
+    assert adapter.get_embeddings.call_args.args[0] == [retrieval._text(catalog[0])]
+    assert len(cache) == 2 and cache != previous
+
+
+@pytest.mark.parametrize("field,value", [("model_id", 8), ("model_name", "new"),
+    ("base_url", "http://new-provider"), ("embedding_dim", 3), ("model_factory", "new-vendor")])
+async def test_embedding_identity_fields_change_fingerprint(environment, field, value):
+    config, _, _ = environment
+    first = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    config[field] = value
+    second = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    assert first[1] != second[1]
+
+
+@pytest.mark.parametrize("value", [{}, {"resource_revision": "old"}])
+async def test_missing_or_outdated_document_rebuilt(environment, value):
+    _, adapter, cache = environment
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(1)], [], None)
+    key = next(iter(cache))
+    cache[key] = value
+    await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(1)], [], None)
+    assert adapter.get_embeddings.call_count == 4
+    assert cache[key]["embedding"] == [1, 0]
+
+
+async def test_same_request_queries_deduplicated_and_transport_bounded(environment):
+    _, adapter, _ = environment
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    result = await retrieval.retrieve("tenant", model, {"r1": "search", "r2": "search"},
+                                      [resource(i) for i in range(17)], [], None)
+    assert all(len(c.args[0]) <= 8 for c in adapter.get_embeddings.call_args_list)
+    assert adapter.get_embeddings.call_args_list[0].args[0] == ["search"]
+    assert result["r1"] == result["r2"]
+
+
+async def test_duplicate_queries_share_actual_searches_and_one_preparation(environment, mocker):
+    _, adapter, _ = environment
+    clients = []
+    original = retrieval.AsyncResourceSearch.side_effect
+
+    def observed(*args):
+        client = original(*args)
+        clients.append(client)
+        return client
+
+    retrieval.AsyncResourceSearch.side_effect = observed
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    results = await retrieval.retrieve("tenant", model,
+        {"a": "search", "b": "search", "c": "search"}, [resource(1)], [], None)
+    assert results["a"] == results["b"] == results["c"]
+    assert retrieval.ResourceIndex.call_count == 1
+    assert len(clients) == 1 and clients[0].search_chunk.await_count == 1
+    assert adapter.get_embeddings.call_args_list[0].args[0] == ["search"]
+    clients[0].__aexit__.assert_awaited_once()
+
+
+async def test_search_chunks_preserve_global_top3_and_threshold(environment, mocker):
+    _, adapter, _ = environment
+    adapter.get_embeddings.side_effect = lambda texts, **kw: [
+        [-1., 0.] if text.startswith("deepseek_search\n") else [1., 0.] for text in texts]
+    mocker.patch.object(retrieval, "FILTER_BATCH_SIZE", 3)
+    catalog = [resource(i) for i in range(80)]
+    catalog[-1] = resource(79, "deepseek_search")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    result = await retrieval.retrieve("tenant", model,
+        {"a": "Use deepseek_search", "b": "Use deepseek_search"}, catalog, [], None)
+    selected = result["a"]["installed"]
+    assert result["a"] == result["b"]
+    assert len(selected) == 3
+    assert [row[1]["candidate_ref"] for row in selected] == sorted(
+        row["candidate_ref"] for row in catalog[:-1])[:3]
+
+
 async def test_empty_authorized_catalog_does_not_open_index_or_embed(environment, mocker):
     _, adapter, _ = environment
     index = mocker.patch.object(retrieval, "ResourceIndex")
-    model = await retrieval.resolve_model("tenant")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
     assert await retrieval.retrieve("tenant", model, {"r1": "search"}, [], [], None) == {
         "r1": {"installed": [], "installable": []}}
     index.assert_not_called()
@@ -235,7 +359,7 @@ async def test_budget_prevents_later_batches_but_retains_completed_cache(environ
             clock[0] += 45
         return [[1., 0.] for _ in inputs]
     adapter.get_embeddings.side_effect = slow
-    model = await retrieval.resolve_model("tenant")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
     with pytest.raises(TimeoutError):
         await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(i) for i in range(17)], [], None)
     assert adapter.get_embeddings.call_count == 4
@@ -243,8 +367,34 @@ async def test_budget_prevents_later_batches_but_retains_completed_cache(environ
     retrieval.AsyncResourceSearch.assert_not_called()
 
 
+async def test_cold_initialization_has_independent_search_budget(environment, mocker):
+    _, adapter, cache = environment
+    clock = [0.0]
+    mocker.patch.object(retrieval, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    budgets = []
+    def embed(inputs, **kwargs):
+        budgets.append(kwargs["timeout"])
+        if inputs != ["search"]:
+            clock[0] += 4
+        return [[1., 0.] for _ in inputs]
+    adapter.get_embeddings.side_effect = embed
+    original = retrieval.AsyncResourceSearch.side_effect
+    search_budgets = []
+    def observe_search(*args):
+        search_budgets.append(args[-1]())
+        return original(*args)
+    retrieval.AsyncResourceSearch.side_effect = observe_search
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    result = await retrieval.retrieve("tenant", model, {"r1": "search"},
+                                      [resource(i) for i in range(17)], [], None)
+    assert clock[0] == 12 and len(cache) == 17
+    assert result["r1"]["installed"]
+    assert budgets == [120, 120, 116, 112]
+    assert search_budgets == [10]
+
+
 async def test_search_outer_timeout_closes_client_and_identifies_phase(environment, mocker):
-    model = await retrieval.resolve_model("tenant")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
     original = retrieval.AsyncResourceSearch.side_effect
     clients = []
     async def stalled(*args):
@@ -261,6 +411,38 @@ async def test_search_outer_timeout_closes_client_and_identifies_phase(environme
     assert caught.value.phase == "search"
     assert caught.value.threshold_seconds == .02
     clients[0].__aexit__.assert_awaited_once()
+
+
+async def test_outer_deadline_stops_worker_and_cancellation_propagates(mocker):
+    captured = []
+    async def waiting(*args, **kwargs):
+        captured.append(args[-1])
+        await asyncio.Event().wait()
+    mocker.patch.object(retrieval, "run_blocking", side_effect=waiting)
+    mocker.patch.object(retrieval, "PREPARATION_TIMEOUT", 0.02, create=True)
+    with pytest.raises(TimeoutError) as caught:
+        await retrieval.retrieve("tenant", object(), {"r1": "search"}, [], [], None)
+    assert caught.value.phase == "preparation"
+    assert caught.value.threshold_seconds == .02
+    assert captured[-1].is_set()
+    task = asyncio.create_task(retrieval.retrieve("tenant", object(), {"r1": "search"}, [], [], None))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert captured[-1].is_set()
+
+
+async def test_index_error_propagates_for_authorized_lexical_fallback(environment, mocker):
+    _, adapter, _ = environment
+    mocker.patch.object(retrieval, "ResourceIndex", side_effect=TimeoutError("index unavailable"))
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    with pytest.raises(TimeoutError) as caught:
+        await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(1)], [], None)
+    assert caught.value.phase == "preparation"
+    assert str(caught.value.__cause__) == "index unavailable"
+    assert adapter.get_embeddings.call_count == 1
 
 
 @pytest.mark.parametrize("reason", ["capacity", "queue_timeout"])
@@ -281,7 +463,7 @@ async def test_managed_preparation_rejection_does_not_start_search(mocker, reaso
 
 async def test_removed_resource_is_not_reintroduced_by_cache(environment):
     _, adapter, _ = environment
-    model = await retrieval.resolve_model("tenant")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
     await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(1), resource(2)], [], None)
     result = await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(2)], [], None)
     assert [r[1]["candidate_ref"] for r in result["r1"]["installed"]] == ["tool:2"]
@@ -289,8 +471,8 @@ async def test_removed_resource_is_not_reintroduced_by_cache(environment):
 
 
 async def test_candidate_revoked_during_es_search_is_not_disclosed(workflow, mocker):
-    from contracts.nl2agent_resources import RequirementDiscoveryInput
-    from services.nl2agent_state_service import ResourceStateError
+    from contracts.nl2agent.resources import RequirementDiscoveryInput
+    from infrastructure.redis.nl2agent_state import ResourceStateError
     flow, state, scope = workflow
     initial = [resource(1)]
     mocker.patch.object(flow.legacy, "_load_installed_resource_catalog", side_effect=[initial, []])
@@ -301,3 +483,13 @@ async def test_candidate_revoked_during_es_search_is_not_disclosed(workflow, moc
         await flow.discover(scope, [RequirementDiscoveryInput(
             query="search", search_queries={"zh": "搜索", "en": "search"})], "recommend")
     assert "installed" not in state["requirements"]["r1"]
+
+
+async def test_adapter_and_fingerprint_use_one_configuration_snapshot(environment):
+    config, _, _ = environment
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
+    supplied = resource_embeddings.create_embedding_model.call_args.args[0]
+    assert supplied == config and supplied is not config
+    config["model_name"] = "changed-after-resolution"
+    assert supplied["model_name"] == "embedding"
+    assert model[1] != (await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model))[1]

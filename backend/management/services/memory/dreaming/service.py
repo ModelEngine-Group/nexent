@@ -21,7 +21,7 @@ from contracts.constants.environment import (
     MIN_UNIQUE_QUERIES,
     RECENCY_HALF_LIFE_DAYS,
 )
-from infrastructure.memory.telemetry import (
+from plugins.memory.telemetry import (
     TRACE_DETAIL_LIMIT, TRACE_PAYLOAD_ITEMS, memory_facts, memory_payload, memory_payload_enabled, memory_sample, memory_span, memory_text,
 )
 from infrastructure.rdb.client import bound_ambient_session, get_db_session

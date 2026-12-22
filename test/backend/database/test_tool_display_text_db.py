@@ -264,7 +264,7 @@ def _migration_seed_pairs():
 
 def test_migration_seeds_cover_all_builtin_and_system_managed_tools():
     from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
-    from infrastructure.local_tool_catalog import get_local_tools_classes
+    from tools.local.catalog import get_local_tools_classes
 
     required_names = {getattr(cls, "name") for cls in get_local_tools_classes()}
     required_names |= set(SYSTEM_MANAGED_TOOL_NAMES)

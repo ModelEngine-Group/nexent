@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi import HTTPException
 
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,

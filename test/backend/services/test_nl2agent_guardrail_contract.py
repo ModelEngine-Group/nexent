@@ -9,10 +9,10 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from contracts.nl2agent_configuration import GuardrailPatch
-from contracts.tag import AuthenticatedCaller
-from services import nl2agent_configuration as service
-from management.services.agent.nl2agent_tools import SAVE_CONFIGURATION_DESCRIPTION
+from contracts.nl2agent.configuration import GuardrailPatch
+from contracts.system.tag import AuthenticatedCaller
+from management.services.agent.nl2agent import configuration as service
+from management.services.agent.nl2agent.tools import SAVE_CONFIGURATION_DESCRIPTION
 
 
 @pytest.mark.parametrize("severity", ["block", "mask", "pass"])

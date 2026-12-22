@@ -6,9 +6,9 @@ from io import BytesIO
 import pytest
 from openpyxl import Workbook, load_workbook
 
-from management.services.permission.identity.user_import import _choices
-from management.services.permission.identity.user_import_cache import ImportBatchError, ImportCache
-from management.services.permission.identity.user_import_workbook import (
+from management.services.identity.user_import import _choices
+from management.services.identity.user_import_cache import ImportBatchError, ImportCache
+from management.services.identity.user_import_workbook import (
     INPUT_HEADERS, ImportRow, ImportWorkbookError, read_import_workbook, write_import_template, write_workbook,
 )
 

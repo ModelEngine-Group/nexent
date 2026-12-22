@@ -22,8 +22,8 @@ from management.db.models import (
     MemoryUserConfig,
 )
 from nexent.scheduler import ScheduleMode, ScheduleRuleType
-from contracts.automation import ScheduleTrigger
-from management.services.automation.scheduler import compute_next_fire_at
+from contracts.agent.automation import ScheduleTrigger
+from tools.automation.schedule import compute_next_fire_at
 
 
 def advisory_lock_key(tenant_id: str, user_id: str, agent_id: str) -> int:

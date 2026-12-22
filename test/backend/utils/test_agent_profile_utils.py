@@ -85,6 +85,7 @@ def _install_stubs():
     agent_db.query_sub_agent_relations = MagicMock()
     agent_db.search_agent_info_by_agent_id = MagicMock()
     sys.modules["management.db.agent.repository"] = agent_db
+    sys.modules["infrastructure.rdb.agent_snapshot_records"] = agent_db
     db_pkg.agent_db = agent_db
 
     # management.db.tool.repository

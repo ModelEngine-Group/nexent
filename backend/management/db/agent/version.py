@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy import and_, or_, select, insert, update, delete, func, tuple_
 from sqlalchemy.orm import aliased
 
-from infrastructure.rdb.agent_snapshot_records import query_current_version_no as query_current_version_no
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from management.db.models import AgentInfo, ToolInstance, AgentRelation, AgentVersion, SkillInstance

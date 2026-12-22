@@ -5,7 +5,7 @@
 from copy import deepcopy
 from urllib.parse import urlsplit
 
-from infrastructure.local_tool_overrides import open_tool_overrides, seal_tool_overrides
+from tools.local.overrides import open_tool_overrides, seal_tool_overrides
 from infrastructure.shared_tool_configuration import _sensitive
 
 

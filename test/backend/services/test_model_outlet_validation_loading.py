@@ -17,7 +17,7 @@ from test.backend.services.test_model_outlet_update_service import saved_profile
 
 @pytest.fixture
 def record_lookup(monkeypatch):
-    database = ModuleType('management.db.model.repository')
+    database = ModuleType('infrastructure.rdb.model_records')
     database.get_model_by_model_id = Mock()
     monkeypatch.setitem(sys.modules, database.__name__, database)
     return database.get_model_by_model_id

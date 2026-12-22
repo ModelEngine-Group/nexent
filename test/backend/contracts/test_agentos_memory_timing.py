@@ -8,7 +8,7 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from contracts.agentos import RunInput
+from agentos.protocol import RunInput
 
 
 def test_original_memory_turn_time_keeps_its_offset_across_runtime_ingress():

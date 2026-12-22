@@ -28,13 +28,13 @@ from nexent.monitor import (
     set_monitoring_operation,
 )
 from management.thread_management import config_thread_manager
-from management.services.model.names import (
+from contracts.model.names import (
     get_model_name_from_config,
 )
 from management.services.configuration.tenant.settings import (
     tenant_config_manager,
 )
-from management.services.monitor.identity import resolve_monitoring_user_email
+from management.services.monitoring.identity import resolve_monitoring_user_email
 
 from .service import is_oversized_evidence
 

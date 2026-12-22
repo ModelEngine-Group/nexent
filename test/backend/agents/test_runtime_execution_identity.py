@@ -5,8 +5,8 @@
 from types import SimpleNamespace
 
 import pytest
-from runtime.identity import ensure_request_run_id, resolve_execution_run_id
-from infrastructure.workspace_paths import create_run_workspace
+from runtime.execution.identity import ensure_request_run_id, resolve_execution_run_id
+from runtime.execution.workspace_paths import create_run_workspace
 
 
 def test_request_identity_is_stable_and_separate_from_public_identifiers():
@@ -35,7 +35,8 @@ def test_untrusted_or_invalid_identity_is_rejected(value):
 
 def test_distributed_identity_helpers_forward_only_server_owned_reference(monkeypatch):
     from unittest.mock import Mock
-    from runtime import identity, sandbox_runtime
+    from runtime.execution import identity
+    from runtime.sandbox import ownership as sandbox_runtime
 
     request = SimpleNamespace(conversation_id=7, _runtime_run_reference=SimpleNamespace(conversation_id='trial:owned'))
     assert identity.execution_conversation_id(request) == 'trial:owned'
@@ -56,7 +57,7 @@ async def test_cancelled_admission_cleans_up_late_exact_reservation(monkeypatch,
     import asyncio
     from concurrent.futures import Future
     from unittest.mock import Mock
-    from runtime import identity, thread_management
+    from runtime.execution import identity, threads as thread_management
 
     future = Future()
     manager, thread_manager = Mock(), Mock()
@@ -85,7 +86,7 @@ async def test_cancelled_admission_cleans_up_late_exact_reservation(monkeypatch,
 async def test_coordination_calls_use_control_lane_and_preserve_local_execution(monkeypatch):
     from unittest.mock import AsyncMock, Mock
     import nexent.core.concurrency as concurrency
-    from runtime import identity
+    from runtime.execution import identity
 
     manager = Mock()
     assert await identity.reserve_runtime_run(manager, 7, 'user') is manager.reserve_agent_run.return_value
@@ -106,7 +107,7 @@ async def test_cancelled_journal_call_settles_before_reservation_release(monkeyp
     from concurrent.futures import Future
 
     import nexent.core.concurrency as concurrency
-    from runtime import identity
+    from runtime.execution import identity
 
     started, released = asyncio.Event(), asyncio.Event()
     worker = Future()

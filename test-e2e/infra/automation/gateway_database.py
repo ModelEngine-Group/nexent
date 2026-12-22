@@ -14,8 +14,9 @@ from sqlalchemy.engine import make_url
 
 @contextmanager
 def isolated_identity_database(admin_dsn):
-    from management.db.base import TableBase
-    from management.db.identity.models import UserAccount, UserTenant, UserTokenInfo, UserCasSession
+    from infrastructure.rdb.base import TableBase
+    from infrastructure.rdb.account_record import UserAccount, UserTenant
+    from infrastructure.rdb.credential_records import UserTokenInfo, UserCasSession
 
     url = make_url(admin_dsn)
     if url.host not in {"localhost", "127.0.0.1", "::1"}:

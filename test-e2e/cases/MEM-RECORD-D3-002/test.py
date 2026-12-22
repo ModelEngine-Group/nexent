@@ -16,7 +16,7 @@ from shared.postgres import apply_product_postgres_env
 apply_product_postgres_env()
 
 from contracts.constants.environment import ES_API_KEY, ES_HOST
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.memory_record import MemoryRecord
 from infrastructure.vdb.memory_index import MemoryIndexService
@@ -24,7 +24,7 @@ from management.services.memory.retrieval import MemoryRetrievalService
 from nexent.memory.embedding_model import EmbeddingModelInfo
 from nexent.memory.models import MemoryLayer, MemorySearchRequest
 from nexent.vector_database.elasticsearch_core import ElasticSearchCore
-from runtime.agentos import memory_preparation
+from runtime.agentos.memory import preparation as memory_preparation
 
 
 @pytest.fixture

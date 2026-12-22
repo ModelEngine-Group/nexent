@@ -6,6 +6,8 @@ The pure-kNN branch is exercised end-to-end through the retrieval service
 tests in :mod:`test_memory_retrieval_service`.
 """
 
+from infrastructure.vdb.memory_index import _memory_chunk_payload
+from infrastructure.vdb.memory_index import _safe_score_preview
 from test.common.contract_stubs import install_business_constant_stubs
 import sys
 import types
@@ -292,7 +294,7 @@ def test_memory_chunk_payload_uses_layer_specific_title_and_metadata():
         "status": "active",
         "idempotency_key": "idem-7",
     }
-    agent_chunk = memory_index_service._memory_chunk_payload(
+    agent_chunk = _memory_chunk_payload(
         agent_record, [0.1, 0.2], "memory-index"
     )
 
@@ -311,7 +313,7 @@ def test_memory_chunk_payload_uses_layer_specific_title_and_metadata():
         "idempotency_key": "idem-7",
     }
 
-    user_chunk = memory_index_service._memory_chunk_payload(
+    user_chunk = _memory_chunk_payload(
         {"memory_id": 8, "layer": "user"}, None, "memory-index"
     )
     assert user_chunk["title"] == "Long-term user memory 8"
@@ -340,11 +342,11 @@ def test_lazy_vdb_core_and_singleton_accessor(mocker):
 
 
 def test_safe_score_preview_handles_empty_none_and_invalid_responses():
-    assert memory_index_service._safe_score_preview({}) is None
-    assert memory_index_service._safe_score_preview(
+    assert _safe_score_preview({}) is None
+    assert _safe_score_preview(
         {"hits": {"hits": [{"_score": None}]}}
     ) is None
-    assert memory_index_service._safe_score_preview(
+    assert _safe_score_preview(
         {"hits": {"hits": [{"_score": 0.2}, {"_score": 0.8}]}}
     ) == {"min": 0.2, "max": 0.8}
 
@@ -352,7 +354,7 @@ def test_safe_score_preview_handles_empty_none_and_invalid_responses():
         def get(self, _key):
             raise RuntimeError("invalid response")
 
-    assert memory_index_service._safe_score_preview(BrokenResponse()) is None
+    assert _safe_score_preview(BrokenResponse()) is None
 
 
 @pytest.mark.parametrize("failure", [None, RuntimeError("index unavailable")])

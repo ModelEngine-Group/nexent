@@ -13,8 +13,8 @@ from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import AgentResume, AgentRunReference, CompatibilityConversationRun
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
+from agentos.protocol import AgentResume, AgentRunReference, CompatibilityConversationRun
 from contracts.constants import environment
 from contracts.constants.constants import DEFAULT_EN_TITLE
 from contracts.errors.codes import ErrorCode
@@ -24,12 +24,13 @@ from contracts.errors.exceptions import (
     WorkbenchConfigVersionConflict,
     WorkbenchError,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
 from infrastructure.workbench_credentials import conversation_mount_scope, protect_workbench_config
-from runtime.agentos import conversation_preparation, first_conversation
+from runtime.agentos.conversation import first_turn as first_conversation
+from runtime.agentos.conversation import preparation as conversation_preparation
 
 ACTOR = ServicePrincipal("owner", "tenant")
 KEY = "first-" + "4" * 32

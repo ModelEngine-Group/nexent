@@ -10,18 +10,18 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import inspect
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import AgentRunReference, CompatibilityConversationRun, ManagementOperation, WorkbenchSkillLookup
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
+from agentos.protocol import AgentRunReference, CompatibilityConversationRun, ManagementOperation, WorkbenchSkillLookup
+from agentos.identity import ServicePrincipal, sign_call
 from infrastructure.rdb import (
     agent_admission, conversation_admission_state, conversation_staging, first_conversation_submission,
 )
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
 from management.api.agent import workbench_callback
-from management.api.conversation import conversation_management
+from management.api.conversation import management as conversation_management
 from model_controls.runtime import runtime_fixture
-from runtime.agentos import first_conversation
+from runtime.agentos.conversation import first_turn as first_conversation
 
 SECRET = "synthetic-workbench-tavily-key"
 pytestmark = [pytest.mark.case_id("WB-SKILL-CREDENTIALS-D3-001"), pytest.mark.stage("D3")]

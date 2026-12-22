@@ -2,6 +2,7 @@
 
 """Prompt replacement requires explicit, revision-scoped consent."""
 
+from tools.nl2agent import prompt_workflow as nl2agent_prompt_workflow
 import asyncio
 from contextlib import contextmanager
 from copy import deepcopy
@@ -9,8 +10,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services import nl2agent_prompt_service as prompts
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent import prompt_service as prompts
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def fixture(mocker):
         return deepcopy(store[key.key])
 
     async def snapshot(_scope):
-        return {"prompt": draft["prompt"], "bindings": prompts.revision(facts)}
+        return {"prompt": draft["prompt"], "bindings": nl2agent_prompt_workflow.revision(facts)}
 
     def save(*, agent_id, tenant_id, user_id, value, expected):
         if draft["prompt"] != expected:
@@ -133,7 +134,7 @@ async def test_dialogue_refinement_reads_pending_text_and_retains_original_full_
     next_scope = ResourceScope("tenant", "user", 42, "7", "next-run")
     assert (await prompts.read_pending(next_scope))["proposed_prompt"] == card["proposed_prompt"]
     await prompts.refresh_basis(next_scope, {
-        "draft_fields": draft, "bound_resources": facts, "binding_revision": prompts.revision(facts),
+        "draft_fields": draft, "bound_resources": facts, "binding_revision": nl2agent_prompt_workflow.revision(facts),
     })
     newer = await prompts.propose(next_scope, "Refined full proposal")
     assert newer["card_id"] != card["card_id"]

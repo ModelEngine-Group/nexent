@@ -28,14 +28,14 @@ sys.modules.setdefault("infrastructure.rdb.model_bindings", MagicMock())
 
 sys.modules.setdefault("management.db.skill.repository", MagicMock())
 sys.modules.setdefault("management.db.knowledge_base.repository", MagicMock())
-sys.modules.setdefault("management.db.model.repository", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.model_records", MagicMock())
 sys.modules.setdefault("management.db.mcp.remote", MagicMock())
 sys.modules.setdefault("management.db.tool.repository", MagicMock())
 sys.modules.setdefault("management.db.identity.group", MagicMock())
 sys.modules.setdefault("management.db.identity.user_tenant", MagicMock())
 sys.modules.setdefault("infrastructure.rdb.client", MagicMock())
 
-_consts_model = types.ModuleType("contracts.agent")
+_consts_model = types.ModuleType("contracts.agent.requests")
 
 
 class _RepositoryImportRequirementType(str):
@@ -91,7 +91,6 @@ _consts_model.ToolSourceEnum = _ToolSourceEnum
 install_business_contract_stubs(_consts_model)
 
 # Keep model availability real while isolating adapter construction and config.
-sys.modules.setdefault("management.services.model.adapter", MagicMock())
 sys.modules.setdefault("management.services.configuration.tenant.settings", MagicMock())
 
 from management.services.repository import precheck as precheck_service

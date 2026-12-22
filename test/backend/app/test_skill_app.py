@@ -5,7 +5,7 @@ Unit tests for management.api.skill.skill module.
 """
 from test.common.contract_stubs import install_shared_contract_stub
 from test.common.contract_stubs import install_business_constant_stubs, install_business_contract_stubs
-from contracts import skill as skill_app_management_skill_skill_skill
+from contracts.agent import skill as skill_app_management_skill_skill_skill
 # Resolve ownership exceptions before this endpoint suite replaces environment modules.
 from contracts.errors.exceptions import AgentRunAlreadyActiveError  # noqa: F401
 import sys
@@ -115,7 +115,7 @@ nexent_skills_mock.SkillManager = MockSkillManager
 # Mock consts
 consts_mock = types.ModuleType('consts')
 consts_exceptions_mock = types.ModuleType('contracts.errors.exceptions')
-consts_model_mock = types.ModuleType('contracts.agent')
+consts_model_mock = types.ModuleType('contracts.agent.requests')
 consts_const_mock = types.ModuleType('contracts.constants.environment')
 consts_agent_mock = types.ModuleType('contracts.constants.constants')
 consts_agent_mock.SAFE_AGENT_STREAM_ERROR_MESSAGE = "Agent execution failed. Please try again later."
@@ -132,17 +132,15 @@ consts_const_mock.STREAMABLE_CONTENT_TYPES = frozenset(["text/event-stream"])
 
 # Keep permission dependencies inert in endpoint tests that exercise legacy
 # authentication and stream behavior rather than RBAC itself.
-permissions_mock = types.ModuleType("permissions")
-permissions_depends_mock = types.ModuleType("permissions.depends")
-permissions_models_mock = types.ModuleType("permissions.models")
-permissions_resource_access_mock = types.ModuleType("permissions.resource_access")
+permissions_depends_mock = types.ModuleType("permission.authorization.dependencies")
+permissions_models_mock = types.ModuleType("permission.authorization.models")
+permissions_resource_access_mock = types.ModuleType("permission.resources.access")
 permissions_resource_access_mock.resource_read_tenant = lambda request, *, shared=False: None
 permissions_depends_mock.require = lambda _permission: (lambda: None)
 permissions_models_mock.CurrentUser = object
-sys.modules["permissions"] = permissions_mock
-sys.modules["permissions.depends"] = permissions_depends_mock
-sys.modules["permissions.models"] = permissions_models_mock
-sys.modules["permissions.resource_access"] = permissions_resource_access_mock
+sys.modules["permission.authorization.dependencies"] = permissions_depends_mock
+sys.modules["permission.authorization.models"] = permissions_models_mock
+sys.modules["permission.resources.access"] = permissions_resource_access_mock
 
 class SkillException(Exception):
     pass
@@ -200,12 +198,6 @@ class MockSkillUpdateRequest(BaseModel):
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
 
-class MockSkillResponse(BaseModel):
-    skill_id: Optional[int] = None
-    name: Optional[str] = None
-    description: Optional[str] = None
-    content: Optional[str] = None
-
 class MockNL2SkillRunRequest(BaseModel):
     query: str
     request_id: Optional[str] = None
@@ -221,7 +213,6 @@ class MockNL2SkillRunRequest(BaseModel):
 
 consts_model_mock.SkillCreateRequest = MockSkillCreateRequest
 consts_model_mock.SkillUpdateRequest = MockSkillUpdateRequest
-consts_model_mock.SkillResponse = MockSkillResponse
 consts_model_mock.NL2SkillRunRequest = MockNL2SkillRunRequest
 
 # Mock services
@@ -289,10 +280,10 @@ services_asset_owner_visibility_mock.can_view_skill = MagicMock(return_value=Tru
 # Mock utils
 utils_mock = types.ModuleType('utils')
 utils_mock.__path__ = []  # Empty __path__ to make it a namespace package
-utils_auth_utils_mock = types.ModuleType('management.services.permission.identity.session')
+utils_auth_utils_mock = types.ModuleType('permission.authentication.session')
 utils_config_utils_mock = types.ModuleType('management.services.configuration.tenant.settings')
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_auth_utils_mock
+sys.modules['permission.authentication.session'] = utils_auth_utils_mock
 sys.modules['management.services.configuration.tenant.settings'] = utils_config_utils_mock
 utils_auth_utils_mock.get_current_user_id = MagicMock(return_value=("user123", "tenant123"))
 utils_auth_utils_mock.get_current_user_info = MagicMock(return_value=("user123", "tenant123", "zh"))
@@ -301,9 +292,9 @@ utils_config_utils_mock.get_model_name_from_config = MagicMock(return_value="gpt
 # Set management.services.configuration.tenant.settings as attribute for attribute-based imports
 setattr(utils_mock, 'config_utils', utils_config_utils_mock)
 
-# Mock management.services.agent.prompt
-utils_prompt_template_utils_mock = types.ModuleType('management.services.agent.prompt')
-sys.modules['management.services.agent.prompt'] = utils_prompt_template_utils_mock
+# Mock nexent.core.agents.prompt.selection
+utils_prompt_template_utils_mock = types.ModuleType('nexent.core.agents.prompt.selection')
+sys.modules['nexent.core.agents.prompt.selection'] = utils_prompt_template_utils_mock
 utils_prompt_template_utils_mock.get_nl2skill_prompt_template = MagicMock(return_value={
     "system_prompt": "You are a skill creator",
     "user_prompt": "Create a skill"
@@ -339,11 +330,11 @@ nexent_storage_minio_config_mock.MinIOStorageConfig = MockMinIOStorageConfig
 # These patches would fail because the modules are already mocked
 
 # The HTTP suite controls orchestration; persistence is exercised in creator service UT and D5.
-creator_execution_mock = types.ModuleType("management.services.conversation.creator_execution")
+creator_execution_mock = types.ModuleType("management.services.conversation.creator.execution")
 async def start_creation_turn_boundary(request, *, stream_factory, **kwargs):
     return await stream_factory(request, None), 42
 creator_execution_mock.start_creation_turn = start_creation_turn_boundary
-sys.modules["management.services.conversation.creator_execution"] = creator_execution_mock
+sys.modules["management.services.conversation.creator.execution"] = creator_execution_mock
 
 # Now import the app module
 from management.api.skill import skill as skill_app

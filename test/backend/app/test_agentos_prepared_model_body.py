@@ -1,15 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
+from contracts.errors.exceptions import SnapshotCompilationError
 from fastapi import HTTPException
 
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure import agent_snapshot_models as model_bindings
+from tools.snapshot.model_bindings import create_model_config_from_record
+from agentos.identity import ServicePrincipal
+from tools.snapshot import models as model_bindings
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.model_service.profiles.runtime_parameters import merge_agent_parameters
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from runtime.model import parameters
 
 from test.backend.app.test_agentos_prepared_evaluation import model_record
@@ -28,13 +29,18 @@ def test_evaluation_rebuilds_only_pinned_persisted_model_parameters(mocker, chan
                         model_name=base.cite_name, tools=[])
     stub_resolved_model_catalog(mocker, row)
     model_bindings.read_agent_model_overrides.return_value = {} if change == "unpersisted" else override
-    snapshot = evaluation_snapshot.export_snapshot(
-        agent, [selected], "query", [], tenant_id="tenant-a", conversation_id=-91,
-        language="en",
-    )
+    def compile_input():
+        return evaluation_snapshot.compile_snapshot(
+            agent, [selected], "query", [], tenant_id="tenant-a", conversation_id=-91,
+            language="en",
+        )
+
     if change == "unpersisted":
-        assert snapshot is None
+        with pytest.raises(SnapshotCompilationError) as error:
+            compile_input()
+        assert error.value.stage == "model"
         return
+    snapshot = compile_input()
 
     assert snapshot.models.llm.agent_parameters == entry
     assert row["api_key"] not in snapshot.model_dump_json()
