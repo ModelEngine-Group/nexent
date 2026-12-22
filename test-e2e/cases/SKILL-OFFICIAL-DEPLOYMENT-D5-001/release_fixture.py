@@ -90,7 +90,7 @@ def seed_publication_accounts(password):
 
 def publication():
     from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
-    from management.cli.account import bootstrap_super_admin
+    from deploy.common.bootstrap.account import bootstrap_super_admin
 
     password = os.environ["OFFICIAL_REHEARSAL_ACCOUNT_PASSWORD"]
     dummy_key = os.environ["OFFICIAL_REHEARSAL_DUMMY_TOOL_KEY"]

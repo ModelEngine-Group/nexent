@@ -9,7 +9,7 @@ from types import ModuleType
 
 import pytest
 
-from management.db import repository_transactions as transactions
+from management.db.repository import transactions as transactions
 
 
 @pytest.fixture

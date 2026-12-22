@@ -11,10 +11,10 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
 from management.api.automation import agent_automation as agent_automation_app
-from backend.http.server.app_factory import create_app
+from web.server.app_factory import create_app
 from contracts.errors.exceptions import UnauthorizedError
 from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationNotFoundError
-from contracts.automation import AutomationProposalPatchRequest, AutomationTaskPatchRequest
+from contracts.agent.automation import AutomationProposalPatchRequest, AutomationTaskPatchRequest
 
 
 def _client():

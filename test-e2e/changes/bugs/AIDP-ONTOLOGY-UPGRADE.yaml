@@ -28,6 +28,7 @@ change:
     - test/backend/ext_components/aidp/test_aidp_client_helpers.py
     - test/backend/ext_components/aidp/test_aidp_ontology_routes.py
     - test/backend/app/test_agentos_prepared_shared_aidp.py
+    - test/backend/consts/test_knowledge_scope_models.py
     - test/ext_components/aidp/test_aidp_service.py
     - test/ext_components/aidp/test_aidp_mgmt_mock_server.py
     - test/sdk/test_aidp_retrieval_client.py
@@ -36,6 +37,7 @@ change:
     - Preserve top-level and nested HTTP failure messages and keep valid exports.
     - Count all matching knowledge bases before pagination and resolve 64-byte metadata names to field IDs.
     - Restore explicit trace options, preserve signed integers and reject lossy decimal and offset date filters.
+    - Keep the independent AgentOS transport and SDK aligned on 64-byte metadata names, second-level dates and numeric precision.
     - Include only selected rerank methods in fusion requests. Verify graph switches and second-precision date filters.
     reason: Exercise response decoding and SDK serialization separately from the deployed upgrade and browser checks.
   notes: Existing cases cover neighboring retrieval and knowledge views. Verify the old catalog upgrade on PostgreSQL and use focused browser and API checks for input boundaries, entity property round trips and the other UI fixes. Existing cases do not establish those checks.

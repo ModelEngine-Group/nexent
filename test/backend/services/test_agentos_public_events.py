@@ -6,13 +6,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import pytest
+from agentos.errors import ConversationRunError
 from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume, CompatibilityConversationRun
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
-from management.services.agent import agentos_events as public_events
-from management.services.agent import prepared_turn, runtime_client
+from agentos.protocol import AgentResume, CompatibilityConversationRun
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
+from management.services.agent.runtime import events as public_events
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 
 
@@ -345,8 +347,9 @@ async def test_ephemeral_frames_preserve_observers_and_only_sign_run_owned_files
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["unsupported", "unavailable"])
 async def test_a2a_surfaces_preparation_and_transport_failures(mocker, mode):
-    from contracts.agent import AgentRequest
-    from contracts.errors.exceptions import RuntimeServiceUnavailableError, ValidationError
+    from contracts.agent.requests import AgentRequest
+    from agentos.errors import RuntimeServiceUnavailableError
+    from contracts.errors.exceptions import ValidationError
     from management.services.agent.preparation import evaluation_snapshot
 
     request = AgentRequest(query="query", agent_id=7, version_no=2, is_debug=True)
@@ -369,8 +372,9 @@ async def test_a2a_surfaces_preparation_and_transport_failures(mocker, mode):
 async def test_public_debug_prepares_before_dispatching_agentos(mocker, mode):
     from fastapi import HTTPException
 
-    from contracts.agentos import CompatibilityConversationRun
-    from contracts.errors.exceptions import RuntimeServiceUnavailableError, ValidationError
+    from agentos.protocol import CompatibilityConversationRun
+    from agentos.errors import RuntimeServiceUnavailableError
+    from contracts.errors.exceptions import ValidationError
     from management.services.agent.preparation import evaluation_snapshot
 
     payload = CompatibilityConversationRun(request={"agent_id": 7, "query": "hello", "is_debug": True}, language="en")
@@ -434,8 +438,8 @@ async def test_debug_scope_does_not_mask_runtime_rejection():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("image,status", [(False, 200), (True, 200), (True, 422), (True, None)])
 async def test_workbench_debug_skill_grant_wraps_runtime_preparation(mocker, image, status):
-    from contracts.agent import WorkbenchSessionConfig
-    from contracts.errors.exceptions import RuntimeServiceUnavailableError
+    from contracts.agent.requests import WorkbenchSessionConfig
+    from agentos.errors import RuntimeServiceUnavailableError
 
     scope_calls = []
     prepare = SimpleNamespace(
@@ -495,7 +499,7 @@ async def test_disabled_workbench_is_rejected_before_runtime_dispatch(mocker, re
         resume=resume,
     )
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await runtime_client.forward_conversation_run(payload, "actor", "tenant")
 
     assert error.value.status_code == 404
@@ -511,7 +515,7 @@ async def test_invalid_cursorless_resume_is_rejected_before_runtime(mocker, conv
         request={"query": "", "conversation_id": conversation_id, "is_debug": is_debug}, resume=True,
     )
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await runtime_client.forward_conversation_run(payload, "actor", "tenant")
 
     assert (error.value.status_code, error.value.detail) == (422, {"code": "AGENTOS_INVALID_RESUME_REQUEST"})
@@ -521,11 +525,11 @@ async def test_invalid_cursorless_resume_is_rejected_before_runtime(mocker, conv
 @pytest.mark.asyncio
 @pytest.mark.parametrize("result", ["completed", "running", "missing", "wrong_run", "wrong_conversation", "no_message"])
 async def test_background_recovers_only_matching_completed_run_after_lost_response(mocker, result):
-    from contracts.agent import AgentRequest
-    from contracts.agentos import AgentRunLookup
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+    from contracts.agent.requests import AgentRequest
+    from agentos.protocol import AgentRunLookup
+    from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
     from management.db.automation import repository as runs
-    from management.services.agent import background
+    from management.services.agent.background import dispatch as background
 
     original_error = RuntimeServiceTimeoutError("lost response")
     client = mocker.patch.object(runtime_client, "_agentos_client").return_value

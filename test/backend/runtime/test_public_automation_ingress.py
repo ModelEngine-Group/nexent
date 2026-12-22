@@ -7,38 +7,36 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import (
+from contracts.agent.automation import ProjectedRun
+from agentos.protocol import (
     AgentRunReference,
     AgentStop,
     ManagementOperation,
     PreparedAgentRun,
 )
-from contracts.automation import CapabilityResolution
-from contracts.automation_ingress import (
+from contracts.agent.automation import CapabilityResolution
+from agentos.ingress.automation import (
     AutomationManualCompletion,
     AutomationManualPreparation,
     AutomationPreparedSource,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from management.api.agent import automation_ingress
-from runtime.agentos import (
-    automation_admission,
-    automation_completion,
-    automation_snapshot,
-)
-from runtime.api import agent_automation
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from management.api.agent.ingress import automation as automation_ingress
+from runtime.agentos.automation import admission as automation_admission, completion as automation_completion, snapshot as automation_snapshot
+from runtime.api.agent import automation as agent_automation
 from sqlalchemy import JSON, Integer, MetaData, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import automation_execution as store
 from infrastructure.rdb.automation_ownership import (
     AgentAutomationRun,
@@ -455,7 +453,7 @@ async def test_local_automation_projection_persists_output_before_acknowledging(
     mocker.patch.object(automation_completion, "persist_prepared_assistant_projection", side_effect=persist)
     mocker.patch.object(automation_completion, "acknowledge_projection", side_effect=ack)
     result = await automation_completion._project(reference, run, ACTOR)
-    assert result == automation_completion.ProjectedRun(44, "completed", 4)
+    assert result == ProjectedRun(44, "completed", 4)
     resume.assert_awaited_once_with(reference, ACTOR)
     assert calls == ["commit", "ack"]
 
@@ -561,7 +559,7 @@ def test_signed_automation_preparation_preserves_legacy_and_rejects_wrong_run(
     application.include_router(automation_ingress.router)
     task = {"task_id": 8, "conversation_id": 7}
     mocker.patch.object(automation_ingress.agent_automation_facade, "_get_owned_task", return_value=task)
-    lookup = mocker.patch.object(automation_ingress, "get_run", return_value=admitted)
+    lookup = mocker.patch("infrastructure.rdb.automation_execution.get_run", return_value=admitted)
     adopted = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_admitted_manual_run")
     legacy = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_manual_run",
                                  return_value=({"run_id": 99}, None, 0.0))
@@ -635,7 +633,7 @@ def test_signed_snapshot_callback_rejects_a_stale_task_revision(monkeypatch, moc
     application.include_router(automation_ingress.router)
     task = {"task_id": 8, "conversation_id": 7, "instruction": "requirements changed"}
     mocker.patch.object(automation_ingress.agent_automation_facade, "_get_owned_task", return_value=task)
-    mocker.patch.object(automation_ingress, "get_run", return_value={
+    mocker.patch("infrastructure.rdb.automation_execution.get_run", return_value={
         "trigger_type": "MANUAL", "task_id": 8, "conversation_id": 7, "user_message_id": 21,
     })
     prepare = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_admitted_manual_run")

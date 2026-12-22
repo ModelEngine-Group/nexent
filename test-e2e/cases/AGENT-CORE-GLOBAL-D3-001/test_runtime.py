@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "sdk"), str(ROOT / "backend"), str(ROOT / "test-e2e/infra/automation")]
 
 from jiuwen_bridge_runtime import run_worker, stop_infrastructure
-from management.services.agent import core_policy
-from runtime.agentos import prepared_agent_creator
+from management.services.agent.preparation import core_policy
+from runtime.agentos.prepared import agent_creator as prepared_agent_creator
 from nexent.core.agents.contracts.config import AgentConfig
 
 pytestmark = [pytest.mark.case_id("AGENT-CORE-GLOBAL-D3-001"), pytest.mark.stage("D3")]
@@ -62,7 +62,7 @@ def test_global_core_real_protocol(monkeypatch, protocol, mode):
         assert all(not request.get("tools") for request in state["requests"])
         result = next(item["content"] for item in output if item.get("type") == "final_answer")
         assert "<code>print(1)</code>" in result and '<file path="scripts/example.py">\nprint(1)\n</file>' in result
-        from management.services.skill.stream_parser import SkillStreamParser
+        from nexent.core.agents.output.skill_stream_parser import SkillStreamParser
         parser = SkillStreamParser()
         events = [event for chunk in output for event in parser.process(chunk)] + parser.flush()
         assert "<code>print(1)</code>" in "".join(event.get("content", "") for event in events if event["type"] == "skill_body")
@@ -77,7 +77,7 @@ def _assert_creator_history(monkeypatch, output):
     from sqlalchemy import update
     from starlette.responses import StreamingResponse
     from jiuwen_output_runtime import context_database
-    from contracts.agentos import PreparedSkillCreatorRun
+    from agentos.protocol import PreparedSkillCreatorRun
     from infrastructure.rdb.client import get_db_session
     from management.db.models import ConversationMessageUnit
     from management.db.conversation.repository import create_conversation, get_conversation_history
@@ -159,19 +159,20 @@ def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
     from langchain_core.tools import StructuredTool
     from starlette.responses import StreamingResponse
 
-    from contracts.agentos import PreparedAgentCreatorRun
+    from agentos.protocol import PreparedAgentCreatorRun
     from contracts.constants import environment
-    from contracts.conversation import MessageRequest
-    from infrastructure.agentos_identity import ServicePrincipal
+    from contracts.conversation.messages import MessageRequest
+    from agentos.identity import ServicePrincipal
     from infrastructure.rdb.client import get_db_session
     from management.db.models import ConversationMessageUnit
     from jiuwen_output_runtime import context_database
     from management.db.conversation.repository import create_conversation, get_conversation_history
-    from management.services.agent import creator_run, nl2agent_receipts
-    from management.services.conversation.creator_checkpoints import checkpoint_creator_stream
+    from management.services.agent.creator import run as creator_run
+    from management.services.agent.nl2agent import receipts as nl2agent_receipts
+    from management.services.conversation.creator.checkpoints import checkpoint_creator_stream
     from management.services.conversation.service import get_conversation_history_service, save_message
     from nexent.core.agents.contracts.config import ToolConfig
-    from runtime.agentos import nl2agent_draft_tools
+    from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 
     actor = ServicePrincipal("owner", "spike-tenant")
     payload = PreparedAgentCreatorRun.model_validate({

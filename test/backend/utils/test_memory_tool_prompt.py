@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from management.services.agent.prompt import (
+from nexent.core.agents.prompt.selection import (
     should_enable_memory_tool_policy,
 )
 

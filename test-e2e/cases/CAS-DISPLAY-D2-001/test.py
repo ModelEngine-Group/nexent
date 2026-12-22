@@ -16,9 +16,9 @@ from management.api.identity import group as group_app
 from management.api.identity import user as user_app
 from management.db.identity import user_tenant as user_tenant_db
 from management.db.identity import user_identity as user_identity_db
-from management.services.permission.identity import groups as group_service
-from management.services.permission.identity import display as user_identity_service
-from management.services.permission.identity import users as user_service
+from management.services.identity import groups as group_service
+from management.services.identity import display as user_identity_service
+from management.services.identity import users as user_service
 
 pytestmark = [pytest.mark.case_id("CAS-DISPLAY-D2-001"), pytest.mark.stage("D2")]
 

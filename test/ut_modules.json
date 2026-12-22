@@ -14,12 +14,7 @@
     "ops": [
       "test/backend/ops"
     ],
-    "data-process": [
-      "test/backend/data_process",
-      "test/backend/test_data_process_service_entrypoint.py"
-    ],
     "shared-backend": [
-      "test/backend/adapters",
       "test/backend/configs",
       "test/backend/configuration",
       "test/backend/consts",
@@ -78,7 +73,6 @@
       "runtime",
       "management",
       "ops",
-      "data-process",
       "shared-backend",
       "legacy-api",
       "legacy-database",
@@ -92,14 +86,6 @@
       "shared-backend",
       "legacy-api",
       "legacy-services"
-    ],
-    "backend/data_process": [
-      "data-process",
-      "management",
-      "shared-backend",
-      "legacy-api",
-      "legacy-services",
-      "sdk"
     ]
   }
 }

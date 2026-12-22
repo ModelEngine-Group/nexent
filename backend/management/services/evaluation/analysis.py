@@ -6,14 +6,14 @@ from typing import Any
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.constants.constants import MAX_FAILURE_EXAMPLES
-from contracts.evaluation import EvalPassStatus, EvalRunStatus
+from contracts.evaluation.requests import EvalPassStatus, EvalRunStatus
 from contracts.errors.exceptions import AppException
 from management.db.evaluation.runs import get_agent_evaluation, list_agent_evaluation_cases, update_agent_evaluation_analysis_report
 from management.db.evaluation.evaluator import get_evaluator
 from management.services.evaluation.common import (
     logger,
 )
-from management.clients.model import invoke_chat_prompt_in_worker
+from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from nexent.core.agents.prompt.auxiliary import AuxiliaryPrompt
 from nexent.core.agents.prompt.evaluation import (
     compose_analysis_report,

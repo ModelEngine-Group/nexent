@@ -2,8 +2,7 @@
 """Request-local knowledge tool binding for Management callers."""
 
 from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
-from infrastructure.agent_knowledge_scope import mount_knowledge_records as _mount_knowledge_records
-from infrastructure.agent_knowledge_scope import MANAGED_CLASSES as MANAGED_CLASSES
+from permission.authorization.knowledge_scope import mount_knowledge_records as _mount_knowledge_records
 from management.db.tool.repository import query_all_tools
 
 

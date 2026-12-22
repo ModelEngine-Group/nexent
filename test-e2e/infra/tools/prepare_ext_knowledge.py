@@ -76,7 +76,7 @@ def product_probes(config: dict) -> None:
                             capture_output=True, text=True, check=True, timeout=15)
     members = json.loads(result.stdout)[0].get("Containers", {})
     names = {item.get("Name") for item in members.values()}
-    targets = [name for name in ("nexent-config", "nexent-runtime", "nexent-data-process") if name in names]
+    targets = [name for name in ("nexent-management", "nexent-runtime", "nexent-data-process") if name in names]
     if not targets:
         raise AttachError("No product service is present on the configured product network")
     probe = ("import json,urllib.request; "

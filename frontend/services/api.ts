@@ -353,6 +353,7 @@ export const API_ENDPOINTS = {
     ws: `${API_BASE_URL}/voice/tts/ws`,
   },
   storage: {
+    knowledgeContent: `${API_BASE_URL}/file/knowledge/content`,
     upload: `${API_BASE_URL}/file/storage`,
     files: `${API_BASE_URL}/file/storage`,
     file: (
@@ -482,12 +483,15 @@ export const API_ENDPOINTS = {
     health: `${API_BASE_URL}/indices/health`,
     summaryFrequencyOptions: `${API_BASE_URL}/indices/summary_frequency_options`,
     indices: `${API_BASE_URL}/indices`,
+    activeDeletions: `${API_BASE_URL}/indices?deletion_status_only=true`,
     checkName: `${API_BASE_URL}/indices/check_exist`,
     boundAgents: (indexName: string) =>
       `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/bound_agents`,
     listFiles: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/files`,
     indexDetail: (indexName: string) => `${API_BASE_URL}/indices/${indexName}`,
+    deletionStatus: (indexName: string, knowledgeId: number) =>
+      `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/deletion?knowledge_id=${knowledgeId}`,
     chunks: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/chunks`,
     chunk: (indexName: string) => `${API_BASE_URL}/indices/${indexName}/chunk`,
@@ -1145,6 +1149,11 @@ export const fetchWithErrorHandling = async (
           errorMessage = errorData.detail;
         } else if (typeof errorData?.message === "string") {
           errorMessage = errorData.message;
+        } else if (typeof errorDetail?.message === "string") {
+          // Domain endpoints such as tag management wrap their conflicts as
+          // {"message": {message, details}}; without this branch the raw JSON
+          // body leaks into the toast instead of the readable text.
+          errorMessage = errorDetail.message;
         } else {
           errorMessage = errorText || errorMessage;
         }

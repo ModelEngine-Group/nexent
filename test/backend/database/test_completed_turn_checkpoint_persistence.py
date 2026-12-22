@@ -5,13 +5,13 @@ import json
 from contextlib import nullcontext
 
 import pytest
-from contracts.agentos import PreparedAgentRun
+from agentos.protocol import PreparedAgentRun
 from infrastructure.rdb import conversation_projection as projection_store
 from infrastructure.rdb import conversation_turn_metrics as metrics_store
 from management.db.conversation import repository
-from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from management.services.agent.preparation.evaluation_snapshot import _prepare_conversation_history
-from infrastructure.agent_output.prepared_projection import _collect_checkpoint
+from web.server.prepared_projection import _collect_checkpoint
 from sqlalchemy import MetaData, select
 
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit
@@ -192,10 +192,10 @@ async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_d
 
     from starlette.responses import StreamingResponse
 
-    from contracts.agentos import AgentRunReference
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.protocol import AgentRunReference
+    from agentos.identity import ServicePrincipal
     from infrastructure.rdb.conversation_admission_state import PreparedTurn
-    from runtime.agentos import conversation_projection
+    from runtime.agentos.conversation import projection as conversation_projection
 
     reference = AgentRunReference(conversation_id=42, run_id="c" * 32)
     actor = ServicePrincipal("actor", "tenant")

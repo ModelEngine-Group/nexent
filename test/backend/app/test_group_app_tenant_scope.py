@@ -32,7 +32,7 @@ from contracts.errors.exceptions import NotFoundException  # noqa: E402
 from management.api.identity.group import router  # noqa: E402
 
 API = "management.api.identity.group"
-SERVICE = "management.services.permission.identity.groups"
+SERVICE = "management.services.identity.groups"
 HEADERS = {"Authorization": "Bearer token"}
 
 ADMIN_OF_TENANT_A = {"user_id": "admin-a", "tenant_id": "tenant-a", "user_role": "ADMIN"}

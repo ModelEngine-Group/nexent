@@ -5,16 +5,10 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from management.services.agent.prompt import load_agent_prompt_bundle
+from nexent.core.agents.prompt.selection import load_agent_prompt_bundle
 from management.services.file.service import validate_urls_access
 from nexent.core.agents.prompt import AgentPromptComposer
-from infrastructure.agent_attachments import (
-    _build_internal_s3_url,
-    _collect_run_minio_files as _collect_run_minio_files,
-    _convert_history_with_minio_files as _convert_history_with_minio_files,
-    _format_minio_files_for_content as _format_minio_files_for_content,
-    render_query_with_attachments,
-)
+from web.server.agent_attachments import _build_internal_s3_url, render_query_with_attachments
 
 logger = logging.getLogger("create_agent_info")
 logger.setLevel(logging.INFO)

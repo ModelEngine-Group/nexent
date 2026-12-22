@@ -6,8 +6,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.conversation import conversation_management as routes
-from management.services.conversation import creator_histories as service
+from management.api.conversation import management as routes
+from management.services.conversation.creator import histories as service
 
 
 @pytest.fixture

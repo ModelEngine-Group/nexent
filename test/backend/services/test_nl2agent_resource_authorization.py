@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.agent import nl2agent as service
-from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as management_flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent import drafts as service
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as management_flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
@@ -84,7 +84,7 @@ async def test_cached_batch_is_reauthorized_before_disclosure(mocker):
 
 
 async def test_cached_batch_rejects_changed_alias_or_capability_text(mocker):
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent.resources import semantic_retrieval as semantic
     scope = ResourceScope("tenant", "a", 1, "c", "r")
     resource = {"candidate_ref": "tool:1", "resource_type": "tool", "source": "LOCAL_TOOL",
                 "name": "search", "description": "Search", "installed": True, "descriptions": ["Old capability"]}

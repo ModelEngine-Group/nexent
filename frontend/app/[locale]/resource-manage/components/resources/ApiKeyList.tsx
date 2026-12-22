@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 
 import { useApiKeyList } from "@/hooks/user/useApiKeyList";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
-import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import {
   refreshTenantApiKey,
   revokeTenantApiKeys,
@@ -244,7 +244,7 @@ export default function ApiKeyList({
         current: page,
         pageSize,
         total: data?.total ?? 0,
-        showSizeChanger: true,
+        showSizeChanger: PAGE_SIZE_SELECT_PROPS,
         pageSizeOptions: PAGE_SIZE_OPTIONS,
         onChange: (nextPage, nextPageSize) => {
           // A new page size restarts from page 1.

@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from gateway.exposure.registry import default_registry
 
 BACKEND = Path(__file__).resolve().parents[3] / "backend"

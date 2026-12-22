@@ -68,11 +68,12 @@ sys.modules["management.db.tag.repository"] = _tag_management_db_mock
 sys.modules.setdefault("management.db.skill.repository", MagicMock())
 sys.modules.setdefault("management.db.identity.group", MagicMock())
 sys.modules.setdefault("infrastructure.rdb.client", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.membership", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.agent_snapshot_records", MagicMock())
 sys.modules.setdefault("management.db.knowledge_base.repository", MagicMock())
-sys.modules.setdefault("management.db.model.repository", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.model_records", MagicMock())
 sys.modules.setdefault("management.db.mcp.remote", MagicMock())
 sys.modules.setdefault("management.db.tool.repository", MagicMock())
-sys.modules.setdefault("management.services.model.adapter", MagicMock())
 sys.modules.setdefault("management.services.configuration.tenant.settings", MagicMock())
 
 
@@ -173,10 +174,13 @@ _agent_service_mock.export_agent_dict_for_repository_impl = AsyncMock(return_val
     "mcp_info": [],
 })
 _agent_service_mock.list_all_agent_info_impl = AsyncMock(return_value=[])
-sys.modules["management.services.agent.service"] = _agent_service_mock
+sys.modules["management.services.agent.catalog"] = _agent_service_mock
+sys.modules["management.services.agent.transfer"] = _agent_service_mock
 
 _notification_service_mock = MagicMock()
 sys.modules["management.services.notification.service"] = _notification_service_mock
+sys.modules["infrastructure.object_storage.file_reads"] = MagicMock()
+sys.modules["infrastructure.object_storage.icons"] = MagicMock()
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import UnauthorizedError
@@ -695,8 +699,8 @@ async def test_repository_icon_upload_keeps_separate_object_and_agent_record():
         ars, "search_agent_info_by_agent_id", return_value={"name": "agent_one"}
     ), patch_import_object_context(
         ars, "_validate_create_listing_permission"
-    ), patch_import_object_context(
-        ars.uuid, "uuid4", return_value=image_id
+    ), patch(
+        "management.services.repository.agent.icons.uuid", types.SimpleNamespace(uuid4=lambda: image_id)
     ), patch_import_object_context(
         ars, "upload_icon_image", return_value="image/png"
     ) as upload:
@@ -2148,7 +2152,7 @@ async def test_import_agent_from_repository_defaults_skill_resolutions_to_none()
 def isolate_repository_transaction_boundary(monkeypatch):
     """Service UT isolates the DB owner; transaction behavior has dedicated tests."""
     from contextlib import nullcontext
-    import management.db.repository_transactions as transactions
+    import management.db.repository.transactions as transactions
 
     monkeypatch.setattr(transactions, "repository_unit_of_work", lambda: nullcontext())
     import management.services.repository.agent.publishing as publishing

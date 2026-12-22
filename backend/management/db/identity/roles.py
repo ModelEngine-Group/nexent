@@ -6,11 +6,11 @@ from contracts.errors.exceptions import (
     NotFoundException,
     RoleAssignmentConflict,
 )
-from contracts.roles import normalize_roles, primary_role, roles_from_record
+from contracts.access.roles import normalize_roles, primary_role, roles_from_record
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import set_account_profile
-from management.db.identity.membership import (
+from infrastructure.rdb.membership import (
     active_admin_count,
     api_only_account,
     check_admin_removal,
@@ -18,7 +18,7 @@ from management.db.identity.membership import (
     lock_tenants,
     locked_members,
 )
-from permissions.role_assignment import check_managed_target
+from permission.authorization.role_assignment import check_managed_target
 
 
 def write_roles(session, member, roles, actor):

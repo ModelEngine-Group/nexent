@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError as RequestValidationError
 
-from contracts.identity import (
+from contracts.access.identity import (
     GROUP_NAME_MAX_LENGTH,
     GroupCreateRequest,
     GroupUpdateRequest,

@@ -24,7 +24,6 @@ from nexent.storage.models import (
 from redis.exceptions import ConnectionError, TimeoutError
 
 from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
-from infrastructure.storage.bootstrap import KVBinding, bind_key_value
 
 
 @pytest.fixture
@@ -88,25 +87,6 @@ def test_expired_or_unauthorized_operations_have_zero_io(client_factory):
         kv.get("other/key", context=context())
     with pytest.raises(DeadlineExceeded):
         kv.get("allowed/key", context=OperationContext("expired", monotonic() - 1))
-    client_factory.assert_not_called()
-
-
-def test_binding_rejects_missing_capability_and_service_role_before_connecting(
-    client_factory,
-):
-    binding = KVBinding(
-        "cache",
-        RedisKeyValueConfig("redis://fixture/0", "test"),
-        frozenset({"management"}),
-    )
-    with pytest.raises(ScopeDenied):
-        bind_key_value(binding, scope())
-    with pytest.raises(CapabilityUnsupported):
-        bind_key_value(
-            binding,
-            StorageScope("management", "t1", "actor", {"cache"}),
-            required=frozenset({"events.append"}),
-        )
     client_factory.assert_not_called()
 
 

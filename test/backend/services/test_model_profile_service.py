@@ -12,7 +12,7 @@ from management.services.model.profiles import list_atomic_profiles, list_profil
     ("GLM-4V", "vlm"), ("GLM-4.6V", "vlm"), ("Qwen3-VL-8B", "vlm"),
 ])
 def test_glm_version_prefix_is_distinct_from_visual_suffix(name, kind):
-    from contracts.model import _infer_model_type_from_name
+    from contracts.model.requests import _infer_model_type_from_name
 
     assert _infer_model_type_from_name(name) == kind
 
@@ -34,7 +34,7 @@ def test_glm_optional_version_prefix_matches_without_rewriting_request_id(reques
 ])
 def test_probe_errors_separate_http_configuration_from_model_parameters(category, code, scope):
     from nexent.core.model_service.contracts import ModelError
-    from management.services.model.profiles import _probe_diagnostic
+    from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnostic
 
     diagnostic = _probe_diagnostic(ModelError(category=category, provider_code=code, scope="provider", retryable=False,
         request_id="test-request", safe_message="Safe fixed message"))
@@ -73,12 +73,52 @@ def test_only_executable_protocols_are_advertised():
 
 
 def draft_request(**updates):
-    from contracts.model import ModelProfilePreviewRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
 
     body = {"provider_info": {"base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1"},
             "request_model_id": "qwen3.5-plus"}
     body.update(updates)
     return ModelProfilePreviewRequest(**body)
+
+
+def test_preview_matches_exact_sources_and_preserves_endpoint_and_model_id():
+    from management.services.model.profiles import build_outlet_draft, preview_model_profile
+
+    request = draft_request(parameter_values={"enable_thinking": False})
+    preview = preview_model_profile(request, "tenant")
+    assert preview["selected"] == {"model": "alibaba/qwen3.5-plus", "provider": "alibaba-cn"}
+    assert preview["parameter_values"] == {"enable_thinking": False}
+    profile, candidates = build_outlet_draft(request, "tenant")
+    assert profile.identity.tenant_id == "tenant" and profile.identity.model_type == "llm"
+    assert profile.connection.base_url == request.provider_info.base_url
+    assert profile.identity.request_model_id == request.request_model_id
+    assert candidates["providers"] == ["alibaba-cn"]
+
+
+def test_manual_selection_does_not_rewrite_custom_request_identity():
+    from management.services.model.profiles import (
+        build_outlet_draft,
+        get_model_profile_catalog,
+    )
+
+    catalog = get_model_profile_catalog()
+    key = "alibaba/qwen3.5-plus"
+    request = draft_request(selection_mode="manual", request_model_id="tenant-exact-model",
+        provider_info={"base_url": "https://custom.invalid/v1", "provider_id": "tenant-provider"},
+        model_profile={"key": key, "revision": catalog.models[key].revision})
+    profile, _ = build_outlet_draft(request, "tenant")
+    assert profile.provider_key is None and profile.model_profile_key == key
+    assert profile.identity.request_model_id == "tenant-exact-model"
+    assert profile.identity.provider_id == "tenant-provider"
+
+
+def test_unmatched_custom_service_returns_unknown_capabilities():
+    from management.services.model.profiles import build_outlet_draft
+
+    profile, candidates = build_outlet_draft(draft_request(
+        request_model_id="unlisted", provider_info={"base_url": "https://custom.invalid/v1"}), "tenant")
+    assert profile.capabilities.tools.status == profile.capabilities.reasoning.status == "unknown"
+    assert candidates == {"models": [], "providers": []}
 
 
 @pytest.mark.parametrize("values", [{"enable_thinking": "yes"}, {"reasoning_budget_tokens": 81921},
@@ -131,20 +171,40 @@ def outlet_database(monkeypatch):
     import management.services.model.profiles as service
 
     monkeypatch.setattr(service, "_backfill_new_outlet", Mock(return_value=[]))
-    database = ModuleType("management.db.model.outlets")
+    database = ModuleType("infrastructure.rdb.outlets")
     database.create_resolved_model_record = Mock(return_value=42)
     database.get_resolved_model_record = Mock()
     database.has_model_outlet_credential = Mock(return_value=True)
-    legacy = ModuleType("management.db.model.repository")
+    legacy = ModuleType("infrastructure.rdb.model_records")
     legacy.get_models_by_display_name = Mock(return_value=[])
     legacy.get_model_by_model_id = Mock(return_value={"http_headers": {}})
-    monkeypatch.setitem(sys.modules, "management.db.model.outlets", database)
-    monkeypatch.setitem(sys.modules, "management.db.model.repository", legacy)
+    monkeypatch.setitem(sys.modules, "infrastructure.rdb.outlets", database)
+    monkeypatch.setitem(sys.modules, "infrastructure.rdb.model_records", legacy)
     return database, legacy
 
 
+def test_save_recomposes_instead_of_trusting_preview_and_separates_credentials(outlet_database):
+    from contracts.model.requests import ModelOutletCreateRequest
+    from management.services.model.profiles import (
+        create_model_outlet,
+        get_model_profile_catalog,
+    )
+
+    database, legacy = outlet_database
+    request = ModelOutletCreateRequest(**draft_request().model_dump(), api_key="controlled-key")
+    request.catalog_revision = get_model_profile_catalog().revision
+    result = create_model_outlet(request, "user", "tenant")
+    saved = database.create_resolved_model_record.call_args.args[0]
+    assert saved.identity.tenant_id == "tenant" and saved.outlet_id is None
+    assert database.create_resolved_model_record.call_args.kwargs["api_key"] == "controlled-key"
+    assert result["model_id"] == result["profile"]["connection"]["credential_ref"]["model_id"] == 42
+    assert result["profile"]["outlet_id"] == 42 and result["config_revision"] == 1
+    assert "controlled-key" not in repr(result)
+    legacy.get_models_by_display_name.assert_called_once_with("qwen3.5-plus", "tenant")
+
+
 def test_custom_header_credentials_are_stored_separately_and_only_names_are_returned(outlet_database):
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from management.services.model.profiles import create_model_outlet, get_model_profile_catalog
 
     database, _ = outlet_database
@@ -159,7 +219,7 @@ def test_custom_header_credentials_are_stored_separately_and_only_names_are_retu
 
 def test_duplicate_display_name_fails_before_insert(outlet_database):
     from contracts.errors.exceptions import DuplicateError
-    from contracts.model import ModelOutletCreateRequest
+    from contracts.model.requests import ModelOutletCreateRequest
     from management.services.model.profiles import (
         create_model_outlet,
         get_model_profile_catalog,
@@ -187,6 +247,14 @@ def test_saved_outlet_read_uses_tenant_database_without_catalog(outlet_database,
     assert result["profile"]["identity"]["tenant_id"] == "tenant"
     database.get_resolved_model_record.return_value = None
     assert service.get_model_outlet(42, "other") is None
+
+
+def test_no_auth_selection_uses_none_credential_kind():
+    from management.services.model.profiles import build_outlet_draft
+
+    profile, _ = build_outlet_draft(draft_request(authentication_scheme="no_auth_v1"), "tenant")
+    assert profile.bindings.auth.ref == "no_auth_v1"
+    assert profile.connection.credential_ref.kind == profile.connection_rules.credential_kind == "none"
 
 
 @pytest.mark.parametrize("path", ["/model", "/headers/custom", "/api_key"])
@@ -223,7 +291,7 @@ def test_custom_extra_parameter_is_preserved_without_capability_claim():
     ("glm-5.2", "glm-5.3", {"enable_thinking": False}),
 ])
 def test_switch_model_profile_adopts_new_defaults(source, target, values):
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model import profiles
 
     catalog = profiles.get_model_profile_catalog()
@@ -297,7 +365,7 @@ def test_unknown_sampling_preserves_legacy_calls_and_explicit_top_p_controls():
 def test_preview_exposes_experience_defaults_before_user_overrides(monkeypatch):
     from dataclasses import replace
 
-    from contracts.model import ModelProfilePreviewRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
     from management.services.model import profiles as service
 
     from nexent.core.model_service.profiles.protocol_parameters import openai_chat_parameter_rules
@@ -325,6 +393,22 @@ def test_preview_exposes_experience_defaults_before_user_overrides(monkeypatch):
     assert preview["parameter_values"]["temperature"] == 0.6
 
 
+def test_model_list_includes_detached_base_configuration_without_connection():
+    import json
+
+    from management.services.model.profiles import get_model_profile_catalog
+
+    result = list_atomic_profiles("model", query="qwen3.7-max")
+    item = next(item for item in result["items"] if item["key"] == "alibaba/qwen3.7-max")
+    configuration = item["configuration"]
+    assert configuration["capabilities"]["context"]["combined_window"] == 1000000
+    assert configuration["capabilities"]["context"]["output_limit"] == 65536
+    assert configuration["capabilities"]["reasoning"]["status"] == "supported"
+    json.dumps(result)
+    configuration["capabilities"]["context"]["combined_window"] = 1
+    assert get_model_profile_catalog().models[item["key"]].capabilities["context"]["combined_window"] == 1000000
+
+
 def test_model_base_configuration_preserves_explicit_default_values(monkeypatch):
     from dataclasses import replace
 
@@ -344,7 +428,7 @@ def test_model_base_configuration_preserves_explicit_default_values(monkeypatch)
 
 
 def test_edit_old_outlet_adds_only_missing_sampling_rules_without_catalog_lookup(monkeypatch):
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model import profiles as service
     from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 
@@ -369,7 +453,8 @@ def test_edit_old_outlet_adds_only_missing_sampling_rules_without_catalog_lookup
     ("controlled-key", "bearer_token_v1", "model_record")])
 def test_optional_key_controls_authentication_for_create_and_explicit_edit(key, scheme, kind):
     """UI-AUTH-11: the key controls auth; omitted patch keys preserve it."""
-    from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest
+    from contracts.model.requests import ModelOutletCreateRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model.profiles import build_outlet_draft, apply_outlet_patch
 
     request = ModelOutletCreateRequest(**draft_request().model_dump(), api_key=key)
@@ -388,7 +473,8 @@ def test_optional_key_controls_authentication_for_create_and_explicit_edit(key, 
 @pytest.mark.parametrize("key", ["********", "***", "********suffix", "prefix********"])
 def test_masked_credential_is_rejected_before_composition_or_patch(key):
     """UI-AUTH-13: no placeholder may reach persistence or the model transport."""
-    from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest
+    from contracts.model.requests import ModelOutletCreateRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model.profiles import build_outlet_draft, apply_outlet_patch
 
     with pytest.raises(ModelOutletValidationError):

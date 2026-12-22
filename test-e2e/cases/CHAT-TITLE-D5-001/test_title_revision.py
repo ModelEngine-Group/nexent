@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra/automation")
 from shared.postgres import apply_product_postgres_env, postgres_url
 
 apply_product_postgres_env()
+from infrastructure.rdb import conversation_message_write, conversation_projection
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -28,12 +29,12 @@ with patch(
     "nexent.storage.storage_client_factory.create_storage_client_from_config",
     return_value=MagicMock(),
 ), patch("nexent.storage.minio_config.MinIOStorageConfig.validate", lambda self: None):
-    from management.api.conversation import conversation_management as routes
+    from management.api.conversation import management as routes
     from management.db.conversation import repository as db
     from infrastructure.rdb.account_record import UserAccount
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-    from management.db.identity import membership
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+    from infrastructure.rdb import membership
     from management.db.models import ConversationMessage, ConversationMessageUnit, ConversationRecord, ConversationSourceImage, ConversationSourceSearch, UserTenant
     from management.services.conversation import service
 
@@ -86,7 +87,7 @@ class TitleProbe:
         return response, committed
 
     def complete(self, status):
-        db.persist_assistant_run_batch(
+        conversation_projection.persist_assistant_run_batch(
             100, 1, "Assistant answer", status, [], [], [], [], [], "owner", "tenant",
         )
 
@@ -105,8 +106,10 @@ def probe(monkeypatch):
                 model.__table__.create(connection)
         value = TitleProbe(engine, schema, monkeypatch)
         monkeypatch.setattr(db, "get_db_session", value.sessions)
+        monkeypatch.setattr(conversation_projection, "get_db_session", value.sessions)
         monkeypatch.setattr(membership, "get_db_session", value.sessions)
         monkeypatch.setattr(db, "get_config_snapshot", lambda: DEFAULT_CATALOG.defaults)
+        monkeypatch.setattr(conversation_message_write, "get_config_snapshot", lambda: DEFAULT_CATALOG.defaults)
         monkeypatch.setattr(routes, "get_current_user_info", lambda **_k: ("owner", "tenant", "en"))
         with value.sessions() as session:
             previous = datetime.now(timezone.utc) - timedelta(days=1)

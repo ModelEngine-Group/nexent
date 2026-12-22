@@ -2,8 +2,8 @@
 """Management-owned public conversation admission and projection markers."""
 
 
-from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
+from contracts.agent.requests import WorkbenchSessionConfig
+from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import WorkbenchError
 from management.db.conversation.repository import (
@@ -18,28 +18,19 @@ from infrastructure.rdb.agent_admission import (
 )
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_admission_state import (
-    NO_ASSISTANT_MESSAGE as NO_ASSISTANT_MESSAGE,
+    LegacyResumeReceipt,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    LegacyResumeReceipt as LegacyResumeReceipt,
+    LegacyTerminalMessage,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    LegacyTerminalMessage as LegacyTerminalMessage,
+    PreparedTurn,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    PreparedTurn as PreparedTurn,
+    PreparedTurnConflict,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    PreparedTurnConflict as PreparedTurnConflict,
-)
-from infrastructure.rdb.conversation_admission_state import (
-    SavedUserTurn as SavedUserTurn,
-)
-from infrastructure.rdb.conversation_admission_state import (
-    automation_source as automation_source,
-)
-from infrastructure.rdb.conversation_admission_state import (
-    automation_turn as automation_turn,
+    SavedUserTurn,
 )
 from infrastructure.rdb.conversation_admission_state import (
     close_prepared_turn,
@@ -60,12 +51,6 @@ from infrastructure.rdb.conversation_admission_state import (
 )
 from infrastructure.rdb.conversation_admission_state import (
     prepared_turn_view as _view,
-)
-from infrastructure.rdb.conversation_admission_state import (
-    read_retry_user_turn as read_retry_user_turn,
-)
-from infrastructure.rdb.conversation_admission_state import (
-    previous_automation_invitation as previous_automation_invitation,
 )
 from infrastructure.rdb.conversation_admission_state import (
     saved_user_message as _saved_user_message,

@@ -10,13 +10,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-from management.services.monitor.audit import (
-    AUDIT_LOG_PREFIX,
-    USER_AGENT_MAX_LENGTH,
-    format_audit_entry,
-    get_client_ip,
-    record_security_event,
-)
+from web.server.security_audit import AUDIT_LOG_PREFIX, USER_AGENT_MAX_LENGTH, format_audit_entry, record_security_event
+from web.server.request_context import get_client_ip
 
 
 def _fake_request(host="1.2.3.4", headers=None):

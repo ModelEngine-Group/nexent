@@ -59,7 +59,7 @@ patch('nexent.storage.storage_client_factory.create_storage_client_from_config',
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
 patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock).start()
 
-from management.services.knowledge_base.summary import summarize_cluster, merge_cluster_summaries
+from management.services.knowledge_base.summary.generate import summarize_cluster, merge_cluster_summaries
 
 
 class TestClusterSummarization:
@@ -79,10 +79,10 @@ class TestClusterSummarization:
             pass
 
         with patch(
-            "management.services.knowledge_base.summary.invoke_chat_prompt_in_worker",
+            "management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker",
             side_effect=RuntimeError("model unavailable"),
         ), patch(
-            "management.services.knowledge_base.summary.RuntimeUpstreamError",
+            "management.services.knowledge_base.summary.generate.RuntimeUpstreamError",
             MockUpstreamError,
         ):
             with pytest.raises(RuntimeError, match="model unavailable"):

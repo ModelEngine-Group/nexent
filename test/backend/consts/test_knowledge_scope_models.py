@@ -5,7 +5,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.knowledge import AidpKnowledgeScopeRequest, AidpMetadataFilterRequest, ConversationKnowledgeScopeRequest, ConversationKnowledgeScopeUpdateRequest, LocalKnowledgeScopeRequest
+from contracts.knowledge.scope import AidpKnowledgeScopeRequest, AidpMetadataFilterRequest, ConversationKnowledgeScopeRequest, ConversationKnowledgeScopeUpdateRequest, LocalKnowledgeScopeRequest
 
 
 def test_local_norm_indent_deduplicate_and_reject():
@@ -203,8 +203,19 @@ def test_invalid_ontology_conditions_never_become_filename_filters(condition):
         AidpMetadataFilterRequest(enabled=True, conditions=[{"operator": "is", **condition}])
 
 
+def test_metadata_name_byte_limit_matches_agentos():
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
+
+    for model in (AidpMetadataFilterRequest, ScopedSharedAidpMetadataFilter):
+        for name in ("a" * 64, "中" * 21 + "a"):
+            item = {"field_name": name, "field_type": "string", "operator": "is", "value": "x"}
+            assert model(enabled=True, conditions=[item]).conditions[0].field_name == name
+            with pytest.raises(ValidationError):
+                model(enabled=True, conditions=[{**item, "field_name": name + "a"}])
+
+
 def test_named_conditions_round_trip_through_signed_options_and_fusion_payload():
-    from contracts.agentos import ScopedSharedAidpMetadataFilter
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
     from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
 
     conditions = [
@@ -235,12 +246,15 @@ def test_named_conditions_round_trip_through_signed_options_and_fusion_payload()
     ("string", "in", ["A", " B "], "in", ["A", "B"]),
     ("string", "not_in", ["A"], "not in", ["A"]),
     ("date", "before", "2026-12-02", "before", "2026-12-02"),
+    ("date", "after", "2026-12-19 10:30:15", "after", "2026-12-19 10:30:15"),
+    ("number", "=", "+9007199254740993", "=", 9007199254740993),
+    ("number", ">", "+1.25", ">", 1.25),
     *[("number", op, "-3.5", op, -3.5) for op in ("=", "!=", "<", "<=", ">", ">=")],
     *[(kind, op, None, op.replace("_", " "), None)
       for kind in ("string", "number", "date") for op in ("empty", "not_empty")],
 ])
 def test_metadata_operator_wire_contract(kind, op, value, wire_op, wire_value):
-    from contracts.agentos import ScopedSharedAidpMetadataFilter
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
     from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
 
     condition = {"field_name": "字段", "field_type": kind, "operator": op}
@@ -261,14 +275,19 @@ def test_metadata_operator_wire_contract(kind, op, value, wire_op, wire_value):
     ("number", "is", "3"), ("number", "in", ["1"]), ("number", "=", "abc"),
     ("number", "=", "1e500"), ("number", "≥", "2"), ("date", "=", "2026-02-01"),
     ("date", "after", "2026-02-29"), ("date", "before", "1796054400000"),
+    ("date", "after", "2026-12-19 10:30:15+08:00"),
+    ("number", "=", "0.1234567890123456789"),
 ])
 def test_invalid_filter_values_rejected_before_search(kind, op, value):
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
     from nexent.core.ext_components.aidp.metadata_filter import normalize_metadata_filter
 
     item = {"field_name": "field", "field_type": kind, "operator": op, "value": value}
     request = {"enabled": True, "conditions": [item]}
     with pytest.raises(ValidationError):
         AidpMetadataFilterRequest.model_validate(request)
+    with pytest.raises(ValidationError):
+        ScopedSharedAidpMetadataFilter.model_validate(request)
     with pytest.raises(ValueError):
         normalize_metadata_filter(request)
 
