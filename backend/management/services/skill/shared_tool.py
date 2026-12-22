@@ -385,6 +385,7 @@ def project_skill_config(skill, tenant_id, *, agent_id=None, version_no=0, insta
             {"name": name, "type": {"integer": "number", "float": "number"}.get(spec.get("type"), spec.get("type", "string")),
              "required": not spec.get("optional", True), "sensitive": _sensitive(name) or name in fields,
              "configured": name in fields, "value": params.get(name),
+             **({"constraints": spec["constraints"]} if spec.get("constraints") else {}),
              "description_en": spec.get("description"), "description_zh": spec.get("description_zh")}
             for name, spec in _specs(tool).items()
         ]

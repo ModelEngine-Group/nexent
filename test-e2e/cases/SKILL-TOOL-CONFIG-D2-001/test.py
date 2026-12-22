@@ -107,7 +107,7 @@ def app_client(monkeypatch, tmp_path):
             ])
             tool = ToolInfo(tool_id=70, name="tavily_search", author=TENANT, is_available=True, source="local", params=[
                 {"name": "tavily_api_key", "type": "string", "optional": False},
-                {"name": "max_results", "type": "integer", "default": 5, "optional": True},
+                {"name": "max_results", "type": "integer", "default": 5, "optional": True, "constraints": {"ge": 0, "le": 100}},
                 {"name": "image_filter", "type": "boolean", "default": True, "optional": True},
             ])
             session.add_all([draft, tool])
@@ -165,7 +165,10 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
     query = {"skill_id": skill_id, "agent_id": 1}
     skill_request = {**query, "enabled": True}
     tool_request = {"tool_id": 70, "agent_id": 1, "enabled": True}
-    assert not _ok(client.get("/skills/instance", params=query))["enabled"]
+    instance = _ok(client.get("/skills/instance", params=query))
+    assert not instance["enabled"]
+    limit = next(field for field in instance["config_schemas"] if field["name"] == "max_results")
+    assert limit["constraints"] == {"ge": 0, "le": 100}
     _ok(client.post("/skills/instance/update", json=skill_request), 400)
 
     def fail_skill_write(*args, **kwargs):

@@ -42,7 +42,7 @@ def bindings(mocker):
 def search_tool():
     return ToolInfo(tool_id=7, name="tavily_search", params=[
         {"name": "tavily_api_key", "type": "string", "optional": False},
-        {"name": "max_results", "type": "integer", "default": 5},
+        {"name": "max_results", "type": "integer", "default": 5, "constraints": {"ge": 0, "le": 100}},
     ])
 
 
@@ -72,6 +72,7 @@ def test_skill_reads_tool_values_and_redacts_secret_fields(bindings, agent_id):
     assert result["tool_id"] == 7
     schemas = {item["name"]: item for item in result["config_schemas"]}
     assert schemas["max_results"]["type"] == "number"
+    assert schemas["max_results"]["constraints"] == {"ge": 0, "le": 100}
     assert schemas["tavily_api_key"]["sensitive"] and schemas["tavily_api_key"]["required"]
     assert "tavily_api_key" not in result["config_values"]
     assert result["configured_fields"] == (["tavily_api_key"] if agent_id else [])
@@ -198,7 +199,10 @@ def test_email_skill_records_only_enabled_operation_and_releases_previous_one(bi
 
 def test_email_projection_and_legacy_binding_keep_operation_choices(bindings):
     session, _, skill_write = bindings
-    receive = ToolInfo(tool_id=7, name="get_email", params=[{"name": "password", "type": "string"}])
+    receive = ToolInfo(tool_id=7, name="get_email", params=[
+        {"name": "password", "type": "string"},
+        {"name": "timeout", "type": "integer", "constraints": {"ge": 1}},
+    ])
     session.scalar.side_effect = [official_skill("email-utils"), receive, None]
     legacy = SkillInstance(skill_id=71, enabled=True, uses_shared_tool_config=False)
     session.scalars.side_effect = [
@@ -212,6 +216,8 @@ def test_email_projection_and_legacy_binding_keep_operation_choices(bindings):
     result = shared_tool.project_skill_config(skill, "tenant", agent_id=42, instance={"selected_tool_ids": [7]})
     assert result["config_values"] == {"email_receive_enabled": True}
     assert result["configured_fields"] == ["email_receive__password"]
+    timeout = next(item for item in result["config_schemas"] if item["name"] == "email_receive__timeout")
+    assert timeout["constraints"] == {"ge": 1}
 
 
 @pytest.mark.parametrize("scope", ["unrelated", "stale", "official"])

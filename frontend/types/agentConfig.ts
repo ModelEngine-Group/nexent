@@ -395,6 +395,7 @@ export interface AidpKnowledgeBaseListResponse {
 }
 
 export interface SkillParam {
+  constraints?: ToolParamConstraints;
   bindingToolId?: number;
   bindingToolName?: string;
   name: string;
