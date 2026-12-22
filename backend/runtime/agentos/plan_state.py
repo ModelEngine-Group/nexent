@@ -54,7 +54,7 @@ class PlanningState:
         self.current_plan = plan
 
     def _advance_current_index(self) -> None:
-        from tool_collection.mcp.plan_policy import advance_plan
+        from tools.mcp.nl2agent.plan_policy import advance_plan
 
         if self.current_plan:
             advance_plan(self.current_plan)
@@ -83,7 +83,7 @@ class PlanningState:
             if not raw or set(raw) != {"plan_id", "title", "steps", "current_step_index"}:
                 raise ValueError("Invalid checkpoint")
             plan = AgentPlan.model_validate(raw, strict=True)
-            from tool_collection.mcp.plan_policy import build_plan
+            from tools.mcp.nl2agent.plan_policy import build_plan
 
             build_plan(
                 plan.title,

@@ -5,7 +5,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.tool import ToolDisplayTextEntry, ToolDisplayTextUpdateRequest
+from contracts.agent.tool import ToolDisplayTextEntry, ToolDisplayTextUpdateRequest
 
 
 def test_valid_update_request():

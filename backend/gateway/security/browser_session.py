@@ -8,7 +8,7 @@ from urllib.parse import unquote
 
 import jwt
 
-from gateway.identity.token_codec import decode_lifetime
+from permission.identity.token_codec import decode_lifetime
 
 ACCESS = "nexent_access_token"
 REFRESH = "nexent_refresh_token"

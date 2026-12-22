@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import select
 
 from contracts.constants import environment
-from infrastructure.nl2agent_binding_facts import verified_binding_facts
-from infrastructure.nl2agent_catalog import recommendation_catalogs
-from infrastructure.nl2agent_resource_flow import _candidate, coverage_rows
+from tools.nl2agent.binding_facts import verified_binding_facts
+from tools.nl2agent.catalog import recommendation_catalogs
+from tools.nl2agent.resources.flow import _candidate, coverage_rows
 from infrastructure.rdb.mcp_execution_records import ToolInfo
 from infrastructure.rdb.model_record import ModelRecord
 from infrastructure.rdb.nl2agent_binding_records import read_creator_binding_records
@@ -23,7 +23,7 @@ from management.services.tool.discovery import get_local_tools
 from model_controls.official_skill import (
     official_skill_runtime, publish_official_agent, run_official_tool, save_official_skill,
 )
-from runtime.agentos.nl2agent_catalog import project_creator_catalog
+from runtime.agentos.nl2agent.catalog import project_creator_catalog
 
 pytestmark = [pytest.mark.case_id("SKILL-OFFICIAL-SELECTION-D3-001"), pytest.mark.stage("D3")]
 

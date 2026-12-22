@@ -52,7 +52,7 @@ def test_reset_enforces_actor_and_target_scope(user_admin):
     from sqlalchemy import update
 
     from infrastructure.rdb.client import get_db_session
-    from management.db.identity.models import UserAccount, UserTenant
+    from infrastructure.rdb.account_record import UserAccount, UserTenant
 
     admin_id, admin = create_user(user_admin, "tenant-admin", "ADMIN")
     super_id, super_admin = create_user(user_admin, "super-admin", "SU")

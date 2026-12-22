@@ -30,15 +30,16 @@ sys.path.insert(0, str(root / "backend"))
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "sdk"))
 
-import backend.http.ops_service
+import ops.launcher
 
 assert "nexent.core.agents.contracts.config" not in sys.modules, "Ops must not load Agent SDK configuration"
 
-import backend.http.server.northbound
-import management.services.permission.identity.northbound
-import ops.api.monitoring
-import ops.api.northbound_envelope
+import web.server.northbound
+import permission.authentication.northbound
+import ops.api.monitoring.routes
+import ops.api.northbound.envelope
 import ops.api.northbound_gates
+import ops.launcher
 
 shipped = set(json.load(sys.stdin))
 excluded = ("test/", "test-e2e/", "scripts/", "deploy/", "doc/", "docs/", "frontend/")

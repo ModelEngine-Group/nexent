@@ -12,7 +12,7 @@ from contracts.constants.constants import (
     INVITATION_REGISTRATION_DISABLED_DETAIL,
 )
 from contracts.errors.exceptions import ValidationError
-from management.services.permission.identity import authentication, invitations, oauth
+from management.services.identity import authentication, invitations, oauth
 
 
 @pytest.fixture

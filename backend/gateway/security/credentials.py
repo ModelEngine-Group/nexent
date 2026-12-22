@@ -3,9 +3,9 @@
 
 import jwt
 
-from gateway.identity.policy import allows_pending_password_change, canonical_path, is_public_request
-from gateway.identity.protocol import IdentityError, bearer_token
-from gateway.identity.token_codec import decode_session
+from permission.identity.policy import allows_pending_password_change, canonical_path, is_public_request
+from permission.identity.protocol import IdentityError, bearer_token
+from permission.identity.token_codec import decode_session
 from gateway.security.browser_session import ACCESS
 from gateway.security.management_client import IdentityUnavailable
 
@@ -59,7 +59,8 @@ async def _resolve_identity(connection, *, settings, identity_lookup=None, authe
     authorization = authorization_for(connection)
     # Bootstrap callbacks carry their own one-time tickets/pending tokens.
     optional_session = path in {"/user/current_user_info", "/user/session", "/user/logout"}
-    if is_public_request(method, path) and not (authorization and (optional_session or authenticate_public)):
+    optional_api_key = method == "GET" and path == "/nb/v1/file/fetch"
+    if is_public_request(method, path) and not ((optional_session or optional_api_key or authenticate_public) and authorization):
         return None
     browser = connection.scope.get("gateway.browser_session")
     language = (browser.cookies if browser else connection.cookies).get("NEXT_LOCALE", "zh")

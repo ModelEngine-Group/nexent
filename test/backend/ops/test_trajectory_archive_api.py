@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.primitives import QueryError
 

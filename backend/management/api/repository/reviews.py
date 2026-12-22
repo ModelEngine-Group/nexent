@@ -8,13 +8,13 @@ from fastapi import APIRouter, Header, HTTPException, Path, Request
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import McpNameConflictError, ReviewConflictError, UnauthorizedError
-from contracts.review import (
+from contracts.system.review import (
     ResourceType,
     ReviewDecisionRequest,
     ReviewListQuery,
     ReviewSubmissionRequest,
 )
-from management.services.permission.identity.session import get_current_user_context
+from permission.authentication.session import get_current_user_context
 from management.services.repository.reviews import (
     decide_repository_review,
     get_repository_review,

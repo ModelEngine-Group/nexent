@@ -87,10 +87,10 @@ def test_capture_generated_code_result_and_logs_survive_cold_read(runtime):
 
 @pytest.mark.parametrize('creator', [False, True], ids=['clarification', 'creator-card'])
 def test_capture_interactive_card_preserves_stop_status(runtime, monkeypatch, creator):
-    from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
+    from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
     from nexent.core.agents.cores.smolagents import agent as module
     from ops.services.trajectory.projection import execution_values
-    from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
+    from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
 
     payload = {'agent_id': 7, 'subtype': 'requirement_clarification', 'questions': [{
         'question_id': 'scope', 'question_type': 'text', 'title': 'Which region?',
@@ -668,7 +668,7 @@ def test_capture_business_tool_previews_on_regular_otlp(runtime, telemetry_recei
 @pytest.mark.parametrize('dual', [False, True])
 def test_capture_selected_exporter_faults_do_not_retry_business(runtime, telemetry_receiver, failed_sink, dual,
                                                                  monkeypatch):
-    from infrastructure.trace.trajectory_store import RunWriter
+    from nexent.monitor.trajectory.store import RunWriter
 
     sink = 'otlp' if dual or failed_sink == 'remote' else 'local_file'
     runtime.configure(sink, telemetry_receiver.endpoint, capture_local_traces=dual)
@@ -793,7 +793,7 @@ def test_capture_backend_bootstrap_reconciles_pg_and_archive(tmp_path, monkeypat
     from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
     from infrastructure.rdb.tenant_config_record import TenantConfig
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     from shared.factories.scratch_database import isolated_schema_database
     from shared.postgres import postgres_target, postgres_url
 
@@ -913,18 +913,21 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from contracts.constants import environment
-    from management.api.agent import creator as agent_api
+    from management.api.agent.creator import routes as agent_api
     from management.api.skill import creation as skill_api
-    from management.services.agent import creator_run, runtime_client
-    from management.services.conversation import creation_history, creator_checkpoints, creator_execution
+    from management.services.agent.creator import run as creator_run
+    from management.services.agent.runtime import client as runtime_client
+    from management.services.conversation import creation_history
+    from management.services.conversation.creator import checkpoints as creator_checkpoints
+    from management.services.conversation.creator import execution as creator_execution
     from management.services.skill import creation as skill_creation
     from nexent.core.concurrency.context import _reset_current_thread_manager, _set_current_thread_manager
     from nexent.monitor import AgentRunMetadata, agent_monitoring_context, get_agent_monitoring_context
-    from runtime.agentos import (
-        agent_creator_config, creator_definition, ephemeral, prepared_agent_creator, prepared_skill_creator,
-    )
+    from runtime.agentos.creator import config as agent_creator_config, definition as creator_definition
+    from runtime.agentos.lifecycle import ephemeral
+    from runtime.agentos.prepared import agent_creator as prepared_agent_creator, skill_creator as prepared_skill_creator
     from runtime.agentos.middleware import AgentOSMiddleware
 
     system_id = 77 if kind == 'agent' else 78

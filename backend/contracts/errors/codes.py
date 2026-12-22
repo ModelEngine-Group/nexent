@@ -28,20 +28,6 @@ Format: XXYYZZ (6 digits, string)
 from enum import Enum
 
 
-class RuntimeMetadataValidationCode(str, Enum):
-    """Internal runtime metadata validation reason codes."""
-
-    INVALID_METADATA_TYPE = "INVALID_METADATA_TYPE"
-    METADATA_TOO_DEEP = "METADATA_TOO_DEEP"
-    METADATA_TOO_MANY_ITEMS = "METADATA_TOO_MANY_ITEMS"
-    METADATA_TOO_LARGE = "METADATA_TOO_LARGE"
-    # Phase 1: MCP header passthrough
-    MCP_HEADER_TYPE_INVALID = "MCP_HEADER_TYPE_INVALID"
-    MCP_HEADER_KEY_FORBIDDEN = "MCP_HEADER_KEY_FORBIDDEN"
-    MCP_HEADER_VALUE_TOO_LARGE = "MCP_HEADER_VALUE_TOO_LARGE"
-    MCP_HEADER_ROUTE_NOT_FOUND = "MCP_HEADER_ROUTE_NOT_FOUND"
-
-
 class ErrorCode(Enum):
     """Business error codes (stored as strings to preserve leading zeros)."""
 

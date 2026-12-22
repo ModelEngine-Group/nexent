@@ -1,0 +1,782 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Define and implement the internal Local MCP tools used by NL2Agent."""
+
+import json
+import logging
+import re
+import unicodedata
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Literal
+from uuid import uuid4
+
+from fastmcp.server.dependencies import get_http_request
+from pydantic import (
+    BaseModel, ConfigDict, Field,
+    ValidationError,
+)
+
+from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
+from contracts.nl2agent.resource_tools import (
+    INSTALLED_RESOURCE_SOURCES,
+    MAX_RESOURCE_REQUIREMENTS_PER_SEARCH,
+    UNINSTALLED_RESOURCE_SOURCES,
+    RequirementClarificationQuestion,
+    build_nl2a_wrapper,
+    RecommendResourcesInput,
+    RecommendResourcesOutput,
+    SearchInstalledResourcesInput,
+    SearchUninstalledResourcesInput,
+    _dump_resource_search_input_error,
+    _dump_resource_tool_error,
+)
+from tools.nl2agent.draft.fields import (
+    SaveAgentDraftFieldsError,
+    SaveAgentDraftFieldsInput,
+    SaveAgentDraftFieldsSuccess,
+    serialize_agent_draft_save_result as _serialize_agent_draft_save_result,
+)
+from permission.authorization.nl2agent_tool_scope import NL2AgentToolScope
+from tools.nl2agent.tool_config import (
+    NL2A_WRAPPER_DESCRIPTION,
+    SAVE_AGENT_DRAFT_FIELDS_DESCRIPTION,
+    SEARCH_INSTALLED_MCP_TOOLS_DESCRIPTION,
+    SEARCH_INSTALLED_RESOURCES_DESCRIPTION,
+    VALIDATE_AGENT_GENERATION_COMPLETE_DESCRIPTION,
+)
+from permission.authentication.session import authenticate_identity, get_current_user_id
+
+logger = logging.getLogger(__name__)
+
+NL2A_MCP_SERVICE_NAME = "nl2a"
+SEARCH_INSTALLED_MCP_TOOLS_LOCAL_NAME = "search_installed_mcp_tools"
+SEARCH_INSTALLED_RESOURCES_LOCAL_NAME = "search_installed_resources"
+SEARCH_UNINSTALLED_RESOURCES_LOCAL_NAME = "search_uninstalled_resources"
+RECOMMEND_RESOURCES_LOCAL_NAME = "recommend_resources"
+SAVE_AGENT_DRAFT_FIELDS_LOCAL_NAME = "save_agent_draft_fields"
+VALIDATE_AGENT_GENERATION_COMPLETE_LOCAL_NAME = "validate_agent_generation_complete"
+NL2A_WRAPPER_LOCAL_NAME = "wrapper"
+NL2A_MCP_LOCAL_TOOL_NAMES = (
+    SEARCH_INSTALLED_MCP_TOOLS_LOCAL_NAME,
+    SEARCH_INSTALLED_RESOURCES_LOCAL_NAME,
+    SEARCH_UNINSTALLED_RESOURCES_LOCAL_NAME,
+    RECOMMEND_RESOURCES_LOCAL_NAME,
+    SAVE_AGENT_DRAFT_FIELDS_LOCAL_NAME,
+    VALIDATE_AGENT_GENERATION_COMPLETE_LOCAL_NAME,
+    NL2A_WRAPPER_LOCAL_NAME,
+)
+(
+    SEARCH_INSTALLED_MCP_TOOLS_NAME,
+    SEARCH_INSTALLED_RESOURCES_NAME,
+    SEARCH_UNINSTALLED_RESOURCES_NAME,
+    RECOMMEND_RESOURCES_NAME,
+    SAVE_AGENT_DRAFT_FIELDS_NAME,
+    VALIDATE_AGENT_GENERATION_COMPLETE_NAME,
+    NL2A_WRAPPER_NAME,
+) = tuple(
+    f"{NL2A_MCP_SERVICE_NAME}_{name}"
+    for name in NL2A_MCP_LOCAL_TOOL_NAMES
+)
+NL2A_MCP_TOOL_NAMES = (
+    SEARCH_INSTALLED_MCP_TOOLS_NAME,
+    SEARCH_INSTALLED_RESOURCES_NAME,
+    SEARCH_UNINSTALLED_RESOURCES_NAME,
+    RECOMMEND_RESOURCES_NAME,
+    SAVE_AGENT_DRAFT_FIELDS_NAME,
+    VALIDATE_AGENT_GENERATION_COMPLETE_NAME,
+    NL2A_WRAPPER_NAME,
+)
+NL2A_MCP_LEGACY_TOOL_NAMES = (
+    SEARCH_INSTALLED_MCP_TOOLS_LOCAL_NAME,
+    SEARCH_INSTALLED_RESOURCES_LOCAL_NAME,
+    SEARCH_UNINSTALLED_RESOURCES_LOCAL_NAME,
+    RECOMMEND_RESOURCES_LOCAL_NAME,
+    SAVE_AGENT_DRAFT_FIELDS_LOCAL_NAME,
+    VALIDATE_AGENT_GENERATION_COMPLETE_LOCAL_NAME,
+    NL2A_WRAPPER_NAME,
+)
+DISCOVER_REQUIREMENTS_LOCAL_NAME = "discover_requirements"
+VERIFY_REQUIREMENTS_LOCAL_NAME = "verify_requirements"
+SHOW_RESOURCE_CARD_LOCAL_NAME = "show_resource_card"
+READ_CONFIGURATION_LOCAL_NAME = "read_agent_configuration"
+SAVE_CONFIGURATION_LOCAL_NAME = "save_agent_configuration"
+READ_GENERATION_CONTEXT_LOCAL_NAME = "read_generation_context"
+RESOURCE_TOOL_LOCAL_NAMES = (DISCOVER_REQUIREMENTS_LOCAL_NAME, VERIFY_REQUIREMENTS_LOCAL_NAME,
+                             SHOW_RESOURCE_CARD_LOCAL_NAME)
+DISCOVER_REQUIREMENTS_NAME, VERIFY_REQUIREMENTS_NAME, SHOW_RESOURCE_CARD_NAME = (
+    f"{NL2A_MCP_SERVICE_NAME}_{name}" for name in RESOURCE_TOOL_LOCAL_NAMES
+)
+READ_CONFIGURATION_NAME = f"{NL2A_MCP_SERVICE_NAME}_{READ_CONFIGURATION_LOCAL_NAME}"
+SAVE_CONFIGURATION_NAME = f"{NL2A_MCP_SERVICE_NAME}_{SAVE_CONFIGURATION_LOCAL_NAME}"
+READ_GENERATION_CONTEXT_NAME = f"{NL2A_MCP_SERVICE_NAME}_{READ_GENERATION_CONTEXT_LOCAL_NAME}"
+NL2A_MCP_TOOL_NAMES += (DISCOVER_REQUIREMENTS_NAME, VERIFY_REQUIREMENTS_NAME, SHOW_RESOURCE_CARD_NAME,
+                       READ_CONFIGURATION_NAME, SAVE_CONFIGURATION_NAME, READ_GENERATION_CONTEXT_NAME)
+NL2A_MCP_LEGACY_TOOL_NAMES += (*RESOURCE_TOOL_LOCAL_NAMES, READ_CONFIGURATION_LOCAL_NAME,
+                             SAVE_CONFIGURATION_LOCAL_NAME, READ_GENERATION_CONTEXT_LOCAL_NAME)
+NL2A_MCP_LOCAL_TOOL_NAMES += (*RESOURCE_TOOL_LOCAL_NAMES, READ_CONFIGURATION_LOCAL_NAME,
+                             SAVE_CONFIGURATION_LOCAL_NAME, READ_GENERATION_CONTEXT_LOCAL_NAME)
+DISCOVER_REQUIREMENTS_DESCRIPTION = (
+    "Find safe candidates using each requirement's prepared capability queries. "
+    "Prepare bilingual search_queries from reusable resource capabilities, not runtime search content or business topics. "
+    "Keep requested content in query and preserve explicitly required tools, platforms and data sources. "
+    "Omit requirements to resume accepted requirements."
+)
+VERIFY_REQUIREMENTS_DESCRIPTION = (
+    "Submit one entry per requirement with its requirement_id and accepted candidate references. "
+    "Omit checked; the runtime already knows which candidates were offered. "
+    "The final batch publishes the current resource card."
+)
+SHOW_RESOURCE_CARD_DESCRIPTION = "Show the current recommendation, coverage, or binding card from the verified requirements."
+READ_CONFIGURATION_DESCRIPTION = "Read safe current values and choices for model, collaborators, permissions, tags, guardrails or advanced settings."
+SAVE_CONFIGURATION_DESCRIPTION = (
+    "Save explicit changes to one supported configuration section on the target draft. "
+    "For guardrails, changes accepts enabled (boolean master switch), upsert_rules (list of rules), "
+    "and remove_rules (list of rule names). Each rule accepts only name (non-empty string), "
+    "pattern (non-empty valid Python regex), severity (block, mask, or pass; defaults to block), "
+    "and optional description (string). severity is the matching action, not a risk level: "
+    "use block to reject, mask to redact, or pass to allow. Do not use error/high or an action field. "
+    "enabled belongs to changes, never to an individual rule. Example: "
+    'section="guardrails", changes={"enabled":True,"upsert_rules":'
+    '[{"name":"sensitive_info","pattern":"password","severity":"block"}]}. '
+    "Only include requested changes; unrelated rules and verification settings are preserved."
+)
+READ_GENERATION_CONTEXT_DESCRIPTION = (
+    "Read the verified draft and bound resource contracts. "
+    "Start full Agent creation, with or without resources, by calling this tool with goal=complete; "
+    "use goal=partial to confirm a name-only edit; "
+    "use the default goal=prompt for independent prompt generation or optimization."
+)
+NL2AGENT_AGENT_ID_HEADER = "X-Nexent-NL2Agent-Agent-ID"
+NL2AGENT_POLICY_CLARIFICATION_HEADER = "X-Nexent-NL2Agent-Policy-Clarification-Required"
+NL2AGENT_RESOURCE_PENDING_HEADER = "X-Nexent-NL2Agent-Resource-Confirmation-Pending"
+NL2AGENT_RUN_ID_HEADER = "X-Nexent-NL2Agent-Run-ID"
+NL2AGENT_CONVERSATION_ID_HEADER = "X-Nexent-NL2Agent-Conversation-ID"
+NL2AGENT_RECEIPT_KEY = "nexent.nl2agent.receipt"
+RESOURCE_REQUIREMENT_LIMIT_DESCRIPTION = (
+    f"Use at most {MAX_RESOURCE_REQUIREMENTS_PER_SEARCH} requirements per search. "
+    "If the batch exceeds the limit, ask the user to split the request or narrow its scope."
+)
+SEARCH_UNINSTALLED_RESOURCES_DESCRIPTION = (
+    "Search installable Nexent Skills and tenant Skill/MCP repositories for "
+    "structured capability requirements. Pass skipped candidate_ref values "
+    "unchanged in exclude_refs, and preserve returned candidates unchanged when "
+    f"calling {RECOMMEND_RESOURCES_NAME}. {RESOURCE_REQUIREMENT_LIMIT_DESCRIPTION}"
+)
+RECOMMEND_RESOURCES_DESCRIPTION = (
+    "Resolve installed or installable resource candidates into verified card "
+    "details. Pass unchanged candidates returned by resource searches and a "
+    "unique recommended_refs subset. Decode the JSON result, then pass it "
+    f"unchanged to {NL2A_WRAPPER_NAME} with the matching installation or binding subtype."
+)
+NL2AGENT_MCP_TOOL_META = {"nexent_internal": True}
+
+
+class InstalledMcpToolRecommendation(BaseModel):
+    """Safe display metadata for one installed MCP tool recommendation."""
+
+    tool_id: int
+    name: str
+    origin_name: str | None = None
+    description: str
+    source: Literal["mcp"] = "mcp"
+    usage: str
+    labels: list[str]
+    inputs: dict[str, Any]
+    score: float
+    display_text: dict[str, Any] | None = None
+
+
+class SearchInstalledMcpToolsObservation(BaseModel):
+    """Successful structured observation returned to the agent."""
+
+    subtype: Literal["local_mcp_recommendation"] = "local_mcp_recommendation"
+    status: Literal["success"] = "success"
+    recommendation_count: int
+    recommendations: list[InstalledMcpToolRecommendation]
+
+
+class SearchInstalledMcpToolsErrorObservation(BaseModel):
+    """Safe structured error returned to the agent."""
+
+    subtype: Literal["local_mcp_recommendation"] = "local_mcp_recommendation"
+    status: Literal["error"] = "error"
+    code: Literal["invalid_keywords", "tool_search_failed"]
+    retryable: Literal[True] = True
+
+
+from tools.nl2agent.tool_config import create_nl2agent_mcp_tool_configs
+
+
+class AgentContextMismatchError(Exception):
+    """The model supplied an Agent ID that conflicts with trusted run context."""
+
+
+_tool_scope: ContextVar[NL2AgentToolScope | None] = ContextVar("nl2agent_tool_scope", default=None)
+
+
+def tool_headers():
+    """Read only server-authorized scope when invoked through AgentOS."""
+    scope = _tool_scope.get()
+    if scope is None:
+        return get_http_request().headers
+    return {
+        NL2AGENT_AGENT_ID_HEADER: str(scope.agent_id),
+        NL2AGENT_RUN_ID_HEADER: scope.run_id,
+        NL2AGENT_CONVERSATION_ID_HEADER: scope.conversation_id,
+        NL2AGENT_POLICY_CLARIFICATION_HEADER: "true" if scope.policy_clarification else "false",
+        NL2AGENT_RESOURCE_PENDING_HEADER: "true" if scope.resource_pending else "false",
+    }
+
+
+@contextmanager
+def bind_nl2agent_tool_scope(scope: NL2AgentToolScope):
+    token = _tool_scope.set(scope)
+    try:
+        yield
+    finally:
+        _tool_scope.reset(token)
+
+
+def _tool_actor() -> tuple[str, str]:
+    scope = _tool_scope.get()
+    if scope is not None:
+        return scope.user_id, scope.tenant_id
+    principal = authenticate_identity(get_http_request().headers.get("Authorization"))
+    return principal.user_id, principal.tenant_id
+
+
+def _policy_clarification_required() -> bool:
+    scope = _tool_scope.get()
+    if scope is not None:
+        return scope.policy_clarification
+    return get_http_request().headers.get(NL2AGENT_POLICY_CLARIFICATION_HEADER) == "true"
+
+
+def _resolve_agent_context_id(agent_id: int | None) -> int:
+    """Resolve and validate the request-scoped Agent ID forwarded by NL2Agent."""
+
+    scope = _tool_scope.get()
+    if scope is not None:
+        if type(agent_id) is not int or agent_id != scope.agent_id:
+            raise AgentContextMismatchError("agent_context_mismatch")
+        return scope.agent_id
+    try:
+        raw_context_id = get_http_request().headers.get(NL2AGENT_AGENT_ID_HEADER)
+    except RuntimeError:
+        # Pure unit calls have no FastMCP HTTP context.
+        raw_context_id = None
+    if raw_context_id is None:
+        if (
+            not isinstance(agent_id, int)
+            or isinstance(agent_id, bool)
+            or agent_id <= 0
+        ):
+            raise AgentContextMismatchError("agent_context_mismatch")
+        return agent_id
+    try:
+        context_id = int(raw_context_id)
+    except (TypeError, ValueError) as exc:
+        raise AgentContextMismatchError("agent_context_mismatch") from exc
+    if (
+        context_id <= 0
+        or not isinstance(agent_id, int)
+        or isinstance(agent_id, bool)
+        or agent_id != context_id
+    ):
+        raise AgentContextMismatchError("agent_context_mismatch")
+    return context_id
+
+
+def _agent_context_error(code: str = "agent_context_mismatch") -> str:
+    return json.dumps(
+        {"status": "error", "code": code, "retryable": False},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def _dump_tool_search_observation(
+    observation: SearchInstalledMcpToolsObservation
+    | SearchInstalledMcpToolsErrorObservation,
+) -> dict[str, Any]:
+    """Dump one tool search observation for direct wrapper consumption."""
+    return observation.model_dump(mode="json")
+
+
+def _prepare_search_keywords(keywords: list[str]) -> list[str] | None:
+    """Validate and de-duplicate keyword input while preserving its order."""
+
+    if not 1 <= len(keywords) <= 10:
+        return None
+
+    prepared_keywords: list[str] = []
+    seen: set[str] = set()
+    for raw_keyword in keywords:
+        stripped_keyword = raw_keyword.strip()
+        if not stripped_keyword or len(stripped_keyword) > 100:
+            return None
+
+        normalized_keyword = unicodedata.normalize(
+            "NFKC", stripped_keyword
+        ).casefold()
+        normalized_keyword = re.sub(r"\s+", " ", normalized_keyword)
+        if normalized_keyword in seen:
+            continue
+
+        seen.add(normalized_keyword)
+        prepared_keywords.append(stripped_keyword)
+
+    return prepared_keywords
+
+
+async def search_installed_mcp_tools(keywords: list[str]) -> dict[str, Any]:
+    """Search safe MCP tool metadata for the tenant in the current request."""
+
+    prepared_keywords = _prepare_search_keywords(keywords)
+    if prepared_keywords is None:
+        return _dump_tool_search_observation(
+            SearchInstalledMcpToolsErrorObservation(code="invalid_keywords")
+        )
+
+    try:
+        # Keep NL2Agent runtime dependencies out of the MCP server startup path.
+        from management.services.agent.nl2agent.drafts import search_installed_mcp_tools_by_query
+
+        _, tenant_id = _tool_actor()
+        recommendations = search_installed_mcp_tools_by_query(
+            tenant_id=tenant_id,
+            query_text=" ".join(prepared_keywords),
+        )
+    except Exception:
+        logger.exception("Failed to search installed MCP tools from local MCP service")
+        return _dump_tool_search_observation(
+            SearchInstalledMcpToolsErrorObservation(code="tool_search_failed")
+        )
+
+    return _dump_tool_search_observation(
+        SearchInstalledMcpToolsObservation(
+            recommendation_count=len(recommendations),
+            recommendations=recommendations,
+        )
+    )
+
+
+async def search_installed_resources(
+    agent_id: int,
+    requirements: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Search installed resources through a safe tenant-scoped service boundary."""
+
+    try:
+        payload = SearchInstalledResourcesInput(requirements=requirements)
+    except ValidationError as error:
+        return _dump_resource_search_input_error(error)
+
+    try:
+        resolved_agent_id = _resolve_agent_context_id(agent_id)
+    except AgentContextMismatchError:
+        return _dump_resource_tool_error(
+            "agent_context_mismatch",
+            retryable=False,
+        )
+
+    try:
+        from contracts.errors.exceptions import AgentDraftEditError
+        from management.services.agent.authorization import require_agent_draft_edit
+        from management.services.agent.nl2agent.drafts import search_installed_resources_impl
+
+        user_id, tenant_id = _tool_actor()
+        require_agent_draft_edit(
+            agent_id=resolved_agent_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        result = await search_installed_resources_impl(
+            requirements=payload.requirements,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        return result.model_dump(mode="json")
+    except AgentDraftEditError as exc:
+        return _dump_resource_tool_error(exc.code, retryable=False)
+    except (PermissionError, UnauthorizedError):
+        return _dump_resource_tool_error("unauthorized", retryable=False)
+    except Exception:
+        logger.exception("Failed to search installed NL2Agent resources")
+        return _dump_resource_tool_error(
+            "resource_search_failed",
+            retryable=True,
+        )
+
+
+async def search_uninstalled_resources(
+    agent_id: int,
+    requirements: list[dict[str, Any]],
+    exclude_refs: list[str] | None = None,
+) -> dict[str, Any]:
+    """Search installable resources through a tenant-scoped service boundary."""
+
+    try:
+        payload = SearchUninstalledResourcesInput(
+            requirements=requirements,
+            exclude_refs=exclude_refs or [],
+        )
+    except ValidationError as error:
+        return _dump_resource_search_input_error(error)
+
+    try:
+        resolved_agent_id = _resolve_agent_context_id(agent_id)
+    except AgentContextMismatchError:
+        return _dump_resource_tool_error(
+            "agent_context_mismatch", retryable=False
+        )
+
+    try:
+        from contracts.errors.exceptions import AgentDraftEditError
+        from management.services.agent.authorization import require_agent_draft_edit
+        from management.services.agent.nl2agent.drafts import search_uninstalled_resources_impl
+
+        user_id, tenant_id = _tool_actor()
+        require_agent_draft_edit(
+            agent_id=resolved_agent_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        result = await search_uninstalled_resources_impl(
+            requirements=payload.requirements,
+            exclude_refs=payload.exclude_refs,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        return result.model_dump(mode="json")
+    except AgentDraftEditError as exc:
+        return _dump_resource_tool_error(exc.code, retryable=False)
+    except (PermissionError, UnauthorizedError):
+        return _dump_resource_tool_error("unauthorized", retryable=False)
+    except Exception:
+        logger.exception("Failed to search uninstalled NL2Agent resources")
+        return _dump_resource_tool_error(
+            "resource_search_failed", retryable=True
+        )
+
+
+async def recommend_resources(
+    agent_id: int,
+    candidates: list[dict[str, Any]],
+    recommended_refs: list[str],
+) -> dict[str, Any]:
+    """Resolve candidates into verified installation or binding metadata."""
+
+    try:
+        payload = RecommendResourcesInput(
+            candidates=candidates,
+            recommended_refs=recommended_refs,
+        )
+    except ValidationError:
+        return _dump_resource_tool_error("invalid_candidates", retryable=False)
+
+    try:
+        resolved_agent_id = _resolve_agent_context_id(agent_id)
+    except AgentContextMismatchError:
+        return _dump_resource_tool_error(
+            "agent_context_mismatch",
+            retryable=False,
+        )
+
+    try:
+        from contracts.errors.exceptions import AgentDraftEditError
+        from management.services.agent.authorization import require_agent_draft_edit
+        from tools.nl2agent.resources.recommendation import Nl2AgentResourceError
+        from management.services.agent.nl2agent.drafts import recommend_resources_impl
+
+        user_id, tenant_id = _tool_actor()
+        require_agent_draft_edit(
+            agent_id=resolved_agent_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        result = await recommend_resources_impl(
+            agent_id=resolved_agent_id,
+            candidates=payload.candidates,
+            recommended_refs=payload.recommended_refs,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        return result.model_dump(mode="json")
+    except AgentDraftEditError as exc:
+        return _dump_resource_tool_error(exc.code, retryable=False)
+    except Nl2AgentResourceError as exc:
+        return _dump_resource_tool_error(
+            exc.code,
+            retryable=exc.retryable,
+        )
+    except (PermissionError, UnauthorizedError):
+        return _dump_resource_tool_error("unauthorized", retryable=False)
+    except Exception:
+        logger.exception("Failed to resolve NL2Agent resources")
+        return _dump_resource_tool_error(
+            "resource_resolution_failed",
+            retryable=True,
+        )
+
+
+async def nl2a_wrapper(
+    subtype: Literal[
+        "requirement_clarification",
+        "suggested_resource_installation",
+        "installed_resource_binding",
+    ],
+    agent_id: int,
+    resource_result: dict[str, Any] | None = None,
+    questions: list[RequirementClarificationQuestion] | None = None,
+) -> str:
+    """Return the NL2Agent JSON template selected by subtype in its wrapper."""
+
+    from contracts.errors.exceptions import AgentDraftEditError
+    from management.services.agent.authorization import require_agent_draft_edit
+
+    try:
+        resolved_agent_id = _resolve_agent_context_id(agent_id)
+        user_id, tenant_id = _tool_actor()
+        require_agent_draft_edit(
+            agent_id=resolved_agent_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+    except AgentContextMismatchError:
+        return _agent_context_error()
+    except AgentDraftEditError as exc:
+        return _agent_context_error(exc.code)
+    except (PermissionError, UnauthorizedError):
+        return _agent_context_error("unauthorized")
+
+    if subtype in {
+        "suggested_resource_installation",
+        "installed_resource_binding",
+    }:
+        if resource_result is None:
+            raise ValueError(f"{subtype} requires agent_id and resource_result")
+        supplied = RecommendResourcesOutput.model_validate(resource_result)
+
+        if not supplied.resources:
+            if subtype == "suggested_resource_installation":
+                raise ValueError(f"invalid resources for {subtype}")
+            return build_nl2a_wrapper(
+                subtype=subtype,
+                agent_id=resolved_agent_id,
+                resource_result=supplied,
+            )
+
+        from management.services.agent.nl2agent.drafts import recommend_resources_impl
+
+        sources = {resource.candidate.source for resource in supplied.resources}
+        required_sources = (
+            UNINSTALLED_RESOURCE_SOURCES
+            if subtype == "suggested_resource_installation"
+            else INSTALLED_RESOURCE_SOURCES
+        )
+        if not sources.issubset(required_sources):
+            raise ValueError(f"invalid resources for {subtype}")
+        verified = await recommend_resources_impl(
+            agent_id=resolved_agent_id,
+            candidates=[resource.candidate for resource in supplied.resources],
+            recommended_refs=[
+                resource.candidate.candidate_ref
+                for resource in supplied.resources
+                if resource.recommendation == "recommended"
+            ],
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        return build_nl2a_wrapper(
+            subtype=subtype,
+            agent_id=resolved_agent_id,
+            resource_result=verified,
+        )
+
+    return build_nl2a_wrapper(
+        subtype=subtype,
+        agent_id=resolved_agent_id,
+        resource_result=resource_result,
+        questions=questions,
+    )
+
+
+async def save_agent_draft_fields(
+    agent_id: int,
+    fields: dict[str, Any],
+) -> str:
+    """Validate and persist a tenant-scoped ordinary AgentInfo draft patch."""
+    try:
+        payload = SaveAgentDraftFieldsInput(agent_id=agent_id, fields=fields)
+    except ValidationError:
+        try:
+            error_agent_id = _resolve_agent_context_id(agent_id)
+        except AgentContextMismatchError:
+            error_agent_id = agent_id
+        return _serialize_agent_draft_save_result(
+            SaveAgentDraftFieldsError(
+                agent_id=error_agent_id,
+                code="invalid_agent_fields",
+                retryable=False,
+            ),
+            list(fields) if isinstance(fields, dict) else [],
+        )
+
+    try:
+        resolved_agent_id = _resolve_agent_context_id(payload.agent_id)
+    except AgentContextMismatchError:
+        return _serialize_agent_draft_save_result(
+            SaveAgentDraftFieldsError(
+                agent_id=payload.agent_id,
+                code="agent_context_mismatch",
+                retryable=False,
+            )
+        )
+
+    try:
+        from tools.nl2agent.draft.validation import Nl2AgentDraftSaveError
+        from management.services.agent.nl2agent.drafts import save_agent_draft_fields_impl
+
+        headers = tool_headers()
+        user_id, tenant_id = _tool_actor()
+        if (headers.get(NL2AGENT_RESOURCE_PENDING_HEADER) == "true"
+                and {"prompt", "greeting_message", "example_questions"} & payload.fields.model_fields_set):
+            return _serialize_agent_draft_save_result(SaveAgentDraftFieldsError(
+                agent_id=resolved_agent_id, code="resource_confirmation_required", retryable=False,
+            ))
+        if (
+            payload.fields.enable_protocol_repair_retry is not None
+            and headers.get(NL2AGENT_POLICY_CLARIFICATION_HEADER) == "true"
+        ):
+            return _serialize_agent_draft_save_result(
+                SaveAgentDraftFieldsError(
+                    agent_id=resolved_agent_id,
+                    code="policy_clarification_required",
+                    retryable=False,
+                )
+            )
+        if "prompt" in payload.fields.model_fields_set:
+            from fastmcp.tools.tool import ToolResult
+            from management.services.agent.nl2agent.prompt_service import propose
+            from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
+
+            if payload.fields.model_fields_set != {"prompt"}:
+                return json.dumps({"status": "error", "code": "save_prompt_separately", "retryable": False})
+            scope = ResourceScope(
+                tenant_id, user_id, resolved_agent_id,
+                headers.get(NL2AGENT_CONVERSATION_ID_HEADER, ""), headers.get(NL2AGENT_RUN_ID_HEADER, ""),
+            )
+            if not scope.run_id or not scope.conversation_id:
+                return json.dumps({"status": "error", "code": "invalid_prompt_context", "retryable": False})
+            try:
+                proposed = await propose(scope, payload.fields.prompt)
+            except ResourceStateError as exc:
+                return json.dumps({"status": "error", "code": exc.code, "retryable": exc.retryable})
+            if proposed.get("subtype") == "prompt_generation":
+                return ToolResult(
+                    content=json.dumps({"status": "pending_confirmation", "agent_id": resolved_agent_id}),
+                    meta={NL2AGENT_RECEIPT_KEY: {
+                        "event_id": uuid4().hex, "run_id": scope.run_id,
+                        "conversation_id": scope.conversation_id, "payload": proposed,
+                    }},
+                )
+            return _serialize_agent_draft_save_result(SaveAgentDraftFieldsSuccess.model_validate(proposed))
+        if {"greeting_message", "example_questions"} & payload.fields.model_fields_set:
+            blocked = await _pending_prompt_error(headers, resolved_agent_id, user_id, tenant_id)
+            if blocked:
+                return blocked
+        result = save_agent_draft_fields_impl(
+            agent_id=resolved_agent_id,
+            fields=payload.fields,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        success = SaveAgentDraftFieldsSuccess.model_validate(result)
+        return _serialize_agent_draft_save_result(success)
+    except Nl2AgentDraftSaveError as exc:
+        return _serialize_agent_draft_save_result(
+            SaveAgentDraftFieldsError(
+                agent_id=resolved_agent_id,
+                code=exc.code,
+                retryable=exc.retryable,
+            ),
+            list(payload.fields.model_fields_set),
+        )
+    except (PermissionError, UnauthorizedError):
+        return _serialize_agent_draft_save_result(
+            SaveAgentDraftFieldsError(
+                agent_id=resolved_agent_id,
+                code="unauthorized",
+                retryable=False,
+            ),
+            list(payload.fields.model_fields_set),
+        )
+    except Exception:
+        logger.exception("Failed to save NL2Agent draft fields")
+        return _serialize_agent_draft_save_result(
+            SaveAgentDraftFieldsError(
+                agent_id=resolved_agent_id,
+                code="draft_save_failed",
+                retryable=True,
+            ),
+            list(payload.fields.model_fields_set),
+        )
+
+
+async def _pending_prompt_error(headers, agent_id, user_id, tenant_id):
+    if not headers.get(NL2AGENT_RUN_ID_HEADER) or not headers.get(NL2AGENT_CONVERSATION_ID_HEADER):
+        return None
+    from management.services.agent.nl2agent.prompt_service import require_no_pending
+    from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
+    try:
+        await require_no_pending(ResourceScope(
+            tenant_id, user_id, agent_id, headers[NL2AGENT_CONVERSATION_ID_HEADER], headers[NL2AGENT_RUN_ID_HEADER],
+        ))
+    except ResourceStateError as exc:
+        return json.dumps({"status": "error", "code": exc.code, "retryable": exc.retryable})
+    return None
+
+
+async def validate_agent_generation_complete() -> str:
+    """Validate the trusted run target without saving or marking a failed save."""
+    from tools.nl2agent.draft.validation import Nl2AgentCompletionError
+    from management.services.agent.nl2agent.drafts import validate_agent_generation_complete_impl
+
+    try:
+        headers = tool_headers()
+        agent_id = int(headers.get(NL2AGENT_AGENT_ID_HEADER, ""))
+        if agent_id <= 0:
+            raise ValueError("Invalid target Agent ID")
+    except (RuntimeError, TypeError, ValueError):
+        return _agent_context_error()
+
+    try:
+        user_id, tenant_id = _tool_actor()
+        if headers.get(NL2AGENT_RESOURCE_PENDING_HEADER) == "true":
+            return _agent_context_error("resource_confirmation_required")
+        blocked = await _pending_prompt_error(headers, agent_id, user_id, tenant_id)
+        if blocked:
+            return blocked
+        await validate_agent_generation_complete_impl(
+            agent_id=agent_id, tenant_id=tenant_id, user_id=user_id,
+        )
+    except Nl2AgentCompletionError as exc:
+        return json.dumps({
+            "status": "error", "code": exc.code, "retryable": False,
+            "failed_fields": exc.failed_fields,
+        }, separators=(",", ":"))
+    except AgentDraftEditError as exc:
+        return _agent_context_error(exc.code)
+    except (PermissionError, UnauthorizedError):
+        return _agent_context_error("unauthorized")
+    except Exception:
+        logger.exception("Failed to validate NL2Agent generation")
+        return json.dumps({
+            "status": "error", "code": "generation_validation_failed", "retryable": True,
+        }, separators=(",", ":"))
+
+    result = json.dumps({"status": "success", "agent_id": agent_id}, separators=(",", ":"))
+    state = json.dumps({"event": "agent_generation_completed", "agent_id": agent_id}, separators=(",", ":"))
+    return f"{result}\n<nl2a_state>{state}</nl2a_state>"

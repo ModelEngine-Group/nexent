@@ -5,13 +5,13 @@ import httpx
 import pytest
 from starlette.responses import StreamingResponse
 
-from backend.http.server.app_factory import create_app
+from web.server.app_factory import create_app
 from contracts.errors.exceptions import (
     AgentNotFoundError, ForbiddenError, RunModelControlsError, SnapshotCompilationError, UnauthorizedError,
     UnknownMCPArgumentOverrideError, ValidationError,
 )
 from management.api.agent import conversation_run
-from management.services.agent import runtime_client
+from management.services.agent.runtime import client as runtime_client
 from management.services.agent.preparation import evaluation_snapshot
 
 
@@ -136,8 +136,8 @@ async def test_debug_preserves_failing_child_context(public_client, mocker):
 
 @pytest.mark.asyncio
 async def test_deleted_analysis_model_returns_actionable_error(public_client, mocker):
-    from management.services.agent.preparation.analysis import prepare_analysis_tool
-    from infrastructure import agent_preparation_analysis
+    from tools.snapshot.analysis import prepare_analysis_tool
+    from tools.snapshot import analysis as agent_preparation_analysis
     from nexent.core.agents.contracts.config import ToolConfig
 
     client, _ = public_client

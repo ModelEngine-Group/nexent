@@ -7,9 +7,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.agentos import PreparedEvaluationRun
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import prepared_evaluation
+from agentos.protocol import PreparedEvaluationRun
+from agentos.identity import ServicePrincipal
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 
 @pytest.mark.asyncio

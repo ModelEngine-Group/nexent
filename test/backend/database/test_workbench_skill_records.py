@@ -8,7 +8,7 @@ import pytest
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
 from infrastructure.rdb import workbench_skill_records as records
 
@@ -90,7 +90,7 @@ def test_absent_tenant_mount_cannot_fall_back_to_platform_default(session):
 @pytest.mark.parametrize("package", sorted(OFFICIAL_SINGLE_TOOL_PACKAGES))
 @pytest.mark.parametrize("denied", ["tenant", "skill", "tool", None])
 def test_tenant_official_mount_needs_an_available_authorized_dependency(session, mocker, denied, package):
-    from infrastructure.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
     from infrastructure.official_skill_packages import read_official_declaration
     from pathlib import Path
@@ -122,8 +122,8 @@ def test_tenant_official_mount_needs_an_available_authorized_dependency(session,
     (True, False, [20]), (False, True, [21]), (True, True, [20, 21]),
 ])
 def test_email_mount_routes_only_selected_overrides(session, mocker, receive, send, expected):
-    from infrastructure.agent_preparation_tools import merge_workbench_tool_records
-    from infrastructure.resource_denylist import ToolDenylist
+    from tools.snapshot.bindings import merge_workbench_tool_records
+    from permission.authorization.tool_access import ToolDenylist
 
     mounted = skill(2, source="official")
     mounted.skill_name = "email-utils"
@@ -153,7 +153,7 @@ def test_email_mount_routes_only_selected_overrides(session, mocker, receive, se
 
 
 def test_published_mail_uses_only_the_pinned_selection(session, mocker):
-    from infrastructure.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
     installed = skill(1, source="official")
     installed.skill_name = "email-utils"
@@ -170,7 +170,7 @@ def test_published_mail_uses_only_the_pinned_selection(session, mocker):
 
 
 def test_mail_mount_rejects_ambiguous_missing_or_inactive_dependencies():
-    from infrastructure.workbench_skill_execution import workbench_email_mount
+    from permission.authorization.workbench_skills import workbench_email_mount
 
     receive = {"tool_id": 20, "name": "get_email"}
     with pytest.raises(WorkbenchError, match="DEPENDENCY_UNAVAILABLE"):

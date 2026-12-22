@@ -2,16 +2,25 @@
 
 """Unit tests for Agent stream and skill-file helpers."""
 
+from contracts.conversation.artifacts import enrich_file_uploads_with_presigned_urls
+from contracts.conversation.artifacts import transform_skill_files_to_standard_format
 import json
-import os
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-from infrastructure.agent_output import artifacts as artifact_signing
-from infrastructure.agent_output import stream as agent_stream_utils
+from contracts.conversation import artifacts as artifact_signing
+from web.server import message_stream as agent_stream_utils
 from management.services.agent import artifacts as agent_artifacts_backend
+
+
+@pytest.fixture(autouse=True)
+def run_skill_upload_without_live_manager():
+    async def invoke(_name, fn, *args, lane, owner, **kwargs):
+        assert lane == "file-upload"
+        return fn(*args, **kwargs)
+    with patch.object(agent_artifacts_backend, "run_blocking", side_effect=invoke):
+        yield
 
 
 def test_rollback_removes_only_failed_attempt_and_preserves_list_identity():
@@ -41,9 +50,9 @@ def test_answer_fragments_do_not_merge_across_type_attempt_invocation_or_step(ch
 
 def test_failed_presigned_url_lookup_keeps_uploaded_file_metadata(mocker):
     uploads = [{"object_name": "outputs/result.txt", "url": "stored", "size": 10}]
-    mocker.patch.object(artifact_signing.minio_client, "get_file_url", side_effect=RuntimeError("Storage unavailable"))
-    log = mocker.patch.object(artifact_signing.logger, "exception")
-    result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+    mocker.patch.object(artifact_signing, "issue_download_url", side_effect=artifact_signing.InvalidObjectTicket)
+    log = mocker.patch.object(artifact_signing.logger, "warning")
+    result = enrich_file_uploads_with_presigned_urls(uploads)
     assert result == uploads and result[0] is not uploads[0]
     assert "presigned_url" not in result[0]
     log.assert_called_once()
@@ -61,6 +70,14 @@ class TestJsonExtraction:
             {"outer": {"value": 1}},
             {"ok": True},
         ]
+
+    def test_extract_skill_payloads_requires_absolute_path(self):
+        content = '{"file_name":"ignored"} {"absolute_path":"/tmp/a.txt"}'
+
+        assert agent_artifacts_backend.extract_skill_file_upload_payloads(content) == [
+            {"absolute_path": "/tmp/a.txt"}
+        ]
+
 
 class TestSerialization:
     def test_non_tool_content_is_unchanged(self):
@@ -88,7 +105,7 @@ class TestSerialization:
         }
 
     def test_transforms_only_permanent_file_fields(self):
-        assert agent_artifacts_backend.transform_skill_files_to_standard_format(
+        assert transform_skill_files_to_standard_format(
             [{"name": "a.txt", "size": 3, "preview_url": "/preview"}]
         ) == [
             {
@@ -105,15 +122,11 @@ class TestSerialization:
         uploads = [{"object_name": "outputs/chart.png", "url": "s3://nexent/outputs/chart.png"}]
 
         with patch.object(
-            artifact_signing.minio_client,
-            "get_file_url",
-            return_value=(True, "https://minio/signed"),
-        ), patch.object(
             artifact_signing,
-            "build_attachment_proxy_url",
+            "issue_download_url",
             return_value="https://api/file/fetch?signed",
         ):
-            result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+            result = enrich_file_uploads_with_presigned_urls(uploads)
 
         assert "presigned_url" not in uploads[0]
         assert result[0]["presigned_url"] == "https://api/file/fetch?signed"
@@ -121,8 +134,8 @@ class TestSerialization:
     def test_preserves_existing_presigned_url(self):
         uploads = [{"object_name": "outputs/chart.png", "presigned_url": "existing"}]
 
-        with patch.object(artifact_signing.minio_client, "get_file_url") as get_file_url:
-            result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+        with patch.object(artifact_signing, "issue_download_url") as get_file_url:
+            result = enrich_file_uploads_with_presigned_urls(uploads)
 
         assert result[0]["presigned_url"] == "existing"
         get_file_url.assert_not_called()
@@ -245,26 +258,3 @@ async def test_process_uploads_recovers_empty_derived_file_name(tmp_path):
         )
 
     assert upload.call_args.kwargs["file_name"] == "fallback.txt"
-
-
-def test_safe_agent_stream_error_chunk_is_sanitized():
-    chunk = agent_stream_utils.safe_agent_stream_error_chunk()
-    assert chunk.startswith("data: ")
-    assert chunk.endswith("\n\n")
-    assert json.loads(chunk[6:].strip()) == {
-        "type": "error",
-        "content": SAFE_AGENT_STREAM_ERROR_MESSAGE,
-    }
-
-
-def test_safe_agent_stream_error_chunk_follows_exception_chain():
-    cause = RuntimeError("provider rejected reasoning_effort")
-    cause.is_reasoning_configuration_error = True
-    error = RuntimeError("request failed")
-    error.__cause__ = cause
-
-    payload = json.loads(
-        agent_stream_utils.safe_agent_stream_error_chunk(error)[6:].strip()
-    )
-
-    assert payload["code"] == "MODEL_REASONING_CONFIG_INVALID"

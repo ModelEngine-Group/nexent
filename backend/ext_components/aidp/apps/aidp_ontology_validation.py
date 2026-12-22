@@ -13,7 +13,7 @@ from pydantic import AfterValidator, FiniteFloat, Strict, StrictInt, StringConst
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from management.db.identity.user_tenant import get_user_role_by_tenant
 
 

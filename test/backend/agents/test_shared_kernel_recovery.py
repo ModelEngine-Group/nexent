@@ -11,11 +11,11 @@ from unittest.mock import Mock
 import pytest
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
 from nexent.core.agents.sandbox_kubernetes import KubernetesSandboxBackend
-from runtime.sandbox_coordination import SandboxRunCoordinator
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal
-from runtime.sandbox_owner import SandboxOwnerFacts
-from runtime.sandbox_recovery import SandboxRuntimeRecovery
-from runtime.sandbox_workspace import KubernetesWorkspace
+from runtime.sandbox.coordination import SandboxRunCoordinator
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal
+from runtime.sandbox.owner import SandboxOwnerFacts
+from runtime.sandbox.recovery import SandboxRuntimeRecovery
+from runtime.sandbox.workspace import KubernetesWorkspace
 
 KERNEL = "abbec016-1431-4fa7-896b-d471fe1dab42"
 
@@ -191,7 +191,7 @@ def test_lost_gateway_reply_freezes_only_its_run(pair):
 
 
 def test_shared_scan_rotates_after_deadline(pair, monkeypatch):
-    from runtime import sandbox_recovery
+    from runtime.sandbox import recovery as sandbox_recovery
 
     p = pair
     p.life.unknown(p.holder)

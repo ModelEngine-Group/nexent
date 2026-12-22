@@ -17,8 +17,8 @@ pytestmark = [pytest.mark.case_id("AUTH-LOCAL-D3-001"), pytest.mark.stage("D3")]
 @pytest.mark.asyncio
 async def test_gateway_account_usernames(import_client):
     from gateway.application import create_gateway_app
-    from gateway.configuration import load_settings
-    from gateway.identity.middleware import GatewayIdentityMiddleware
+    from gateway.utils.configuration import load_settings
+    from permission.identity.middleware import GatewayIdentityMiddleware
     from infrastructure.rdb.client import get_db_session
     from management.db.identity.account import get_account_by_email
     from management.db.models import TenantInvitationCode

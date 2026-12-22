@@ -1,12 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
-from management.api.tag import tag_management as tag_management_app
+from management.api.tag import management as tag_management_app
 from contracts.errors.exceptions import TagManagementNotFoundError
-from contracts.tag import TagAssignmentBulkTarget, TagAssignmentReplaceRequest
+from contracts.system.tag import TagAssignmentBulkTarget, TagAssignmentReplaceRequest
 from fastapi import FastAPI, HTTPException
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from starlette.routing import Match
@@ -23,8 +23,7 @@ async def test_assignment_route_uses_authenticated_context_not_library_manage_pe
         lambda authorization: ("user-a", "tenant-a", "DEV"),
     )
     monkeypatch.setattr(
-        tag_management_app,
-        "check_role_permission",
+        "management.services.tag.library.check_role_permission",
         lambda *args: pytest.fail("assignment route must not require library MANAGE"),
     )
 

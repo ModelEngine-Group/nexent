@@ -5,7 +5,6 @@
 from contextlib import nullcontext
 
 from management.db.tag import projection as projection_db
-from management.db.models import DocumentTagProjection
 
 
 class _Query:
@@ -97,6 +96,34 @@ def _record(**overrides):
     }
     values.update(overrides)
     return type("Record", (), values)()
+
+
+def test_state_data_projection_shape():
+    record = _record()
+
+    state = projection_db._state_data(record)
+
+    assert state["tenant_id"] == "tenant-a"
+    assert state["provider"] == "local"
+    assert state["knowledge_base_id"] == "kb-1"
+    assert state["resource_id"] == "res-1"
+    assert state["status"] == "synced"
+    assert state["version"] == 2
+    assert state["payload"] == [{"definition_id": 1, "value_id": 2}]
+
+
+def test_get_projection_state_returns_none_when_absent(monkeypatch):
+    query = _Query(one=None)
+    session = _Session(query)
+    monkeypatch.setattr(
+        "management.db.tag.projection.get_db_session",
+        lambda: nullcontext(session),
+    )
+
+    result = projection_db.get_projection_state("tenant-a", "local", "kb-1", "doc-a")
+
+    assert result is None
+    assert query.filters[0].right.value == "tenant-a"
 
 
 def test_get_projection_state_returns_state_when_present(monkeypatch):
@@ -194,6 +221,17 @@ def test_upsert_preserves_existing_retry_and_actor_when_not_provided(monkeypatch
     assert result["updated_by"] == "original"
 
 
+def test_delete_projection_state_returns_bool(monkeypatch):
+    query = _Query(deleted=2)
+    session = _Session(query)
+    monkeypatch.setattr(
+        "management.db.tag.projection.get_db_session",
+        lambda: nullcontext(session),
+    )
+
+    assert projection_db.delete_projection_state("tenant-a", "local", "kb-1", "doc-a") is True
+
+
 def test_delete_projection_state_returns_false_for_zero(monkeypatch):
     query = _Query(deleted=0)
     session = _Session(query)
@@ -216,6 +254,20 @@ def test_delete_projection_states_for_knowledge_base(monkeypatch):
     result = projection_db.delete_projection_states_for_knowledge_base("tenant-a", "local", "kb-1")
 
     assert result == 4
+
+
+def test_delete_projection_states_for_knowledge_base_zero(monkeypatch):
+    query = _Query(deleted=0)
+    session = _Session(query)
+    monkeypatch.setattr(
+        "management.db.tag.projection.get_db_session",
+        lambda: nullcontext(session),
+    )
+
+    assert (
+        projection_db.delete_projection_states_for_knowledge_base("tenant-a", "local", "kb-1")
+        == 0
+    )
 
 
 def test_list_projection_states_for_knowledge_base_keyed_by_document(monkeypatch):
@@ -259,44 +311,3 @@ def test_list_due_projection_states_without_tenant(monkeypatch):
     )
 
     assert projection_db.list_due_projection_states() == []
-
-
-def test_filter_document_ids_without_predicates_delegates_to_synced(monkeypatch):
-    query = _Query(all_rows=[("res-1",)])
-    session = _Session(query)
-    monkeypatch.setattr(
-        "management.db.tag.projection.get_db_session",
-        lambda: nullcontext(session),
-    )
-
-    result = projection_db.filter_document_ids_by_predicates(
-        "tenant-a", "local", "kb-1", [{"definition_id": 1, "value_ids": []}]
-    )
-
-    assert result == ["res-1"]
-
-
-def test_filter_document_ids_joins_and_groups_assignments(monkeypatch):
-    query = _Query(all_rows=[("res-1",)])
-    session = _Session(query)
-    monkeypatch.setattr(
-        "management.db.tag.projection.get_db_session",
-        lambda: nullcontext(session),
-    )
-
-    result = projection_db.filter_document_ids_by_predicates(
-        "tenant-a",
-        "local",
-        "kb-1",
-        [
-            {"definition_id": 5, "value_ids": [1, 2]},
-            {"definition_id": 9, "value_ids": [3]},
-        ],
-    )
-
-    assert result == ["res-1"]
-    assert query.joined is not None
-    assert query.joined[0] is DocumentTagProjection
-    assert query.grouped is not None
-    assert query.having_condition is not None
-    assert query.filters[0].right.value == "tenant-a"

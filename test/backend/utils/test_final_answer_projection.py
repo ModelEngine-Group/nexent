@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-from management.services.agent.stream import (
+from web.server.message_stream import (
     remove_answer_only_steps,
     resolve_answer_completion,
 )

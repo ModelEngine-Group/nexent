@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 
 from contracts.errors.exceptions import ModelOutletValidationError
-from contracts.model import ModelOutletPatchRequest, ModelProfilePreviewRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest, ModelProfilePreviewRequest
 from management.services.model import profiles as service
 from nexent.core.model_service.profiles.protocol_parameters import connectivity_request
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile

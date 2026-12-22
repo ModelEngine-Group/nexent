@@ -11,13 +11,14 @@ from fastapi import FastAPI, HTTPException
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
+from agentos.protocol import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import workbench_mounts
 from infrastructure.redis import workbench_debug_grant
 from management.api.agent import workbench_callback
-from runtime.agentos import prepared_workbench
+from runtime.agentos.prepared import workbench as prepared_workbench
 
 _ACTOR = ServicePrincipal("workbench-user", "workbench-tenant")
 _LOOKUP = {"conversation_id": 9, "run_id": "a" * 32, "agent_id": 7, "agent_version": 2, "workbench_version": 3}
@@ -178,7 +179,7 @@ async def test_debug_mount_callback_requires_signed_lookup(mocker):
     assert signed.headers["Cache-Control"] == "no-store"
     assert signed.json() == mounts.model_dump()
     read.assert_awaited_once_with(
-        "agentos-workbench-debug-mounts", workbench_debug_grant.read_workbench_debug_grant,
+        "agentos-workbench-debug-mounts", workbench_callback.resolve_skill_mounts,
         scope, _ACTOR, lane="control-io", owner="management",
     )
 
@@ -213,5 +214,4 @@ async def test_mount_callback_maps_scope_and_storage_results(mocker, debug, erro
         assert response.headers["Cache-Control"] == "no-store"
     else:
         assert response.json()["detail"] == {"code": code}
-    expected_scope = (_ACTOR,) if debug else (_ACTOR.user_id, _ACTOR.tenant_id)
-    assert read.await_args.args[2:] == (scope, *expected_scope)
+    assert read.await_args.args[1:] == (workbench_callback.resolve_skill_mounts, scope, _ACTOR)

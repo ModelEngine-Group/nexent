@@ -8,17 +8,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from runtime.agentos.stop_monitor import PreparedRunStops
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
-from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
+from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
-from contracts.constants.constants import MAX_RUNTIME_METADATA_BYTES
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_BYTES
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import ActiveExecutionError
 from nexent.core.concurrency import LanePolicy, ThreadCapacityExceeded, ThreadManager, ThreadQueueTimedOut
-from runtime.agentos import prepared_run
-from runtime.agentos.stop_monitor import PreparedRunStops
+from runtime.agentos.prepared import run as prepared_run
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -36,7 +36,7 @@ def test_pending_workspace_cannot_commit_success(monkeypatch, status, expected):
 
 
 def test_pending_skill_retains_staged_files_until_exit(monkeypatch):
-    from runtime.agentos import prepared_evaluation
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
 
     remove = Mock()
     monkeypatch.setattr(prepared_evaluation, "_remove_skill_files", remove)
@@ -379,6 +379,30 @@ async def test_automation_entry_reports_clarification_or_retry_without_card(
 
 
 @pytest.mark.asyncio
+async def test_scoped_stop_cancels_detached_worker(monkeypatch, payload, runtime):
+    running = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def runner(_info, **_kwargs):
+        try:
+            running.set()
+            await asyncio.Future()
+            yield
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(prepared_run, "agent_run", runner)
+    await prepared_run.start_prepared_run(payload, ACTOR)
+    await asyncio.wait_for(running.wait(), timeout=2)
+    runtime.stop.return_value = True
+    await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
+    assert closed.is_set()
+    runtime.finish.assert_called_once_with(runtime.begin.call_args.args[0], "stopped")
+    runtime.journal.return_value.repair_terminal.assert_called_once_with("stopped")
+    runtime.release.assert_called_once_with(runtime.info, 42, "actor", "stopped")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("owned", "terminal_written"), [(False, True), (True, True), (True, False)])
 async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
     monkeypatch, payload, runtime, owned, terminal_written,
@@ -440,6 +464,18 @@ async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
         if owned:
             ownership.coordinator.signal_lost.assert_called_once_with()
             runtime.journal.return_value.repair_terminal.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_outdated_producer_cannot_write_terminal(monkeypatch, payload, runtime):
+    async def runner(_info, **_kwargs):
+        yield '{"type":"final_answer","content":"answer"}'
+
+    runtime.finish.return_value = False
+    monkeypatch.setattr(prepared_run, "agent_run", runner)
+    await prepared_run.start_prepared_run(payload, ACTOR)
+    await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
+    runtime.journal.return_value.repair_terminal.assert_not_called()
 
 
 @pytest.mark.asyncio

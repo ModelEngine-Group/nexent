@@ -6,9 +6,9 @@ from unittest.mock import PropertyMock
 
 import pytest
 
-from contracts.agentos import PreparedAgentRun, PreparedEphemeralRun
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import prepared_evaluation
+from agentos.protocol import PreparedAgentRun, PreparedEphemeralRun
+from agentos.identity import ServicePrincipal
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 

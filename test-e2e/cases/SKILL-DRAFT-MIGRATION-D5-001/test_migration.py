@@ -15,7 +15,7 @@ from sqlalchemy import URL, create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from contracts.errors.exceptions import ResourceBindingError
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.agent.tool import ToolInstanceInfoRequest
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.tenant_config_record import TenantConfig
@@ -24,7 +24,7 @@ from management.db.models import AgentInfo, SkillInfo, SkillInstance, SkillToolR
 from management.services.skill.shared_tool import save_scoped_tool, validate_publication
 
 ROOT = Path(__file__).resolve().parents[3]
-CLI = ROOT / "backend/scripts/migrate_official_skill_drafts.py"
+CLI = ROOT / "deploy/sql/tools/migrate_official_skill_drafts.py"
 ARCHIVES = ROOT / "deploy/docker/assets/official-skills-zip"
 TENANT = "isolated-skill-tenant"
 OTHER = "isolated-unrelated-tenant"

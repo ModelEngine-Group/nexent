@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
-from management.services.agent.nl2agent import Nl2AgentResourceError
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
-from infrastructure import nl2agent_resource_flow as shared_flow
-from tool_collection.mcp import nl2agent_resource_tools as tools
+from tools.nl2agent.resources.recommendation import Nl2AgentResourceError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
+from tools.nl2agent.resources import flow as shared_flow
+from backend.tools.mcp.nl2agent import resources as tools
 
 
 @pytest.fixture
@@ -210,7 +210,7 @@ async def test_show_and_verify_propagate_authorization_error(mocker, context):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("goal,pending", [("prompt", None), ("partial", None), ("complete", {"card_id": "pending"})])
 async def test_generation_context_refreshes_basis_and_pending_prompt(mocker, context, goal, pending):
-    from services import nl2agent_prompt_service as prompts
+    from management.services.agent.nl2agent import prompt_service as prompts
 
     read = mocker.patch.object(tools, "read_generation_state", new=AsyncMock(return_value={
         "draft_fields": {"prompt": "Original"}, "bound_resources": [], "binding_revision": "revision",

@@ -15,7 +15,7 @@ from sqlalchemy import select, update, func
 from management.db.models import ModelRecord, ConversationRecord, ConversationMessage
 from model_controls.api import install_fixture_gateway_session
 from model_controls.runtime import runtime_fixture
-from runtime.api import conversation_run as public_runtime_api
+from runtime.api.agent import conversation as public_runtime_api
 
 pytestmark = [pytest.mark.case_id("CHAT-MODEL-CONTROLS-D3-002"), pytest.mark.stage("D3")]
 PATHS = [("/api/agent/run", False), ("/api/agent/run", True),
@@ -163,7 +163,7 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
             # Defer consuming the old SSE until C, but verify that admission is free.
             finished, _ = wait([old_run.thread_future], timeout=10)
             assert finished
-            from runtime.executions import agent_run_manager
+            from runtime.execution.registry import agent_run_manager
             deadline = time.monotonic() + 2
             while agent_run_manager.get_agent_run_info(stop_id, runtime.storage["owner"]) and time.monotonic() < deadline:
                 time.sleep(0.02)
@@ -220,7 +220,7 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize("recover", [False, True])
 def test_empty_stop_recovery_never_restarts_as_protocol_repair(runtime, strict, recover):
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     with runtime.storage["sessions"]() as session:
         session.execute(update(AgentInfo).where(AgentInfo.agent_id == runtime.agent_id).values(
             enable_protocol_repair_retry=strict))

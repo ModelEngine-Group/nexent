@@ -10,6 +10,7 @@ from sqlalchemy import and_, asc, desc, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
+from agentos.knowledge.protocol import validate_knowledge_source_reference
 from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
@@ -17,14 +18,14 @@ from contracts.constants.constants import (
     DEFAULT_TENANT_ID,
     MESSAGE_ROLE,
 )
-from contracts.conversation import (
+from contracts.conversation.messages import (
     ConversationHistory,
     MessageSource,
     decode_activity_cursor,
     encode_activity_cursor,
 )
 from contracts.errors.codes import ErrorCode
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 
 from contracts.errors.exceptions import (
     AppException,
@@ -32,15 +33,13 @@ from contracts.errors.exceptions import (
     HistorySummaryPersistenceError,
     RuntimeMetadataVersionConflict,
     WorkbenchConfigVersionConflict,
-    WorkbenchError as WorkbenchError,
 )
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_admission_state import (
     first_turn_pending, require_configuration_ready, resolve_conversation_retry_user as _resolve_conversation_retry_user,
 )
 from infrastructure.rdb.conversation_history import read_historical_context_in_session
-from infrastructure.rdb.conversation_memory_completion import get_units_by_message as get_units_by_message
 from infrastructure.rdb.conversation_record import conversation_history_turn_key
 from infrastructure.rdb.conversation_message_write import (
     enforce_user_conversation_limit,
@@ -49,30 +48,21 @@ from infrastructure.rdb.conversation_message_write import (
     insert_conversation_message,
 )
 from infrastructure.rdb.conversation_projection import (
-    fail_unfinished_assistant_projection as fail_unfinished_assistant_projection,
-    get_prepared_projection_receipt as get_prepared_projection_receipt,
-    persist_assistant_run_batch as persist_assistant_run_batch,
-    persist_prepared_assistant_projection as persist_prepared_assistant_projection,
     save_history_summary_in_session,
     serialize_unit_content as _serialize_unit_content,
 )
 from infrastructure.rdb.conversation_projection import parse_history_summary_content as _parse_history_summary_content  # noqa: F401
 from management.db.conversation.branch_titles import build_branch_title as _build_branch_title
-from management.db.conversation.classification import (
+from infrastructure.rdb.conversation_classification import (
     executor_system_key,
     is_standalone_nl2agent_history,
     is_workbench_history,
 )
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.db.conversation.models import (
-    ConversationMessage,
-    ConversationMessageUnit,
-    ConversationRecord,
-    ConversationSourceImage,
-    ConversationSourceSearch,
-)
-from management.db.knowledge_base.models import KnowledgeRecord
-from management.utils.audit_fields import add_creation_tracking, add_update_tracking
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
+from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
+from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.creator_history import (
     delete_owned_conversations, lock_creator_history, retain_owned_creator_histories,
 )
@@ -674,6 +664,7 @@ def branch_conversation(
                     "retrieval_highlight_terms": search.retrieval_highlight_terms,
                     "aidp_metadata": search.aidp_metadata,
                     "aidp_source_reference": search.aidp_source_reference,
+                    "knowledge_reference": validate_knowledge_source_reference(search.knowledge_reference),
                     "published_date": search.published_date,
                     "cite_index": search.cite_index,
                     "search_type": search.search_type,
@@ -721,7 +712,6 @@ def branch_conversation(
             "update_time": int(new_conversation.update_time),
             "branched_message_count": len(branch_rows),
         }
-
 
 
 def create_message_unit(
@@ -2207,6 +2197,7 @@ def create_source_search(search_data: Dict[str, Any], user_id: Optional[str] = N
             data["aidp_metadata"] = search_data["aidp_metadata"]
         if "aidp_source_reference" in search_data:
             data["aidp_source_reference"] = search_data["aidp_source_reference"]
+        data["knowledge_reference"] = validate_knowledge_source_reference(search_data.get("knowledge_reference"))
         if user_id:
             data = add_creation_tracking(data, user_id)
 
@@ -2700,7 +2691,6 @@ def retain_creator_histories(user_id, executor_id, target, *, session=None):
             session, user_id, executor_id, target,
             delete=lambda active_session, ids, owner: delete_conversations_batch(ids, owner, session=active_session),
         )
-
 
 
 def bind_creation_conversation_target(conversation_id, executor_id, expected_target, target, user_id):

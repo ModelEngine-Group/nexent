@@ -6,7 +6,7 @@ from sqlalchemy import or_, select
 
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError, ValidationError
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.agent.tool import ToolInstanceInfoRequest
 from infrastructure.official_email_skill import (
     EMAIL_OPERATIONS, email_binding_changes, project_email_configuration, validate_email_tool_parameters,
 )
@@ -14,14 +14,14 @@ from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE, OFFIC
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from infrastructure.shared_tool_configuration import (
-    _public_values, _sensitive, _specs, choose_tool_values, merge_shared_values as merge_shared_values,
+    _public_values, _sensitive, _specs, choose_tool_values, merge_shared_values,
     shared_tool_storage_params,
 )
 from management.db.agent.version import lock_agent_versions
 from management.db.models import SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
 from management.db.skill.repository import create_or_update_skill_by_skill_info
 from management.db.tool.repository import create_or_update_tool_by_tool_info
-from management.services.configuration.resource_denylist import require_skill_allowed, require_tool_allowed
+from permission.authorization.tool_access import require_skill_allowed, require_tool_allowed
 
 
 def _official_skills(tenant_id):
@@ -117,7 +117,7 @@ def _lock(session, agent_id, tenant_id):
 
 def _validate_tool_references(tool, params, changes, tenant_id, user_id):
     if tool["name"] == "knowledge_base_search" and "index_names" in changes:
-        from infrastructure.agent_knowledge_scope import filter_accessible_local_indices
+        from permission.authorization.knowledge_scope import filter_accessible_local_indices
 
         indices = params.get("index_names") or []
         if indices and set(indices) - set(filter_accessible_local_indices(indices, user_id, tenant_id)):
@@ -510,7 +510,7 @@ def apply_bulk_shared_bindings(
         raise ValidationError("Shared Tool settings require a selected Tool")
     if requested_skills is None and enabled_skill_ids is None and enabled_tool_ids is None:
         return set(), set()
-    from contracts.skill import SkillInstanceInfoRequest
+    from contracts.agent.skill import SkillInstanceInfoRequest
 
     selected = (
         {item.skill_id: item for item in requested_skills}

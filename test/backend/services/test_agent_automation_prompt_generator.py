@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.automation_prompt_text import _extract_json, _normalize_model_output, _normalize_task_content
+from tools.automation.prompt_text import _extract_json, _normalize_model_output, _normalize_task_content
 from management.services.automation import prompt as prompt_generator
 from management.services.automation.prompt import (
     AutomationPromptStrategy,
@@ -13,8 +13,8 @@ from management.services.automation.prompt import (
     AutomationTaskContent,
     LLMAutomationPromptStrategy,
     TemplateAutomationPromptStrategy,
-    detect_instruction_language,
 )
+from tools.automation.prompt_text import detect_instruction_language
 
 
 @pytest.mark.asyncio
@@ -183,7 +183,7 @@ def test_llm_strategy_builds_model_request_from_tenant_configuration(monkeypatch
             return SimpleNamespace(content='{"title":"A","instruction":"B"}')
 
     monkeypatch.setattr("nexent.core.models.OpenAIModel", FakeModel)
-    monkeypatch.setattr("management.services.model.names.get_model_name_from_config", lambda config: "resolved-model")
+    monkeypatch.setattr("contracts.model.names.get_model_name_from_config", lambda config: "resolved-model")
     monkeypatch.setattr(
         prompt_generator,
         "compose_auxiliary_prompt",

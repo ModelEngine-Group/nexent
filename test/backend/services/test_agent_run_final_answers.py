@@ -10,8 +10,11 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.conversation import MessageSource
-from management.services.agent import agentos_events, prepared_projection, prepared_turn
+from contracts.conversation.messages import MessageSource
+from web.server.agentos_events import iter_sse_frames
+from management.services.agent.runtime import events as agentos_events
+from management.services.agent.prepared import projection as prepared_projection
+from management.services.agent.prepared import turn as prepared_turn
 from .test_agentos_conversation_projection import REFERENCE, event, response
 
 
@@ -54,7 +57,7 @@ def stream_capture(monkeypatch):
         public = await prepared_turn._stream_turn(
             turn, client, include_journal_controls=False, complete_answer=final_answer_mode == "complete",
         )
-        async for frame in agentos_events.iter_sse_frames(public):
+        async for frame in iter_sse_frames(public):
             if frame.startswith(b"data: {"):
                 published.append(json.loads(frame.removeprefix(b"data: ")))
         persist.assert_awaited_once()

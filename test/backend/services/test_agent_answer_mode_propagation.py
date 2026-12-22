@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.agent import AgentRequest
-from management.services.agent import prepared_turn
+from contracts.agent.requests import AgentRequest
+from management.services.agent.prepared import turn as prepared_turn
 from .test_prepared_public_turn import ACTOR, PAYLOAD, flow
 
 

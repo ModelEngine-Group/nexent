@@ -21,7 +21,7 @@ def test_sdk_has_no_product_plan_policy_module_or_plan_specific_adapter_imports(
                      "sdk/nexent/core/agents/cores/smolagents/core_agent.py"]:
         tree = ast.parse((root / relative).read_text(encoding="utf-8"))
         assert not any(isinstance(node, ast.ImportFrom) and node.module in {
-            "nexent.core.agents.contracts.planning", "tool_collection.mcp.plan_policy"
+            "nexent.core.agents.contracts.planning", "tools.mcp.nl2agent.plan_policy"
         } for node in ast.walk(tree))
 
 

@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from contracts.errors.exceptions import ValidationError
-from contracts.identity import GROUP_NAME_MAX_LENGTH
+from contracts.access.identity import GROUP_NAME_MAX_LENGTH
 from management.db.identity import group as group_db
 from test.backend.configuration.helpers import system_config_snapshot
 

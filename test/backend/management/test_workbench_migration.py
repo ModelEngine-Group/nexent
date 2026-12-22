@@ -7,11 +7,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.agent import SystemAgentRef
+from contracts.agent.requests import SystemAgentRef
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchAgentError
-from management.services.agent import system_initialize as initialize
-from management.services.agent import system_release as release
+from management.services.agent.system import initialize as initialize
+from management.services.agent.system import release as release
 
 
 @pytest.fixture

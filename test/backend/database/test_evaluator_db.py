@@ -117,7 +117,7 @@ def _install_stubs():
     _consts_pkg.error_code = _ec_mod
     _ERS = type("ERS", (), {"PENDING": "PENDING", "RUNNING": "RUNNING"})
     _es_mod = types.SimpleNamespace(EvalRunStatus=_ERS)
-    install_shared_contract_stub(_es_mod, {"contracts.evaluation": {"EvalRunStatus": "EvalRunStatus"}})
+    install_shared_contract_stub(_es_mod, {"contracts.evaluation.requests": {"EvalRunStatus": "EvalRunStatus"}})
     _consts_pkg.evaluation_status = _es_mod
 
     class _AppException(Exception):

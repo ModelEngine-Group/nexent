@@ -192,7 +192,7 @@ def cleanup_core_resources(directory, selected, repo, env, timeout):
             "release", f"/mnt/nexent/.nexent-e2e-jiuwen-release-{suffix}", [*state["values"], state["actor"]])
     failures = set()
     for case_id, (kind, path, values) in paths.items():
-        command = ["docker", "exec", "-e", "PYTHONPATH=/opt:/opt/backend", "-w", "/opt/backend", "nexent-config",
+        command = ["docker", "exec", "-e", "PYTHONPATH=/opt:/opt/backend", "-w", "/opt/backend", "nexent-management",
                    "/opt/backend/.venv/bin/python", "-c", CORE_FIXTURE_CLEANUP, kind, path, *values]
         if logged(command, repo, env, directory / "restore-local/logs" / f"{case_id}-cleanup.log", timeout):
             failures.add(case_id)
@@ -454,7 +454,7 @@ class ModeSwitch:
             try:
                 data = asyncio.run(self._gateway_deployment_mode())
                 containers = json.loads(subprocess.check_output(
-                    ["docker", "inspect", "nexent-config", "nexent-runtime"],
+                    ["docker", "inspect", "nexent-management", "nexent-runtime"],
                     text=True, timeout=20))
                 expected = {"ENABLE_AIDP_KNOWLEDGE": str(expected_aidp).lower(),
                             "MODEL_ENGINE_ENABLED": updates.get("MODEL_ENGINE_ENABLED",
@@ -467,7 +467,7 @@ class ModeSwitch:
                 a2a_matched = True
                 if self.a2a_retry_requested:
                     management = next((values for container, values in zip(containers, actual)
-                                       if container["Name"] == "/nexent-config"), None)
+                                       if container["Name"] == "/nexent-management"), None)
                     expected_timeout = float(updates.get(
                         A2A_TIMEOUT_KEY, self.baseline_values.get(A2A_TIMEOUT_KEY, A2A_DEFAULT_TIMEOUT)))
                     if management is not None:
@@ -476,17 +476,17 @@ class ModeSwitch:
                 matched = all(all(values.get(key, "false" if key.endswith("ENABLED") or key == "ENABLE_AIDP_KNOWLEDGE"
                                                           else "") == value for key, value in expected.items())
                               for values in actual)
-                tfp_expected = ({name: TFP_CONTAINER_MODE for name in ("/nexent-config", "/nexent-runtime")}
+                tfp_expected = ({name: TFP_CONTAINER_MODE for name in ("/nexent-management", "/nexent-runtime")}
                                 if label == "tfp" else self.tfp_baseline if label == "restore-local" else {})
                 tfp_actual = {container["Name"]: {key: values.get(key) for key in TFP_CONTAINER_MODE}
                               for container, values in zip(containers, actual)
-                              if container["Name"] in {"/nexent-config", "/nexent-runtime"}}
+                              if container["Name"] in {"/nexent-management", "/nexent-runtime"}}
                 tfp_matched = all(tfp_actual.get(name) == values for name, values in tfp_expected.items())
                 expected_core = updates.get(CORE_KEY, self.baseline_values.get(CORE_KEY, DEFAULT_CORE))
                 core_matched = (not self.jiuwen_requested or
                                 (data.get("agent_core") == expected_core and
                                  all(name in tfp_actual and (tfp_actual[name][CORE_KEY] or DEFAULT_CORE) == expected_core
-                                     for name in ("/nexent-config", "/nexent-runtime"))))
+                                     for name in ("/nexent-management", "/nexent-runtime"))))
                 runtime, runtime_env = next(((container, values) for container, values in zip(containers, actual)
                                              if container["Name"] == "/nexent-runtime"), ({}, {}))
                 workspace = runtime_env.get("AGENT_WORKSPACE_ROOT", "/mnt/nexent/workdir")

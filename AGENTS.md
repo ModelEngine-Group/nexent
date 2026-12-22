@@ -2,7 +2,7 @@
 
 ## Repository map
 
-- The backend service map centers on Gateway, Management, Runtime, and Ops under `backend/`. Management and Runtime communicate through AgentOS. Shared technical adapters live in `infrastructure/`, and the execution framework lives in `sdk/nexent/`.
+- The backend service map centers on Gateway, Management, Runtime, and Ops under `backend/`. Management and Runtime communicate through AgentOS. Relational database, Redis, vector database and object storage adapters live in `infrastructure/`, and the execution framework lives in `sdk/nexent/`.
 - `frontend/` contains the React UI built with Vite. The production Web image serves its static assets with Nginx. Docker and Helm deployment resources live under `deploy/`.
 - Python tests live in `test/backend/` and `test/sdk/`.
 
@@ -10,7 +10,7 @@
 
 - Write code comments, docstrings, TODOs, and configuration comments in English. User-facing strings may use supported languages; this does not prescribe conversation language.
 - Every new or modified source file (`.py`, `.sh`, `.sql`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`) must start with the copyright header `Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.` (the end year tracks the current year, e.g. `2025-2027` in 2027) in the file's comment style (`#` for Python/Shell, `--` for SQL, `//` for TypeScript/JavaScript), placed after shebang/encoding lines. The `Copyright Header Check` CI job rejects changed files missing it; verify or fix locally with `python scripts/check_copyright.py [--fix] <files...>`.
-- Centralize backend application environment reads in `backend/contracts/constants/environment.py`; callers import from `contracts.constants.environment`. The standalone Gateway reads its injected environment through `backend/gateway/configuration.py`. SDK code accepts parameters and must not read environment variables or introduce `from_env()` methods.
+- Centralize backend application environment reads in `backend/contracts/constants/environment.py`; callers import from `contracts.constants.environment`. The standalone Gateway reads its injected environment through `backend/gateway/utils/configuration.py`. SDK code accepts parameters and must not read environment variables or introduce `from_env()` methods.
 - Every SQL file under `deploy/sql/` already merged into the target branch is immutable, including initialization and Supabase SQL. Do not edit, rename, or delete it. Add versioned migrations under `deploy/sql/migrations/`; application version is `APP_VERSION` in `backend/contracts/constants/environment.py`.
 - Preserve existing HTTP routes, payloads, and response contracts when applying conventions to new code.
 

@@ -46,8 +46,9 @@ def test_docker_prepares_custom_web_routes_before_tls(
     monkeypatch.setenv("WEB_TEST_HASH_STATUS", str(hash_status))
 
     main = shell_function("docker", "main_deploy")
-    end = main.index("\n  migrate_legacy_index_gateway || exit 1")
-    start = main.rindex('  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then', 0, end)
+    routes_setup = main.index('mkdir -p "$ROOT_DIR/nginx/routes.d"')
+    start = main.rindex('  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then', 0, routes_setup)
+    end = main.index("\n  fi\n", routes_setup) + len("\n  fi\n")
     result = run_shell(r'''
 DEPLOYMENT_COMPONENTS="$WEB_TEST_COMPONENTS"
 unset NEXENT_HTTPS_MODE NEXENT_AUTH_COOKIE_SECURE NEXENT_WEB_TLS_CERT_SHA256

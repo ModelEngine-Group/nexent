@@ -11,14 +11,14 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 
 class Catalog:
@@ -178,9 +178,9 @@ def harness(tmp_path, monkeypatch):
     app = FastAPI()
     app.state.thread_manager = manager
     app.include_router(api.router)
-    from management.api.conversation import conversation_management as conversations
+    from management.api.conversation import management as conversations
     from management.api.identity import user as users_api
-    from ops.api import trajectory_directory
+    from ops.api.trajectory import directory as trajectory_directory
 
     app.include_router(trajectory_directory.router)
     legacy_directories = FastAPI()

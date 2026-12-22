@@ -21,17 +21,17 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from management.api.conversation import conversation_management as routes
+from management.api.conversation import management as routes
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.conversation import MessageRequest, MessageUnit
-from contracts.conversation import MessageSource, encode_activity_cursor
+from contracts.conversation.messages import MessageRequest, MessageUnit
+from contracts.conversation.messages import MessageSource, encode_activity_cursor
 from management.db.conversation import repository as db
 from management.db.conversation import pins as pins
 from infrastructure.rdb import conversation_message_write, conversation_projection
 from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.client import db_client
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from management.db.models import (
     AgentInfo, ConversationMessage, ConversationMessageUnit, ConversationRecord, ConversationSourceImage,
     ConversationSourceSearch, TrajectoryExecution,
@@ -129,7 +129,7 @@ def test_mixed_source_quota_activity_and_cursor(persistence):
         "owner", status="streaming", message_source=MessageSource.AUTOMATION,
     )
     assert db.get_conversation(1, "owner")["last_activity_time"] == current.isoformat() + "Z"
-    db.persist_assistant_run_batch(
+    conversation_projection.persist_assistant_run_batch(
         placeholder, 1, "completed answer", "completed", [], [], [], [], [], "owner", "tenant",
     )
     with sessions() as session:

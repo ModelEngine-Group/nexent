@@ -2,12 +2,13 @@
 
 """Existing-conversation views and writes use the same root layers as execution."""
 
+from infrastructure.rdb import agent_snapshot_records
 from copy import deepcopy
 from unittest.mock import Mock
 
 import pytest
 
-from contracts.conversation import ConversationModelPreferencePatch
+from contracts.conversation.messages import ConversationModelPreferencePatch
 from contracts.errors.exceptions import ConversationNotFoundError, ModelOutletValidationError
 from management.services.conversation import model_preferences as service
 from test.backend.services.test_conversation_model_preferences_service import profile, persistence
@@ -23,7 +24,7 @@ def routing(monkeypatch, persistence, profile):
         "enable_thinking": True, "reasoning_budget_tokens": 64, "temperature": 0.2}}}})
     version = Mock(return_value=9)
     monkeypatch.setattr(conversation_service, "get_conversation_service", conversation)
-    monkeypatch.setattr(repository, "search_agent_info_by_agent_id", lookup)
+    monkeypatch.setattr(agent_snapshot_records, "search_agent_info_by_agent_id", lookup)
     monkeypatch.setattr(repository, "query_current_version_no", version)
     store, outlet = persistence
     outlet.return_value = service.merge_model_preferences(profile, {"enable_thinking": False})

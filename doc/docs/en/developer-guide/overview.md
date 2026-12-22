@@ -107,7 +107,7 @@ Complete the environment setup first, then return here and choose the module you
 
 - **Directory**: `backend/`
 - **Services**: Gateway (`backend/gateway/`), Management (`backend/management/`), Runtime (`backend/runtime/`), and Ops (`backend/ops/`), with shared contracts in `backend/contracts/` and technical adapters in `backend/infrastructure/`
-- **API Layer**: each service's `api/` package handles request parsing, authentication, and HTTP error mapping; runnable service entrypoints live in `backend/http/`
+- **API Layer**: each service's `api/` package handles request parsing, authentication, and HTTP error mapping; each service starts from its own `launcher.py`
 - **Service Layer**: each service's `services/` package orchestrates business logic and raises domain exceptions
 - **Configuration Entry Point**: Environment variables are read centrally in `backend/contracts/constants/environment.py`; other modules import configuration from `contracts.constants.environment`
 - **Details**: See [Backend Overview](../backend/overview)

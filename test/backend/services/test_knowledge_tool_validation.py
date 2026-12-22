@@ -1,129 +1,84 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Management knowledge trials cross AgentOS and never instantiate execution locally."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
-import httpx
 import pytest
-
-from contracts.errors.exceptions import ToolExecutionException, ValidationError
-from contracts.tool import ToolValidateRequest
-from management.services.tool import validation
-from nexent.core.tools import haotian_search_tool
-
-
-@pytest.fixture
-def haotian_request(mocker):
-    async def run_locally(_job, function, *args, **kwargs):
-        return function(*args)
-
-    mocker.patch.object(validation, "run_blocking", side_effect=run_locally)
-    client = mocker.patch.object(haotian_search_tool.http_client_manager, "get_sync_client").return_value
-    url = "https://haotian.example/retrieve"
-    request = ToolValidateRequest(
-        name="haotian_search",
-        source="local",
-        inputs={"query": "term", "index_names": [" selected "]},
-        params={
-            "list_url": "https://haotian.example/datasets",
-            "retrieve_url": url,
-            "authorization": "Bearer fixture",
-            "index_names": ["other", "selected"],
-        },
-    )
-    client.post.return_value = httpx.Response(
-        200, request=httpx.Request("POST", url), json={"records": [{"content": "found"}]},
-    )
-    return request, client
+from agentos.protocol import AgentToolResult
+from contracts.agent.tool import ToolValidateRequest
+from management.services.tool import knowledge_validation
 
 
 @pytest.mark.asyncio
-async def test_validation_passes_canonical_query_and_scope_to_provider(haotian_request):
-    request, client = haotian_request
+async def test_public_trial_delegates_to_runtime_instead_of_local_execution(mocker):
+    from management.services.tool import validation
 
-    await validation.validate_tool_impl(request, "tenant", "user")
+    request = ToolValidateRequest(name="knowledge_base_search", source="local", inputs={"query": "hello"})
+    execute = mocker.patch.object(knowledge_validation, "validate_knowledge_tool", return_value="retrieved")
+    local = mocker.patch.object(validation, "_validate_local_tool")
 
-    client.post.assert_called_once()
-    assert client.post.call_args.kwargs["json"]["query"] == "term"
-    assert client.post.call_args.kwargs["json"]["dataset_ids"] == ["selected"]
-    assert request.inputs["index_names"] == [" selected "]
-    assert request.params["index_names"] == ["other", "selected"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("inputs", "config_patch", "message"), [
-    ({"query": "term", "index_names": '["selected"]'}, {}, "index_names must be an array"),
-    ({"query": "term"}, {"dataset_ids": ["unauthorized"]}, "index_names conflicts with dataset_ids"),
-    ({"query": " "}, {}, "query is required"),
-])
-async def test_invalid_knowledge_arguments_return_validation_error_without_http(
-    haotian_request, inputs, config_patch, message,
-):
-    request, client = haotian_request
-    request.inputs = inputs
-    request.params.update(config_patch)
-
-    with pytest.raises(ValidationError, match=message):
-        await validation.validate_tool_impl(request, "tenant", "user")
-
-    client.post.assert_not_called()
+    assert await validation.validate_tool_impl(request, "tenant", "user") == "retrieved"
+    execute.assert_awaited_once_with(request, "tenant", "user")
+    local.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_non_argument_value_error_is_reported_as_a_tool_failure(monkeypatch, haotian_request):
-    def invalid_response(self, query: str, index_names: list[str] | None = None) -> str:
-        raise ValueError("provider response is invalid")
+async def test_trial_exports_v2_binding_and_forwards_trusted_identity(mocker):
+    async def prepare(config, user_id, tenant_id, paths):
+        assert (user_id, tenant_id, paths) == ("user", "tenant", ["report.txt"])
+        config.metadata = {"prepared_knowledge_search": {"description": {}, "index_names": [], "allowed": [],
+                                                       "display_name_to_index": {}}}
+        return True
 
-    request, _ = haotian_request
-    monkeypatch.setattr(haotian_search_tool.HaotianSearchTool, "forward", invalid_response)
-    with pytest.raises(ToolExecutionException, match="provider response is invalid"):
-        await validation.validate_tool_impl(request, "tenant", "user")
+    mocker.patch.object(knowledge_validation, "prepare_knowledge_search", side_effect=prepare)
+    client = SimpleNamespace(invoke_tool=AsyncMock(return_value=AgentToolResult(result="retrieved")))
+    mocker.patch.object(knowledge_validation, "AgentOSClient", return_value=client)
+    request = ToolValidateRequest(name="knowledge_base_search", source="local", params={"document_paths": ["report.txt"]},
+                                  inputs={"query": "question"})
+    assert await knowledge_validation.validate_knowledge_tool(request, "tenant", "user") == "retrieved"
+    payload, user_id, tenant_id = client.invoke_tool.await_args.args
+    assert payload.tool.version == "2" and payload.tool.tool_id == "knowledge_base_search"
+    assert (user_id, tenant_id) == ("user", "tenant")
+    assert payload.inputs == {"query": "question"}
 
 
-@pytest.mark.parametrize("allowed", [["accessible"], []])
-def test_native_tool_validation_checks_permissions_before_loading_embedding(mocker, allowed):
-    class NativeSearch:
-        def __init__(
-            self, index_names, vdb_core, embedding_model, rerank_model,
-            display_name_to_index_map, allowed_index_names, document_paths,
-        ):
-            instantiate(index_names, embedding_model, display_name_to_index_map, allowed_index_names)
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tenant_id", "user_id"), [(None, "user"), ("tenant", None), (None, None)])
+async def test_trial_requires_identity_before_resource_assembly(mocker, tenant_id, user_id):
+    from contracts.errors.exceptions import ToolExecutionException
 
-        def forward(self, query, index_names):
-            return search(query, index_names)
-
-    instantiate = mocker.Mock()
-    search = mocker.Mock(return_value="matches")
-    embedding = SimpleNamespace()
-    mocker.patch.object(validation, "_get_tool_class_by_name", return_value=NativeSearch)
-    filter_indices = mocker.patch.object(
-        validation.ElasticSearchService, "filter_accessible_indices", return_value=allowed,
-    )
-    get_embedding = mocker.patch.object(
-        validation, "get_embedding_model_by_index_name", return_value=(embedding, 1, None),
-    )
-    mocker.patch.object(validation, "get_vector_db_core")
-    get_names = mocker.patch.object(
-        validation, "get_knowledge_name_map_by_index_names", return_value={"accessible": "Visible name"},
-    )
-    configured = ["hidden", "accessible"]
-
-    def validate():
-        return validation._validate_local_tool(
-            "knowledge_base_search", {"query": "term", "index_names": ["accessible"]},
-            {"index_names": configured}, "tenant", "user",
+    prepare = mocker.patch.object(knowledge_validation, "prepare_knowledge_search")
+    with pytest.raises(ToolExecutionException):
+        await knowledge_validation.validate_knowledge_tool(
+            ToolValidateRequest(name="knowledge_base_search", source="local"), tenant_id, user_id
         )
+    prepare.assert_not_called()
 
-    if allowed:
-        assert validate() == "matches"
-        get_embedding.assert_called_once_with("tenant", "accessible")
-        get_names.assert_called_once_with(["accessible"], tenant_id="tenant")
-        instantiate.assert_called_once_with(configured, embedding, {"Visible name": "accessible"}, allowed)
-        search.assert_called_once_with("term", ["accessible"])
-    else:
-        with pytest.raises(ToolExecutionException, match="No configured knowledge bases are accessible"):
-            validate()
-        get_embedding.assert_not_called()
-        get_names.assert_not_called()
-        instantiate.assert_not_called()
-        search.assert_not_called()
-    filter_indices.assert_called_once_with(configured, user_id="user", tenant_id="tenant")
+
+@pytest.mark.asyncio
+async def test_unsupported_knowledge_configuration_never_calls_runtime(mocker):
+    from contracts.errors.exceptions import ToolExecutionException
+
+    request = ToolValidateRequest(name="knowledge_base_search", source="local", params={"index_names": ["kb"]})
+    mocker.patch.object(knowledge_validation, "prepare_knowledge_search", return_value=False)
+    transport = mocker.patch.object(knowledge_validation, "AgentOSClient")
+
+    with pytest.raises(ToolExecutionException, match="Unsupported knowledge search configuration"):
+        await knowledge_validation.validate_knowledge_tool(request, "tenant", "user")
+    transport.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_public_validation_preserves_runtime_timeout_without_error_log(mocker, caplog):
+    from agentos.errors import RuntimeServiceTimeoutError
+    from management.services.tool import validation
+
+    caplog.clear()
+    failure = RuntimeServiceTimeoutError("Knowledge resource preparation timed out")
+    execute = mocker.patch.object(knowledge_validation, "validate_knowledge_tool", side_effect=failure)
+    with pytest.raises(RuntimeServiceTimeoutError) as error:
+        await validation.validate_tool_impl(ToolValidateRequest(name="knowledge_base_search", source="local"),
+                                            "tenant", "user")
+    assert error.value is failure and execute.await_count == 1
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]

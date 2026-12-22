@@ -19,8 +19,8 @@ import pytest
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from management.services.agent.mcp_passthrough import (
-    apply_mcp_header_passthrough,
+from management.services.agent.mcp_passthrough import apply_mcp_header_passthrough
+from web.server.mcp_header_passthrough import (
     extract_passthrough_headers,
     merge_static_priority,
     resolve_placeholders,
@@ -50,7 +50,7 @@ def agent_switch(monkeypatch):
             raise record
         return record
 
-    from management.db.agent import repository
+    from infrastructure.rdb import agent_snapshot_records as repository
 
     monkeypatch.setattr(repository, "search_agent_info_by_agent_id", _lookup)
     return state

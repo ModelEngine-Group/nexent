@@ -43,16 +43,25 @@ def test_environment_catalog_defaults_need_no_legacy_const_directory(tmp_path, v
     backend = tmp_path / "backend"
     constants = backend / "contracts/constants"
     constants.mkdir(parents=True)
+    (backend / "contracts/system").mkdir()
     for package in (backend / "contracts", constants):
         (package / "__init__.py").write_text("", encoding="utf-8")
-    shutil.copy2(ROOT / "backend/contracts/configuration.py", backend / "contracts/configuration.py")
+    shutil.copy2(ROOT / "backend/contracts/system/configuration.py", backend / "contracts/system/configuration.py")
     shutil.copy2(ROOT / "backend/contracts/constants/environment.py", constants / "environment.py")
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(backend)
     environment.pop(variable, None)
+    module = "contracts.constants.environment"
+    if filename is not None:
+        model = backend / "contracts/model"
+        model.mkdir()
+        for source in ("catalog.py", "requests.py"):
+            shutil.copy2(ROOT / "backend/contracts/model" / source, model / source)
+        environment["PYTHONPATH"] = os.pathsep.join((str(backend), str(ROOT / "sdk")))
+        module = "contracts.model.catalog"
     program = (
         "import dotenv; dotenv.load_dotenv = lambda *a, **kw: None; "
-        f"import contracts.constants.environment as env; print(getattr(env, {variable!r}, '__REMOVED__'))"
+        f"import {module} as config; print(getattr(config, {variable!r}, '__REMOVED__'))"
     )
     result = subprocess.run(
         [sys.executable, "-c", program], cwd=tmp_path, env=environment,
@@ -62,5 +71,5 @@ def test_environment_catalog_defaults_need_no_legacy_const_directory(tmp_path, v
     if filename is None:
         assert result.stdout.strip() == "__REMOVED__"
     else:
-        assert Path(result.stdout.strip()) == backend / "configs" / filename
+        assert Path(result.stdout.strip()) == backend / "management/services/model/configs" / filename
     assert not (backend / "consts").exists()

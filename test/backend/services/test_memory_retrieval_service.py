@@ -594,7 +594,7 @@ async def test_vector_lookup_passes_remaining_budget_to_index_and_skips_expired_
         tenant_id="t", user_id="u", agent_id="1", conversation_id=None,
         query="question", embedding=[0.25, 0.75], layers=[retrieval.MemoryLayer.AGENT], top_k=3,
     )
-    monkeypatch.setattr("infrastructure.memory_io.time.monotonic", lambda: 10.0)
+    monkeypatch.setattr("plugins.memory.io.time.monotonic", lambda: 10.0)
 
     assert await service.search(
         request, embedding_model_info=model, deadline=10.0 + budget_remaining, write_hits=False,
