@@ -291,17 +291,24 @@ def policy_for(files, hypothesis, changes):
     for item in fields:
         target = files[item["path"]]
         item["current_excerpt"] = str(current.get(field_key(target), target["value"]))[:1200]
+        if item["path"].startswith("prompt_sections/files/"):
+            item["section_name"] = Path(item["path"]).stem
+            item["declared_write_paths"] = [item["path"], "prompt_sections/sections.yaml"]
     return {
         "improver_policy": {
             "version_id": "nexent-v1",
             "generation_directives": {
                 "planning": "The exact registered paths, current content, and case evidence are provided in this request. "
                 "Return one plan JSON directly. Do not explore the filesystem or call tools when this is sufficient. "
-                "The plan changes text only. A separate executor performs the edit.",
+                "For prompt actions (including tool fields), copy the chosen field's section_name into "
+                "constraints.section_name and its full declared_write_paths into the action. "
+                "The registry is required metadata, not a second edit. A separate executor edits the field.",
                 "task_components": sorted({t["component"] for t in fields}),
                 "editable_fields": fields,
                 "expected_behavior": hypothesis["required_behavior"],
                 "selection": "Preserve the diagnosis. Choose one listed field and explain the smallest behavioral improvement. "
+                "Only tool_config changes a preset value at runtime. Use tool_description for when to call the tool. "
+                "Do not try to change preset values through prose. "
                 "A control or action diagnosis may be corrected by instructions or skills.",
                 "constraints": "Modify only the chosen field. Keep permissions, names and schema unchanged. "
                 "Do not implement mandatory authorization checks as natural language.",

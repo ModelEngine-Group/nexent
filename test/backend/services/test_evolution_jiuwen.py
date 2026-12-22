@@ -429,6 +429,11 @@ async def test_dispatch_by_actual_planned_action(monkeypatch, tmp_path, index, s
         if source == "jiuwen_rsi":
             hyp = dict(required_behavior="sort", lever_policy={"recommended_lever": "control"})
             await jiuwen.optimize(root, None, None, None, None, hyp, snap, [], "ref", "u", "t", record=call)
+            policy = planner.await_args.args[-1]["improver_policy"]["generation_directives"]
+            for item in policy["editable_fields"]:
+                if item["component"].startswith("tool_"):
+                    assert item["declared_write_paths"] == [item["path"], "prompt_sections/sections.yaml"]
+                    assert item["path"] == f"prompt_sections/files/{item['section_name']}.md"
         else:
             await jiuwen.trace_proposal(snap, "u", "t", record=call)
         assert planner.await_count == (source == "jiuwen_rsi")
