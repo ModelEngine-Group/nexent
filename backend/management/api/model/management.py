@@ -34,6 +34,7 @@ from contracts.constants.constants import (
     MODEL_DELETE_PERMISSION,
     MODEL_READ_PERMISSION,
     MODEL_UPDATE_PERMISSION,
+    MODEL_USE_PERMISSION,
 )
 from contracts.constants.environment import CAPACITY_SUGGESTION_ENABLED
 from contracts.errors.exceptions import (
@@ -680,7 +681,9 @@ async def delete_model(
 
 @router.get("/list")
 async def get_model_list(
-    current_user: CurrentUser = Depends(require(MODEL_READ_PERMISSION)),
+    current_user: CurrentUser = Depends(
+        require(MODEL_READ_PERMISSION, alternative=MODEL_USE_PERMISSION)
+    ),
 ):
     """Get detailed information for all models for the current tenant.
 
@@ -709,7 +712,9 @@ async def get_model_list(
 
 @router.get("/llm_list")
 async def get_llm_model_list(
-    current_user: CurrentUser = Depends(require(MODEL_READ_PERMISSION)),
+    current_user: CurrentUser = Depends(
+        require(MODEL_READ_PERMISSION, alternative=MODEL_USE_PERMISSION)
+    ),
 ):
     """Get list of LLM models for the current tenant."""
     try:

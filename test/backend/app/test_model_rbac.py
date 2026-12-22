@@ -303,3 +303,27 @@ async def test_retired_speed_role_cannot_access_models(mocker):
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     list_models.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_model_use_only_role_can_read_model_and_llm_lists(mocker):
+    """A use-only custom role reads model lists; regression for the develop
+    merge dropping the MODEL_USE_PERMISSION alternative on /list and /llm_list."""
+    client = _make_client(mocker, "R10043", {"model:use"})
+    mocker.patch("management.api.model.management.list_models_for_tenant", return_value=[])
+    mocker.patch("management.api.model.management.list_llm_models_for_tenant", return_value=[])
+
+    assert client.get("/model/list", headers=auth_header).status_code == HTTPStatus.OK
+    assert client.get("/model/llm_list", headers=auth_header).status_code == HTTPStatus.OK
+
+
+@pytest.mark.asyncio
+async def test_role_without_view_or_use_cannot_read_model_lists(mocker):
+    client = _make_client(mocker, "R10040", set())
+    list_models = mocker.patch("management.api.model.management.list_models_for_tenant")
+    list_llm = mocker.patch("management.api.model.management.list_llm_models_for_tenant")
+
+    assert client.get("/model/list", headers=auth_header).status_code == HTTPStatus.FORBIDDEN
+    assert client.get("/model/llm_list", headers=auth_header).status_code == HTTPStatus.FORBIDDEN
+    list_models.assert_not_called()
+    list_llm.assert_not_called()
