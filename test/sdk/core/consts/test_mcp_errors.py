@@ -307,11 +307,13 @@ def test_connection_refused_message_without_server():
 def test_unclassified_fallback_renders_safe_identity_only():
     zh = mcp_failure_message("unknown-category", "zh", leaf=RuntimeError("boom"))
     en = mcp_failure_message(None, "en", leaf=RuntimeError("boom"))
-    empty = mcp_failure_message("unknown-category", "en", leaf=None)
+    empty_en = mcp_failure_message("unknown-category", "en", leaf=None)
+    empty_zh = mcp_failure_message(None, "zh", leaf=None)
 
     assert zh == "MCP 工具服务调用失败（RuntimeError）。请联系管理员并提供报错时间点。"
     assert en == "MCP tool service call failed (RuntimeError). Please contact the administrator and provide the time of the error."
-    assert empty == "MCP tool service call failed. Please contact the administrator and provide the time of the error."
+    assert empty_en == "MCP tool service call failed. Please contact the administrator and provide the time of the error."
+    assert empty_zh == "MCP 工具服务调用失败。请联系管理员并提供报错时间点。"
     # The exception text never reaches users (review on #4677).
     assert "boom" not in zh and "boom" not in en
 
