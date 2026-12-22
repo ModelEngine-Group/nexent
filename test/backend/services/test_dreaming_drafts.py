@@ -147,3 +147,18 @@ def test_draft_stops_when_published_parent_or_source_changes(draft_storage, chan
         data.step()
     data.publish.assert_not_called()
     data.finish.assert_not_called()
+
+
+
+def test_draft_does_not_advance_checkpoint_when_publication_cas_loses(draft_storage):
+    data = draft_storage
+    for _ in range(3):
+        assert data.step()["status"] == "queued"
+    data.publish.return_value = None
+
+    with pytest.raises(drafts.DraftInvalidated, match="published memory changed"):
+        data.step()
+
+    assert data.publish.call_args.kwargs["expected_active_version_id"] == 2
+    data.finish.assert_not_called()
+    assert set(data.batches) == {(0, 0), (0, 1), (1, 0)}

@@ -18,6 +18,8 @@ from agentos.protocol import (
     RunModelBinding,
 )
 from nexent.memory.models import MemorySearchRequest, MemorySearchResult
+from opentelemetry.trace import StatusCode
+from plugins.memory import telemetry
 from runtime.agentos.memory import preparation
 from runtime.agentos.prepared import evaluation as prepared_evaluation, memory as prepared_memory
 from contracts.constants import environment
@@ -380,3 +382,33 @@ async def test_presearch_degrades_without_discarding_authorized_long_term(mocker
             assert result.search.result == "No relevant memories found."
             assert json.loads(span.attributes["output.value"])["long_term"]["sample"][0]["id"] == 22
             rank.assert_not_called()
+
+
+
+def test_memory_span_reports_failure_without_recording_exception_text(memory_trace):
+    with pytest.raises(RuntimeError, match="fixture memory content"):
+        with telemetry.memory_span("memory.failed"):
+            raise RuntimeError("fixture memory content")
+
+    span = memory_trace()["memory.failed"]
+    assert span.status.status_code is StatusCode.ERROR
+    assert span.attributes["error.type"] == "RuntimeError"
+    assert span.status.description is None
+    assert not span.events
+
+
+def test_memory_trace_keeps_safe_input_when_output_cannot_be_serialized(memory_trace):
+    content = "x" * (telemetry.TRACE_TEXT_CHARS + 10)
+    with telemetry.memory_span("memory.preview") as span:
+        telemetry.memory_payload(
+            span,
+            input_value={"content": telemetry.memory_text(content), "api_key": "fixture secret"},
+            output_value={1: "invalid non-string key"},
+        )
+
+    attributes = memory_trace()["memory.preview"].attributes
+    assert json.loads(attributes["input.value"]) == {
+        "content": "x" * telemetry.TRACE_TEXT_CHARS + "…",
+    }
+    assert "output.value" not in attributes
+    assert attributes["memory.payload_unavailable"] is True
