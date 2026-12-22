@@ -12,11 +12,7 @@ from sqlalchemy import (
 
 from sqlalchemy.dialects.postgresql import ARRAY
 
-from infrastructure.rdb.account_record import UserOAuthAccount as UserOAuthAccount
 from infrastructure.rdb.base import SCHEMA, TableBase
-# The usage ledger backs northbound accounting from every exposing service,
-# so the model lives in the shared storage adapter layer. Re-exported here so
-# the existing management call sites keep working.
 
 
 class PartnerMappingId(TableBase):

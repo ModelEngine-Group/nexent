@@ -1,11 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Read display-only CAS identities for explicitly linked platform users."""
+"""Read display identity IDs for explicitly linked agent listings."""
 
 from typing import Dict, Iterable, Optional
 
 from sqlalchemy import select
 
-from infrastructure.rdb.account_access import get_cas_identities as get_cas_identities
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.client import get_db_session
 from management.db.agent.models import AgentRepository
