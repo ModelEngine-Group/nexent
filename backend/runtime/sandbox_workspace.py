@@ -27,6 +27,29 @@ def _no_symlinks(path: Path) -> None:
             raise ValueError('Workspace symlink ancestor is forbidden')
 
 
+def prepare_docker_task(run: Path, execution_gid: int) -> None:
+    """Prepare only this SYSTEM bind run, before its kernel can be created."""
+    if os.name != 'posix':
+        return  # The Linux image still verifies the mounted paths before dispatch.
+    _no_symlinks(run)
+    for directory in (run.parent.parent, run.parent, run, run / 'inputs'):
+        directory.mkdir(exist_ok=True, mode=0o755)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise PermissionError('Unprotected Docker task workspace')
+    for name in ('outputs', 'tmp', '.cache'):
+        path = run / name
+        path.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+        try:
+            if os.fstat(fd).st_uid != 0:
+                raise PermissionError('Invalid Docker task directory owner')
+            os.fchown(fd, 0, execution_gid)
+            os.fchmod(fd, 0o770)
+        finally:
+            os.close(fd)
+
+
 class KubernetesWorkspace:
     def __init__(self, root: str | Path, owner: SandboxOwner, *, execution_gid: int):
         root = Path(root).absolute()

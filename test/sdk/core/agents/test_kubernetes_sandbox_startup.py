@@ -50,6 +50,25 @@ def test_startup_pins_trusted_certificate_and_reuses_owner_without_new_resources
     assert tls.http.get.call_args.args[0] == connection.base_url + '/api/kernels'
 
 
+def test_verified_restart_reuses_service_and_pod_without_create_or_delete(startup):
+    from dataclasses import replace
+
+    backend, owner, profile, api, _, pod, process, _ = startup
+    api.read_namespaced_service.return_value = api.create_namespaced_service.return_value
+    backend.resume_gateway = {'epoch': owner.epoch, 'generation': backend.generation(pod),
+                              'service_uid': 'service-uid', 'certificate': 'PUBLIC CERTIFICATE'}
+    current = replace(owner, epoch='next')
+    connection = backend.ensure_system(current, profile)
+    assert connection.generation == backend.generation(pod)
+    assert connection.owner == current
+    backend.close_owner(current, profile)
+    api.create_namespaced_service.assert_not_called()
+    api.create_namespaced_pod.assert_not_called()
+    api.delete_namespaced_pod.assert_not_called()
+    api.delete_namespaced_service.assert_not_called()
+    process.run.assert_not_called()
+
+
 def test_arbitrary_http_200_is_not_jupyter_readiness(startup):
     backend, owner, profile, api, _, _, _, tls = startup
     tls.http.get.return_value.json.return_value = {'status': 'ok'}
@@ -138,3 +157,24 @@ def test_ready_fact_failure_never_publishes_a_usable_connection(startup):
         backend.ensure_system(owner, profile)
     assert not backend._connections
     tls.close.assert_called_once()
+
+
+@pytest.mark.parametrize("drift", ["service", "before", "ready"])
+def test_resume_rejects_replaced_gateway_without_recreating_resources(startup, drift):
+    backend, owner, profile, api, runtime, pod, process, _ = startup
+    api.read_namespaced_service.return_value = api.create_namespaced_service.return_value
+    backend.resume_gateway = {"epoch": owner.epoch, "generation": backend.generation(pod),
+                              "service_uid": "service-uid", "certificate": "test"}
+    if drift == "service":
+        backend.resume_gateway["service_uid"] = "other"
+    elif drift == "before":
+        backend.resume_gateway["generation"] = "other"
+    else:
+        changed = deepcopy(pod)
+        changed["status"]["containerStatuses"][0]["restartCount"] += 1
+        api.read_namespaced_pod.side_effect = [runtime, pod, changed]
+    with pytest.raises(SandboxGenerationChangedError):
+        backend.ensure_system(owner, profile)
+    api.create_namespaced_pod.assert_not_called()
+    api.create_namespaced_service.assert_not_called()
+    process.run.assert_not_called()
