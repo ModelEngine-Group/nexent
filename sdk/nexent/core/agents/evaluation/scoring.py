@@ -37,6 +37,37 @@ _DEFAULT_CODE_TIMEOUT_SECONDS: float = 60.0
 # or site packages; the parent enforces the timeout by killing the process.
 _SANDBOX_RUNNER_PATH = Path(__file__).with_name("evaluation_sandbox_runner.py")
 
+# Defensive resource ceiling for one sandbox child process (POSIX only —
+# Windows has no ``resource`` module, and deployments run on Linux).  Without
+# it, an evaluator that allocates without bound or spins the CPU would keep
+# consuming host resources until the wall-clock timeout fires.  The SDK never
+# reads environment variables, so callers tune only the timeout; these
+# ceilings are fixed.
+_SANDBOX_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
+
+
+def _sandbox_limit_preexec(cpu_seconds: int):
+    """Build the POSIX preexec hook capping the sandbox child's resources.
+
+    Returns ``None`` on Windows (``subprocess`` rejects ``preexec_fn``
+    there).  On POSIX the hook runs between fork and exec in the child and
+    issues only ``setrlimit`` syscalls, which is async-signal-safe.
+    """
+    if sys.platform == "win32":
+        return None
+    import resource
+
+    def _apply_sandbox_limits() -> None:
+        # Soft == hard: exceeding either limit terminates the child outright
+        # instead of merely signalling it.
+        resource.setrlimit(
+            resource.RLIMIT_AS,
+            (_SANDBOX_MEMORY_LIMIT_BYTES, _SANDBOX_MEMORY_LIMIT_BYTES),
+        )
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+
+    return _apply_sandbox_limits
+
 
 def _run_evaluator_sandbox(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
     """Execute one evaluator payload in the sandbox child process.
@@ -44,7 +75,10 @@ def _run_evaluator_sandbox(payload: dict[str, Any], timeout: float) -> dict[str,
     Returns the child's result envelope, or a synthesised ``{"ok": False}``
     envelope for timeout/crash/driver failures — never raises.  ``timeout``
     bounds the whole child lifetime (startup included); on expiry the child
-    is killed, which is the only way to stop non-terminating user code.
+    is killed, which is the only way to stop non-terminating user code.  On
+    POSIX the child additionally runs under ``RLIMIT_AS``/``RLIMIT_CPU``
+    ceilings (see ``_sandbox_limit_preexec``) so runaway allocations or CPU
+    spin are bounded by the kernel, not just by the wall-clock kill.
     """
     try:
         completed = subprocess.run(
@@ -54,6 +88,7 @@ def _run_evaluator_sandbox(payload: dict[str, Any], timeout: float) -> dict[str,
             encoding="utf-8",
             check=False,
             timeout=timeout,
+            preexec_fn=_sandbox_limit_preexec(max(1, int(timeout) + 1)),
         )
     except subprocess.TimeoutExpired:
         return {

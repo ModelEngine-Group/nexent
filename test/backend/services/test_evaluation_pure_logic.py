@@ -3,6 +3,7 @@
 """Unit tests for evaluation scoring and code validation."""
 
 import inspect
+import sys
 import time
 
 import pytest
@@ -11,7 +12,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from management.services.evaluation.rules import _is_all_pass, validate_code_evaluator
 from nexent.core.agents.evaluation import evaluation_sandbox_runner
-from nexent.core.agents.evaluation.scoring import _run_code_evaluators
+from nexent.core.agents.evaluation.scoring import _run_code_evaluators, _run_evaluator_sandbox
 
 
 class TestIsAllPass:
@@ -222,6 +223,14 @@ def evaluate(query, expected, actual, runtime_events):
         x = x + 1
 """
 
+# Allocates ~1.6 GB of pointers, far above the sandbox's RLIMIT_AS ceiling,
+# proving the kernel-level memory cap rather than the wall-clock kill.
+_CODE_ALLOCATES_BEYOND_SANDBOX_LIMIT = """
+def evaluate(query, expected, actual, runtime_events):
+    big = [0] * 200_000_000
+    return {"score": float(len(big)), "reason": "unreachable"}
+"""
+
 
 class TestCodeEvaluatorSandboxIsolation:
     """Non-terminating or crashing user code stays bounded and isolated."""
@@ -256,6 +265,25 @@ class TestCodeEvaluatorSandboxIsolation:
         assert scores == {"loop": 0.0}
         assert "timed out" in reasons["loop"]
         assert elapsed < 20
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX rlimits only")
+    def test_sandbox_memory_limit_caps_runaway_allocation(self):
+        outcome = _run_evaluator_sandbox(
+            {
+                "mode": "evaluate",
+                "code": _CODE_ALLOCATES_BEYOND_SANDBOX_LIMIT,
+                "query": "q",
+                "expected": "e",
+                "actual": "a",
+                "runtime_events": [],
+            },
+            10.0,
+        )
+        # The child reports MemoryError through the error envelope instead of
+        # growing until the wall-clock timeout kills it.
+        assert outcome["ok"] is False
+        assert outcome["stage"] == "evaluate"
+        assert outcome["error_type"] == "MemoryError"
 
     def test_scoring_success_roundtrip_preserves_inputs(self):
         scores, reasons = _run_code_evaluators(
@@ -477,6 +505,7 @@ class TestSandboxDriverEnvelopes:
         holder = {}
 
         def fake_run(args, **kwargs):
+            holder["last_kwargs"] = kwargs
             if holder.get("raise") is not None:
                 raise holder["raise"]
             return SimpleNamespace(
@@ -529,6 +558,15 @@ class TestSandboxDriverEnvelopes:
         fake_subprocess["stdout"] = "[1]"
         outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
         assert outcome["ok"] is False and outcome["stage"] == "crash"
+
+    def test_driver_forwards_posix_resource_limits(self, scoring, fake_subprocess):
+        scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
+        preexec = fake_subprocess["last_kwargs"].get("preexec_fn")
+        if sys.platform == "win32":
+            # Windows has no ``resource`` module; the hook stays unset there.
+            assert preexec is None
+        else:
+            assert callable(preexec)
 
 
 class TestExtractJsonObjectTolerance:
