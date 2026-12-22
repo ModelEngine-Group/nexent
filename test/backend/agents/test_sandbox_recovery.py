@@ -89,6 +89,69 @@ def test_new_epoch_same_pod_is_blocked_by_another_live_process(recovery):
     fail.assert_not_called()
 
 
+@pytest.mark.parametrize("phase", ["UNKNOWN", "ACTIVE"])
+def test_runtime_restart_preserves_shared_pod_with_unconfirmed_task_and_peer(recovery, phase):
+    from runtime.sandbox.workspace import KubernetesWorkspace
+    engine, record, facts, observer, api, fail = recovery
+    engine.coordinator.owner = replace(facts.owner, epoch="new")
+    observer.process_stopped.return_value = True
+    pod = declared_resource(facts)
+    pod["status"] = {"containerStatuses": [
+        {"name": "sandbox", "containerID": "sandbox-cid", "state": {"running": {"startedAt": "time"}}}
+    ]}
+    api.read_namespaced_pod.return_value = pod
+    api.delete_namespaced_pod.side_effect = AssertionError("Task recovery must not stop the shared Pod")
+    record.phase = phase
+    if phase == "ACTIVE":
+        access = KubernetesWorkspace(engine.workspace_root, facts.owner, execution_gid=1000)
+        record.workspace_path = str(access.run_path(record.tenant_id, record.user_id, record.run_id))
+    engine.journal.write_run(record)
+    other = replace(record, run_id="c" * 32, phase="ACTIVE", conversation_id=8,
+                    business_key=engine.journal.business_key("release", "namespace", "tenant", "user", 8))
+    engine.journal.publish(other)
+    with pytest.raises(SandboxCoordinationUnknown, match="unconfirmed task"):
+        engine.recover(startup=True)
+    assert engine.recover()["recovered_runs"] == 0
+    assert engine.journal.read_run(record.run_id).phase == phase
+    assert engine.journal.read_run(other.run_id).phase == "ACTIVE"
+    api.delete_namespaced_pod.assert_not_called()
+    api.delete_namespaced_service.assert_not_called()
+    engine.coordinator.client.eval.assert_not_called()
+    fail.assert_not_called()
+
+
+@pytest.mark.parametrize("evidence", ["current", "previous", "other", "unfinished"])
+def test_shared_retirement_requires_current_generation_exit(recovery, monkeypatch, evidence):
+    import time
+
+    from kubernetes.client.exceptions import ApiException
+
+    engine, record, facts, _, api, _ = recovery
+    record.phase = "UNKNOWN"
+    engine.journal.write_run(record)
+    pod = declared_resource(facts)
+    current = {"containerID": "other" if evidence == "other" else "sandbox-cid"}
+    if evidence != "unfinished":
+        current["finishedAt"] = "time"
+    pod["status"] = {"containerStatuses": [{
+        "name": "sandbox", "containerID": "sandbox-cid",
+        "state": {"running": {}} if evidence == "previous" else {"terminated": current},
+        "lastState": {"terminated": {"containerID": "sandbox-cid", "finishedAt": "time"}},
+    }]}
+    api.read_namespaced_pod.return_value = pod
+    api.read_namespaced_service.side_effect = ApiException(status=404)
+    monkeypatch.setattr("runtime.sandbox.recovery.wait_for_sandbox_termination", Mock(return_value=True))
+    fact = facts.read(facts.owner.epoch)
+    if evidence == "current":
+        assert engine._retire_resource(facts, fact, time.monotonic() + 10)
+        assert facts.read(facts.owner.epoch)["resource_state"] == "TERMINATED"
+    else:
+        with pytest.raises(SandboxCoordinationUnknown, match="unconfirmed task"):
+            engine._retire_resource(facts, fact, time.monotonic() + 10)
+        api.delete_namespaced_pod.assert_not_called()
+        api.delete_namespaced_service.assert_not_called()
+
+
 @pytest.mark.parametrize('sandbox_created', [False, True])
 def test_startup_recovers_replaced_runtime_older_than_last_state(recovery, sandbox_created):
     from kubernetes.client.exceptions import ApiException

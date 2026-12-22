@@ -244,3 +244,40 @@ def test_proc_identity_handles_parentheses_and_rejects_invalid_pid(monkeypatch):
     identity = module.process_identity('container', 'runtime')
     assert identity['start_ticks'] == '42' and identity['boot_id'] == 'boot'
     assert identity['container_id'] == 'container' and identity['container_name'] == 'runtime'
+
+
+@pytest.mark.parametrize('uid,container,finished,expected', [
+    ('uid', 'container-a', '2026-01-01T00:00:00Z', True),
+    ('other', 'container-a', '2026-01-01T00:00:00Z', False),
+    ('uid', 'replacement', '2026-01-01T00:00:00Z', False),
+    ('uid', 'container-a', None, False),
+])
+def test_deleted_owner_needs_exact_exit_history(facts, mocker, uid, container, finished, expected):
+    store, old, process = facts
+    fact = store.read(old.epoch)
+    fact['process']['resource_version'] = '9234'
+    api = Mock()
+    missing = RuntimeError()
+    missing.status = 404
+    api.read_namespaced_pod.side_effect = missing
+    watcher = mocker.patch('kubernetes.watch.Watch').return_value
+    status = {'name': process['container_name'], 'containerID': container,
+              'state': {'terminated': {'finishedAt': finished}}}
+    pod = {'metadata': {'uid': uid, 'namespace': old.namespace, 'name': old.pod_name},
+           'status': {'containerStatuses': [status]}}
+    watcher.stream.return_value = iter([{'type': 'DELETED', 'raw_object': pod}])
+    observer = SandboxOwnerObserver(lambda: nullcontext(api), replace(old, pod_uid='new'), process)
+    assert observer.process_stopped(fact) is expected
+    assert watcher.stream.call_args.kwargs['resource_version'] == '9234'
+    watcher.stop.assert_called_once()
+    watcher.stream.side_effect = TimeoutError()
+    assert not observer.process_stopped(fact)
+
+
+def test_renewed_owner_observation_keeps_first_watch_cursor(facts):
+    original, old, process = facts
+    store = SandboxOwnerFacts(original.journal, replace(old, epoch='new'))
+    store.initialize(dict(process, resource_version='123'))
+    assert store.initialize(dict(process, resource_version='456'))['process']['resource_version'] == '123'
+    with pytest.raises(SandboxCoordinationUnknown):
+        store.initialize(dict(process, pid=999, resource_version='456'))

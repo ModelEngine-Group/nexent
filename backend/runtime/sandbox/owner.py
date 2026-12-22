@@ -53,7 +53,7 @@ class SandboxOwnerFacts:
         try:
             if isinstance(fact, dict):
                 fact.setdefault('process_stopped_at', None)
-            if (not isinstance(fact, dict) or set(fact) != {
+            if (not isinstance(fact, dict) or set(fact) - {'gateway'} != {
                     'version', 'owner', 'process', 'resource_state', 'pod_name', 'pod_uid',
                     'container_id', 'profile', 'updated_at', 'process_stopped_at'} or fact['version'] != 1):
                 raise ValueError('Invalid owner fact structure')
@@ -66,7 +66,10 @@ class SandboxOwnerFacts:
                                            or not math.isfinite(stopped_at) or stopped_at < 0):
                 raise ValueError('Invalid process termination observation')
             process = fact['process']
-            if (set(process) != {'pid', 'start_ticks', 'boot_id', 'container_id', 'container_name'}
+            if (set(process) - {'resource_version'} != {'pid', 'start_ticks', 'boot_id', 'container_id', 'container_name'}
+                    or 'resource_version' in process and (
+                        not isinstance(process['resource_version'], str)
+                        or not process['resource_version'] or len(process['resource_version']) > 256)
                     or type(process['pid']) is not int or process['pid'] <= 0
                     or not re.fullmatch(r'[0-9]{1,32}', process['start_ticks'])
                     or any(not isinstance(process[k], str) or not process[k] or len(process[k]) > 256
@@ -87,6 +90,13 @@ class SandboxOwnerFacts:
                 raise ValueError('Observed resource UID is missing')
             if state == 'READY' and fact['container_id'] is None:
                 raise ValueError('Ready execution container identity is missing')
+            if 'gateway' in fact:
+                gateway = fact['gateway']
+                if (not isinstance(gateway, dict)
+                        or set(gateway) != {'generation', 'service_uid', 'certificate', 'epoch'}
+                        or not all(isinstance(v, str) and 0 < len(v) <= 16384 for v in gateway.values())
+                        or not gateway['generation'].startswith(f"{fact['pod_uid']}:{fact['container_id']}:")):
+                    raise ValueError('Invalid protected shared gateway')
             return fact
         except (ValueError, TypeError, KeyError) as exc:
             raise SandboxCoordinationUnknown('Invalid protected Runtime owner facts') from exc
@@ -105,7 +115,11 @@ class SandboxOwnerFacts:
         with self.journal.locked(self.owner.key):
             current = self.read(self.owner.epoch)
             if current is not None:
-                if current['owner'] != asdict(self.owner) or current['process'] != identity:
+                # Repeated reads may observe a later version of the very same Pod.
+                previous, observed = dict(current['process']), dict(identity)
+                previous.pop('resource_version', None)
+                observed.pop('resource_version', None)
+                if current['owner'] != asdict(self.owner) or previous != observed:
                     raise SandboxCoordinationUnknown('Runtime owner epoch is already held by another process')
                 if current['process_stopped_at'] is not None:
                     raise SandboxCoordinationUnknown('A proved stopped Runtime epoch cannot restart')
@@ -173,6 +187,31 @@ class SandboxOwnerFacts:
             if fact['resource_state'] not in {'NOT_CREATED', 'TERMINATED'}:
                 raise SandboxCoordinationUnknown('Missing sandbox API object does not prove execution stopped')
 
+    def pin_gateway(self, gateway, *, previous=None):
+        """Keep the original resource epoch separate from the current Runtime lease."""
+        with self.journal.locked(self.owner.key):
+            fact = self._current(self.owner)
+            if previous is not None:
+                if (not previous['process_stopped_at'] or previous['resource_state'] != 'READY'
+                        or previous['gateway'] != gateway
+                        or SandboxOwner(**previous['owner']).key != self.owner.key):
+                    raise SandboxCoordinationUnknown('Unverified shared gateway predecessor')
+                unused = fact['resource_state'] == 'NOT_CREATED'
+                for key in ('resource_state', 'profile', 'pod_uid', 'pod_name', 'container_id'):
+                    if not unused and fact[key] != previous[key]:
+                        raise SandboxCoordinationUnknown('Shared gateway predecessor changed')
+                    fact[key] = previous[key]
+            if fact['resource_state'] != 'READY':
+                raise SandboxCoordinationUnknown('Shared gateway is not ready')
+            existing = fact.get('gateway')
+            pin = {'epoch': existing['epoch'] if existing else self.owner.epoch, **gateway}
+            if existing is not None:
+                if pin != existing:
+                    raise SandboxCoordinationUnknown('Shared gateway changed')
+                return
+            fact['gateway'] = pin
+            self.journal._write(self.path(self.owner.epoch), self.validate(fact))
+
     def permits_pre_execution_fallback(self, owner):
         with self.journal.locked(owner.key):
             return self._current(owner)['resource_state'] == 'NOT_CREATED'
@@ -219,6 +258,45 @@ class SandboxOwnerObserver:
         return (process['boot_id'] != current['boot_id']
                 or int(process['start_ticks']) < int(current['start_ticks']))
 
+    @staticmethod
+    def _terminated(statuses, process):
+        for status in statuses:
+            if status['name'] != process['container_name']:
+                continue
+            for state in (status.get('state', {}), status.get('lastState', {})):
+                terminated = state.get('terminated', {})
+                identity = terminated.get('containerID')
+                if state is status.get('state'):
+                    identity = identity or status.get('containerID')
+                if identity == process['container_id'] and terminated.get('finishedAt'):
+                    return True
+        return False
+
+    def _deleted_owner_stopped(self, api, owner, process):
+        """A rolling upgrade may remove the Pod before the next reconciliation."""
+        from kubernetes.watch import Watch
+
+        watcher = Watch()
+        events = watcher.stream(
+            api.list_namespaced_pod, owner.namespace, field_selector='metadata.name=' + owner.pod_name,
+            resource_version=process['resource_version'], timeout_seconds=1, _request_timeout=(1, 2),
+        )
+        try:
+            for event in events:
+                if event.get('type') not in {'MODIFIED', 'DELETED'}:
+                    continue
+                pod = event.get('raw_object') or {}
+                meta = pod.get('metadata', {})
+                if (meta.get('uid') == owner.pod_uid and meta.get('namespace') == owner.namespace
+                        and meta.get('name') == owner.pod_name
+                        and self._terminated(pod.get('status', {}).get('containerStatuses', []), process)):
+                    return True
+            return False
+        finally:
+            watcher.stop()
+            if hasattr(events, 'close'):
+                events.close()
+
     def process_stopped(self, fact):
         """Accept exact termination or verified replacement of the local Runtime container."""
         SandboxOwnerFacts.validate(fact)
@@ -238,21 +316,18 @@ class SandboxOwnerObserver:
             from nexent.core.agents.sandbox_kubernetes import _document
 
             with self.api_factory() as api:
-                pod = _document(api.read_namespaced_pod(owner.pod_name, owner.namespace, _request_timeout=5))
+                try:
+                    pod = _document(api.read_namespaced_pod(owner.pod_name, owner.namespace, _request_timeout=5))
+                except Exception as exc:
+                    if getattr(exc, 'status', None) == 404 and process.get('resource_version'):
+                        return self._deleted_owner_stopped(api, owner, process)
+                    raise
             if pod['metadata']['uid'] != owner.pod_uid:
                 return False
             statuses = pod.get('status', {}).get('containerStatuses', [])
-            for status in statuses:
-                if status['name'] != process['container_name']:
-                    continue
-                for state in (status.get('state', {}), status.get('lastState', {})):
-                    terminated = state.get('terminated', {})
-                    identity = terminated.get('containerID')
-                    if state is status.get('state'):
-                        identity = identity or status.get('containerID')
-                    if identity == process['container_id'] and terminated.get('finishedAt'):
-                        return True
-            return self._superseded_in_current_pod(owner, process, pod, statuses)
+            return self._terminated(statuses, process) or self._superseded_in_current_pod(
+                owner, process, pod, statuses,
+            )
         except Exception:
             # 404, replacement UID and API outages all preserve UNKNOWN.
             return False

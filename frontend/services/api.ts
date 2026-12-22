@@ -1149,6 +1149,11 @@ export const fetchWithErrorHandling = async (
           errorMessage = errorData.detail;
         } else if (typeof errorData?.message === "string") {
           errorMessage = errorData.message;
+        } else if (typeof errorDetail?.message === "string") {
+          // Domain endpoints such as tag management wrap their conflicts as
+          // {"message": {message, details}}; without this branch the raw JSON
+          // body leaks into the toast instead of the readable text.
+          errorMessage = errorDetail.message;
         } else {
           errorMessage = errorText || errorMessage;
         }

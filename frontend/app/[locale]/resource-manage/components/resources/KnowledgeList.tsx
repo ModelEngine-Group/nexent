@@ -37,7 +37,7 @@ import { useGroupList } from "@/hooks/group/useGroupList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
-import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import quotaService from "@/services/quotaService";
 import { type KnowledgeBase } from "@/types/knowledgeBase";
@@ -749,7 +749,7 @@ export default function KnowledgeList({
             pagination={{
               current: page,
               pageSize,
-              showSizeChanger: true,
+              showSizeChanger: PAGE_SIZE_SELECT_PROPS,
               pageSizeOptions: PAGE_SIZE_OPTIONS,
               onChange: (nextPage, nextPageSize) => {
                 // A new page size restarts from page 1.

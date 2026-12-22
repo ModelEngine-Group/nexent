@@ -556,18 +556,24 @@ async def load_prepared_run(payload, actor, materialize, *, settle_on_cancel=Fal
 
 
 def discard_prepared_workspace(info: AgentRunInfo) -> None:
+    def finish(_=None):
+        if getattr(info, "_retain_workspace", False) is not True:
+            _remove_skill_files(info.workspace_path)
+
     future = info.thread_future
     if future is not None and not future.done():
-        future.add_done_callback(lambda _: _remove_skill_files(info.workspace_path))
+        future.add_done_callback(finish)
     else:
-        _remove_skill_files(info.workspace_path)
+        finish()
 
 
-def release_prepared_run(info: AgentRunInfo, conversation_id: int, user_id: str, status: str) -> None:
+def release_prepared_run(info: AgentRunInfo, conversation_id: int, user_id: str, status: str) -> bool:
+    """Return whether the workspace can be released after the worker exits."""
     try:
         unregister_after_worker_exit(agent_run_manager, conversation_id, user_id, status, info)
     finally:
         discard_prepared_workspace(info)
+    return getattr(info, "_retain_workspace", False) is not True
 
 
 async def execute_prepared_evaluation(

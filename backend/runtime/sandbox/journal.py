@@ -10,9 +10,10 @@ import math
 import os
 import re
 import stat
+import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -46,6 +47,10 @@ class SandboxRunRecord:
     updated_at: float = field(default_factory=time.time)
     version: int = 1
     workspace_path: str | None = None
+    # None denotes an older journal entry or a private workspace. Empty means
+    # all registered executions of this shared run have confirmed completion.
+    execution_refs: dict[str, str | None] | None = None
+    gateway: dict[str, str] | None = None
 
     def validate(self):
         if self.version != 1 or self.phase not in _PHASES or self.kind not in {
@@ -79,6 +84,28 @@ class SandboxRunRecord:
                     or not (PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute())
                     or '..' in PurePosixPath(value).parts or '..' in PureWindowsPath(value).parts):
                 raise SandboxCoordinationUnknown('Invalid sandbox journal workspace')
+        if self.gateway is not None and (
+                self.execution_refs is None or not isinstance(self.gateway, dict)
+                or set(self.gateway) != {'generation', 'service_uid', 'certificate'}
+                or not all(isinstance(v, str) and 0 < len(v) <= 16384 for v in self.gateway.values())):
+            raise SandboxCoordinationUnknown('Invalid shared gateway identity')
+        if self.execution_refs is not None:
+            if not isinstance(self.execution_refs, dict) or not self.workspace_path:
+                raise SandboxCoordinationUnknown('Invalid shared execution references')
+            for holder, reference in self.execution_refs.items():
+                if not isinstance(holder, str) or not re.fullmatch(r'(kernel|process):[0-9a-f]{32}', holder):
+                    raise SandboxCoordinationUnknown('Invalid shared execution holder')
+                if reference is None:
+                    continue
+                if self.gateway is None or not isinstance(reference, str):
+                    raise SandboxCoordinationUnknown('Invalid shared execution identity')
+                if holder.startswith('process:'):
+                    ids = reference.split(':')
+                    if (len(set(ids)) != 2 or len(ids) != 2 or not all(
+                            re.fullmatch(r'[1-9][0-9]{0,8}', value) and int(value) > 1 for value in ids)):
+                        raise SandboxCoordinationUnknown('Invalid shared Skill session')
+                elif not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', reference):
+                    raise SandboxCoordinationUnknown('Invalid shared kernel identity')
         return self
 
 
@@ -159,7 +186,7 @@ class SandboxRunJournal:
             temporary.unlink(missing_ok=True)
 
     @contextmanager
-    def locked(self, business_key):
+    def locked(self, business_key, *, blocking=True):
         """Cross-process RWX locking is a required CSI preflight, not assumed."""
         key = self._key(business_key, 64)
         path = self.root / 'locks' / (key + '.lock')
@@ -184,6 +211,8 @@ class SandboxRunJournal:
                         msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                     acquired = True
                 except OSError as exc:
+                    if not blocking:
+                        raise
                     if time.monotonic() >= deadline:
                         raise SandboxCoordinationUnknown('Sandbox coordination lock unavailable') from exc
                     time.sleep(0.02)
@@ -230,6 +259,8 @@ class SandboxRunJournal:
             if (previous.business_key != record.business_key or previous.owner != record.owner
                     or previous.token_hash != record.token_hash
                     or (previous.workspace_path is not None and previous.workspace_path != record.workspace_path)
+                    or (previous.gateway is not None and previous.gateway != record.gateway)
+                    or (previous.execution_refs is not None and record.execution_refs is None)
                     or (previous.phase == 'TERMINAL' and record.phase != 'TERMINAL')
                     or any(value is not None and record.associations[key] != value
                            for key, value in previous.associations.items())):
@@ -241,3 +272,89 @@ class SandboxRunJournal:
         self._write(self.root / 'current' / (record.business_key + '.json'), {
             'version': 1, 'run_id': record.run_id, 'business_key': record.business_key,
         })
+
+
+class DockerTaskReferences:
+    """Keep a run lock while its Docker executions are owned by this Runtime."""
+
+    def __init__(self, journal, mount_id, tenant, user, run):
+        self.journal = journal
+        self.prefix = 'docker-' + journal._key(mount_id, 64) + '-'
+        self.key = journal.business_key('docker', mount_id, tenant, user, run)
+        self.path = journal.root / (self.prefix + self.key + '.json')
+        self._mutex = threading.Lock()
+        self._owner = ExitStack()
+        self._active = {}
+
+    @staticmethod
+    def _valid(kind, ref):
+        if kind == 'exec':
+            return bool(re.fullmatch('[0-9a-f]{64}', ref))
+        return kind == 'kernel' and bool(re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', ref))
+
+    def _check_available(self):
+        if self.path.exists() or self.path.with_suffix('.closed').exists():
+            raise SandboxCoordinationUnknown('Docker task already owned or interrupted')
+
+    def add(self, generation, kind, ref, previous=None):
+        with self._mutex:
+            if (not self._valid(kind, ref) or ref in self._active
+                    or previous is not None and self._active.get(previous) != kind):
+                raise SandboxCoordinationUnknown('Invalid Docker execution identity')
+            if self._active and generation != self._generation:
+                raise SandboxCoordinationUnknown('Docker task generation changed')
+            try:
+                if not self._active:
+                    self._owner.enter_context(self.journal.locked(self.key, blocking=False))
+                    self._check_available()
+                    self._generation = generation
+                refs = {**self._active, ref: kind}
+                refs.pop(previous, None)
+                self.journal._write(self.path, {'key': self.key, 'generation': generation, 'refs': refs})
+                self._active = refs
+            finally:
+                if not self._active:
+                    self._owner.close()
+
+    def finish(self, ref):
+        with self._mutex:
+            if ref not in self._active:
+                return
+            refs = self._active.copy()
+            del refs[ref]
+            if refs:
+                self.journal._write(self.path, {'key': self.key, 'generation': self._generation, 'refs': refs})
+            else:
+                self.path.unlink()
+                self._owner.close()
+            self._active = refs
+
+    def reconcile(self, generation, confirm):
+        """A lost lock permits inspection only. Retire each exact receipt once."""
+        for path in self.journal.root.glob(self.prefix + '*.json'):
+            key = path.stem[len(self.prefix):]
+            if not re.fullmatch('[a-f0-9]{64}', key):
+                continue
+            try:
+                with self.journal.locked(key, blocking=False):
+                    record = self.journal._read(path)
+                    if (not isinstance(record, dict) or record.get('key') != key
+                            or record.get('generation') != list(generation)):
+                        continue
+                    refs = record.get('refs')
+                    if not isinstance(refs, dict) or not all(self._valid(k, r) for r, k in refs.items()):
+                        continue
+                    for ref, kind in list(refs.items()):
+                        if confirm(kind, ref):
+                            del refs[ref]
+                            self.journal._write(path, record)
+                    if not refs:
+                        # Ended work cannot be replayed or published as a successful run.
+                        path.replace(path.with_suffix('.closed'))
+            except BlockingIOError:
+                continue  # Another Runtime still owns this run.
+            except (OSError, SandboxCoordinationUnknown):
+                continue  # Leave unprovable state untouched for the next borrow.
+        with self._mutex:
+            if not self._active:
+                self._check_available()

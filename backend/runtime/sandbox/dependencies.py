@@ -41,6 +41,9 @@ def get_sandbox_services(owner, profile, workspace_root: str, volume_mount: str,
         resource_events=coordinator.owner_facts,
     )
     callbacks = SandboxCallbackRegistry(owner)
+    gateway = getattr(getattr(coordinator, 'recovery', None), 'resume_gateway', None)
+    if isinstance(gateway, dict):
+        backend.resume_gateway = gateway
     coordinator.sandbox_backend = backend
     coordinator.sandbox_profile = profile
     return workspace, backend, callbacks

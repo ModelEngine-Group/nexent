@@ -86,10 +86,56 @@ class SandboxRunLifecycle:
             raise ValueError('Unknown run lifetime holder')
         holder = kind + ':' + uuid.uuid4().hex
         self.coordinator.hold(self.lease, holder)
+        if kind in {'kernel', 'process'}:
+            try:
+                self._record(holder, 'begin')
+            except BaseException:
+                self.coordinator.finish(self.lease, holder=holder)
+                raise
         return holder
+
+    def _record(self, holder, operation, reference=None, gateway=None, previous=None):
+        with self.coordinator.journal.locked(self.lease.business_key):
+            record = self.coordinator._current(self.lease)
+            refs = record.execution_refs
+            if refs is None:
+                if operation == 'bind':
+                    raise SandboxCoordinationUnknown('Missing shared execution journal')
+                return
+            if operation == 'finish':
+                if holder not in refs:
+                    return
+                del refs[holder]
+            elif operation == 'begin':
+                if record.phase == 'UNKNOWN':
+                    raise SandboxCoordinationUnknown('Shared run is frozen')
+                refs[holder] = None
+            else:
+                if (holder not in refs or refs[holder] != previous or not reference
+                        or record.phase == 'UNKNOWN' or reference in refs.values()):
+                    raise SandboxCoordinationUnknown('Shared execution holder is not available')
+                record.gateway = gateway
+                refs[holder] = reference
+                record.validate()
+                self.coordinator.owner_facts.pin_gateway(gateway)
+            self.coordinator.journal.write_run(record)
+
+    def bind_kernel(self, holder, kernel, *, generation, service_uid, certificate, previous=None):
+        self._record(holder, 'bind', kernel, {
+            'generation': generation, 'service_uid': service_uid, 'certificate': certificate,
+        }, previous)
+
+    def bind_process(self, holder, reference, *, generation, service_uid, certificate):
+        if not holder.startswith('process:') or len(reference) != 2:
+            raise SandboxCoordinationUnknown('Invalid shared Skill holder')
+        self._record(holder, 'bind', ':'.join(reference), {
+            'generation': generation, 'service_uid': service_uid, 'certificate': certificate,
+        })
 
     def finish(self, holder):
         try:
+            if holder.startswith(('kernel:', 'process:')):
+                self._record(holder, 'finish')
             return self.coordinator.finish(self.lease, holder=holder)
         except Exception:
             self.coordinator.signal_lost()
@@ -321,6 +367,8 @@ class SandboxRunCoordinator:
             if actual != expected:
                 raise SandboxCoordinationUnknown('Workspace does not match its admitted owner and business identity')
             record.workspace_path = str(actual)
+            if record.execution_refs is None:
+                record.execution_refs = {}
             self.journal.write_run(record)
 
     def activate(self, lease):
