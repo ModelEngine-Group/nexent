@@ -240,6 +240,34 @@ def test_legacy_memory_is_split_without_losing_content_or_source_time():
     assert "".join(parts) == unit.content
 
 
+@pytest.mark.parametrize("limit, expected_mode", [(20_000, "single"), (2_000, "map_reduce")])
+def test_intermediate_summaries_use_the_model_input_budget(monkeypatch, limit, expected_mode):
+    calls = []
+    summarizer = _summarizer(None, limit=limit)
+
+    def generate(sources, request, operation):
+        calls.append((operation, sources, request.max_chars))
+        return ["## Summary" for _ in sources]
+
+    monkeypatch.setattr(summarizer, "_generate_stage", generate)
+    units = [
+        DreamingMemoryUnit(unit_id=f"draft:0:{index}", content=f"Draft {index}: " + "preference. " * 120,
+                           is_new=True, is_intermediate_summary=True)
+        for index in range(2)
+    ]
+    request = _request(units, max_chars=10_000).model_copy(update={
+        "new_evidence_markdown": "\n\n".join(unit.content for unit in units),
+    })
+
+    assert summarizer(request).metadata["mode"] == expected_mode
+    assert [operation for operation, _, _ in calls] == (
+        ["dreaming_summarization"] if expected_mode == "single"
+        else ["dreaming_summarization_map", "dreaming_summarization_reduce"]
+    )
+    assert all(sum(unit.content.strip() in source for source in calls[0][1]) == 1 for unit in units)
+    assert all(max_chars == 10_000 for _, _, max_chars in calls)
+
+
 def test_legacy_reduce_receives_the_full_prior_markdown(managed_model_lane):
     prior = "## Manual preferences\n\n- Do not change the previously agreed hours."
     inputs = []

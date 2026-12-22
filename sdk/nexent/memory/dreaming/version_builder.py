@@ -23,6 +23,7 @@ class DreamingMemoryUnit(BaseModel):
     evidence_ids: List[str] = Field(default_factory=list)
     strong_constraint: bool = False
     is_new: bool = False
+    is_intermediate_summary: bool = False
     source_agent_id: Optional[str] = None
     source_conversation_id: Optional[str] = None
     source_turn_time: Optional[str] = None

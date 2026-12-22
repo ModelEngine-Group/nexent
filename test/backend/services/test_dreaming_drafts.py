@@ -52,6 +52,8 @@ def draft_storage(monkeypatch):
     ])
 
     def summarize(request):
+        for unit in request.units:
+            assert unit.is_intermediate_summary is unit.unit_id.startswith("draft:")
         items = [
             line.strip().removeprefix("- ")
             for unit in request.units

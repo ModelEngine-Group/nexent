@@ -95,7 +95,7 @@ def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize,
             raise RuntimeError("Dreaming draft is missing a completed batch")
         units = [DreamingMemoryUnit(
             unit_id=f"draft:{stage - 1}:{row['position']}", content=row["content"],
-            evidence_ids=[str(key) for key in row["evidence_ids"]], is_new=True,
+            evidence_ids=[str(key) for key in row["evidence_ids"]], is_new=True, is_intermediate_summary=True,
         ) for row in inputs if row["evidence_ids"]]
         evidence_ids = [key for row in inputs for key in row["evidence_ids"]]
         if final and parent and parent["content"].strip():

@@ -102,7 +102,8 @@ class TenantDreamingSummarizer:
         with agent_monitoring_context(metadata):
             source = self._source_markdown(request)
             oversized = any(
-                unit.is_new and is_oversized_evidence(unit.content, estimate_tokens_text(unit.content) + 24)
+                unit.is_new and not unit.is_intermediate_summary
+                and is_oversized_evidence(unit.content, estimate_tokens_text(unit.content) + 24)
                 for unit in request.units
             )
             if not oversized and len(source) <= self.max_summarization_input_chars:
@@ -200,7 +201,7 @@ class TenantDreamingSummarizer:
             if not unit.is_new:
                 continue
             parts = [unit.content]
-            if split_oversized:
+            if split_oversized and not unit.is_intermediate_summary:
                 part_size = min(limit, AGENT_MEMORY_TARGET_CHARS, max(1, DREAMING_BATCH_EVIDENCE_TOKENS - 24))
                 parts = []
                 start = 0

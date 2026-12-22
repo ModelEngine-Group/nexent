@@ -19,6 +19,7 @@ import {
 } from "antd";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
 import { Can } from "@/components/permission/Can";
+import { ApiError } from "@/services/api";
 import {
   activateLongTermVersion,
   fetchLongTermActive,
@@ -58,7 +59,11 @@ export function LongTermMemoryPanel({
   const [activating, setActivating] = useState(false);
   const [savedDraft, setSavedDraft] = useState<LongTermMemoryDraft | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState(false);
+  const [saveError, setSaveError] = useState<"failed" | "conflict" | null>(null);
+  const [latestDraft, setLatestDraft] = useState<{
+    version: LongTermMemoryVersion | null;
+    draft: LongTermMemoryDraft | null;
+  } | null>(null);
   const [publishing, setPublishing] = useState(false);
   const dirty = editing && draft !== (savedDraft?.content ?? active?.content ?? "");
   const hasPendingEdits = dirty || saving;
@@ -83,7 +88,7 @@ export function LongTermMemoryPanel({
       setSavedDraft(persisted);
       setDraft(persisted?.content ?? current.version?.content ?? "");
       setEditing(Boolean(persisted));
-      setSaveError(false);
+      setSaveError(null);
       setVersions(history.items);
     } catch {
       setLoadError(true);
@@ -110,8 +115,8 @@ export function LongTermMemoryPanel({
         setSavedDraft(await saveLongTermDraft(
           scope, draft, savedDraft?.revision ?? null, active?.version_id ?? null,
         ));
-      } catch {
-        setSaveError(true);
+      } catch (error) {
+        setSaveError(error instanceof ApiError && error.code === 409 ? "conflict" : "failed");
       } finally {
         setSaving(false);
       }
@@ -129,6 +134,37 @@ export function LongTermMemoryPanel({
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
   }, [hasPendingEdits]);
+
+  const reviewConflict = async () => {
+    setSaving(true);
+    try {
+      const [{ version }, persisted] = await Promise.all([
+        fetchLongTermActive(scope), fetchLongTermDraft(scope),
+      ]);
+      if (persisted?.revision === savedDraft?.revision && version?.version_id === active?.version_id) {
+        // A temporary scope lock can also return 409 without changing either revision.
+        setSaveError(null);
+      } else {
+        setLatestDraft({ version, draft: persisted });
+      }
+    } catch {
+      message.error(t("memory.longTerm.loadFailed"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const resolveConflict = (useLatest: boolean) => {
+    if (!latestDraft) return;
+    setActive(latestDraft.version);
+    setSelected(latestDraft.version);
+    setSavedDraft(latestDraft.draft);
+    if (useLatest) {
+      setDraft(latestDraft.draft?.content ?? latestDraft.version?.content ?? "");
+    }
+    setLatestDraft(null);
+    setSaveError(null);
+  };
 
   const choose = async (id: number) => {
     const value = await fetchLongTermVersion(scope, id);
@@ -204,11 +240,18 @@ export function LongTermMemoryPanel({
             {preview ? t("memory.longTerm.edit") : t("memory.longTerm.preview")}
           </Button>
           <Text type={saveError ? "danger" : "secondary"} role="status">
-            {saveError ? t("memory.longTerm.draftSaveFailed") :
+            {saveError === "conflict" ? t("memory.longTerm.draftConflict") :
+              saveError ? t("memory.longTerm.draftSaveFailed") :
               dirty || saving ? t("memory.longTerm.draftSaving") :
               savedDraft ? t("memory.longTerm.draftSaved") : null}
           </Text>
-          {saveError && <Button onClick={() => setSaveError(false)}>{t("memory.longTerm.retry")}</Button>}
+          {saveError === "conflict" ? (
+            <Button loading={saving} onClick={() => void reviewConflict()}>
+              {t("memory.longTerm.reviewDraftConflict")}
+            </Button>
+          ) : saveError && (
+            <Button onClick={() => setSaveError(null)}>{t("memory.longTerm.retry")}</Button>
+          )}
           <Button type="primary" loading={publishing}
             disabled={!savedDraft || dirty || saving || loading} onClick={() => void publish()}>
             {t("memory.longTerm.publish")}
@@ -230,6 +273,26 @@ export function LongTermMemoryPanel({
 
   return (
     <div className="panel-body long-term-memory-panel">
+      <Modal
+        open={latestDraft !== null}
+        title={t("memory.longTerm.reviewDraftConflict")}
+        onCancel={() => setLatestDraft(null)}
+        footer={[
+          <Button key="cancel" onClick={() => setLatestDraft(null)}>{t("common.cancel")}</Button>,
+          <Button key="latest" onClick={() => resolveConflict(true)}>{t("memory.longTerm.useLatestDraft")}</Button>,
+          <Button key="local" type="primary" onClick={() => resolveConflict(false)}>
+            {t("memory.longTerm.saveMyEdits")}
+          </Button>,
+        ]}
+      >
+        <Text>{t("memory.longTerm.draftConflictDescription")}</Text>
+        <Input.TextArea
+          aria-label={t("memory.longTerm.latestDraft")}
+          readOnly
+          rows={6}
+          value={latestDraft?.draft?.content ?? latestDraft?.version?.content ?? ""}
+        />
+      </Modal>
       <Modal
         open={versionToActivate !== null}
         title={t("memory.longTerm.activateConfirm")}
