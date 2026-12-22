@@ -1,3 +1,7 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import buildVersion from "../../VERSION?raw";
+
 // TODO: Move to language.ts
 export const languageOptions = [
   { label: "简体中文", value: "zh" },
@@ -13,7 +17,7 @@ export const MIN_ACTIVITY_CHECK_INTERVAL_MS = 30 * 1000;
 
 export const isProduction = process.env.NODE_ENV === "production";
 
-export const APP_VERSION = "v1.0.0";
+export const APP_VERSION = buildVersion.trim();
 
 // Default parameter type constant
 export const DEFAULT_TYPE = "string";
