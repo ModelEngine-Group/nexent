@@ -154,6 +154,17 @@ def test_published_sources_preserve_missing_child_error_and_skip_empty_batch(moc
         scope.get_published_knowledge_sources({7: 3}, "tenant")
 
 
+def test_published_sources_preserve_failure_for_missing_explicit_tool_definition(mocker):
+    mocker.patch.object(scope, "query_knowledge_source_relations", return_value={(7, 3): []})
+    mocker.patch.object(
+        resource_resolver, "query_knowledge_source_bindings", return_value=({(7, 3): [{"tool_id": 1}]}, {}),
+    )
+    mocker.patch.object(resource_resolver, "query_tools_by_ids", return_value=[])
+
+    with pytest.raises(AttributeError, match="Tool definition is missing"):
+        scope.get_published_knowledge_sources({7: 3}, "tenant")
+
+
 def test_published_sources_share_policy_and_keep_invalid_bindings_local(mocker):
     mocker.patch.object(scope, "query_knowledge_source_relations", return_value={
         (7, 1): [], (8, 1): [], (9, 1): [],

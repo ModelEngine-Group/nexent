@@ -292,10 +292,18 @@ async def test_chat_published_lookup_is_targeted_and_prefers_the_callers_tenant(
     assert [call.args for call in fetch_one.call_args_list] == [(tenant, "reader", 3) for tenant in checked]
 
 
-async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_target(mocker, sources):
+@pytest.mark.parametrize("invalid_dependencies", [False, True], ids=["configured", "invalid-dependencies"])
+async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_target(mocker, sources, invalid_dependencies):
+    from management.services.knowledge_base import scope
+
     agents, batch_versions, batch_snapshots, *_ = sources
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
-    mocker.patch.object(versions, "_published_knowledge_sources", return_value={"local": True, "aidp": False})
+    resolve_sources = mocker.patch.object(
+        scope, "get_agent_knowledge_sources",
+        return_value={"local": True, "aidp": False},
+        side_effect=versions.ValidationError("invalid dependency") if invalid_dependencies else None,
+    )
+    resolve_batch = mocker.patch.object(scope, "get_published_knowledge_sources")
     by_ids = mocker.patch.object(versions, "query_agent_info_by_ids", side_effect=lambda tenant, ids: [
         deepcopy(row) for row in agents if row["tenant_id"] == tenant and row["agent_id"] in ids
     ])
@@ -305,8 +313,10 @@ async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_tar
 
     assert visible is not None
     assert visible["current_version_no"] == 3
-    assert visible["knowledge_sources"] == {"local": True, "aidp": False}
+    assert visible["knowledge_sources"] == {"local": not invalid_dependencies, "aidp": False}
     assert hidden is None
+    resolve_sources.assert_called_once_with(1, "a", 3)
+    resolve_batch.assert_not_called()
     assert [call.args for call in by_ids.call_args_list] == [("a", [1]), ("a", [6])]
     assert [call.args for call in batch_versions.call_args_list] == [([1], "a"), ([], "a")]
     assert [call.args for call in batch_snapshots.call_args_list] == [({1: 3}, "a"), ({}, "a")]

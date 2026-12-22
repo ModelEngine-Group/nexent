@@ -87,3 +87,20 @@ def test_published_knowledge_sql_counts_follow_graph_depth_not_root_count(publis
     queries.clear()
     assert scope.get_published_knowledge_sources(roots, "tenant") == dict.fromkeys(roots, expected)
     assert len(queries) == one_root_count < legacy_query_count
+
+
+def test_published_knowledge_skips_relation_read_when_descendant_versions_are_missing(published_catalog):
+    _, queries = published_catalog
+
+    assert knowledge.query_knowledge_source_relations({(7, 3), (99, 1)}, "tenant", set()) == {
+        (7, 3): None, (99, 1): None,
+    }
+    assert len(queries) == 1
+
+
+def test_published_knowledge_skips_skill_definition_reads_without_bindings(published_catalog):
+    _, queries = published_catalog
+
+    assert scope.get_published_knowledge_sources({7: 2}, "tenant") == {7: {"local": True, "aidp": False}}
+    assert any("ag_skill_instance_t" in query for query in queries)
+    assert not any("ag_skill_info_t" in query or "ag_skill_tools_rel_t" in query for query in queries)
