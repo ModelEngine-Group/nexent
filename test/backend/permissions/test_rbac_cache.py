@@ -189,3 +189,46 @@ def test_non_resource_categories_are_not_cached(mocker):
 
     assert rbac.has_permission("USER", "kb:create")
     assert not rbac.has_permission("USER", "left_nav_menu:/knowledges")
+
+
+def test_version_probe_reloads_stale_snapshot_across_processes(mocker):
+    """A second process picks up a role change via the revision probe."""
+    revision = {"value": 1}
+    grants = [_grant("R1", "KB", "DELETE")]
+    loader = mocker.Mock(side_effect=lambda: list(grants))
+    authz_table.configure(loader)
+    authz_table.configure_version_probe(lambda: revision["value"], interval_seconds=0)
+
+    rbac.init_rbac()
+    assert rbac.has_permission("R1", "kb:delete")
+
+    # Another process revokes the grant and bumps the shared revision.
+    grants.clear()
+    revision["value"] = 2
+
+    assert not rbac.has_permission("R1", "kb:delete")
+    assert loader.call_count >= 2
+
+
+def test_version_probe_failure_keeps_current_snapshot(mocker):
+    loader = mocker.Mock(return_value=[_grant("R1", "KB", "DELETE")])
+    authz_table.configure(loader)
+
+    def broken_probe():
+        raise RuntimeError("redis down")
+
+    authz_table.configure_version_probe(broken_probe, interval_seconds=0)
+    rbac.init_rbac()
+    assert rbac.has_permission("R1", "kb:delete")
+
+
+def test_version_probe_throttles_between_intervals(mocker):
+    loader = mocker.Mock(return_value=[_grant("R1", "KB", "DELETE")])
+    probe = mocker.Mock(return_value=1)
+    authz_table.configure(loader)
+    authz_table.configure_version_probe(probe, interval_seconds=3600)
+    rbac.init_rbac()
+    calls_after_init = probe.call_count
+    for _ in range(5):
+        rbac.has_permission("R1", "kb:delete")
+    assert probe.call_count == calls_after_init

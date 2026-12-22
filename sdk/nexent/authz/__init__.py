@@ -15,7 +15,13 @@ from .access import (
     has_permission,
     resolve,
 )
-from .table import PermissionTableUnavailable, configure, is_loaded, refresh
+from .table import (
+    PermissionTableUnavailable,
+    configure,
+    configure_version_probe,
+    is_loaded,
+    refresh,
+)
 
 __all__ = [
     "Access",
@@ -25,6 +31,7 @@ __all__ = [
     "can_access_full_scope",
     "check",
     "configure",
+    "configure_version_probe",
     "has_permission",
     "is_loaded",
     "refresh",

@@ -27,7 +27,7 @@ from infrastructure.rdb.account_record import RolePermission
 from management.db.identity.roles import write_roles
 from permission.authorization.catalog import MENUS, PERMISSION_POINT_CODES, is_valid_permission
 from permission.authorization.catalog.tab_visibility import HIDDEN_TAB, HIDEABLE_TABS
-from permission.authorization.rbac import permissions_for_roles, refresh as refresh_permissions
+from permission.authorization.rbac import permissions_for_roles, publish_role_change as refresh_permissions
 from permission.authorization.roles import is_su_or_asset_owner, is_super_admin, is_tenant_admin
 
 

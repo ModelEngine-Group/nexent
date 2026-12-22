@@ -42,6 +42,17 @@ def refresh() -> None:
     authz_table.refresh()
 
 
+def publish_role_change() -> None:
+    """Refresh this process and notify every replica to reload (best effort).
+
+    Role writes call this after committing so other Management replicas and
+    long-lived Runtime/Ops processes drop their stale snapshots on the next
+    throttled version probe instead of serving revoked grants indefinitely.
+    """
+    refresh()
+    store.bump_permission_revision()
+
+
 def init_rbac() -> None:
     """Compatibility wrapper used by existing callers and operations endpoints."""
     try:

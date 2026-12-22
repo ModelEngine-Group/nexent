@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Iterable, Mapping
 from typing import Any, Callable
 
@@ -84,6 +85,56 @@ _LOADER: Callable[[], Iterable[Mapping[str, Any]]] | None = None
 _TABLE: PermissionTable | None = None
 _LOCK = threading.RLock()
 
+# Cross-process staleness guard. A role edit refreshes only the process that
+# handled it; other replicas keep serving their old snapshot until this
+# version probe (registered by the host, e.g. a Redis counter) reports a newer
+# revision. The probe is throttled so checks stay cheap; without a probe the
+# table keeps its load-once behaviour.
+_VERSION_PROBE: Callable[[], int | None] | None = None
+_VERSION_PROBE_INTERVAL_SECONDS = 5.0
+_loaded_version: int | None = None
+_last_probe_at = 0.0
+
+
+def configure_version_probe(
+    probe: Callable[[], int | None], *, interval_seconds: float = 5.0
+) -> None:
+    """Register a cheap cross-process revision reader (host-owned, optional).
+
+    The probe returns the current global permission revision, or None when
+    unavailable. When it reports a value different from the one the snapshot
+    was loaded with, the next check reloads the table.
+    """
+    global _VERSION_PROBE, _VERSION_PROBE_INTERVAL_SECONDS
+    _VERSION_PROBE = probe
+    _VERSION_PROBE_INTERVAL_SECONDS = max(0.0, interval_seconds)
+
+
+def _revalidate_if_stale() -> None:
+    global _last_probe_at
+    probe = _VERSION_PROBE
+    if probe is None or _LOADER is None:
+        return
+    now = time.monotonic()
+    if now - _last_probe_at < _VERSION_PROBE_INTERVAL_SECONDS:
+        return
+    with _LOCK:
+        if now - _last_probe_at < _VERSION_PROBE_INTERVAL_SECONDS:
+            return
+        _last_probe_at = now
+        try:
+            version = probe()
+        except Exception:
+            # A failed probe keeps the current snapshot; the next interval retries.
+            logger.warning("Permission version probe failed; keeping the current snapshot")
+            return
+        if version is None or version == _loaded_version:
+            return
+        try:
+            load()
+        except Exception:
+            logger.exception("Stale permission table reload failed; keeping the previous snapshot")
+
 
 def configure(loader: Callable[[], Iterable[Mapping[str, Any]]]) -> None:
     """Register the service-owned function that reads ``role_permission_t``."""
@@ -122,12 +173,20 @@ def load() -> None:
     Raises when the loader is missing or the read fails; the previously
     published table, if any, stays in place.
     """
-    global _TABLE
+    global _TABLE, _loaded_version, _last_probe_at
     if _LOADER is None:
         raise PermissionTableUnavailable("Permission table loader is not registered")
     table = _build_table(_LOADER())
+    version = None
+    if _VERSION_PROBE is not None:
+        try:
+            version = _VERSION_PROBE()
+        except Exception:
+            version = None
     with _LOCK:
         _TABLE = table
+        _loaded_version = version
+        _last_probe_at = time.monotonic()
     logger.info(
         "Authorization table loaded: %d tenant layers, %d built-in roles",
         len(table._layers),
@@ -144,6 +203,7 @@ def refresh() -> None:
 def ensure_loaded() -> None:
     """Load the table on first use; concurrent first calls read the database once."""
     if _TABLE is not None:
+        _revalidate_if_stale()
         return
     if _LOADER is None:
         logger.warning("Permission table loader is not registered; checks fail closed")
@@ -174,7 +234,10 @@ def is_loaded() -> bool:
 
 def reset() -> None:
     """Drop the current snapshot and loader; used by tests."""
-    global _TABLE, _LOADER
+    global _TABLE, _LOADER, _VERSION_PROBE, _loaded_version, _last_probe_at
     with _LOCK:
         _TABLE = None
         _LOADER = None
+        _VERSION_PROBE = None
+        _loaded_version = None
+        _last_probe_at = 0.0
