@@ -65,6 +65,7 @@ from ext_components.aidp.apps.aidp_sensitive_word_routes import (
     aidp_sensitive_word_router,
 )
 from ext_components.aidp.apps.aidp_summary_routes import aidp_summary_router
+from ext_components.aidp.apps.aidp_triple_routes import aidp_triple_router
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbNotFoundError,
@@ -118,6 +119,7 @@ aidp_mgmt_router.include_router(aidp_folder_router)
 aidp_mgmt_router.include_router(aidp_sensitive_word_router)
 aidp_mgmt_router.include_router(aidp_chunk_router)
 aidp_mgmt_router.include_router(aidp_summary_router)
+aidp_mgmt_router.include_router(aidp_triple_router)
 logger = logging.getLogger("aidp_mgmt_app")
 
 AIDP_MAX_UPLOAD_FILE_COUNT = 50
