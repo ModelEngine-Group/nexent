@@ -168,7 +168,8 @@ def test_set_span_attributes_only_updates_recording_span(monkeypatch):
     span.set_attributes.assert_called_once_with({"task.id": "task-1", "file.extension": ".txt"})
 
 
-def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch):
+@pytest.mark.parametrize("limit_unavailable", [False, True], ids=["unlimited", "unreadable"])
+def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch, limit_unavailable):
     child = MagicMock()
     child.is_running.return_value = True
     child.memory_info.return_value = types.SimpleNamespace(rss=knowledge_telemetry.BYTES_PER_MB)
@@ -192,6 +193,7 @@ def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch)
     monkeypatch.setattr("builtins.__import__", fake_import)
     monkeypatch.setattr("builtins.open", MagicMock(side_effect=[
         MagicMock(__enter__=lambda self: self, __exit__=lambda *args: None, read=lambda: str(4 * knowledge_telemetry.BYTES_PER_MB)),
+        OSError("memory limit unavailable") if limit_unavailable else
         MagicMock(__enter__=lambda self: self, __exit__=lambda *args: None, read=lambda: "max"),
     ]))
 
