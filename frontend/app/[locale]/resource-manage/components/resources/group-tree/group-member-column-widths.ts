@@ -10,6 +10,7 @@
  */
 
 export const MEMBER_COLUMN_KEYS = [
+  "display_name",
   "username",
   "cas_username",
   "role",
@@ -22,13 +23,15 @@ export type MemberColumnWidths = Record<MemberColumnKey, number>;
 
 /** Fallback widths used until the table container has been measured. */
 export const DEFAULT_MEMBER_COLUMN_WIDTHS: MemberColumnWidths = {
-  username: 320,
+  display_name: 160,
+  username: 280,
   cas_username: 120,
   role: 160,
-  groups: 240,
+  groups: 200,
 };
 
 export const MIN_MEMBER_COLUMN_WIDTHS: MemberColumnWidths = {
+  display_name: 100,
   username: 160,
   cas_username: 80,
   role: 80,
@@ -47,9 +50,10 @@ export const SELECTION_COLUMN_WIDTH = 32;
  * room while the tag columns stay compact on wide screens.
  */
 const COLUMN_SHARES: Record<Exclude<MemberColumnKey, "username">, number> = {
+  display_name: 0.18,
   cas_username: 0.1,
   role: 0.16,
-  groups: 0.22,
+  groups: 0.2,
 };
 
 /**
@@ -61,14 +65,17 @@ export function deriveMemberColumnWidths(
   showCasName: boolean
 ): MemberColumnWidths {
   const widths = { ...DEFAULT_MEMBER_COLUMN_WIDTHS };
-  for (const key of ["cas_username", "role", "groups"] as const) {
+  for (const key of ["display_name", "cas_username", "role", "groups"] as const) {
     widths[key] = Math.max(
       MIN_MEMBER_COLUMN_WIDTHS[key],
       Math.round(availableWidth * COLUMN_SHARES[key])
     );
   }
   const others =
-    (showCasName ? widths.cas_username : 0) + widths.role + widths.groups;
+    widths.display_name +
+    (showCasName ? widths.cas_username : 0) +
+    widths.role +
+    widths.groups;
   widths.username = Math.max(
     MIN_MEMBER_COLUMN_WIDTHS.username,
     availableWidth - others

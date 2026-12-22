@@ -671,6 +671,20 @@ export default function GroupMembersPanel({
   const columns: ColumnsType<MemberRow> = useMemo(
     () => [
       {
+        // Mirrors the user table: the person's name comes first, then email.
+        title: t("common.username"),
+        key: "display_name",
+        width: memberWidths.display_name,
+        onHeaderCell: () =>
+          memberResizeProps("display_name", t("common.username")),
+        render: (_: unknown, record) => (
+          <span className="font-medium [overflow-wrap:anywhere]">
+            {record.user.display_name?.trim() ||
+              displayName(record.user.cas_username, "-")}
+          </span>
+        ),
+      },
+      {
         // The email is the longest value in the table, so its column absorbs
         // whatever the other columns leave and wraps to two lines.
         title: <UserIdentityLabel emailLabelKey="common.email" />,
@@ -726,7 +740,8 @@ export default function GroupMembersPanel({
           />
         ),
         onFilter: (value, record) => matchesKeyword(record, String(value)),
-        render: (_: unknown, record) => record.user.username || "-",
+        render: (_: unknown, record) =>
+          record.user.email || record.user.username || "-",
       },
       ...(showCasName
         ? [

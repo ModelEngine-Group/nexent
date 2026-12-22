@@ -49,10 +49,10 @@ def test_catalog_defines_seven_actions_in_display_order():
     ]
 
 
-def test_catalog_has_fifteen_resources_and_68_unique_points():
+def test_catalog_has_fifteen_resources_and_73_unique_points():
     assert len(RESOURCE_TYPES) == 15
-    assert len(PERMISSION_POINTS) == 68
-    assert len(PERMISSION_POINT_CODES) == 68
+    assert len(PERMISSION_POINTS) == 73
+    assert len(PERMISSION_POINT_CODES) == 73
     assert all(point.code == f"{point.resource_key}:{point.action}" for point in PERMISSION_POINTS)
     assert is_valid_permission("kb:view")
     assert not is_valid_permission("kb:read")

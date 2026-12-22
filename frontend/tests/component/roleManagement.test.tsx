@@ -785,37 +785,20 @@ function PreviewHarness({ editable = true }: { editable?: boolean }) {
 }
 
 describe("MenuPreview", () => {
-  it("lists the fixed menus, the enabled menu and the tabs its permissions open", () => {
+  it("lists the fixed menus and every catalog menu without resource tabs", () => {
     render(<PreviewHarness />);
     expect(
       screen.getByText("tenantResources.roles.previewFixed.workbench")
     ).toBeVisible();
     expect(screen.getByText("资源管理")).toBeVisible();
     expect(screen.getByText("记忆配置")).toBeVisible();
-    expect(screen.getByText("tenantResources.tabs.users")).toBeVisible();
+    // Resource Management is hidden as a whole menu; its individual tabs are
+    // not previewed because they do not line up with the permission rows.
+    expect(screen.queryByText("tenantResources.tabs.users")).toBeNull();
     expect(screen.queryByText("tenantResources.tabs.groups")).toBeNull();
     // Menus without permissions are listed by default, dimmed, no tag.
     expect(screen.getByText("模型配置")).toBeVisible();
     expect(screen.queryByText("tenantResources.roles.menuPending")).toBeNull();
-  });
-
-  it("hides a single tab and shows it again with the same eye toggle", () => {
-    render(<PreviewHarness />);
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "tenantResources.roles.hideMenu 资源管理 / tenantResources.tabs.users",
-      })
-    );
-    // The tab stays in place as a dim row; the same toggle now shows it.
-    expect(screen.getByText("tenantResources.tabs.users")).toBeVisible();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "tenantResources.roles.showMenu 资源管理 / tenantResources.tabs.users",
-      })
-    );
-    // Showing only unlocks: the cleared permission must be picked again, so
-    // the tab leaves the list until then.
-    expect(screen.queryByText("tenantResources.tabs.users")).toBeNull();
   });
 
   it("hides a whole menu and shows it again with the same eye toggle", () => {
@@ -1008,7 +991,7 @@ describe("RoleList", () => {
     );
   });
 
-  it("creates a role in two steps with dependencies, a hidden tab and a bound user", async () => {
+  it("creates a role in two steps with dependencies and a bound user", async () => {
     renderRoleList();
     fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
 
@@ -1026,18 +1009,6 @@ describe("RoleList", () => {
     const preview = screen.getByLabelText("tenantResources.roles.menuPreview");
     expect(within(preview).getByText("资源管理")).toBeVisible();
 
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "tenantResources.roles.hideMenu 资源管理 / tenantResources.tabs.users",
-      })
-    );
-    // The hidden tab stays in place as a dim row with a show toggle.
-    expect(
-      screen.getByRole("button", {
-        name: "tenantResources.roles.showMenu 资源管理 / tenantResources.tabs.users",
-      })
-    ).toBeVisible();
-
     fireEvent.click(screen.getByRole("button", { name: "common.next" }));
     const candidateRow = (await screen.findByText("b@x.test")).closest("tr")!;
     fireEvent.click(within(candidateRow).getByRole("checkbox"));
@@ -1050,11 +1021,9 @@ describe("RoleList", () => {
         expect.objectContaining({
           tenant_id: "tenant-1",
           role_name: "运维审计",
-          // A new role starts empty; hiding the users tab cleared the user
-          // points that had been picked, leaving no grants.
-          permissions: [],
-          menus: expect.arrayContaining(["/memory"]),
-          hidden_tabs: ["resource.users"],
+          permissions: expect.arrayContaining(["user:create", "user:view"]),
+          menus: expect.arrayContaining(["/resource-manage", "/memory"]),
+          hidden_tabs: [],
           user_ids: ["u2"],
         })
       )

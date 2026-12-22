@@ -181,6 +181,8 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
     # 用户管理
     _point("user", "view", "在资源管理的“用户”页签查看租户成员及其角色和用户组。",
            "See tenant members, their roles, and their groups on the Users tab in Resource Management."),
+    _point("user", "full_scope", "全选该资源的全部权限（所有动作及全租户范围）。再次点击清空该资源全部权限。",
+           "Select every permission of this resource (all actions plus tenant-wide scope). Click again to clear them all."),
     # API 密钥
     _point("api_key", "view", "在资源管理的“API Key”页签查看密钥列表、所属账号和使用时间。",
            "See keys, their owners, and usage dates on the API Key tab in Resource Management."),
@@ -190,9 +192,13 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
            "Selecting Edit alone does not allow key refreshes. Refreshing an API key requires Create."),
     _point("api_key", "delete", "单独勾选此项无法撤销 API Key。撤销密钥需要“新建”权限。",
            "Selecting Delete alone does not allow key revocation. Revoking an API key requires Create."),
+    _point("api_key", "full_scope", "全选该资源的全部权限（所有动作及全租户范围）。再次点击清空该资源全部权限。",
+           "Select every permission of this resource (all actions plus tenant-wide scope). Click again to clear them all."),
     # 用户组
     _point("group", "view", "在资源管理的“用户组”页签查看分组和成员，也可在知识库、MCP 和技能设置中选择用户组。",
            "See groups and members on the User Groups tab in Resource Management and select groups in knowledge base, MCP, and skill settings."),
+    _point("group", "full_scope", "全选该资源的全部权限（所有动作及全租户范围）。再次点击清空该资源全部权限。",
+           "Select every permission of this resource (all actions plus tenant-wide scope). Click again to clear them all."),
     # 邀请码
     _point("tenant.invite", "view", "启用邀请注册后，在资源管理的“邀请码”页签查看邀请码和使用情况。",
            "When invitations are enabled, see codes and their usage on the Invitation Codes tab in Resource Management."),
@@ -202,6 +208,8 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
            "Change an invitation code’s expiration date and usage limit."),
     _point("tenant.invite", "delete", "删除邀请码，停止接受使用该码的新注册。",
            "Delete an invitation code to stop new registrations with that code."),
+    _point("tenant.invite", "full_scope", "全选该资源的全部权限（所有动作及全租户范围）。再次点击清空该资源全部权限。",
+           "Select every permission of this resource (all actions plus tenant-wide scope). Click again to clear them all."),
     # 标签库
     _point("tag_library", "view", "在资源管理的“标签”页签浏览本租户的资源标签。",
            "Browse this tenant’s resource tags on the Tags tab in Resource Management."),
@@ -211,6 +219,8 @@ PERMISSION_POINTS: tuple[PermissionPoint, ...] = (
            "Update the name or other details of an existing tag."),
     _point("tag_library", "delete", "从标签库中删除不再使用的标签。",
            "Remove a tag that is no longer needed from the tag library."),
+    _point("tag_library", "full_scope", "全选该资源的全部权限（所有动作及全租户范围）。再次点击清空该资源全部权限。",
+           "Select every permission of this resource (all actions plus tenant-wide scope). Click again to clear them all."),
 )
 
 # Actions that only make sense when the matching view point is also granted.

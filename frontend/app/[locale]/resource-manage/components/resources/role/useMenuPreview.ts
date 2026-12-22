@@ -4,8 +4,7 @@ import { useMemo } from "react";
 
 import { useTranslation } from "react-i18next";
 
-import { isTenantAdmin } from "@/lib/roles";
-import { getManagementTabs, getRepositoryTabAccess } from "@/lib/resourceTabs";
+import { getRepositoryTabAccess } from "@/lib/resourceTabs";
 import type { PermissionPage, RoleDetail } from "@/services/roleService";
 
 import type { RoleDraft } from "./roleConstants";
@@ -53,12 +52,11 @@ export interface PreviewContext {
 export function useMenuPreview(
   catalog: PermissionPage[],
   draft: RoleDraft,
-  detail: RoleDetail | null,
-  context: PreviewContext
+  _detail: RoleDetail | null,
+  _context: PreviewContext
 ): PreviewMenu[] {
   const { t, i18n } = useTranslation();
   const isEnglish = i18n.language === "en";
-  const { enableAidpKnowledge, enableInvitation, isSpeedMode } = context;
 
   return useMemo(() => {
     const index = buildCatalogIndex(catalog);
@@ -73,21 +71,8 @@ export function useMenuPreview(
       return !!tabId && draft.hiddenTabs.has(tabId);
     };
     const tabsOf = (page: PermissionPage): PreviewTab[] | null => {
-      if (page.key === "resource") {
-        // Preview the role in its own tenant, independently of the current editor.
-        return getManagementTabs(canWithHidden, {
-          enableAidpKnowledge,
-          enableInvitation,
-          isSpeedMode,
-          tenantAdmin: !!detail?.is_builtin && isTenantAdmin(detail.role_id),
-          ownTenant: true,
-        }).map(({ key, label }) => ({
-          key,
-          label: t(label),
-          id: page.key + "." + key,
-          hidden: draft.hiddenTabs.has(page.key + "." + key),
-        }));
-      }
+      // Resource Management is hidden as a whole menu; its individual tabs are
+      // not previewed because they do not line up with the permission rows.
       if (page.key === "repository") {
         return getRepositoryTabAccess(canWithHidden).availableTabs.map(
           (key) => ({
@@ -123,10 +108,6 @@ export function useMenuPreview(
     draft.menus,
     draft.hiddenMenus,
     draft.hiddenTabs,
-    detail,
-    enableAidpKnowledge,
-    enableInvitation,
-    isSpeedMode,
     isEnglish,
     t,
   ]);
