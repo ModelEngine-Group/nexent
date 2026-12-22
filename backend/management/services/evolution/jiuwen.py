@@ -646,8 +646,14 @@ async def generate_field(field, changes, snapshot, action, behavior, user, tenan
 
     value = next((d["after"] for d in changes if field_key(d) == field_key(field)), field["value"])
     description = field["component"] in {"skill_description", "tool_description", "tool_parameter_description"}
-    protocol = ('Return exactly one JSON object {"value":"new text"} with no other keys or Markdown. '
-                if description else "Return a single JSON value of the original type with no markdown fences. ")
+    if description:
+        protocol = 'Return exactly one JSON object {"value":"new text"} with no other keys or Markdown. '
+    else:
+        number = "integer without a decimal point" if field["type"] == "integer" else "decimal with a decimal point"
+        protocol = (
+            f"Return ONLY the new field.value as a bare JSON number ({number}) within field.min and field.max. "
+            "Never return the field object, a value wrapper, quotes, Markdown or explanation. "
+        )
     text = await invoke_chat_prompt(
         model_id=snapshot["model_ref"]["model_id"],
         user_id=user,

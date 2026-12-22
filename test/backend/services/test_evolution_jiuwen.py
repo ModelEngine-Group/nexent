@@ -363,6 +363,33 @@ async def test_description_requires_single_value(monkeypatch, response):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind,raw", [("integer", "4"), ("number", "0.6")])
+async def test_preset_requires_bare_number(monkeypatch, kind, raw):
+    from types import SimpleNamespace
+    from management.services.evolution.jiuwen import generate_field
+
+    field = fields()[5]
+    if kind == "number":
+        field.update(field_path="params.threshold", type=kind, min=0.0, max=1.0, value=0.2)
+    action = SimpleNamespace(description="adjust retrieval", rationale="coverage")
+    response = raw
+
+    async def edit(**kwargs):
+        assert "bare JSON number" in kwargs["system_prompt"]
+        assert ("without a decimal point" in kwargs["system_prompt"]) == (kind == "integer")
+        return response
+
+    monkeypatch.setattr("management.clients.model.invoke_chat_prompt", edit)
+    args = (field, [], {"model_ref": {"model_id": 3}}, action, "expected", "u", "t")
+    _, value, _ = await generate_field(*args)
+    assert str(value) == raw
+    invalid = ["11", "0.7"] if kind == "integer" else ["1.1", "1"]
+    for response in [f'{{"value":{raw}}}', f'"{raw}"', "true", *invalid]:
+        with pytest.raises(ValueError, match="invalid_replacement"):
+            await generate_field(*args)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["jiuwen_rsi", "nexent_trace"])
 @pytest.mark.parametrize("index", range(7))
 async def test_dispatch_by_actual_planned_action(monkeypatch, tmp_path, index, source):
