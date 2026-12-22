@@ -2,6 +2,7 @@
 
 "use client";
 
+import { BindingVersions } from "@/components/evolution/ResourceVersions";
 import { AidpRetrievalParamsForm } from "@/components/tool-config/AidpRetrievalParamsForm";
 import {
   aidpDefaults,
@@ -90,6 +91,7 @@ export interface ToolConfigModalProps {
   selectedTool?: Tool | null;
   currentAgentId?: number;
   localOnly?: boolean;
+  showVersions?: boolean;
 }
 
 // Tool types that require knowledge base selection
@@ -241,6 +243,7 @@ export default function ToolConfigModal({
   selectedTool,
   currentAgentId,
   localOnly = false,
+  showVersions = false,
 }: ToolConfigModalProps) {
   const semanticToolName = tool?.origin_name || tool?.name;
   const initialParams = useMemo(
@@ -2195,6 +2198,17 @@ export default function ToolConfigModal({
         }
       >
         <div data-config-part="config-column">
+          {isOpen && showVersions && currentAgentId && (
+            <div className="mb-4">
+              <BindingVersions
+                key={bindingToolId}
+                agent={currentAgentId}
+                kind="tool"
+                resourceId={bindingToolId}
+                name={tool.name}
+              />
+            </div>
+          )}
           <div
             data-config-part="section-heading"
             className="mb-4 flex items-baseline gap-2"

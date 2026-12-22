@@ -3,9 +3,12 @@
 
 from sqlalchemy import func, select
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_PRIVATE
 from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AgentNotFoundError
 from contracts.roles import has_any_role
+from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from infrastructure.rdb.client import bound_ambient_session, get_db_session
 from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
 from infrastructure.rdb.resource_versions import (
@@ -13,6 +16,7 @@ from infrastructure.rdb.resource_versions import (
 )
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from infrastructure.skill_execution import capture_skill_files
+from infrastructure.workbench_skill_execution import _to_group_id_set
 from management.db.agent.version import lock_agent_versions
 from management.db.evolution.repository import bound_tools
 from management.db.identity.group import query_group_ids_by_user
@@ -30,15 +34,13 @@ KINDS = {
 
 def tool_manifest(row, tool):
     manifest = dict(name=tool.get("origin_name") or tool["name"], description="", parameters={},
-                    presets={}, contract=tool_signature(tool))
+                    contract=tool_signature(tool))
     for target in tool_targets(row, tool):
         path, value = target["field_path"], target["value"]
         if path == "description":
             manifest["description"] = value
         elif path.startswith("inputs."):
             manifest["parameters"][path.split(".")[1]] = value
-        else:
-            manifest["presets"][path.split(".")[1]] = value
     return manifest
 
 
@@ -70,6 +72,10 @@ def event(session, version, agent, user, action, previous=None):
 def eligible(session, version, agent):
     if version.shared or version.agent_id == agent:
         return True
+    return _previously_published(session, version, agent)
+
+
+def _previously_published(session, version, agent):
     model, _, field = KINDS[version.kind]
     return session.scalar(select(model.version_no).where(
         model.tenant_id == version.tenant_id, model.agent_id == agent, model.version_no > 0,
@@ -109,7 +115,7 @@ def new_version(session, row, kind, manifest, files, user, candidate):
     previous = row.get(field)
     last = session.scalar(select(func.max(ResourceVersion.version_no)).filter_by(**scope))
     version = ResourceVersion(
-        **scope, version_no=(last or 0) + 1, parent_id=previous, agent_id=row["agent_id"],
+        **scope, shared=True, version_no=(last or 0) + 1, parent_id=previous, agent_id=row["agent_id"],
         binding_id=row[kind + "_instance_id"], created_by=user, candidate_id=candidate,
         digest=fingerprint(manifest), manifest=manifest, files=encode_files(files) if files else None,
     )
@@ -157,6 +163,11 @@ def publish_bindings(session, tools, skills, user, *, candidate=None, edits=None
         rid, bid = row[kind + "_id"], row[kind + "_instance_id"]
         source = definition(kind, rid, row["tenant_id"])
         version = check_binding(session, row, kind, source)
+        if (kind == "tool" and version and version.agent_id != row["agent_id"]
+                and not _previously_published(session, version, row["agent_id"])
+                and not _can_read_source(version.agent_id, row["tenant_id"], user,
+                                         get_user_role_by_tenant(user_id=user, tenant_id=row["tenant_id"]))):
+            conflict("resource_version_unavailable")
         edit = (edits or {}).get((kind, bid))
         files = None
         if kind == "skill":
@@ -169,9 +180,11 @@ def publish_bindings(session, tools, skills, user, *, candidate=None, edits=None
             manifest = skill_manifest(source, files, verified)
         else:
             manifest = tool_manifest(row, source)
-            if version and not edit:
-                # A local preset is a binding override and does not fork a shared release.
-                manifest = version.manifest
+            if version:
+                # Legacy releases include presets in their signed snapshot. Compare descriptions only.
+                previous = {key: value for key, value in version.manifest.items() if key != "presets"}
+                if not edit or manifest == previous:
+                    continue
         if not version or fingerprint(manifest) != version.digest:
             previous_no = version.version_no if version else None
             version = new_version(session, row, kind, manifest, files, user, candidate if edit else None)
@@ -191,7 +204,7 @@ def publish_bindings(session, tools, skills, user, *, candidate=None, edits=None
 
 def _visible(manifest, files, show_body):
     if files is None:
-        return {k: manifest[k] for k in ("description", "parameters", "presets")}
+        return {k: manifest[k] for k in ("description", "parameters")}
     values = dict(description=manifest["description"])
     if show_body:
         values["body"] = SkillLoader.parse(files["SKILL.md"].decode("utf-8-sig"))["content"]
@@ -199,7 +212,23 @@ def _visible(manifest, files, show_body):
     return values
 
 
-def _review(session, agent, tenant, user, kind, binding, live, request, role, groups):
+def _can_read_source(source_id, tenant, user, role):
+    """An installed tool must not expose descriptions from an unrelated private agent."""
+    try:
+        source = search_agent_info_by_agent_id(source_id, tenant)
+    except AgentNotFoundError:
+        return False
+    return source.get("tenant_id") == tenant and (
+        has_any_role(role, CAN_EDIT_ALL_USER_ROLES)
+        or str(source.get("created_by")) == str(user)
+        or (source.get("ingroup_permission") != PERMISSION_PRIVATE
+            and bool(_to_group_id_set(source.get("group_ids")).intersection(
+                query_group_ids_by_user_in_tenant(user, tenant)
+            )))
+    )
+
+
+def _review(session, agent, tenant, user, kind, binding, live, request, role, groups, allowed_sources=None):
     from infrastructure.rdb.orm import as_dict
 
     model, _, field = KINDS[kind]
@@ -220,7 +249,19 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
         model.tenant_id == tenant, model.agent_id == agent, model.version_no > 0, model.delete_flag == "N",
         getattr(model, kind + "_id") == rid,
     )))
-    visible = [v for v in versions if v.agent_id == agent or v.shared or v.id in used]
+    if allowed_sources is None:
+        allowed_sources = {}
+    visible = []
+    for version in versions:
+        if version.agent_id == agent or version.id in used:
+            visible.append(version)
+        elif version.shared:
+            if kind == "tool":
+                if version.agent_id not in allowed_sources:
+                    allowed_sources[version.agent_id] = _can_read_source(version.agent_id, tenant, user, role)
+                if not allowed_sources[version.agent_id]:
+                    continue
+            visible.append(version)
     numbers = {v.id: v.version_no for v in visible}
     references = {}
     if manager and numbers:
@@ -247,13 +288,10 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
     if not target:
         fail("resource_version_unavailable", ErrorCode.COMMON_RESOURCE_NOT_FOUND)
     session.refresh(target, with_for_update=True)
-    if request.action in {"share", "withdraw", "disable", "enable"}:
+    if request.action in {"disable", "enable"}:
         if not manager or target.agent_id != agent:
             fail("resource_manager_required", ErrorCode.COMMON_FORBIDDEN)
-        if request.action in {"share", "withdraw"}:
-            target.shared = request.action == "share"
-        else:
-            target.disabled = request.action == "disable"
+        target.disabled = request.action == "disable"
         target.updated_by = user
         event(session, target, agent, user, request.action)
         return {"saved": True}
@@ -271,13 +309,11 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
     else:
         current = tool_manifest(row, source)
     issue = compatible(kind, target.manifest, current)
-    overrides = {k: v for k, v in current.get("presets", {}).items()
-                 if k in target.manifest["presets"] and target.manifest["presets"][k] != v}
     token = fingerprint([revision, current, target.id, target.digest, target.shared])
     if request.action == "preview":
         return dict(before=_visible(current, current_files, show_body),
                     after=_visible(target.manifest, target_files, show_body),
-                    overrides=overrides, issue=issue, token=token)
+                    overrides={}, issue=issue, token=token)
     if request.action != "apply":
         fail("invalid_resource_action")
     if issue or request.token != token:
@@ -285,11 +321,6 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
     if kind == "tool":
         binding.description_override = target.manifest["description"] or None
         binding.parameter_description_overrides = target.manifest["parameters"]
-        params = dict(binding.params or {})
-        for key, value in target.manifest["presets"].items():
-            if key not in params or key in request.adopt:
-                params[key] = value
-        binding.params = params
     setattr(binding, field, target.id)
     binding.updated_by = user
     event(session, target, agent, user, "apply", row[field])
@@ -304,6 +335,7 @@ def resource_versions(agent, tenant, user, request=None):
     role = get_user_role_by_tenant(user_id=user, tenant_id=tenant)
     groups = set(query_group_ids_by_user(user) or [])
     result = []
+    allowed_sources = {}
     with get_db_session() as session, bound_ambient_session(session):
         draft = lock_agent_versions(session, agent, tenant, 0)
         if not draft:
@@ -319,7 +351,7 @@ def resource_versions(agent, tenant, user, request=None):
                         or getattr(binding, "is_skill_dependency_only", False)):
                     continue
                 item = _review(session, agent, tenant, user, kind, binding, draft[0].current_version_no,
-                               request, role, groups)
+                               request, role, groups, allowed_sources)
                 if item and request:
                     return item
                 if item:

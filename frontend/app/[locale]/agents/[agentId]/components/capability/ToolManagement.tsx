@@ -264,6 +264,9 @@ export default function ToolManagement({
       tool={configTool!}
       initialParams={configParams}
       selectedTool={configTool}
+      showVersions={!!currentAgentId && !isReadOnly && selectedTools.some(
+        t => String(t.id) === String(configTool?.id) && !t.is_skill_dependency_only
+      )}
       currentAgentId={currentAgentId}
     />
   ) : null;
@@ -423,14 +426,6 @@ export default function ToolManagement({
                         className="mr-2 shrink-0 text-orange-400"
                       />
                     ) : null}
-                    {currentAgentId && !isReadOnly && (
-                      <ResourceVersions
-                        agent={currentAgentId}
-                        kind="tool"
-                        resourceId={Number(tool.id)}
-                        name={tool.name}
-                      />
-                    )}
                     <Tooltip title={t("toolPool.configure")}>
                       <Button
                         type="text"

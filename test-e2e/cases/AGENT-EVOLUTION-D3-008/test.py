@@ -39,6 +39,8 @@ def test_resource_versions(monkeypatch):
     monkeypatch.setattr(rv, "definition", lambda kind, *_: skill if kind == "skill" else tool)
     monkeypatch.setattr(rv, "capture_skill_files", lambda *_: base)
     monkeypatch.setattr(rv, "_can_edit_skill", lambda *_: True)
+    monkeypatch.setattr(rv, "search_agent_info_by_agent_id", lambda *_: dict(tenant_id="t", created_by="owner"))
+    monkeypatch.setattr(rv, "get_user_role_by_tenant", lambda **_: "ADMIN")
     with Session(engine) as db:
         db.connection().exec_driver_sql("ATTACH ':memory:' AS nexent")
         for model in [ResourceVersion, ResourceEvent, rv.SkillInstance, rv.ToolInstance]:
@@ -60,7 +62,15 @@ def test_resource_versions(monkeypatch):
         a, at = initial(1)
         b, bt = initial(2)
         old = b.skill_version_id
-        assert "secret" not in str(db.get(ResourceVersion, at.tool_config_version_id).manifest)
+        first_tool = db.get(ResourceVersion, at.tool_config_version_id)
+        assert "presets" not in first_tool.manifest and "secret" not in str(first_tool.manifest)
+        assert first_tool.shared
+        db.add(rv.ToolInstance(**dict(as_dict(at), version_no=1, create_time=None, update_time=None)))
+        at.params = dict(top_k=8, threshold=0.5, api_key="secret")
+        assert not rv.publish_bindings(db, [as_dict(at)], [], "owner", candidate=9, edits={("tool", 1): True})
+        assert at.tool_config_version_id == first_tool.id
+        assert db.get(rv.ToolInstance, (1, 1)).params["top_k"] == 1
+        assert at.params["top_k"] == 8
         assert set(unpack(db.get(ResourceVersion, old))) == {"SKILL.md"}
         db.add(rv.SkillInstance(**dict(as_dict(b), version_no=1, create_time=None, update_time=None)))
         edit = dict(files={"SKILL.md": base["SKILL.md"].replace(b"Fixed fee", b"Free shipping")}, validated=[])
@@ -78,9 +88,14 @@ def test_resource_versions(monkeypatch):
             db.flush()
             return result
 
+        assert target.shared
+        private = db.get(ResourceVersion, target.parent_id)
+        private.shared = False
         with pytest.raises(AppException):
-            request(b, "preview", target.id)
-        request(a, "share", target.id)
+            request(b, "preview", private.id)
+        with pytest.raises(AppException):
+            request(a, "share", private.id)
+        assert not private.shared
         preview = request(b, "preview", target.id)
         assert preview["before"]["body"] == "Fixed fee" and preview["after"]["body"] == "Free shipping"
         assert b.skill_version_id == old
@@ -89,7 +104,7 @@ def test_resource_versions(monkeypatch):
         assert db.get(rv.SkillInstance, (2, 1)).skill_version_id == old
         with pytest.raises(AppException):
             request(b, "apply", target.id, preview["token"])
-        request(a, "withdraw", target.id)
+        target.shared = False
         with pytest.raises(AppException) as denied:
             rv.publish_bindings(db, [], [as_dict(b)], "owner")
         assert denied.value.details["reason"] == "resource_version_unavailable"
@@ -97,14 +112,36 @@ def test_resource_versions(monkeypatch):
         assert b.skill_version_id == old and bt.params == dict(top_k=2, api_key="secret")
         assert a.skill_version_id == target.id
 
+        at.description_override = "Find current and archived records"
+        rv.publish_bindings(db, [as_dict(at)], [], "owner", candidate=12, edits={("tool", 1): True})
+        db.flush()
         shared = at.tool_config_version_id
-        request(at, "share", shared)
+        assert shared != first_tool.id and db.get(ResourceVersion, shared).shared
+        with monkeypatch.context() as denied_source:
+            denied_source.setattr(rv, "_can_read_source", lambda *_: False)
+            with pytest.raises(AppException):
+                request(bt, "preview", shared)
+        assert bt.tool_config_version_id != shared
         diff = request(bt, "preview", shared)
-        assert diff["overrides"] == {"top_k": 2} and "secret" not in str(diff)
+        assert diff["after"]["description"] == at.description_override
+        assert "top_k" not in str(diff) and "secret" not in str(diff)
         request(bt, "apply", shared, diff["token"])
         assert bt.params == dict(top_k=2, api_key="secret")
-        request(bt, "apply", shared, request(bt, "preview", shared)["token"], adopt=["top_k"])
-        assert bt.params == dict(top_k=1, api_key="secret")
+        with monkeypatch.context() as revoked:
+            revoked.setattr(rv, "_can_read_source", lambda *_: False)
+            with pytest.raises(AppException) as error:
+                rv.publish_bindings(db, [as_dict(bt)], [], "owner")
+            assert error.value.details["reason"] == "resource_version_unavailable"
+        # A legacy snapshot may contain both a conflicting preset and one absent locally.
+        first_tool.manifest = dict(first_tool.manifest, presets={"top_k": 1, "threshold": 0.6})
+        first_tool.digest = rv.fingerprint(first_tool.manifest)
+        db.flush()
+        legacy = request(bt, "preview", first_tool.id)
+        assert "presets" not in legacy["after"] and not legacy["overrides"]
+        request(bt, "apply", first_tool.id, legacy["token"], adopt=["top_k"])
+        assert bt.params == dict(top_k=2, api_key="secret")
+        assert not rv.publish_bindings(db, [as_dict(bt)], [], "owner", edits={("tool", 2): True})
+        assert bt.tool_config_version_id == first_tool.id
         tool["inputs"] = {"query": {"type": "string"}}
         assert request(bt, "preview", shared)["issue"] == "resource_interface_changed"
         with pytest.raises(AppException):

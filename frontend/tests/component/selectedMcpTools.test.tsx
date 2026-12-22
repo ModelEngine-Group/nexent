@@ -139,10 +139,10 @@ describe("selected MCP tools", () => {
     expect(dialog.getByRole("checkbox", { name: "bars" })).not.toBeChecked();
     expect(dialog.getByText("Details for bars")).toBeVisible();
     expect(
-      dialog.getByRole("button", { name: "resourceVersions.tool · line" })
+      dialog.getByRole("button", { name: "toolPool.configure line" })
     ).toBeVisible();
     expect(
-      dialog.queryByRole("button", { name: "resourceVersions.tool · bars" })
+      dialog.queryByRole("button", { name: /resourceVersions.tool/ })
     ).toBeNull();
   });
 

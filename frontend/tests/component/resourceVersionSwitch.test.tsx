@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import {
+  BindingVersions,
   ResourceDifference,
   ResourceVersions,
 } from "@/components/evolution/ResourceVersions";
@@ -40,49 +41,58 @@ it("compares changed fields without repeating unchanged content", () => {
   );
   expect(screen.getByText("fixed shipping")).toBeTruthy();
   expect(screen.getByText("free shipping")).toBeTruthy();
-  expect(screen.getByText("top_k · 5")).toBeTruthy();
+  expect(screen.queryByText(/top_k/)).toBeNull();
   expect(screen.queryByText("same summary")).toBeNull();
 });
 
 it("loads only on request, separates draft from live and filters by resource kind", async () => {
-  vi.mocked(resourceRequest).mockResolvedValue({
-    items: [
-      { kind: "tool", name: "archived-search", binding_id: 1, versions: [] },
-      {
-        kind: "skill",
-        name: "shipping",
-        binding_id: 2,
-        draft_id: 4,
-        live_id: 6,
-        versions: [
-          { id: 4, number: 2, created: "2026-01-01" },
-          { id: 6, number: 3, created: "2026-03-01" },
-        ],
-      },
-    ],
-  });
+  vi.mocked(resourceRequest)
+    .mockResolvedValueOnce({
+      items: [
+        { kind: "tool", name: "archived-search", binding_id: 1, versions: [] },
+        {
+          kind: "skill",
+          name: "shipping",
+          resource_id: 1,
+          binding_id: 2,
+          draft_id: 4,
+          live_id: 6,
+          versions: [
+            { id: 4, number: 2, created: "2026-01-01" },
+            { id: 6, number: 3, created: "2026-03-01" },
+          ],
+        },
+      ],
+    })
+    .mockResolvedValueOnce({ before: {}, after: {}, token: "draft" });
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ResourceVersions agent={45} kind="skill" />
+      <ResourceVersions
+        agent={45}
+        resourceId={1}
+        name="shipping"
+        kind="skill"
+      />
     </QueryClientProvider>
   );
   expect(resourceRequest).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "skill" }));
-  expect(await screen.findByText("shipping")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "skill · shipping" }));
+  expect(await screen.findByText("live v3")).toBeTruthy();
   expect(screen.queryByText("archived-search")).toBeNull();
-  expect(screen.getByText("live v3")).toBeTruthy();
+
   expect(screen.getByText("draft v2")).toBeTruthy();
   expect(resourceRequest).toHaveBeenCalledWith(45);
-  expect(resourceRequest).toHaveBeenCalledTimes(1);
+  expect(resourceRequest).toHaveBeenCalledTimes(2);
 });
 
-it("shows one current version and keeps management actions collapsed", async () => {
+it("shows one current description inline without management or preset controls", async () => {
   vi.mocked(resourceRequest)
     .mockResolvedValueOnce({
       items: [
         {
           kind: "tool",
           name: "archive",
+          resource_id: 6,
           binding_id: 3,
           draft_id: 7,
           live_id: 7,
@@ -99,27 +109,25 @@ it("shows one current version and keeps management actions collapsed", async () 
       ],
     })
     .mockResolvedValueOnce({
-      before: {},
+      before: { description: "bound description", presets: { top_k: 3 } },
       after: {},
       overrides: {},
       token: "same",
     });
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ResourceVersions agent={49} kind="tool" />
+      <BindingVersions agent={49} resourceId={6} name="archive" kind="tool" />
     </QueryClientProvider>
   );
-  fireEvent.click(screen.getByRole("button", { name: "tool" }));
+
   expect(await screen.findByText("current v9")).toBeTruthy();
   expect(screen.queryByText(/^(draft|live) v9$/)).toBeNull();
-  fireEvent.mouseDown(screen.getByRole("combobox"));
-  fireEvent.click(await screen.findByText(/v9 · own/));
-  const manage = await screen.findByText("manage");
-  expect(manage.closest("details")?.open).toBe(false);
-  expect(screen.queryByText("apply")).toBeNull();
-  fireEvent.click(manage);
-  expect(screen.getByRole("button", { name: "share" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "disable" })).toBeTruthy();
+  expect(await screen.findByText("bound description")).toBeVisible();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(
+    screen.queryByText(/^(apply|manage|share|disable|private|presets)$/)
+  ).toBeNull();
+  expect(screen.queryByText(/top_k/)).toBeNull();
 });
 
 it.each(["skill", "tool"] as const)(
@@ -191,6 +199,25 @@ it.each(["skill", "tool"] as const)(
     });
     expect(screen.getByRole("button", { name: "apply" })).toBeEnabled();
     expect(resourceRequest).toHaveBeenCalledTimes(3);
+    vi.mocked(resourceRequest)
+      .mockResolvedValueOnce({ saved: true })
+      .mockResolvedValueOnce({
+        items: [{ ...binding, draft_id: 9, revision: "updated" }],
+      })
+      .mockResolvedValueOnce({
+        before: { description: "earlier rule" },
+        token: "updated",
+      });
+    fireEvent.click(screen.getByRole("button", { name: "apply" }));
+    fireEvent.click(await screen.findByRole("button", { name: "OK" }));
+    expect(await screen.findByText("draft v2")).toBeVisible();
+    expect(screen.getByText("live v3")).toBeVisible();
+    expect(resourceRequest).toHaveBeenCalledWith(49, {
+      action: "apply",
+      binding,
+      version: binding.versions[1],
+      token: "swap",
+    });
   }
 );
 

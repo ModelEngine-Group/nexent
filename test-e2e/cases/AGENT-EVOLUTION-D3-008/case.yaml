@@ -35,20 +35,20 @@ case:
   steps:
   - order: 1
     action: 发布含私有参数的工具和技能，读取目标版本
-    expected: 固定技能包及白名单字段，私有值不进入版本
+    expected: 固定技能包和工具说明，预设单独演进不派生说明版本
   - order: 2
-    action: A 发布变更后 B 请求预览，开放后再次请求
-    expected: 私有版本不可见，授权后可预览，B 线上仍保持原状
+    action: A 发布后 B 按权限预览，检查旧私有版本和无权来源
+    expected: 历史私有及无权来源不可见，新发布版本按权限可选，B 线上不变
   - order: 3
     action: B 采用后检查两份快照并尝试单项切回
-    expected: 只改变草稿，保留本地参数，历史快照独立
+    expected: 只改变草稿，旧版预设不展示、不覆盖、不补齐，历史快照独立
   - order: 4
     action: 替换文件、修改脚本、复用失效预览或访问禁用版本
     expected: 不匹配的内容、无验证的变化脚本、并发覆盖和禁用版本被阻断
   expected_results:
-  - 固定技能包及白名单字段，私有值不进入版本
-  - 私有版本不可见，授权后可预览，B 线上仍保持原状
-  - 只改变草稿，保留本地参数，历史快照独立
+  - 固定技能包和工具说明，预设单独演进不派生说明版本
+  - 历史私有及无权来源不可见，新发布版本按权限可选，B 线上不变
+  - 只改变草稿，旧版预设不展示、不覆盖、不补齐，历史快照独立
   - 不匹配的内容、无验证的变化脚本、并发覆盖和禁用版本被阻断
   forbidden_side_effects:
   - 不写入共享资源目录、不向其他绑定复制凭据、不访问外部工具。
@@ -60,7 +60,7 @@ case:
   - 比较实际技能正文、参数、版本引用和错误类型。
   acceptance:
   - id: AC-062
-    description: 固定技能包及白名单字段，私有值不进入版本
+    description: 固定技能包和工具说明，预设单独演进不派生说明版本
     steps:
     - 1
     expected_results:
@@ -68,7 +68,7 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-063
-    description: 私有版本不可见，授权后可预览，B 线上仍保持原状
+    description: 历史私有及无权来源不可见，新发布版本按权限可选，B 线上不变
     steps:
     - 2
     expected_results:
@@ -76,7 +76,7 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-064
-    description: 只改变草稿，保留本地参数，历史快照独立
+    description: 只改变草稿，旧版预设不展示、不覆盖、不补齐，历史快照独立
     steps:
     - 3
     expected_results:

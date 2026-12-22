@@ -2,7 +2,6 @@
 
 "use client";
 
-import { ResourceVersionDrawer } from "@/components/evolution/ResourceVersions";
 
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
 import { REPOSITORY_DEPLOYMENT_FILTERS } from "@/const/resourceRepository";
@@ -85,7 +84,6 @@ export function MyMcp({
 }) {
   const { t } = useTranslation("common");
   const { message, modal } = App.useApp();
-  const [versionsOpen, setVersionsOpen] = useState(false);
   const toggle = useMcpServiceToggle();
   const queryClient = useQueryClient();
   const presentation = useRepositoryPresentation();
@@ -644,7 +642,6 @@ export function MyMcp({
           presentation ? (
             <>
               {actions}
-              <Button onClick={() => setVersionsOpen(true)}>{t("resourceVersions.tool")}</Button>
               {batchControls}
               <Button onClick={() => setBatchMode(!batchMode)}>
                 {t(batchMode ? "mcpTools.mine.exitBatch" : "mcpTools.mine.batchActions")}
@@ -687,7 +684,6 @@ export function MyMcp({
           : "mcp-mine space-y-4 rounded-2xl bg-white"
       }
     >
-      <ResourceVersionDrawer kind="tool" open={versionsOpen} onClose={() => setVersionsOpen(false)} />
       {loading && renderBatchToolbar()}
       <div className={cardLayout ? "flex min-h-0 flex-1 flex-col" : "min-h-0"}>
         {loading ? (

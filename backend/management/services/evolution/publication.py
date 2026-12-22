@@ -268,7 +268,8 @@ def _bind_agent(session, draft, changes, bindings, created, note, user, tenant, 
                 conflict("tool_binding_changed")
             apply_tool(tool, definitions[tool.tool_id], tool_edits)
             tool.updated_by = user
-            edits[("tool", binding)] = True
+            if any(change["component"] != "tool_config" for change in tool_edits):
+                edits[("tool", binding)] = True
     for key, skill_id in created.items():
         if key is None:
             session.add(SkillInstance(agent_id=draft.agent_id, tenant_id=tenant, skill_id=skill_id, user_id=user,

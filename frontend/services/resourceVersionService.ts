@@ -9,10 +9,7 @@ export interface Release {
   number: number;
   parent: number | null;
   own: boolean;
-  shared: boolean;
   disabled: boolean;
-  managed: boolean;
-  references?: number;
   created: string;
   evolved: boolean;
 }
@@ -40,22 +37,13 @@ export interface Preview {
   overrides: Record<string, number>;
 }
 
-export type Decision =
-  | "share"
-  | "withdraw"
-  | "disable"
-  | "enable"
-  | "apply"
-  | "preview";
-
 export async function resourceRequest<T>(
   agent: number,
   selection?: {
-    action: Decision;
+    action: "preview" | "apply";
     binding: ResourceBinding;
     version: Release;
     token?: string;
-    adopt?: string[];
   }
 ): Promise<T> {
   const response = await fetchWithErrorHandling(
@@ -71,7 +59,6 @@ export async function resourceRequest<T>(
             action: selection.action,
             version_id: selection.version.id,
             token: selection.token,
-            adopt: selection.adopt,
           })
         : undefined,
     }

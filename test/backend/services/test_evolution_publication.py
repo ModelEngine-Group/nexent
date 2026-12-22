@@ -251,3 +251,34 @@ def test_only_unedited_verification_defaults_match_a_legacy_draft():
     for change in ({"enabled": True}, {"pass_score": 0.6}, {"unknown": True},
                    {"guardrail_config": {"enabled": False, "rules": [{"name": "custom"}]}}):
         assert not draft_matches(state(dict(defaults, **change)), state(None))
+
+
+def test_parameter_evolution_changes_agent_snapshot_only(monkeypatch):
+    from management.services.agent import versions
+
+    tool = Row(tool_instance_id=7, tool_id=6, description_override="Search",
+               parameter_description_overrides={}, params={"top_k": 3, "threshold": 0.6})
+    monkeypatch.setattr(release, "draft_bindings", lambda *_: [tool])
+    monkeypatch.setattr(release, "bound_tools", lambda *_: {6: dict(tool_id=6, name="search")})
+    writer = Mock(return_value={"version_no": 4, "resource_versions": []})
+    monkeypatch.setattr(versions, "publish_version_impl", writer)
+    changes = [dict(component="tool_config", tool_id=6, binding_id=7, field_path="params." + key,
+                    before=tool.params[key], after=value) for key, value in (("top_k", 8), ("threshold", 0.5))]
+    release._bind_agent(Mock(), Row(agent_id=2), changes, {}, {}, "", "user", "tenant", 11, {})
+    assert tool.params == {"top_k": 8, "threshold": 0.5}
+    assert not writer.call_args.kwargs["resource_edits"]
+
+
+@pytest.mark.parametrize("tenant,owner,in_group,allowed", [
+    ("other", "user", True, False),
+    ("tenant", "user", False, True),
+    ("tenant", "stranger", False, False),
+    ("tenant", "stranger", True, True),
+])
+def test_tool_description_inherits_source_scope(monkeypatch, tenant, owner, in_group, allowed):
+    from management.services.agent import resource_versions as rv
+
+    monkeypatch.setattr(rv, "search_agent_info_by_agent_id", lambda *_: dict(tenant_id=tenant, created_by=owner, group_ids=[1]))
+    monkeypatch.setattr(rv, "query_group_ids_by_user_in_tenant", lambda *_: [1] if in_group else [2])
+    monkeypatch.setattr(rv, "has_any_role", lambda *_: False)
+    assert rv._can_read_source(1, "tenant", "user", "USER") is allowed

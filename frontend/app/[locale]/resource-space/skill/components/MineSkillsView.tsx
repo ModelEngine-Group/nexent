@@ -2,7 +2,6 @@
 
 "use client";
 
-import { ResourceVersions } from "@/components/evolution/ResourceVersions";
 
 import { ResourceReviewLink } from "@/app/resource-space/components/ResourceReviewCenter";
 import SkillTypeIcon from "@/components/skill/SkillTypeIcon";
@@ -377,7 +376,6 @@ export function MineSkillsView({
               </Button>
             ) : (
               <>
-                <ResourceVersions kind="skill" />
                 <Button onClick={() => setBatchMode((value) => !value)}>
                   {t(
                     batchMode
