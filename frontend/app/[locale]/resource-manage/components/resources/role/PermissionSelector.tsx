@@ -13,7 +13,12 @@ import type {
 } from "@/services/roleService";
 
 import styles from "./role.module.css";
-import { tabIdForResource, type CatalogIndex } from "./roleUtils";
+import {
+  pointAction,
+  pointResource,
+  tabIdForResource,
+  type CatalogIndex,
+} from "./roleUtils";
 
 interface SelectorRow {
   key: string;
@@ -98,6 +103,23 @@ export default function PermissionSelector({
     });
   }, [catalog, isEnglish]);
 
+  // dependency code -> selected real operations that require it. The 全部范围
+  // toggle is a select-all convenience, not an operation, so it never locks a
+  // prerequisite: a row holding only view + full_scope stays fully clickable.
+  const lockedByMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    permissions.forEach((code) => {
+      if (pointAction(code) === "full_scope") return;
+      (index.pointByCode.get(code)?.requires ?? []).forEach((dependency) => {
+        if (!index.pointByCode.has(dependency)) return;
+        const list = map.get(dependency) ?? [];
+        list.push(code);
+        map.set(dependency, list);
+      });
+    });
+    return map;
+  }, [permissions, index]);
+
   const renderPoint = (
     row: SelectorRow,
     action: PermissionAction,
@@ -108,26 +130,36 @@ export default function PermissionSelector({
     const point = index.pointByCode.get(`${row.resource.key}:${action.code}`);
     if (!point) return null;
     const label = isEnglish ? action.name_en : action.name_zh;
-    const checked = permissions.has(point.code);
+    const isScope = action.code === "full_scope";
+    // 全部范围 is a select-all toggle, not a stored grant: it reads as checked
+    // only while every real point of the resource is selected.
+    const realCodes = row.resource.points
+      .map((item) => item.code)
+      .filter((code) => pointAction(code) !== "full_scope");
+    const checked = isScope
+      ? realCodes.length > 0 && realCodes.every((code) => permissions.has(code))
+      : permissions.has(point.code);
     const disabledByHide = locked || rowLocked;
-    // Every point stays clickable: unchecking a prerequisite cascades to its
-    // dependents in the draft, so a row never ends up half-locked. Only a
-    // hidden menu or tab disables the controls.
+    // A point a real operation still needs is locked on; it cannot be
+    // unchecked while its dependents stay selected. The toggle never locks.
+    const required = !isScope && (lockedByMap.get(point.code) ?? []).length > 0;
     const tooltip = disabledByHide
       ? t(
           locked
             ? "tenantResources.roles.hiddenMenuLocked"
             : "tenantResources.roles.hiddenTabLocked"
         )
-      : isEnglish
-        ? point.description_en
-        : point.description_zh;
+      : required
+        ? t("tenantResources.roles.lockedDependency")
+        : isEnglish
+          ? point.description_en
+          : point.description_zh;
     return (
       <Tooltip title={tooltip} styles={{ root: { pointerEvents: "none" } }}>
         <Checkbox
           aria-label={`${rowName} · ${label}`}
           checked={checked}
-          disabled={!editable || disabledByHide}
+          disabled={!editable || disabledByHide || required}
           onChange={(event) => onToggle(point.code, event.target.checked)}
         />
       </Tooltip>

@@ -26,7 +26,6 @@ import {
   type RoleDraft,
 } from "@/app/resource-manage/components/resources/role/roleConstants";
 import {
-  missingDependencies,
   setDraftPermissions,
   setDraftTabHidden,
   toggleDraftMenu,
@@ -327,7 +326,7 @@ describe("role draft rules", () => {
     expect([...draft.menus]).toEqual(["/resource-manage"]);
   });
 
-  it("unchecking a prerequisite cascades to the points that need it", () => {
+  it("refuses to remove a prerequisite a real operation still needs", () => {
     const first = toggleDraftPermission(
       createEmptyDraft(),
       "user:create",
@@ -335,15 +334,15 @@ describe("role draft rules", () => {
       index
     ).draft;
     const second = toggleDraftPermission(first, "user:view", false, index);
-    // The dependent cannot work without its prerequisite, so it goes too.
-    expect([...second.draft.permissions]).toEqual([]);
+    // user:create genuinely needs user:view, so view stays locked on.
+    expect([...second.draft.permissions].sort()).toEqual([
+      "user:create",
+      "user:view",
+    ]);
     expect(second.added).toEqual([]);
-    expect(second.removed).toEqual(["user:create"]);
-    expect(missingDependencies(second.draft.permissions, index)).toEqual([]);
-    expect([...second.draft.menus]).toEqual([]);
-    // Removing the dependent first leaves the prerequisite removable alone.
+    expect([...second.draft.menus]).toEqual(["/resource-manage"]);
+    // Removing the dependent first frees the prerequisite.
     const third = toggleDraftPermission(first, "user:create", false, index);
-    expect(third.removed).toEqual([]);
     const fourth = toggleDraftPermission(
       third.draft,
       "user:view",
@@ -351,6 +350,41 @@ describe("role draft rules", () => {
       index
     );
     expect([...fourth.draft.permissions]).toEqual([]);
+  });
+
+  it("does not let the 全部范围 toggle lock the view point", () => {
+    const catalogWithScope: PermissionPage[] = CATALOG.map((page) =>
+      page.key === "resource"
+        ? {
+            ...page,
+            resources: page.resources.map((resource) =>
+              resource.key === "user"
+                ? {
+                    ...resource,
+                    // Only view + the toggle: no real operation depends on
+                    // view, mirroring the resource-management rows.
+                    points: [
+                      point("user", "view"),
+                      point("user", "full_scope", ["user:view"]),
+                    ],
+                  }
+                : resource
+            ),
+          }
+        : page
+    );
+    const scopedIndex = buildCatalogIndex(catalogWithScope);
+    const first = toggleDraftPermission(
+      createEmptyDraft(),
+      "user:full_scope",
+      true,
+      scopedIndex
+    ).draft;
+    expect(first.permissions.has("user:view")).toBe(true);
+    // Only view + full_scope are held: full_scope is a select-all toggle, not
+    // a real operation, so view must stay removable instead of locked.
+    const second = toggleDraftPermission(first, "user:view", false, scopedIndex);
+    expect(second.draft.permissions.has("user:view")).toBe(false);
   });
 
   it("full_scope acts as select-all for its resource, not a single point", () => {
@@ -377,7 +411,6 @@ describe("role draft rules", () => {
     );
     expect([...draft.permissions].sort()).toEqual([
       "kb:create",
-      "kb:full_scope",
       "kb:view",
       "model:use",
     ]);
@@ -644,20 +677,58 @@ describe("PermissionSelector", () => {
     expect(onBulk).toHaveBeenCalledWith(["model:view", "model:use"], true);
   });
 
-  it("keeps a required dependency clickable; unchecking cascades", () => {
+  it("locks a prerequisite a real operation needs, but not for 全部范围", async () => {
     const { onToggle } = renderSelector({
       permissions: new Set(["user:create", "user:view"]),
     });
     const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
     expect(view).toBeChecked();
-    // No half-locked row: the prerequisite stays clickable and the draft
-    // cascades the removal to its dependents.
-    expect(view).not.toBeDisabled();
+    // user:create genuinely needs view, so view is locked on.
+    expect(view).toBeDisabled();
     fireEvent.click(view);
-    expect(onToggle).toHaveBeenCalledWith("user:view", false);
+    expect(onToggle).not.toHaveBeenCalled();
+    fireEvent.mouseEnter(view);
+    expect(
+      await screen.findByText("tenantResources.roles.lockedDependency")
+    ).toHaveAttribute("role", "tooltip");
     expect(
       screen.getByRole("checkbox", { name: "用户管理 · 新建" })
     ).not.toBeDisabled();
+  });
+
+  it("keeps view clickable when only the 全部范围 toggle holds it", () => {
+    const catalogWithScope: PermissionPage[] = CATALOG.map((page) =>
+      page.key === "resource"
+        ? {
+            ...page,
+            resources: page.resources.map((resource) =>
+              resource.key === "user"
+                ? {
+                    ...resource,
+                    // Only view + the toggle: no real operation depends on
+                    // view, mirroring the resource-management rows.
+                    points: [
+                      point("user", "view"),
+                      point("user", "full_scope", ["user:view"]),
+                    ],
+                  }
+                : resource
+            ),
+          }
+        : page
+    );
+    const { onToggle } = renderSelector({
+      catalog: catalogWithScope,
+      index: buildCatalogIndex(catalogWithScope),
+      // The toggle is not a stored grant: only the real view point is held.
+      permissions: new Set(["user:view"]),
+    });
+    const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
+    // Nothing real depends on view here, so it stays clickable and the row
+    // never ends up half-locked behind the select-all toggle.
+    expect(view).not.toBeDisabled();
+    fireEvent.click(view);
+    expect(onToggle).toHaveBeenCalledWith("user:view", false);
   });
 
   it("selecting 全部范围 checks every permission of that resource", () => {
@@ -687,7 +758,6 @@ describe("PermissionSelector", () => {
     expect([...draft.permissions].sort()).toEqual([
       "kb:create",
       "kb:edit",
-      "kb:full_scope",
       "kb:view",
       "model:use",
     ]);
@@ -1045,31 +1115,28 @@ describe("RoleList", () => {
     expect(roleService.createRole).not.toHaveBeenCalled();
   });
 
-  it("unchecking the prerequisite in the drawer clears its dependent too", async () => {
+  it("keeps the prerequisite locked while a real operation needs it", async () => {
     renderRoleList();
     fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
     fireEvent.change(
       await screen.findByLabelText(/tenantResources\.roles\.name/),
-      { target: { value: "级联清除" } }
+      { target: { value: "锁依赖" } }
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "用户管理 · 新建" }));
     const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
     expect(view).toBeChecked();
-    expect(view).not.toBeDisabled();
+    // user:create needs view, so view is locked on and cannot be unchecked.
+    expect(view).toBeDisabled();
     fireEvent.click(view);
-    // Both the prerequisite and the point that needed it are gone.
-    expect(view).not.toBeChecked();
-    expect(
-      screen.getByRole("checkbox", { name: "用户管理 · 新建" })
-    ).not.toBeChecked();
+    expect(view).toBeChecked();
     fireEvent.click(
       screen.getByRole("button", { name: "tenantResources.roles.createSubmit" })
     );
     await waitFor(() =>
       expect(roleService.createRole).toHaveBeenCalledWith(
         expect.objectContaining({
-          role_name: "级联清除",
-          permissions: [],
+          role_name: "锁依赖",
+          permissions: expect.arrayContaining(["user:create", "user:view"]),
         })
       )
     );

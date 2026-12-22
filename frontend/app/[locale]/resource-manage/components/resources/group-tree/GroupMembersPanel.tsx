@@ -816,7 +816,10 @@ export default function GroupMembersPanel({
                 <span className="whitespace-nowrap">{t("common.actions")}</span>
               ),
               key: "actions",
-              width: 72,
+              width: ACTIONS_COLUMN_WIDTH,
+              // Pinned to the right edge so the remove action stays reachable
+              // even when the data columns overflow and scroll horizontally.
+              fixed: "right" as const,
               align: "right" as const,
               // Only a direct member can be unbound here: the endpoint acts on
               // this group's own membership rows, so a button next to someone

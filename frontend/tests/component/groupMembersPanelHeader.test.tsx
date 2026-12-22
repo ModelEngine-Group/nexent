@@ -167,6 +167,9 @@ describe("member table header presentation", () => {
       name: "common.actions",
     });
     expect(actionsHeader.querySelector('[role="separator"]')).toBeNull();
+    // The remove action stays pinned to the right edge so it remains reachable
+    // even when the data columns overflow horizontally.
+    expect(actionsHeader.className).toContain("ant-table-cell-fix-end");
 
     // The batch-mode selection column is not resizable either.
     fireEvent.click(

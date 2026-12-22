@@ -133,6 +133,25 @@ function pointsAndDependents(
   return gone;
 }
 
+/**
+ * Selected points that genuinely need `code`. The 全部范围 toggle is a
+ * select-all convenience, not a real operation, so it never counts as a
+ * dependent: a row holding only view + full_scope must stay fully clickable
+ * instead of locking view behind a toggle the user can simply clear.
+ */
+function realDependents(
+  code: string,
+  permissions: Set<string>,
+  index: CatalogIndex
+): string[] {
+  return [...permissions].filter(
+    (other) =>
+      other !== code &&
+      pointAction(other) !== "full_scope" &&
+      (index.pointByCode.get(other)?.requires ?? []).includes(code)
+  );
+}
+
 /** Check or uncheck one permission point. */
 export function toggleDraftPermission(
   draft: RoleDraft,
@@ -145,31 +164,36 @@ export function toggleDraftPermission(
   if (isHidden(code, draft, index)) {
     return { draft, added: [] };
   }
-  // 全部范围 is the resource's select-all: on selects every point of the
-  // resource, off clears them.
+  // 全部范围 is the resource's select-all toggle, a UI convenience rather than
+  // a stored grant: on selects every real point of the resource, off clears
+  // them. The toggle itself is never persisted, so it can never lock a
+  // prerequisite nor leave a dangling "all scope without view" state.
   if (pointAction(code) === "full_scope") {
     const resourceKey = pointResource(code);
     const page = index.pageByResourceKey.get(resourceKey);
     const resource = page?.resources.find((item) => item.key === resourceKey);
-    const codes = resource
-      ? resource.points.map((point) => point.code)
-      : [code];
+    const codes = (resource ? resource.points.map((point) => point.code) : [])
+      .filter((item) => pointAction(item) !== "full_scope");
     return setDraftPermissions(draft, codes, checked, index);
   }
   const before = draft.permissions;
   if (!checked) {
-    // Unchecking a prerequisite also clears the points that need it: a
-    // permission whose requirement is gone cannot work, and locking the
-    // prerequisite instead would leave the row half-clickable. The cascade
-    // matches the rule hiding a menu follows.
-    const gone = pointsAndDependents([code], before, index);
-    const next = new Set([...before].filter((item) => !gone.has(item)));
-    const menus = pruneMenus(draft.menus, next, [...gone], index);
-    return {
-      draft: { ...draft, permissions: next, menus },
-      added: [],
-      removed: [...gone].filter((item) => item !== code && before.has(item)),
-    };
+    // A point a real operation still needs is locked on: it cannot be
+    // unchecked while its dependents stay selected. The 全部范围 toggle does
+    // not count, so view + full_scope alone never locks the row.
+    if (realDependents(code, before, index).length > 0) {
+      return { draft, added: [] };
+    }
+    const next = new Set(before);
+    next.delete(code);
+    // Only the page of the unchecked point can lose its menu here; menus the
+    // administrator enabled explicitly stay until that page is touched.
+    const menus = new Set(draft.menus);
+    const pageDef = pageOf(code, index);
+    if (pageDef && !pageDef.fixed && !pageHasMenuPoint(pageDef, next)) {
+      menus.delete(pageDef.route);
+    }
+    return { draft: { ...draft, permissions: next, menus }, added: [] };
   }
   const next = withDependencies([...before, code], index.pointByCode);
   // A prerequisite behind a hidden menu cannot be granted, so the point that
