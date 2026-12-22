@@ -198,7 +198,7 @@ upgrade_docker_paths() {
 # The root wrapper owns the run directory and platform lock. Backup and
 # activation run in the platform process with its resolved configuration.
 upgrade_begin() {
-  local target="$1" source="$2" base="$3" file image
+  local target="$1" source="$2" base="$3" file
   shift 3
   for file in "$@"; do
     case "$file" in
@@ -228,9 +228,22 @@ upgrade_begin() {
         deployment_error "An active nexent-config container is required."
         return 1
       }
-      image=$(docker inspect --format '{{.Image}}' nexent-config) || return 1
-      # A daemon-wide name prevents concurrent attempts from different checkouts.
-      UPGRADE_LOCK=$(docker create --name nexent-upgrade-lock --network none --entrypoint /bin/true "$image") || return 1
+      UPGRADE_LOCK="$UPGRADE_DATA_DIR/.nexent-upgrade.lock"
+      if [[ -L "$UPGRADE_LOCK" || ( -e "$UPGRADE_LOCK" && ! -f "$UPGRADE_LOCK" ) ]]; then
+        deployment_error "Invalid upgrade lock file: $UPGRADE_LOCK"
+        return 1
+      fi
+      # Python locks the open file description shared with this wrapper.
+      exec 9>>"$UPGRADE_LOCK" || return 1
+      python3 - <<'PY' || return 1
+import fcntl
+import sys
+
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit("Another Nexent upgrade or rollback is in progress.")
+PY
       ;;
     k8s)
       helm status nexent --namespace nexent >/dev/null || return 1
@@ -289,7 +302,8 @@ upgrade_finish() {
   fi
   if [ -n "${UPGRADE_LOCK:-}" ]; then
     if [ "$DEPLOYMENT_TARGET" = docker ]; then
-      docker rm -v "$UPGRADE_LOCK" >/dev/null || deployment_warn "Check the nexent-upgrade-lock container."
+      # Keep the inode stable for subsequent contenders.
+      exec 9>&-
     else
       kubectl delete "$UPGRADE_LOCK" -n nexent --ignore-not-found >/dev/null || deployment_warn "Check the nexent-upgrade-lock ConfigMap."
     fi

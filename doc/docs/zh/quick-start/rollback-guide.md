@@ -24,6 +24,8 @@ bash deploy.sh --rollback docker --backup-dir /backup/upgrade-docker-20261221-08
 
 请保留原本地镜像和原始挂载。需要支持 JSON 配置渲染、`--no-env-resolution` 和 `--pull never` 的 Compose CLI。脚本核对本地镜像 ID，使用原 Compose 服务清单，复用运行中的 ES、MinIO 和 Redis。旧认证服务重新挂载原数据库和配置卷。
 
+启动和验收时，脚本会在原 Compose 的健康检查之外，确认 Config 和 Runtime 已能响应请求。v2.4.x 和 v2.5.x 检查容器内的 `/docs`，v2.6.0 及以后检查 `/health/ready`。两个服务都必须返回 HTTP 200。超时时可在回退日志中查看未通过的服务及检查项。
+
 回退过程记录在恢复点的 `rollback.log`。预检失败不会停服。开始停服后若失败，脚本会尝试停止写入服务。请保持停写，检查实际服务状态，排除故障后重跑原命令。成功后同一恢复点不会再执行覆盖。请保护包含密钥的恢复点，保留原备份和状态文件。
 
 ## 手工恢复旧格式或独立备份

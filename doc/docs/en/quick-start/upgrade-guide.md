@@ -85,7 +85,7 @@ Optionally add `--verify-script /absolute/path/check.sh`. Supply a trusted execu
 
 **Keep writes paused on failure.** Failures before step 6 leave the application instances in place. Database and shared file changes may already have committed. There is no automatic rollback after activation either. Review the migrations and backups before retrying or restoring. A retry creates a new backup directory. Retain the original recovery point.
 
-The wrapper releases `nexent-upgrade-lock` on exit. A forced termination can leave the lock behind as a stopped Docker container. Check that no upgrade, bootstrap or migration is still running before clearing a stale lock.
+Docker upgrade and rollback share `<ROOT_DIR>/.nexent-upgrade.lock` in the original data directory. Only one operation can run at a time. The system releases the lock when all processes holding it exit. Leave the empty file in place. Deleting it during an operation can allow a second operation to run concurrently.
 
 Check the health of the containers in the Nexent and optional monitoring projects.
 

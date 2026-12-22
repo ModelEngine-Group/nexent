@@ -2,9 +2,12 @@
 """Compose recovery using recorded bind mounts and local image identities."""
 
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import time
 
 from rollback import OFFICIAL, PG, PROJECT, SKILLS, WORKSPACE, require, run, safe_dir, stream
@@ -27,15 +30,16 @@ def identity():
 
 
 @contextmanager
-def lock():
-    image = run("docker", "inspect", "--format", "{{.Image}}", DATABASE)
-    token = run("docker", "create", "--name", "nexent-upgrade-lock", "--network", "none",
-                "--entrypoint", "/bin/true", image)
-    require(token, "Could not acquire upgrade lock")
-    try:
+def lock(root):
+    path = safe_dir(Path(root)) / ".nexent-upgrade.lock"
+    flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags, 0o600), "a") as handle:
+        require(stat.S_ISREG(os.fstat(handle.fileno()).st_mode), f"Invalid upgrade lock file: {path}")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("Another Nexent upgrade or rollback is in progress.") from error
         yield
-    finally:
-        run("docker", "rm", "-v", token)
 
 
 def containers(all_states=False):
@@ -234,24 +238,40 @@ def restore_data(plan, sources, official):
         stream(source, *helper(plan["image"], safe_dir(Path(dest))), command)
 
 
-def wait_for(names, services):
+def check_services(names, meta, active):
+    for name in names:
+        require(name in active, f"{name} is not running")
+        require(active[name]["Image"] == meta["services"][name]["id"], f"{name} image mismatch")
+        health = active[name]["State"].get("Health", {}).get("Status", "healthy")
+        require(health == "healthy", f"{name} health: {health}")
+    if DATABASE in names:
+        try:
+            run("docker", "exec", DATABASE, "sh", "-ec", 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
+        except RuntimeError as error:
+            raise RuntimeError(f"{DATABASE} pg_isready failed") from error
+
+    # Config and Runtime first exposed the readiness route in v2.6.0.
+    legacy = re.fullmatch(r"v?2\.[45]\.\d+(?:[-.][\w.-]+)?", meta["version"])
+    path = "/docs" if legacy else "/health/ready"
+    for name, port in ((CONFIG, 5010), ("nexent-runtime", 5014)):
+        if name in names:
+            try:
+                status = run("docker", "exec", name, "curl", "--noproxy", "*", "-sS", "--max-time", "3",
+                             "-o", "/dev/null", "-w", "%{http_code}", f"http://127.0.0.1:{port}{path}")
+            except RuntimeError as error:
+                raise RuntimeError(f"{name} {path} request failed") from error
+            require(status == "200", f"{name} {path} returned HTTP {status}")
+
+
+def wait_for(names, meta):
     deadline = time.monotonic() + 300
     while True:
         active = containers()
-        if all(key in active and active[key]["Image"] == services[key]["id"] and
-               active[key]["State"].get("Health", {}).get("Status", "healthy") == "healthy" for key in names):
-            try:
-                if DATABASE in names:
-                    run("docker", "exec", DATABASE, "sh", "-ec",
-                        'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
-                for name, port in ((CONFIG, 5010), ("nexent-runtime", 5014)):
-                    if name in names:
-                        run("docker", "exec", name, "curl", "--noproxy", "*", "-fsS", "--max-time", "3",
-                            f"http://127.0.0.1:{port}/health/ready")
-                return
-            except RuntimeError:
-                pass
-        require(time.monotonic() < deadline, "Timed out waiting for old services")
+        try:
+            check_services(names, meta, active)
+            return
+        except RuntimeError as error:
+            require(time.monotonic() < deadline, f"Timed out waiting for old services: {error}")
         time.sleep(2)
 
 
@@ -265,11 +285,11 @@ def start(plan):
         if names:
             run(*plan["compose"], "up", "-d", "--pull", "never", "--no-deps", "--force-recreate",
                 *names, env=plan["env"])
-            wait_for(names, services)
+            wait_for(names, plan["meta"])
 
 
 def verify(plan):
     services = plan["meta"]["services"]
-    wait_for(services, services)
+    wait_for(services, plan["meta"])
     require(run("docker", "exec", DATABASE, "sh", "-ec", CONTROL, "_", PG) == plan["meta"]["cluster"],
             "Restored cluster mismatch")

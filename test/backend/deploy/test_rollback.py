@@ -84,13 +84,15 @@ elif args[0] == "inspect":
         "Config": {"Image": image(n), "Labels": {"com.docker.compose.project": "nexent",
         "com.docker.compose.service": n, "com.docker.compose.project.config_files": "/old/docker-compose.yml"}}}
         for n in args[1:]]))
-elif args[0] == "create":
-    if (home / "busy").exists(): sys.exit(1)
-    print("lock-id")
 elif args[0] == "rm":
-    if args[-1] != "lock-id": (home / ("removed-" + args[-1])).touch()
+    (home / ("removed-" + args[-1])).touch()
 elif args[0] == "exec":
-    print(123)
+    if "curl" in args:
+        assert args[-1] == "http://127.0.0.1:5010/health/ready"
+        assert args[args.index("-w") + 1] == "%{http_code}"
+        print(200)
+    else:
+        print(123)
 elif args[0] == "volume":
     assert args[1] == "inspect" and args[-1] == "db-config"
     print("2026-12-01")
@@ -204,18 +206,32 @@ def test_rollback_default_latest_preserves_unselected_data(recovery, tmp_path):
     assert "stop -t 60 nexent-config nexent-gateway" in calls
     assert "down " not in calls and "volume rm" not in calls
     assert calls.index("pg_verifybackup") < calls.index("stop -t") < calls.index("tar -C")
-    assert "--pull never" in calls and "rm -v lock-id" in calls
+    assert "--pull never" in calls and "nexent-upgrade-lock" not in calls
     (data / "skills/new").touch()
     assert restore().returncode != 0
     assert (data / "skills/new").exists()
 
 
-@pytest.mark.parametrize("fault", ["corrupt", "retag", "busy", "wrong-daemon", "wrong-db", "old", "version",
+def test_rollback_blocks_on_busy_upgrade_lock_then_retries(recovery, tmp_path):
+    fcntl = pytest.importorskip("fcntl")
+    restore, point, old, data, *_ = recovery
+    with (data / ".nexent-upgrade.lock").open("a") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = restore("--backup-dir", point)
+        assert result.returncode != 0 and "upgrade or rollback" in result.stderr
+        assert not (point / "rollback.log").exists()
+        assert "stop -t" not in (tmp_path / "calls").read_text()
+        assert (data / "skills/new").exists() and (old / "deploy/env/.env").read_text() == "current"
+    result = restore("--backup-dir", point)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("fault", ["corrupt", "retag", "wrong-daemon", "wrong-db", "old", "version",
                                    "tampered", "paths", "symlink", "bad-option", "incomplete", "missing-supabase"])
 def test_preflight_fails_without_stopping_or_overwriting(recovery, tmp_path, fault):
     restore, point, old, data, backup, env = recovery
     options = ["--backup-dir", point]
-    if fault in ("corrupt", "retag", "busy"):
+    if fault in ("corrupt", "retag"):
         (tmp_path / fault).touch()
     elif fault == "wrong-daemon":
         env["DAEMON"] = "other"
@@ -241,8 +257,6 @@ def test_preflight_fails_without_stopping_or_overwriting(recovery, tmp_path, fau
     assert restore(*options).returncode != 0
     calls = (tmp_path / "calls").read_text()
     assert "stop -t" not in calls and "tar -C" not in calls
-    if fault == "busy":
-        assert "rm -v" not in calls
     assert (data / "skills/new").exists() and (old / "deploy/env/.env").read_text() == "current"
 
 

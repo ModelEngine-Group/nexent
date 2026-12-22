@@ -370,6 +370,7 @@ remove_nexent_data_dirs() {
       rm -rf -- "$dir"
     fi
   done
+  rm -f -- "$root_dir/.nexent-upgrade.lock"
 }
 
 remove_docker_resources() {

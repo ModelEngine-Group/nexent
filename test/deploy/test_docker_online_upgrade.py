@@ -58,7 +58,6 @@ case "$*" in
   "inspect --format "*nexent-northbound) exit 1 ;;
   "inspect --format "*) echo old-image ;;
   "ps -a "*) echo "nexent-config old-image" ;;
-  "create --name nexent-upgrade-lock"*) echo lock-id ;;
   "container inspect"*) exit 1 ;;
   "compose "*"ps nexent-elasticsearch"*) echo healthy ;;
   *"_security/_authenticate"*) echo 200 ;;
@@ -108,7 +107,8 @@ esac
     if fault != "account":
         assert list((data / "official-skills-zip").glob("*.zip"))
     assert "stop nexent-config" not in trace and " down " not in trace
-    assert "migration psql" in trace and "rm -v lock-id" in trace
+    assert "migration psql" in trace and "nexent-upgrade-lock" not in trace
+    assert (data / ".nexent-upgrade.lock").is_file()
     progress, = archive.glob("upgrade-*/progress.log")
     stages = progress.read_text().splitlines()
     assert stages[-1] == ("result=failed" if fault else "result=verified")

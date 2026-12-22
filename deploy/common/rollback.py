@@ -2,6 +2,7 @@
 """Create and consume upgrade recovery points without running installation code."""
 
 import argparse
+from contextlib import ExitStack
 import hashlib
 import importlib
 import json
@@ -190,16 +191,27 @@ def restore_config(config, old, platform):
             os.replace(tmp.name, target)
 
 
+def select_point(args, identity):
+    if not args.backup_dir:
+        return latest_point(args.platform, identity)
+    point = Path(os.path.abspath(args.backup_dir))
+    meta = recovery_metadata(point, args.platform)
+    require(meta["instance"] == identity, "Recovery point belongs to another instance")
+    return point, meta
+
+
 def restore(adapter, args):
     platform = args.platform
-    with adapter.lock():
+    with ExitStack() as locks:
+        if platform == "k8s":
+            locks.enter_context(adapter.lock())
         identity = adapter.identity()
-        if args.backup_dir:
-            point = Path(os.path.abspath(args.backup_dir))
-            meta = recovery_metadata(point, platform)
-            require(meta["instance"] == identity, "Recovery point belongs to another instance")
-        else:
-            point, meta = latest_point(platform, identity)
+        point, meta = select_point(args, identity)
+        require(meta["status"] == "complete", "Incomplete recovery point")
+        if platform == "docker":
+            # The recovery point identifies the original data root. Recheck it under the lock.
+            locks.enter_context(adapter.lock(meta["root"]))
+            require(select_point(args, identity) == (point, meta), "Recovery point changed. Retry rollback.")
         config = point / "config"
         log = point / "rollback.log"
         state = point / "rollback-state.json"
@@ -213,7 +225,6 @@ def restore(adapter, args):
         started = False
         try:
             report(f"[rollback 1/7] Recovery point {point}")
-            require(meta["status"] == "complete", "Incomplete recovery point")
             prior = read(state) if state.exists() else "new"
             require(prior in ("new", "restoring", "failed"), "This recovery point was already rolled back")
             old = safe_dir((args.reuse_from or Path(meta["source"])).resolve(strict=True))

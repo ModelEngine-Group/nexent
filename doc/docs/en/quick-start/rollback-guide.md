@@ -24,6 +24,8 @@ The seven steps select the recovery point, validate and display the overwrite sc
 
 Keep the original local images and mounts. Compose must support JSON configuration, `--no-env-resolution` and `--pull never`. Rollback checks local image IDs, starts the original service selection and reuses running Elasticsearch, MinIO and Redis. Legacy authentication services reuse their database and configuration volume.
 
+During startup and final verification, the script checks Config and Runtime in addition to the original Compose health checks. Both services must return HTTP 200 on `/docs` inside the container for v2.4.x and v2.5.x, or on `/health/ready` for v2.6.0 and later. The rollback log identifies the failing service and check on timeout.
+
 See `rollback.log` in the recovery point. Preflight failure leaves services running. After shutdown starts, failure triggers an attempt to stop writers. Keep writes paused, check service state, correct the fault and repeat the same command. A successful rollback blocks another overwrite from the same point. Protect the recovery directory containing secrets and keep the backup and state files intact.
 
 ## Manual recovery for standalone and historical backups

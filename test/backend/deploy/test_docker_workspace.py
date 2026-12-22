@@ -276,6 +276,7 @@ def test_uninstall_only_cleans_managed_data_subdirectories(tmp_path):
         managed.update(re.findall(r"^\s*-\s+\$\{ROOT_DIR[^}]*\}/([\w.-]+)", compose.read_text(encoding="utf-8"), re.M))
     for folder in managed | {"unrelated"}:
         (root / folder).mkdir(parents=True)
+    (root / ".nexent-upgrade.lock").touch()
     source = (REPO / "deploy/docker/uninstall.sh").read_text(encoding="utf-8")
     cleanup = re.search(r"^remove_nexent_data_dirs\(\) \{.*?^\}", source, re.MULTILINE | re.DOTALL)
     result = run_shell(cleanup.group() + "\nremove_nexent_data_dirs",

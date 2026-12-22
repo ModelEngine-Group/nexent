@@ -49,8 +49,7 @@ case "$*" in
   "volume ls "*) echo "${VOLUMES:-}" ;;
   *State.Status*) echo "${CONFIG_STATE-running:healthy}" ;;
   *Running*) echo true ;;
-  create*) [ "${BUSY:-}" != yes ] || { echo busy >> "$TRACE"; exit 1; }; echo lock-id ;;
-  rm*) if [ "${BUSY:-}" = yes ]; then echo removed >> "$TRACE"; fi ;;
+  create*|rm*) echo "unexpected container operation" >> "$TRACE"; exit 1 ;;
   *) echo old-image ;;
 esac
 ''')
@@ -255,12 +254,55 @@ render_upgrade_job "$3"
 
 def test_existing_upgrade_lock_is_never_released_by_a_contender(project, tmp_path):
     root, env, trace = project
-    env["BUSY"] = "yes"
+    fcntl = pytest.importorskip("fcntl")
+    old = tmp_path / "other checkout"
+    shutil.copytree(root, old)
+    lock = old / "deploy/docker/data/.nexent-upgrade.lock"
     folder = tmp_path / "backup"
-    result = invoke(project, "--backup-dir", str(folder))
-    assert result.returncode != 0
-    assert trace.read_text().splitlines() == ["busy"]
-    assert not list(folder.glob("upgrade-*"))
+    with lock.open("a") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for archive in (folder, tmp_path / "different backup"):
+            result = invoke(project, "--backup-dir", str(archive), "--reuse-from", str(old))
+            assert result.returncode != 0 and "upgrade or rollback" in result.stderr
+            assert not list(archive.glob("upgrade-*"))
+            assert lock.stat().st_ino == os.fstat(owner.fileno()).st_ino
+        assert not trace.read_text()
+        assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
+    assert invoke(project, "--reuse-from", str(old)).returncode == 0
+
+
+def test_upgrade_holds_lock_in_platform_script_then_releases_it(project):
+    fcntl = pytest.importorskip("fcntl")
+    root, env, trace = project
+    lock = root / "deploy/docker/data/.nexent-upgrade.lock"
+    env["CHECK_LOCK"] = str(lock)
+    with (root / "deploy/deploy.sh").open("a") as script:
+        script.write("""
+python3 - "$CHECK_LOCK" <<'PYTHON' || exit 1
+import fcntl, sys
+with open(sys.argv[1], "r") as handle:
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+    sys.exit("Upgrade lock missing")
+PYTHON
+""")
+    result = invoke(project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "application" in trace.read_text()
+    with lock.open() as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_upgrade_rejects_symlink_lock_before_changing_settings(project, tmp_path):
+    root, _, trace = project
+    foreign = tmp_path / "unrelated"
+    foreign.write_text("untouched")
+    (root / "deploy/docker/data/.nexent-upgrade.lock").symlink_to(foreign)
+    result = invoke(project)
+    assert result.returncode != 0 and not trace.read_text()
+    assert foreign.read_text() == "untouched"
     assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
 
 
