@@ -140,7 +140,10 @@ def create_invitation_code(
     with get_db_session() as session:
         lock_tenants(session, [tenant_id, actor["tenant_id"]])
         locked_actor = locked_members(session, [user_id]).get(user_id)
-        _check_invitation_manager(locked_actor, tenant_id, special)
+        _check_invitation_manager(
+            locked_actor, tenant_id, special,
+            invitation={"roles": assigned, "code_type": code_type},
+        )
         invitation_id = add_invitation(
             tenant_id=tenant_id,
             invitation_code=invitation_code,
@@ -551,6 +554,10 @@ def get_invitations_list(
     read_only = has_permission(user_role, "tenant.invite:view") and not has_permission(
         user_role, "tenant.invite:edit"
     )
+    # Admin-granting codes stay masked unless the reader is a built-in tenant
+    # administrator: a custom role with tenant.invite:view/edit must not be
+    # able to copy a live ADMIN code and register new administrators.
+    admin_code_reader = is_super_admin(user_role) or is_tenant_admin(user_role)
 
     # Permission logic:
     # - If tenant_id is provided: ADMIN or SU can view that tenant's invitations
@@ -591,21 +598,38 @@ def get_invitations_list(
         names = role_names_for(custom_role_ids) if custom_role_ids else {}
         for item in result["items"]:
             item["role_names"] = names
-        if read_only:
-            for item in result["items"]:
+        for item in result["items"]:
+            if read_only or (_grants_admin_role(item) and not admin_code_reader):
                 item["invitation_code"] = ""
 
     return result
 
 
-def _check_invitation_manager(actor, tenant_id, special=False):
+def _grants_admin_role(item) -> bool:
+    """Whether consuming the invitation would grant a tenant-admin identity."""
+    roles = item.get("roles") or ()
+    if "ADMIN" in roles or "SU" in roles:
+        return True
+    return item.get("code_type") in (ADMIN_INVITE_CODE_TYPE, ASSET_OWNER_INVITE_CODE_TYPE)
+
+
+def _check_invitation_manager(actor, tenant_id, special=False, invitation=None):
+    """Re-check inside the write transaction with the same action permissions.
+
+    The outer gate already verified tenant.invite:create/edit/delete; this
+    locked re-check keeps tenant isolation and the SU-only special path, and
+    additionally protects admin-granting invitations from custom roles that
+    only hold ordinary invitation permissions.
+    """
     if not actor:
         raise ForbiddenError("Acting user is unavailable")
     roles = roles_from_record(actor)
     if is_super_admin(roles):
         return
-    if special or not is_tenant_admin(roles) or actor["tenant_id"] != tenant_id:
+    if special or actor["tenant_id"] != tenant_id:
         raise ForbiddenError("Not authorized to manage these invitations")
+    if invitation is not None and _grants_admin_role(invitation) and not is_tenant_admin(roles):
+        raise ForbiddenError("Admin invitations require a tenant administrator")
 
 
 @contextmanager
@@ -624,5 +648,8 @@ def _managed_invitation(invitation_id, user_id):
         ).scalar_one_or_none()
         if row is None or row.tenant_id != snapshot["tenant_id"]:
             raise NotFoundException("Invitation is unavailable")
-        _check_invitation_manager(actor, row.tenant_id, row.code_type == ASSET_OWNER_INVITE_CODE_TYPE)
+        _check_invitation_manager(
+            actor, row.tenant_id, row.code_type == ASSET_OWNER_INVITE_CODE_TYPE,
+            invitation={"roles": row.roles, "code_type": row.code_type},
+        )
         yield session, row

@@ -13,6 +13,7 @@ from typing import (
 
 from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
+    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_PRIVATE,
     PERMISSION_READ,
     STATUS_PENDING_REVIEW,
@@ -55,6 +56,7 @@ from management.services.agent.read import (
     load_agent_list_context,
 )
 from permission.authorization.agent_debug import (
+    agent_visible_to_user,
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames
@@ -232,10 +234,13 @@ def _list_all_agent_info_sync(
         user_role = roles_from_record(user_tenant_record)
 
         can_edit_all = has_permission(user_role, "agent:full_scope")
+        # full_scope widens the group range but never exposes another user's
+        # PRIVATE agent; built-in whole-catalog roles keep their legacy reach.
+        widen_groups = can_edit_all or has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
 
         # For DEV/USER, restrict visible agents to those whose group_ids overlap user's groups.
         user_group_ids: set[int] = set()
-        if not (can_edit_all or inventory_read):
+        if not (widen_groups or inventory_read):
             try:
                 user_group_ids = set(query_group_ids_by_user(user_id) or [])
             except Exception as e:
@@ -263,16 +268,10 @@ def _list_all_agent_info_sync(
                 continue
 
             # Apply visibility filter for DEV/USER based on group overlap
-            if not (can_edit_all or inventory_read):
-                agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
-                ingroup_permission = agent.get("ingroup_permission")
-                is_creator = str(agent.get("created_by")) == str(user_id)
-                # Hide agent if: no group overlap OR (ingroup_permission is PRIVATE AND user is not creator)
-                if not is_creator and (
-                    len(user_group_ids.intersection(agent_group_ids)) == 0
-                    or ingroup_permission == PERMISSION_PRIVATE
-                ):
-                    continue
+            if not inventory_read and not agent_visible_to_user(
+                agent, user_id, user_group_ids, widen_group_scope=widen_groups
+            ):
+                continue
 
             visible_agents.append(agent)
 
@@ -433,8 +432,11 @@ async def list_agent_page_impl(
     user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
     user_role = roles_from_record(user_tenant_record)
     can_edit_all = has_permission(user_role, "agent:full_scope")
+    # full_scope widens the group range to the tenant, but PRIVATE agents
+    # stay creator-only; built-in whole-catalog roles keep their legacy reach.
+    widen_groups = can_edit_all or has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
     user_group_ids: set[int] = set()
-    if not can_edit_all:
+    if not widen_groups:
         try:
             user_group_ids = set(query_group_ids_by_user(user_id) or [])
         except Exception as error:
@@ -453,16 +455,10 @@ async def list_agent_page_impl(
         for candidate in candidates:
             if candidate.get("enabled") is False:
                 continue
-            if not can_edit_all:
-                agent_group_ids = set(
-                    convert_string_to_list(candidate.get("group_ids"))
-                )
-                is_creator = str(candidate.get("created_by")) == str(user_id)
-                if not is_creator and (
-                    not user_group_ids.intersection(agent_group_ids)
-                    or candidate.get("ingroup_permission") == PERMISSION_PRIVATE
-                ):
-                    continue
+            if not agent_visible_to_user(
+                candidate, user_id, user_group_ids, widen_group_scope=widen_groups
+            ):
+                continue
             candidate.setdefault("tenant_id", scope_tenant_id)
             if "permission" not in candidate:
                 candidate["permission"] = resolve_agent_list_permission(

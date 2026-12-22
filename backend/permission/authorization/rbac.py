@@ -96,15 +96,31 @@ def check_permission(role, permission: str, tenant_id: str | None = None) -> Acc
     return Access.SCOPED
 
 
+# System-reserved operation points live outside the tenant role catalog but
+# are still checked by frontend pages and ops endpoints. SU holds them all;
+# listing them here keeps the SU effective-permission payload consistent with
+# the backend's super-admin bypass.
+SYSTEM_RESERVED_PERMISSIONS = frozenset({
+    "ops.dashboard:read",
+    "ops.dashboard:update",
+    "ops.configuration:read",
+    "ops.configuration:update",
+})
+
+
+def _super_admin_permissions() -> Set[str]:
+    from permission.authorization.catalog import PERMISSION_POINT_CODES
+
+    return set(PERMISSION_POINT_CODES) | set(SYSTEM_RESERVED_PERMISSIONS)
+
+
 def get_role_permissions(role, tenant_id: str | None = None) -> Set[str]:
     """Return the permission set for a role (or the union for several roles)."""
     roles = _normalize(role)
     if not roles:
         return set()
     if authz_access.is_super_admin(roles):
-        from permission.authorization.catalog import PERMISSION_POINT_CODES
-
-        return set(PERMISSION_POINT_CODES)
+        return _super_admin_permissions()
     _ensure_loaded()
     return set(_points_for(roles, tenant_id))
 
@@ -115,8 +131,6 @@ def permissions_for_roles(roles, tenant_id: str | None = None) -> Set[str]:
     if not normalized:
         return set()
     if authz_access.is_super_admin(normalized):
-        from permission.authorization.catalog import PERMISSION_POINT_CODES
-
-        return set(PERMISSION_POINT_CODES)
+        return _super_admin_permissions()
     _ensure_loaded()
     return set(_points_for(normalized, tenant_id))

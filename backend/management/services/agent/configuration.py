@@ -611,6 +611,13 @@ async def update_agent_info_impl(
     request: AgentInfoRequest, identity: AuthenticatedIdentity
 ):
     user_id, tenant_id = identity.user_id, identity.tenant_id
+    # Action-level gate: creating a draft needs agent:create, editing one
+    # needs agent:edit. The model:use check below only covers model selection;
+    # without this gate a view-only role could still write prompts and skills.
+    action = "agent:create" if request.agent_id is None else "agent:edit"
+    actor_roles = roles_from_record(get_user_tenant_by_user_id(user_id) or {})
+    if not has_permission(actor_roles, action, tenant_id=tenant_id):
+        raise ForbiddenError(f"Missing required permission: {action}")
     expected = getattr(request, "expected_related_agents", None)
     if isinstance(expected, list) and (
         request.agent_id is None

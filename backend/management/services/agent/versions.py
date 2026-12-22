@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from contracts.agent.requests import AgentUnavailableReason
 from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
+    CAN_EDIT_ALL_USER_ROLES,
     SOURCE_TYPE_NORMAL,
     STATUS_ARCHIVED,
     STATUS_DISABLED,
@@ -65,6 +66,7 @@ from management.services.agent.read import (
 )
 from management.services.model.resolver import is_model_configured
 from permission.authorization.agent_debug import (
+    agent_visible_to_user,
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames
@@ -969,10 +971,11 @@ def _collect_published_agents(
     user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
     user_role = roles_from_record(user_tenant_record)
     can_edit_all = has_permission(user_role, "agent:full_scope")
+    widen_groups = can_edit_all or has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
 
     # Get user's group IDs for filtering
     user_group_ids: set[int] = set()
-    if not can_edit_all:
+    if not widen_groups:
         try:
             user_group_ids = set(query_group_ids_by_user(user_id) or [])
         except Exception as e:
@@ -999,11 +1002,10 @@ def _collect_published_agents(
             continue
 
         # Apply visibility filter for DEV/USER based on group overlap
-        if not can_edit_all:
-            agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
-            is_creator = str(agent.get("created_by")) == str(user_id)
-            if not is_creator and len(user_group_ids.intersection(agent_group_ids)) == 0:
-                continue
+        if not agent_visible_to_user(
+            agent, user_id, user_group_ids, widen_group_scope=widen_groups
+        ):
+            continue
 
         agent_id = agent.get("agent_id")
         current_version_no = agent.get("current_version_no")

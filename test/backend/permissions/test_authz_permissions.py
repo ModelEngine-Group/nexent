@@ -254,7 +254,7 @@ def test_rbac_binary_and_three_state_helpers(monkeypatch):
 
 def test_rbac_super_admin_holds_whole_catalog(monkeypatch):
     monkeypatch.setattr(rbac, "_points_for", lambda roles_arg, tenant_id=None: frozenset())
-    assert rbac.get_role_permissions(["SU"]) == set(PERMISSION_POINT_CODES)
+    assert set(PERMISSION_POINT_CODES) <= rbac.get_role_permissions(["SU"])
     assert rbac.has_permission(["SU"], "anything:at:all") is True
 
 
@@ -266,7 +266,7 @@ def test_alternative_and_full_scope_respect_tenant():
     assert access.can_access_full_scope(["R1"], "KB", tenant_id="t")
     assert not access.can_access_full_scope(["R1"], "", tenant_id="t")
     assert rbac.permissions_for_roles([], "t") == set()
-    assert rbac.permissions_for_roles(["SU"], "t") == set(PERMISSION_POINT_CODES)
+    assert set(PERMISSION_POINT_CODES) <= rbac.permissions_for_roles(["SU"], "t")
     assert rbac.permissions_for_roles(["R1"], "t") == {"kb:view", "kb:full_scope"}
     assert rbac.check_permission(["R1"], "", tenant_id="t") is Access.NONE
     assert rbac.check_permission(["SU"], "kb:view") is Access.FULL_SCOPE

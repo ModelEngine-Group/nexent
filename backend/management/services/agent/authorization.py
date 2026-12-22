@@ -17,6 +17,7 @@ from contracts.errors.exceptions import (
 )
 from contracts.access.roles import has_any_role
 from permission.authorization.agent_debug import (
+    agent_visible_to_user,
     authorize_debug_version,
     has_agent_group_access,
 )
@@ -26,6 +27,7 @@ from management.db.agent.repository import (
     query_agent_records_for_nl2agent,
 )
 from management.db.identity.user_tenant import get_user_role_by_tenant
+from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
 from permission.authorization.agent_debug import resolve_agent_list_permission
 
 
@@ -51,17 +53,25 @@ def require_agent_draft_edit(
         raise AgentDraftEditError("agent_deleted")
 
     user_role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
-    can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+    # One tenant-scoped full-scope decision drives both the EDIT badge and the
+    # group-range check; the legacy built-in set keeps its legacy reach.
+    can_edit_all = has_permission(user_role, "agent:full_scope", tenant_id=tenant_id)
+    widen_groups = can_edit_all or has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
     permission = resolve_agent_list_permission(
         user_role=user_role,
         agent=draft,
         user_id=user_id,
-        can_edit_all=has_permission(user_role, "agent:full_scope"),
+        can_edit_all=can_edit_all,
     )
     if permission != PERMISSION_EDIT:
         raise AgentDraftEditError("agent_read_only")
     is_owner = str(draft.get("created_by")) == str(user_id)
-    if not can_edit_all and not is_owner and not has_agent_group_access(draft, user_id, tenant_id):
+    if not is_owner and not agent_visible_to_user(
+        draft,
+        user_id,
+        set(query_group_ids_by_user_in_tenant(user_id, tenant_id)),
+        widen_group_scope=widen_groups,
+    ):
         raise AgentDraftEditError("agent_read_only")
     return draft
 

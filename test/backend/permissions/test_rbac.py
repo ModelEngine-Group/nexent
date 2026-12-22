@@ -107,3 +107,15 @@ def test_three_state_check_uses_resource_full_scope():
     assert rbac.check_permission("ADMIN", "kb:edit").value == "full_scope"
     assert rbac.check_permission("USER", "kb:view").value == "has_permission"
     assert rbac.check_permission("USER", "kb:edit").value == "none"
+
+
+def test_super_admin_effective_permissions_include_system_reserved_ops_points():
+    """SU bypasses backend checks; the frontend payload must agree (ops.dashboard:read)."""
+    from permission.authorization.rbac import get_role_permissions, permissions_for_roles
+
+    for granted in (get_role_permissions("SU"), permissions_for_roles(["SU"])):
+        assert "ops.dashboard:read" in granted
+        assert "ops.dashboard:update" in granted
+        assert "ops.configuration:read" in granted
+        assert "ops.configuration:update" in granted
+        assert "model:view" in granted

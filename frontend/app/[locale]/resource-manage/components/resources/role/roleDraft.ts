@@ -384,7 +384,13 @@ export function permissionsForSave(
     byResource.set(resourceKey, entry);
   }
   for (const { real, scope } of byResource.values()) {
-    if (scope && real.length > 0 && real.every((code) => permissions.has(code))) {
+    if (!scope) continue;
+    // Derive from scratch: a draft loaded from a saved full-scope role (or a
+    // page-level bulk select) may still carry the scope point after one real
+    // permission was unchecked. Strip it first, then re-add only when every
+    // real point of the resource is selected.
+    result.delete(scope);
+    if (real.length > 0 && real.every((code) => permissions.has(code))) {
       result.add(scope);
     }
   }

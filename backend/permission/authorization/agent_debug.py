@@ -4,6 +4,7 @@
 from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
+    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_EDIT,
     PERMISSION_PRIVATE,
     PERMISSION_READ,
@@ -22,10 +23,19 @@ from permission.authorization.workbench_skills import _to_group_id_set
 
 
 def resolve_agent_list_permission(user_role, agent: dict, user_id: str, can_edit_all: bool) -> str:
-    """Keep platform-owned drafts read-only for users without the Asset Owner role."""
+    """Keep platform-owned drafts read-only for users without the Asset Owner role.
+
+    A PRIVATE agent is editable only by its creator (and the built-in
+    whole-catalog roles); agent:full_scope widens the group range but never
+    grants edit on another user's private record.
+    """
     if agent.get("tenant_id") == ASSET_OWNER_TENANT_ID and not is_asset_owner(user_role):
         return PERMISSION_READ
-    if can_edit_all or str(agent.get("created_by")) == str(user_id):
+    if str(agent.get("created_by")) == str(user_id):
+        return PERMISSION_EDIT
+    if agent.get("ingroup_permission") == PERMISSION_PRIVATE:
+        return PERMISSION_READ if can_edit_all else PERMISSION_PRIVATE
+    if can_edit_all:
         return PERMISSION_EDIT
     permission = agent.get("ingroup_permission")
     return permission if permission is not None else PERMISSION_READ
@@ -39,15 +49,37 @@ def has_agent_group_access(agent: dict, user_id: str, tenant_id: str) -> bool:
     return bool(_to_group_id_set(agent.get("group_ids")).intersection(groups))
 
 
+def agent_visible_to_user(
+    agent: dict, user_id: str, user_group_ids: set, *, widen_group_scope: bool
+) -> bool:
+    """One visibility rule for list, detail, debug and workbench entrypoints.
+
+    ``widen_group_scope`` (agent:full_scope, or the built-in whole-catalog
+    roles) widens the group range to the whole tenant but never exposes
+    another user's PRIVATE agent: private records stay creator-only.
+    """
+    if str(agent.get("created_by")) == str(user_id):
+        return True
+    if agent.get("ingroup_permission") == PERMISSION_PRIVATE:
+        return False
+    if widen_group_scope:
+        return True
+    return bool(user_group_ids.intersection(_to_group_id_set(agent.get("group_ids"))))
+
+
 def authorize_debug_version(agent_id: int, version_no: int, user_id: str, tenant_id: str) -> dict:
     agent = search_agent_info_by_agent_id(agent_id, tenant_id, version_no)
     if agent.get("tenant_id") != tenant_id:
         raise AgentNotFoundError("agent not found")
     role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
     can_edit_all = has_permission(role, "agent:full_scope", tenant_id=tenant_id)
-    if not can_edit_all and str(agent.get("created_by")) != user_id:
-        if not has_agent_group_access(agent, user_id, tenant_id):
-            raise ForbiddenError("Agent is not accessible to the current identity")
+    if not agent_visible_to_user(
+        agent,
+        user_id,
+        set(query_group_ids_by_user_in_tenant(user_id, tenant_id)),
+        widen_group_scope=can_edit_all or has_any_role(role, CAN_EDIT_ALL_USER_ROLES),
+    ):
+        raise ForbiddenError("Agent is not accessible to the current identity")
     if version_no == 0 and resolve_agent_list_permission(role, agent, user_id, can_edit_all) != PERMISSION_EDIT:
         raise ForbiddenError("You do not have permission to debug this draft")
     return agent

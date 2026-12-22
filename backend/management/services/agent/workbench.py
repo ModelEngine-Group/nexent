@@ -32,11 +32,13 @@ from infrastructure.workbench_credentials import (
     conversation_mount_scope, open_workbench_config, prepare_workbench_config_input, public_workbench_config,
 )
 from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE
+from permission.authorization.agent_debug import agent_visible_to_user
 from permission.authorization.workbench_skills import (
     resolve_skill_config, select_workbench_skill_ids, workbench_email_mount, workbench_shared_tool,
 )
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
+    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_PRIVATE,
 )
 from contracts.errors.exceptions import (
@@ -377,10 +379,12 @@ def resolve_workbench_config(
 def authorize_workbench_agent(snapshot: Mapping[str, Any], user_id: str) -> None:
     """Apply the Agent list's creator/group visibility rules before resolving resources."""
     role = _get_user_role(user_id)
-    if has_permission(role, "agent:full_scope") or str(snapshot.get("created_by")) == str(user_id):
+    widen_groups = has_permission(role, "agent:full_scope") or has_any_role(role, CAN_EDIT_ALL_USER_ROLES)
+    # Creators pass without a group lookup, matching the list's shortcut.
+    if str(snapshot.get("created_by")) == str(user_id):
         return
-    groups = set(query_group_ids_by_user(user_id) or [])
-    if snapshot.get("ingroup_permission") == PERMISSION_PRIVATE or not groups.intersection(_to_group_id_set(snapshot.get("group_ids"))):
+    groups = set() if widen_groups else set(query_group_ids_by_user(user_id) or [])
+    if not agent_visible_to_user(snapshot, user_id, groups, widen_group_scope=widen_groups):
         raise WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403)
 
 

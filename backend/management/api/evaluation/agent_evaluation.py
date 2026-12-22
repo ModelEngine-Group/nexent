@@ -83,7 +83,7 @@ def _parse_agent_ids(raw_agent_ids: str | None) -> list[int]:
 #   summary on success so audit trails are reconstructable.
 
 
-@router.post("", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
+@router.post("", dependencies=[Depends(require("evaluation:create")), Depends(require(MODEL_USE_PERMISSION))])
 async def create_agent_evaluation_api(
     payload: CreateEvaluationRequest,
     authorization: str | None = Header(None),

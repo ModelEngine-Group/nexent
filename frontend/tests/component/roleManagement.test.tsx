@@ -453,6 +453,35 @@ describe("role draft rules", () => {
     expect(permissionsForSave(new Set(["model:view"]), scopedIndex)).toEqual(["model:view"]);
   });
 
+  it("drops a stale full_scope when a saved full-scope role loses one real point", () => {
+    const catalogWithScope: PermissionPage[] = CATALOG.map((page) =>
+      page.key === "kb"
+        ? {
+            ...page,
+            resources: page.resources.map((resource) => ({
+              ...resource,
+              points: [
+                ...resource.points,
+                point("kb", "full_scope", ["kb:view"]),
+              ],
+            })),
+          }
+        : page
+    );
+    const scopedIndex = buildCatalogIndex(catalogWithScope);
+    // Reopening a saved full-scope role loads the stored scope point into the
+    // draft; unchecking one real permission must not keep the scope on save.
+    const loaded = new Set(["kb:view", "kb:create", "kb:full_scope", "model:use"]);
+    expect(permissionsForSave(loaded, scopedIndex)).toContain("kb:full_scope");
+    loaded.delete("kb:create");
+    const saved = permissionsForSave(loaded, scopedIndex);
+    expect(saved).not.toContain("kb:full_scope");
+    expect(saved).toContain("kb:view");
+    // Re-checking the removed point restores the derived scope grant.
+    loaded.add("kb:create");
+    expect(permissionsForSave(loaded, scopedIndex)).toContain("kb:full_scope");
+  });
+
   it("does not open the model menu when a cross-resource dependency is pulled in", () => {
     const { draft, added } = toggleDraftPermission(
       createEmptyDraft(),
