@@ -466,6 +466,21 @@ class TestAnnotationStats:
             {"value": "fail", "count": 1, "ratio": 0.33},
         ]
 
+    async def test_success_filters_blank_values(self, bundle):
+        # Blank legacy values must not count as annotated in the stats.
+        bundle.db["get_annotation_values"].return_value = [
+            "pass", "", None, "  ", "fail",
+        ]
+        resp = await bundle.mod.get_annotation_stats_api(
+            agent_evaluation_id=100, schema_id=1
+        )
+        assert resp.status_code == 200
+        data = _resp_json(resp)["data"]
+        assert data == [
+            {"value": "pass", "count": 1, "ratio": 0.5},
+            {"value": "fail", "count": 1, "ratio": 0.5},
+        ]
+
     async def test_internal_error(self, bundle):
         bundle.db["get_annotation_values"].side_effect = RuntimeError("boom")
         with pytest.raises(bundle.AppException) as exc:
