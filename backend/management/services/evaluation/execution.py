@@ -663,6 +663,45 @@ def _group_cases_by_session(all_cases: list[dict]) -> dict[str, list[dict]]:
     return sessions
 
 
+def _start_heartbeat(agent_evaluation_id: int, tenant_id: str) -> str:
+    """Register and start one managed heartbeat service thread for a run.
+
+    Thread creation must go through the ThreadManager (the
+    ``test_thread_creation_gate`` architecture test forbids raw
+    ``threading.Thread`` calls outside ``sdk/nexent/core/concurrency``).
+    With ``pass_cancel_event=True`` the manager injects its cancel event as
+    the loop's first argument; ``cancel()`` sets it, stopping the loop.
+    """
+    from management.thread_management import config_thread_manager
+    from nexent.core.concurrency import ManagedThreadSpec
+
+    execution = config_thread_manager.register_service(
+        ManagedThreadSpec(
+            task_name=f"evaluation-heartbeat-{agent_evaluation_id}",
+            owner="management.services.evaluation.execution",
+            pass_cancel_event=True,
+            daemon=True,
+        ),
+        _heartbeat_loop,
+        agent_evaluation_id,
+        tenant_id,
+    )
+    config_thread_manager.start_service(execution.execution_id)
+    return execution.execution_id
+
+
+def _stop_heartbeat(execution_id: str) -> None:
+    """Stop one managed heartbeat thread without blocking the executor."""
+    from management.thread_management import config_thread_manager
+
+    config_thread_manager.cancel(
+        execution_id,
+        reason="evaluation run finished",
+        wait_timeout=5,
+        mark_stuck_on_timeout=False,
+    )
+
+
 def _heartbeat_loop(
     stop_event: threading.Event,
     agent_evaluation_id: int,
@@ -736,14 +775,7 @@ def execute_agent_evaluation_run(
         fail_count = 0
         done_count = 0
 
-        heartbeat_stop = threading.Event()
-        heartbeat_thread = threading.Thread(
-            target=_heartbeat_loop,
-            args=(heartbeat_stop, agent_evaluation_id, tenant_id),
-            name=f"evaluation-heartbeat-{agent_evaluation_id}",
-            daemon=True,
-        )
-        heartbeat_thread.start()
+        heartbeat_execution_id = _start_heartbeat(agent_evaluation_id, tenant_id)
         try:
             for sid in sorted(sessions):
                 session_cases = sessions[sid]
@@ -814,8 +846,7 @@ def execute_agent_evaluation_run(
                         expected_status=EvalRunStatus.RUNNING,
                     )
         finally:
-            heartbeat_stop.set()
-            heartbeat_thread.join(timeout=5)
+            _stop_heartbeat(heartbeat_execution_id)
 
         overall = float(mean(scores)) if scores else 0.0
         update_agent_evaluation_status(

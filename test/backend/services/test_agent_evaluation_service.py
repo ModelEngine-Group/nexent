@@ -645,6 +645,34 @@ def service_module(monkeypatch):
         bind_import_attribute(agent_evaluation_service, 'get_agent_evaluation', _agent_evaluation_db_mock.get_agent_evaluation)
         bind_import_attribute(agent_evaluation_service, 'list_agent_evaluation_cases', _agent_evaluation_db_mock.list_agent_evaluation_cases)
         bind_import_attribute(agent_evaluation_service, 'soft_delete_agent_evaluation', _agent_evaluation_db_mock.soft_delete_agent_evaluation)
+        # The run executor starts/stops its update_time heartbeat through the
+        # managed ThreadManager. Unit tests keep the same observable behavior
+        # with a plain daemon thread (test files are outside the
+        # thread-creation gate's scan roots), so heartbeat-during-execution
+        # tests still see the loop run while a case executes.
+        heartbeat_handles = {}
+
+        def _fake_start_heartbeat(agent_id, tenant_id):
+            stop_event = threading.Event()
+            worker = threading.Thread(
+                target=agent_evaluation_service._heartbeat_loop,
+                args=(stop_event, agent_id, tenant_id),
+                daemon=True,
+            )
+            worker.start()
+            key = f"heartbeat-{len(heartbeat_handles)}"
+            heartbeat_handles[key] = (stop_event, worker)
+            return key
+
+        def _fake_stop_heartbeat(key):
+            handle = heartbeat_handles.pop(key, None)
+            if handle is not None:
+                stop_event, worker = handle
+                stop_event.set()
+                worker.join(timeout=2)
+
+        bind_import_attribute(agent_evaluation_service, '_start_heartbeat', _fake_start_heartbeat)
+        bind_import_attribute(agent_evaluation_service, '_stop_heartbeat', _fake_stop_heartbeat)
 
         _agent_evaluation_db_mock.get_agent_evaluation.reset_mock(side_effect=True)
         _agent_evaluation_db_mock.list_agent_evaluation_cases.reset_mock(side_effect=True)
