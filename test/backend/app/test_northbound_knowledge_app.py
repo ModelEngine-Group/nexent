@@ -38,8 +38,9 @@ class NorthboundContext:
     token_id: int = 0
 
 
-northbound_service_module = types.ModuleType("management.services.northbound")
+northbound_service_module = types.ModuleType("management.services.northbound.service")
 northbound_service_module.NorthboundContext = NorthboundContext
+northbound_service_module.search_hybrid_for_northbound = AsyncMock()
 northbound_service_module.get_conversation_history = MagicMock()
 northbound_service_module.list_conversations = MagicMock()
 northbound_service_module.resume_streaming_chat = AsyncMock()
@@ -52,7 +53,14 @@ northbound_service_module.generate_conversation_title = MagicMock()
 northbound_service_module.list_configured_models = MagicMock()
 northbound_service_module.update_conversation_title = MagicMock()
 northbound_service_module.upload_files_for_northbound = MagicMock()
-sys.modules["management.services.northbound"] = northbound_service_module
+northbound_service_module.list_knowledge_chunks_for_northbound = AsyncMock(return_value={"chunks": [{"id": "c1", "content": "hello"}], "total": 1})
+northbound_service_module.list_knowledge_files_for_northbound = AsyncMock(return_value={"files": []})
+northbound_service_module.list_knowledge_indices_for_northbound = AsyncMock(return_value={"indices": ["kb1"]})
+northbound_service_module.process_uploaded_knowledge_for_northbound = AsyncMock()
+northbound_service_module.delete_knowledge_document_for_northbound = AsyncMock()
+northbound_service_module.delete_knowledge_base_for_northbound = AsyncMock()
+northbound_service_module.create_knowledge_base_for_northbound = AsyncMock(side_effect=lambda **kw: {"index_name": kw["knowledge_name"]})
+sys.modules["management.services.northbound.service"] = northbound_service_module
 
 file_mgmt_module = types.ModuleType("management.services.file.service")
 file_mgmt_module.upload_files_impl = AsyncMock()
@@ -61,9 +69,6 @@ file_mgmt_module.get_file_stream_impl = AsyncMock()
 file_mgmt_module.check_file_access = MagicMock(return_value=True)
 sys.modules["management.services.file.service"] = file_mgmt_module
 
-redis_service_module = types.ModuleType("management.services.knowledge_base.task_state")
-redis_service_module.get_redis_service = MagicMock()
-sys.modules["management.services.knowledge_base.task_state"] = redis_service_module
 
 vectordb_service_module = types.ModuleType("management.services.knowledge_base.service")
 
@@ -94,7 +99,7 @@ class _ElasticSearchServiceStub:
         }
 
     @staticmethod
-    async def delete_document_by_scope(index_name, path_or_url, scope, vdb_core):
+    async def delete_document_by_scope(index_name, path_or_url, scope, *, requested_by, tenant_id):
         return {
             "status": "success",
             "message": "Documents deleted successfully",
@@ -103,16 +108,8 @@ class _ElasticSearchServiceStub:
         }
 
     @staticmethod
-    def delete_documents(index_name, path_or_url, vdb_core):
-        return {"message": "Documents deleted successfully", "deleted": 1}
-
-    @staticmethod
     def create_knowledge_base(*args, **kwargs):
         return {"index_name": kwargs["knowledge_name"]}
-
-    @staticmethod
-    async def full_delete_knowledge_base(*args, **kwargs):
-        return {"status": "success"}
 
     @staticmethod
     async def list_files(*args, **kwargs):
@@ -175,7 +172,7 @@ class HybridSearchRequest(BaseModel):
     weight_accurate: float = Field(0.5, ge=0.0, le=1.0)
 
 
-consts_model_module = types.ModuleType("contracts.agent")
+consts_model_module = types.ModuleType("contracts.agent.requests")
 consts_model_module.ProcessParams = type(
     "ProcessParams",
     (),
@@ -185,6 +182,9 @@ consts_model_module.HybridSearchRequest = HybridSearchRequest
 install_business_contract_stubs(consts_model_module)
 
 consts_const_module = types.ModuleType("contracts.constants.environment")
+from contracts.constants import environment as real_environment
+
+consts_const_module.__dict__.update(vars(real_environment))
 consts_const_module.MINIO_ENDPOINT = "http://minio:9000"
 consts_const_module.ASSET_OWNER_TENANT_ID = "asset_owner_tenant_id"
 
@@ -197,21 +197,24 @@ consts_const_module.VectorDatabaseType = VectorDatabaseType
 sys.modules["contracts.constants.environment"] = consts_const_module
 install_business_constant_stubs(consts_const_module)
 
-utils_auth_module = types.ModuleType("management.services.permission.identity.session")
+utils_auth_module = types.ModuleType("permission.authentication.session")
 utils_auth_module.get_user_language = lambda request: "en"
 utils_auth_module.generate_session_jwt = MagicMock(return_value="jwt-token")
-sys.modules["management.services.permission.identity.session"] = utils_auth_module
+sys.modules["permission.authentication.session"] = utils_auth_module
 
-utils_fm_module = types.ModuleType("management.services.knowledge_base.ingestion")
+utils_fm_module = types.ModuleType("management.services.knowledge_base.ingestion.admission")
 utils_fm_module.trigger_data_process = AsyncMock(return_value={"status": "ok"})
-sys.modules["management.services.knowledge_base.ingestion"] = utils_fm_module
+sys.modules["management.services.knowledge_base.ingestion.admission"] = utils_fm_module
 
-northbound_app_module = types.ModuleType("management.api.northbound")
+northbound_app_module = types.ModuleType("management.api.northbound.routes")
 northbound_app_module._get_northbound_context = AsyncMock()
-sys.modules["management.services.permission.identity.northbound"] = northbound_app_module
+sys.modules["permission.authentication.northbound"] = northbound_app_module
 northbound_app_module.get_northbound_context = northbound_app_module._get_northbound_context
 
+from management.api.file.http import ObjectStreamingResponse
+
 file_management_app_module = types.ModuleType("management.api.file.http")
+file_management_app_module.ObjectStreamingResponse = ObjectStreamingResponse
 file_management_app_module.build_storage_proxy_url = MagicMock()
 file_management_app_module.build_content_disposition_header = MagicMock(
     return_value='attachment; filename="file.txt"'
@@ -221,11 +224,11 @@ sys.modules["management.api.file.http"] = file_management_app_module
 # Other business handlers share the router but are outside this test boundary.
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
 sys.modules["management.services.permission.api_keys"] = MagicMock()
-sys.modules["management.services.monitor.audit"] = MagicMock()
-sys.modules["management.services.agent.a2a.service"] = MagicMock()
+sys.modules["web.server.security_audit"] = MagicMock()
+sys.modules["management.services.a2a.service"] = MagicMock()
 sys.modules["management.db.a2a.repository"] = MagicMock()
 
-from management.api.northbound import router
+from management.api.northbound.routes import router
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import AppException, LimitExceededError, UnauthorizedError
 
@@ -253,7 +256,7 @@ def client():
 @pytest.fixture
 def mock_northbound_context():
     with patch(
-        "management.api.northbound._get_northbound_context",
+        "management.api.northbound.routes._get_northbound_context",
         new_callable=AsyncMock,
     ) as mock_ctx:
         yield mock_ctx
@@ -277,7 +280,7 @@ class TestGetListIndices:
     def test_rate_limit_returns_429(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.list_indices",
+            "management.api.northbound.routes.list_knowledge_indices_for_northbound",
             side_effect=LimitExceededError("too many"),
         ):
             response = client.get("/nb/v1/knowledge/indices")
@@ -286,7 +289,7 @@ class TestGetListIndices:
     def test_generic_error_returns_500(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.get_vector_db_core",
+            "management.api.northbound.routes.list_knowledge_indices_for_northbound",
             side_effect=RuntimeError("db down"),
         ):
             response = client.get("/nb/v1/knowledge/indices")
@@ -298,16 +301,16 @@ class TestCreateIndex:
     @pytest.mark.asyncio
     async def test_app_exception_is_propagated(self, mock_northbound_context):
         """Structured knowledge-limit errors must not be converted to generic errors."""
-        from management.api.northbound import create_new_index
+        from management.api.northbound.routes import create_new_index
 
         mock_northbound_context.return_value = ASSET_CTX
         app_exception = AppException("knowledge base limit reached")
         with patch(
-            "management.api.northbound._require_asset_owner_context",
+            "management.api.northbound.routes._require_asset_owner_context",
             new_callable=AsyncMock,
             return_value=ASSET_CTX,
         ), patch(
-            "management.api.northbound.ElasticSearchService.create_knowledge_base",
+            "management.api.northbound.routes.create_knowledge_base_for_northbound",
             side_effect=app_exception,
         ):
             with pytest.raises(AppException) as exc_info:
@@ -334,12 +337,12 @@ class TestUploadFiles:
 
     @pytest.mark.asyncio
     async def test_empty_file_list_returns_400(self, mock_northbound_context):
-        from management.api.northbound import upload_files
+        from management.api.northbound.routes import upload_files
 
         mock_northbound_context.return_value = ASSET_CTX
         request = MagicMock()
         with patch(
-            "management.api.northbound._require_asset_owner_context",
+            "management.api.northbound.routes._require_asset_owner_context",
             new_callable=AsyncMock,
             return_value=ASSET_CTX,
         ):
@@ -350,7 +353,7 @@ class TestUploadFiles:
     @pytest.mark.asyncio
     async def test_app_exception_is_propagated(self, mock_northbound_context):
         """Structured upload errors must reach the global AppException handler unchanged."""
-        from management.api.northbound import upload_files
+        from management.api.northbound.routes import upload_files
 
         mock_northbound_context.return_value = ASSET_CTX
         app_exception = AppException("knowledge file limit reached")
@@ -358,7 +361,7 @@ class TestUploadFiles:
         upload = MagicMock()
 
         with patch(
-            "management.api.northbound._require_asset_owner_context",
+            "management.api.northbound.routes._require_asset_owner_context",
             new_callable=AsyncMock,
             return_value=ASSET_CTX,
         ):
@@ -394,25 +397,35 @@ class TestGetStorageFile:
 
 
 class TestDeleteDocuments:
-    def test_redis_cleanup_failure_still_returns_200(self, client, mock_northbound_context):
+    @pytest.mark.parametrize('denied', [True, False])
+    def test_delete_permission_and_invalid_input_mapping(self, client, mock_northbound_context, denied):
+        from nexent.storage.errors import ScopeDenied
+
         mock_northbound_context.return_value = ASSET_CTX
-        redis_mock = MagicMock()
-        redis_mock.delete_document_records.side_effect = RuntimeError("redis down")
-        redis_service_module.get_redis_service.return_value = redis_mock
+        with patch('management.api.northbound.routes.delete_knowledge_document_for_northbound',
+                   new_callable=AsyncMock, side_effect=ScopeDenied() if denied else ValueError('Invalid scope')):
+            response = client.delete('/nb/v1/knowledge/indices/kb1/documents', params={'path_or_url': 'key'})
+        assert response.status_code == (403 if denied else 400)
 
-        response = client.delete(
-            "/nb/v1/knowledge/indices/kb1/documents",
-            params={
-                "path_or_url": "minio://path/doc.pdf",
-                "scope": "full",
-            },
-        )
+    def test_delete_rejects_non_asset_tenant_before_service(self, client, mock_northbound_context):
+        mock_northbound_context.return_value = REGULAR_CTX
+        with patch('management.api.northbound.routes.delete_knowledge_document_for_northbound', new_callable=AsyncMock) as adapter:
+            response = client.delete('/nb/v1/knowledge/indices/kb1/documents', params={'path_or_url': 'key'})
+        assert response.status_code == 403
+        adapter.assert_not_called()
 
-        assert response.status_code == 200
-        body = response.json()
-        assert body["redis_cleanup_error"] == "Redis cleanup could not be completed."
-        assert "Redis cleanup could not be completed" in body["message"]
-        assert "redis down" not in response.text
+    def test_full_delete_delegates_without_redis(self, client, mock_northbound_context):
+        """Public route returns the service adapter result without legacy Redis access."""
+        mock_northbound_context.return_value = ASSET_CTX
+        expected = {"status": "success", "scope": "full", "deleted_es_count": 3}
+        with patch("management.api.northbound.routes.delete_knowledge_document_for_northbound",
+                   new_callable=AsyncMock, return_value=expected) as adapter, patch(
+                   "infrastructure.redis.client.get_redis_client") as redis:
+            response = client.delete("/nb/v1/knowledge/indices/kb1/documents",
+                                     params={"path_or_url": "s3://bucket/key", "scope": "full"})
+        assert response.status_code == 200 and response.json() == expected
+        adapter.assert_awaited_once_with(ctx=ASSET_CTX, index_name="kb1", path_or_url="s3://bucket/key", scope="full")
+        redis.assert_not_called()
 
 
 class TestGetIndexChunks:
@@ -446,7 +459,7 @@ class TestGetIndexChunks:
     def test_rate_limit_returns_429(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.get_index_chunks",
+            "management.api.northbound.routes.list_knowledge_chunks_for_northbound",
             side_effect=LimitExceededError("too many"),
         ):
             response = client.post("/nb/v1/knowledge/indices/kb1/chunks")
@@ -455,7 +468,7 @@ class TestGetIndexChunks:
     def test_value_error_returns_404(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.get_index_chunks",
+            "management.api.northbound.routes.list_knowledge_chunks_for_northbound",
             side_effect=ValueError("index not found"),
         ):
             response = client.post("/nb/v1/knowledge/indices/kb1/chunks")
@@ -465,7 +478,7 @@ class TestGetIndexChunks:
     def test_unauthorized_returns_401(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.get_index_chunks",
+            "management.api.northbound.routes.list_knowledge_chunks_for_northbound",
             side_effect=UnauthorizedError("bad token"),
         ):
             response = client.post("/nb/v1/knowledge/indices/kb1/chunks")
@@ -475,7 +488,7 @@ class TestGetIndexChunks:
     def test_generic_error_returns_500(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.get_index_chunks",
+            "management.api.northbound.routes.list_knowledge_chunks_for_northbound",
             side_effect=RuntimeError("es down"),
         ):
             response = client.post("/nb/v1/knowledge/indices/kb1/chunks")
@@ -499,7 +512,7 @@ class TestHybridSearch:
     def test_success_for_asset_owner(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.search_hybrid",
+            "management.api.northbound.routes.search_hybrid_for_northbound",
         ) as mock_search:
             mock_search.return_value = {
                 "results": [{"title": "Doc1", "score": 0.9}],
@@ -516,18 +529,18 @@ class TestHybridSearch:
             )
         assert response.status_code == 200
         assert response.json()["total"] == 1
-        mock_search.assert_called_once()
-        call_kwargs = mock_search.call_args.kwargs
-        assert call_kwargs["index_names"] == ["resolved_kb1"]
-        assert call_kwargs["query"] == "test query"
-        assert call_kwargs["tenant_id"] == ASSET_OWNER_TENANT_ID
-        assert call_kwargs["top_k"] == 5
-        assert call_kwargs["weight_accurate"] == 0.3
+        mock_search.assert_awaited_once()
+        context, payload = mock_search.await_args.args
+        assert context is ASSET_CTX
+        assert payload.index_names == ["kb1"]
+        assert payload.query == "test query"
+        assert payload.top_k == 5
+        assert payload.weight_accurate == 0.3
 
     def test_model_config_conflict_returns_409(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.search_hybrid",
+            "management.api.northbound.routes.search_hybrid_for_northbound",
             side_effect=KnowledgeBaseNeedsModelConfigError("kb1", "needs model"),
         ):
             response = client.post(
@@ -545,7 +558,7 @@ class TestHybridSearch:
     def test_rate_limit_returns_429(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.search_hybrid",
+            "management.api.northbound.routes.search_hybrid_for_northbound",
             side_effect=LimitExceededError("too many"),
         ):
             response = client.post(
@@ -557,29 +570,10 @@ class TestHybridSearch:
             )
         assert response.status_code == 429
 
-    def test_unresolved_index_name_falls_back_to_requested(self, client, mock_northbound_context):
-        mock_northbound_context.return_value = ASSET_CTX
-        with patch(
-            "management.api.northbound.get_index_name_by_knowledge_name",
-            side_effect=RuntimeError("not mapped"),
-        ), patch(
-            "management.api.northbound.ElasticSearchService.search_hybrid",
-        ) as mock_search:
-            mock_search.return_value = {"results": [], "total": 0}
-            response = client.post(
-                "/nb/v1/knowledge/indices/search/hybrid",
-                json={
-                    "query": "test",
-                    "index_names": ["raw_kb"],
-                },
-            )
-        assert response.status_code == 200
-        assert mock_search.call_args.kwargs["index_names"] == ["raw_kb"]
-
     def test_value_error_returns_400(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.search_hybrid",
+            "management.api.northbound.routes.search_hybrid_for_northbound",
             side_effect=ValueError("invalid query"),
         ):
             response = client.post(
@@ -595,7 +589,7 @@ class TestHybridSearch:
     def test_unauthorized_returns_401(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.search_hybrid",
+            "management.api.northbound.routes.search_hybrid_for_northbound",
             side_effect=UnauthorizedError("bad token"),
         ):
             response = client.post(
@@ -611,7 +605,7 @@ class TestHybridSearch:
     def test_generic_error_returns_500(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.search_hybrid",
+            "management.api.northbound.routes.search_hybrid_for_northbound",
             side_effect=RuntimeError("search failed"),
         ):
             response = client.post(
@@ -629,7 +623,7 @@ class TestIndexManagement:
     def test_create_index_forwards_optional_settings(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.create_knowledge_base",
+            "management.api.northbound.routes.create_knowledge_base_for_northbound",
             return_value={"index_name": "kb1"},
         ) as mock_create:
             response = client.post(
@@ -675,7 +669,7 @@ class TestIndexManagement:
     ):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.create_knowledge_base",
+            "management.api.northbound.routes.create_knowledge_base_for_northbound",
             side_effect=exception,
         ):
             response = client.post(
@@ -687,7 +681,7 @@ class TestIndexManagement:
     def test_delete_index_success(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.full_delete_knowledge_base",
+            "management.api.northbound.routes.delete_knowledge_base_for_northbound",
             new_callable=AsyncMock,
             return_value={"status": "success"},
         ) as mock_delete:
@@ -705,7 +699,7 @@ class TestIndexManagement:
             details={"index_name": "kb1", "blocking_files": []},
         )
         with patch(
-            "management.api.northbound.ElasticSearchService.full_delete_knowledge_base",
+            "management.api.northbound.routes.delete_knowledge_base_for_northbound",
             new_callable=AsyncMock,
             side_effect=expected,
         ):
@@ -727,7 +721,7 @@ class TestIndexManagement:
     ):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.full_delete_knowledge_base",
+            "management.api.northbound.routes.delete_knowledge_base_for_northbound",
             new_callable=AsyncMock,
             side_effect=exception,
         ):
@@ -738,7 +732,7 @@ class TestIndexManagement:
     def test_get_index_files_returns_service_files(self, client, mock_northbound_context):
         mock_northbound_context.return_value = ASSET_CTX
         with patch(
-            "management.api.northbound.ElasticSearchService.list_files",
+            "management.api.northbound.routes.list_knowledge_files_for_northbound",
             new_callable=AsyncMock,
             return_value={"files": [{"name": "guide.pdf"}]},
         ):
@@ -755,7 +749,7 @@ class TestUploadAndDownload:
         file_mgmt_module.upload_files_impl.return_value = (
             [], ["docs/guide.txt"], ["guide.txt"]
         )
-        utils_fm_module.trigger_data_process.return_value = {"status": "queued"}
+        northbound_service_module.process_uploaded_knowledge_for_northbound.return_value = {"status": "queued"}
 
         response = client.post(
             "/nb/v1/knowledge/file/upload",
@@ -774,7 +768,7 @@ class TestUploadAndDownload:
         file_mgmt_module.upload_files_impl.return_value = (
             [], ["docs/guide.txt"], ["guide.txt"]
         )
-        utils_fm_module.trigger_data_process.return_value = {
+        northbound_service_module.process_uploaded_knowledge_for_northbound.return_value = {
             "status": "error", "message": "processor unavailable"
         }
 
@@ -803,11 +797,10 @@ class TestUploadAndDownload:
         assert info_response.status_code == 200
         assert info_response.json()["url"] == "https://files.example/guide"
 
-    def test_download_base64_encodes_file_content(self, client, mock_northbound_context):
+    def test_download_base64_encodes_file_content(self, client, mock_northbound_context, monkeypatch):
         mock_northbound_context.return_value = ASSET_CTX
-        stream = MagicMock()
-        stream.read.return_value = b"hello"
-        file_mgmt_module.get_file_stream_impl.return_value = (stream, "text/plain")
+        monkeypatch.setattr("management.api.northbound.routes.read_download",
+                            AsyncMock(return_value=(b"hello", "text/plain")))
 
         response = client.get(
             "/nb/v1/knowledge/file/download/docs/guide.txt", params={"download": "base64"}
@@ -817,9 +810,14 @@ class TestUploadAndDownload:
         assert response.json()["base64"] == "aGVsbG8="
         assert response.json()["content_type"] == "text/plain"
 
-    def test_download_stream_sets_filename_headers(self, client, mock_northbound_context):
+    def test_download_stream_sets_filename_headers(self, client, mock_northbound_context, monkeypatch):
         mock_northbound_context.return_value = ASSET_CTX
-        file_mgmt_module.get_file_stream_impl.return_value = ([b"hello"], "text/plain")
+
+        async def chunks():
+            yield b"hello"
+
+        monkeypatch.setattr("management.api.northbound.routes.open_download",
+                            AsyncMock(return_value=(chunks(), "text/plain")))
 
         response = client.get(
             "/nb/v1/knowledge/file/download/docs/guide.txt", params={"download": "stream"}
@@ -831,34 +829,28 @@ class TestUploadAndDownload:
 
 
 class TestDeleteDocumentsCoverage:
-    def test_full_delete_includes_redis_cleanup_summary(self, client, mock_northbound_context):
+    def test_full_delete_returns_service_envelope(self, client, mock_northbound_context):
+        """Public route returns the service adapter result without legacy Redis access."""
         mock_northbound_context.return_value = ASSET_CTX
-        redis_mock = MagicMock()
-        redis_mock.delete_document_records.return_value = {
-            "total_deleted": 3,
-            "celery_tasks_deleted": 1,
-            "cache_keys_deleted": 2,
-            "errors": ["stale key"],
-        }
-        redis_service_module.get_redis_service.return_value = redis_mock
-
-        response = client.delete(
-            "/nb/v1/knowledge/indices/kb1/documents",
-            params={"path_or_url": "minio://guide", "scope": "full"},
-        )
-
-        assert response.status_code == 200
-        assert "Cleaned up 3 Redis records" in response.json()["message"]
-        assert response.json()["redis_warnings"] == ["stale key"]
+        expected = {"status": "success", "scope": "full", "deleted_es_count": 3}
+        with patch("management.api.northbound.routes.delete_knowledge_document_for_northbound",
+                   new_callable=AsyncMock, return_value=expected) as adapter, patch(
+                   "infrastructure.redis.client.get_redis_client") as redis:
+            response = client.delete("/nb/v1/knowledge/indices/kb1/documents",
+                                     params={"path_or_url": "s3://bucket/key", "scope": "full"})
+        assert response.status_code == 200 and response.json() == expected
+        adapter.assert_awaited_once_with(ctx=ASSET_CTX, index_name="kb1", path_or_url="s3://bucket/key", scope="full")
+        redis.assert_not_called()
 
     def test_source_only_delete_skips_redis_cleanup(self, client, mock_northbound_context):
+        """Public route returns the service adapter result without legacy Redis access."""
         mock_northbound_context.return_value = ASSET_CTX
-        redis_service_module.get_redis_service.reset_mock()
-
-        response = client.delete(
-            "/nb/v1/knowledge/indices/kb1/documents",
-            params={"path_or_url": "minio://guide", "scope": "source_only"},
-        )
-
-        assert response.status_code == 200
-        redis_service_module.get_redis_service.assert_not_called()
+        expected = {"status": "success", "scope": "source_only", "deleted_es_count": 0}
+        with patch("management.api.northbound.routes.delete_knowledge_document_for_northbound",
+                   new_callable=AsyncMock, return_value=expected) as adapter, patch(
+                   "infrastructure.redis.client.get_redis_client") as redis:
+            response = client.delete("/nb/v1/knowledge/indices/kb1/documents",
+                                     params={"path_or_url": "s3://bucket/key", "scope": "source_only"})
+        assert response.status_code == 200 and response.json() == expected
+        adapter.assert_awaited_once_with(ctx=ASSET_CTX, index_name="kb1", path_or_url="s3://bucket/key", scope="source_only")
+        redis.assert_not_called()

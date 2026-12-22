@@ -10,7 +10,7 @@ from sqlalchemy import delete, insert, select
 
 from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
-from management.db.model.repository import fail_detecting_models_on_startup
+from infrastructure.rdb.model_records import fail_detecting_models_on_startup
 
 CASE_ID = 'REL-AUTO-D7FD61217390A8EE'
 TENANT_ID = 'rel_auto_d7fd61217390a8ee_test'
@@ -33,7 +33,7 @@ def test_rel_auto_d7fd61217390a8ee_fail_detecting_models_on_startup(caplog):
         'C3': ('not_detected', 'N'),
     }
 
-    logger = logging.getLogger('management.db.model.repository')
+    logger = logging.getLogger('infrastructure.rdb.model_records')
     caplog.set_level(logging.DEBUG, logger=logger.name)
 
     def clear(session):

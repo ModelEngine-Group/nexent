@@ -3,8 +3,8 @@
 
 from collections import Counter
 
-from contracts.configuration import SandboxAllowlist
-from infrastructure.system_configuration.catalog import (
+from contracts.system.configuration import SandboxAllowlist
+from contracts.system.settings_catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
     ConfigValue,

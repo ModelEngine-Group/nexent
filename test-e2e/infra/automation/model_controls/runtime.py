@@ -20,30 +20,32 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
-from management.api.agent import creator as agent_creator_api, nl2agent_callback as callback_api
-from management.services.agent import nl2agent_callback
-from runtime.agentos import nl2agent_draft_tools
+from management.api.agent.creator import routes as agent_creator_api
+from management.api.agent.creator import tools_callback as callback_api
+from management.services.agent.nl2agent import callback as nl2agent_callback
+from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
-from management.clients.agentos import AgentOSClient
-from management.services.agent import runtime_client
-from runtime.agentos import ephemeral
+from web.agentos_client import AgentOSClient
+from management.services.agent.runtime import client as runtime_client
+from runtime.agentos.lifecycle import ephemeral
 from runtime.agentos.middleware import AgentOSMiddleware
-from infrastructure import mcp_execution
+from tools.snapshot import mcp as mcp_execution
 from infrastructure.rdb.client import db_client
 from infrastructure.redis import agent_events
 from infrastructure.redis.run_state import runtime_state_service
 from infrastructure.system_configuration import runtime as system_configuration
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from management.services.mcp import addressing as mcp_addressing
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from tools.snapshot import mcp as mcp_addressing
 from model_controls.api import install_fixture_gateway_session
 from model_controls.database import database_fixture
 from model_controls.provider import Provider
-from runtime.thread_management import runtime_thread_manager, shutdown_agent_stream_tasks
-from nexent.core.concurrency import (
-    ThreadManager, clear_default_thread_manager, get_default_thread_manager, set_default_thread_manager,
-)
-from tool_collection.mcp.local_mcp_service import local_mcp_service
+from runtime.execution.threads import runtime_thread_manager
+from nexent.core.concurrency.helpers import shutdown_fallback_thread_manager
+from nexent.core.concurrency import ThreadManager
+from backend.tools.mcp.local import local_mcp_service
+from runtime.execution.threads import shutdown_agent_stream_tasks
+from nexent.core.concurrency import clear_default_thread_manager, get_default_thread_manager, set_default_thread_manager
 
 
 @contextmanager
@@ -136,8 +138,8 @@ class RuntimeFixture:
                     "business_logic_model_id": row.business_logic_model_id}
 
     def set_outlet_defaults(self, label, values):
-        from management.db.model.models import ModelRecord
-        from management.services.model.adapter import restore_model_snapshot
+        from infrastructure.rdb.model_record import ModelRecord
+        from nexent.core.model_service.adapters.factory import restore_model_snapshot
         from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
         from nexent.core.model_service.registry import model_service_references
         with self.storage["sessions"]() as session:
@@ -167,10 +169,11 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
     # Import the public Management and signed Runtime entrypoints before the
     # disposable PostgreSQL fixture binds their repository dependencies.
     from management.api.agent import conversation_run
-    from management.api.conversation import conversation_management
-    from runtime.agentos import prepared_run, resume
+    from management.api.conversation import management as conversation_management
+    from runtime.agentos.prepared import run as prepared_run
+    from runtime.agentos.lifecycle import commands as resume
 
-    importlib.import_module("management.services.agent.prepared_turn")
+    importlib.import_module("management.services.agent.prepared.turn")
     async def load_defaults():
         return DEFAULT_CATALOG.defaults
 
@@ -180,7 +183,7 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
     provider = Provider()
     try:
         with database_fixture(monkeypatch, provider) as storage, mcp_server() as mcp_url, TemporaryDirectory(prefix="model-controls-workspaces-") as workspace:
-            from runtime.agentos import prepared_evaluation
+            from runtime.agentos.prepared import evaluation as prepared_evaluation
             monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", workspace)
             manager = ThreadManager("model-controls-case", runtime_thread_manager._policies)
             monkeypatch.setattr(agent_events, "journal_follower", agent_events.JournalFollower())
@@ -192,20 +195,20 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                 # as a default argument, so route its factory to the case schema too.
                 monkeypatch.setattr(db_client, "session_maker", sessionmaker(bind=storage["engine"]))
             for name, module in list(sys.modules.items()):
-                if name.startswith(("services.", "management.", "tool_collection.")) and getattr(module, "runtime_thread_manager", None) is runtime_thread_manager:
+                if name.startswith(("services.", "management.", "backend.tools.")) and getattr(module, "runtime_thread_manager", None) is runtime_thread_manager:
                     monkeypatch.setattr(module, "runtime_thread_manager", manager)
             owner, tenant = storage["owner"], storage["tenant"]
             # Authentication is an external issuer boundary. RBAC, DAC, storage,
             # model resolution, capacity policy, services and SDK remain real.
             for name, module in list(sys.modules.items()):
-                if name.startswith(("gateway.", "services.", "management.", "runtime.", "permissions.", "tool_collection.")):
+                if name.startswith(("gateway.", "services.", "management.", "runtime.", "permissions.", "backend.tools.")):
                     if hasattr(module, "get_current_user_id"):
                         monkeypatch.setattr(module, "get_current_user_id", lambda *a, **k: (owner, tenant))
                     if hasattr(module, "get_current_user_info"):
                         monkeypatch.setattr(module, "get_current_user_info", lambda *a, **k: (owner, tenant, "en"))
                     if hasattr(module, "get_current_user_context"):
                         monkeypatch.setattr(module, "get_current_user_context", lambda *a, **k: (owner, tenant, "DEV"))
-            from permissions import rbac
+            from permission.authorization import rbac
             old_permissions, old_initialized = rbac._ROLE_PERMISSIONS.copy(), rbac._INITIALIZED
             rbac.init_rbac()
             # Ordinary Agent preparation resolves MCP through this imported

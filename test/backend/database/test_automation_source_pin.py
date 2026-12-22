@@ -9,8 +9,7 @@ from sqlalchemy import MetaData, create_engine
 from sqlalchemy.orm import Session
 
 from infrastructure.rdb import automation_execution
-from management.db.automation import repository
-from management.db.automation.models import AgentAutomationRun
+from infrastructure.rdb.automation_ownership import AgentAutomationRun
 
 
 @pytest.fixture
@@ -40,7 +39,7 @@ def database(mocker):
 
 
 def pin():
-    return repository.update_run(5, {"generated_prompt": "hello", "user_message_id": 23}, "actor",
+    return automation_execution.update_run(5, {"generated_prompt": "hello", "user_message_id": 23}, "actor",
                                  expected_statuses=["RUNNING"], tenant_id="tenant",
                                  expected_source={"generated_prompt": None, "user_message_id": None})
 

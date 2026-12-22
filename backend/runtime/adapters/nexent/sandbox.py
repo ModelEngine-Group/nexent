@@ -9,7 +9,7 @@ from copy import deepcopy
 from typing import Any
 
 from contracts.constants import environment
-from infrastructure.sandbox_deployment import default_sandbox_policy
+from runtime.sandbox.deployment import default_sandbox_policy
 from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxNetworkMode, SandboxScope, resolve_network_mode
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SandboxProxyBinding, SystemSandboxProfile
 
@@ -183,7 +183,7 @@ def get_runtime_sandbox_options() -> dict[str, Any]:
     if not settings.IS_DEPLOYED_BY_KUBERNETES:
         raise ValueError("Kubernetes sandbox requires Kubernetes deployment identity")
 
-    from runtime.identity import PROCESS_EPOCH
+    from runtime.execution.identity import PROCESS_EPOCH
 
     owner = SandboxOwner(
         settings.NEXENT_RUNTIME_DEPLOYMENT_ID, settings.NEXENT_RUNTIME_POD_NAMESPACE,

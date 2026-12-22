@@ -14,7 +14,7 @@ from secrets import token_hex
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
 
-from contracts.configuration import SandboxAllowlist
+from contracts.system.configuration import SandboxAllowlist
 from infrastructure.system_configuration.database import configuration_database
 from infrastructure.system_configuration.repository import SystemConfigurationRepository
 from infrastructure.system_configuration.sandbox_proxy_status import acknowledge_proxy_policy

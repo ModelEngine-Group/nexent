@@ -5,7 +5,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.memory import memory_config
+from management.services.memory import access
+from management.api.memory import config as memory_config
 
 
 @pytest.fixture
@@ -14,10 +15,10 @@ def api(monkeypatch):
     persistence = Mock()
     context = Mock(return_value=("u", "owned-tenant", ("ADMIN",)))
     monkeypatch.setattr(memory_config, "get_current_user_id", lambda *_: ("u", "owned-tenant"))
-    monkeypatch.setattr(memory_config, "get_user_tenant_by_user_id", role)
+    monkeypatch.setattr(access, "get_user_tenant_by_user_id", role)
     monkeypatch.setattr(memory_config, "get_current_user_context", context)
-    monkeypatch.setattr(memory_config, "upsert_single_tenant_setting", persistence)
-    monkeypatch.setattr(memory_config, "tenant_memory_enabled", lambda tenant_id: tenant_id != "owned-tenant")
+    monkeypatch.setattr(access, "upsert_single_tenant_setting", persistence)
+    monkeypatch.setattr(access, "tenant_memory_enabled", lambda tenant_id: tenant_id != "owned-tenant")
     app = FastAPI()
     app.include_router(memory_config.router)
     return TestClient(app), role, persistence, context

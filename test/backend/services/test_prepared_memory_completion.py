@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from infrastructure.rdb import conversation_memory_completion as queue
-from runtime.agentos import memory_completion as completion
+from runtime.agentos.memory import completion
 
 JOB = queue.MemoryJob("a" * 32, queue.FINAL_ANSWER, 7, "b" * 32, 1, None)
 SOURCE = queue.MemorySource("tenant-a", "user-a", 42, 81, "final answer", "original query", 1)
@@ -122,8 +122,8 @@ async def test_later_publication_does_not_replace_executed_memory_policy(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("version", [0, 1])
 async def test_fa_facade_forwards_executed_version_to_backend(monkeypatch, version):
-    from contracts.agentos import AgentMemoryReceipt
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.protocol import AgentMemoryReceipt
+    from agentos.identity import ServicePrincipal
 
     store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=19, event="ADD"))
     deliver = AsyncMock()

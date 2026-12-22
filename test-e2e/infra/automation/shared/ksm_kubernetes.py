@@ -21,21 +21,16 @@ from kubernetes import client, config
 from kubernetes.stream import stream
 
 
-def _source_paths(repo):
-    tracked = subprocess.run(['git', 'ls-files', '--cached', '--', 'backend', 'infrastructure', 'sdk/nexent'], cwd=repo,
+def verification_image(repo, evidence):
+    tracked = subprocess.run(['git', 'ls-files', 'backend', 'infrastructure', 'sdk/nexent', 'web'], cwd=repo,
                              capture_output=True, text=True, check=True).stdout.splitlines()
     owned = list((repo / 'backend/runtime').glob('*.py'))
-    owned += list((repo / 'infrastructure/system_configuration').glob('*.py'))
-    owned += [repo / 'backend/runtime/api/sandbox.py', repo / 'backend/management/db/runtime_recovery.py']
+    owned += [repo / 'backend/runtime/api/sandbox.py', repo / 'backend/management/db/system/runtime_recovery.py']
     owned += list((repo / 'sdk/nexent/core/agents').glob('sandbox_*.py'))
-    paths = set(tracked + [p.relative_to(repo).as_posix() for p in owned])
-    return [rel for rel in sorted(paths) if (repo / rel).is_file() and (repo / rel).resolve().is_relative_to(repo.resolve())
-            and '.env' not in Path(rel).name and not rel.endswith('.pyc')]
-
-
-def verification_image(repo, evidence):
-    manifest = {rel: hashlib.sha256((repo / rel).read_bytes()).hexdigest() for rel in _source_paths(repo)}
-    base = os.environ.get('NEXENT_KSM_RUNTIME_BASE', 'nexent/nexent:v2.8.4')
+    paths = sorted(set(tracked + [p.relative_to(repo).as_posix() for p in owned if p.is_file()]))
+    manifest = {rel: hashlib.sha256((repo / rel).read_bytes()).hexdigest() for rel in paths
+                if (repo / rel).is_file() and '.env' not in Path(rel).name and not rel.endswith('.pyc')}
+    base = os.environ.get('NEXENT_KSM_RUNTIME_BASE', 'nexent/nexent-runtime:latest')
     if any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:@-' for c in base):
         raise ValueError('Verification base must be a plain OCI image reference')
     base_id = subprocess.run(['docker', 'image', 'inspect', base, '--format', '{{.Id}}'],
@@ -56,6 +51,7 @@ def verification_image(repo, evidence):
                 shutil.copy2(repo / rel, destination)
             (target / 'Dockerfile').write_text(
                 f'FROM {base}\nCOPY backend/ /opt/verification-tree/backend/\n'
+                'COPY web/ /opt/verification-tree/web/\n'
                 'COPY infrastructure/ /opt/verification-tree/infrastructure/\n'
                 'COPY sdk/nexent/ /opt/verification-sdk/nexent/\n'
                 'ENV PYTHONPATH=/opt/verification-sdk:/opt/verification-tree:/opt/verification-tree/backend\n'
@@ -71,33 +67,16 @@ def verification_image(repo, evidence):
     return image
 
 
-def _verification_sources(repo, evidence, image, fixture):
-    """Stage current source independently of the Docker Desktop node image store."""
-    payload = io.BytesIO()
-    files = {}
-    with tarfile.open(fileobj=payload, mode='w:gz') as archive:
-        for rel in _source_paths(repo):
-            contents = (repo / rel).read_bytes()
-            files[rel] = hashlib.sha256(contents).hexdigest()
-            member = tarfile.TarInfo(rel)
-            member.size = len(contents)
-            archive.addfile(member, io.BytesIO(contents))
-    (evidence / 'sources.json').write_text(json.dumps({'image': image, 'files': files,
-        'fixture_sha256': hashlib.sha256(fixture.read_bytes()).hexdigest()}, indent=2), encoding='utf-8')
-    return payload.getvalue()
-
-
-def _mount_verification_sources(api, namespace, payload):
-    # Stay below the one MiB ConfigMap limit, including base64 overhead.
-    chunk_size = 512 * 1024
-    sources = []
-    for index, offset in enumerate(range(0, len(payload), chunk_size)):
-        name = f'runtime-source-{index:04d}'
-        chunk = base64.b64encode(payload[offset:offset + chunk_size]).decode('ascii')
-        api.create_namespaced_config_map(namespace, {'metadata': {'name': name}, 'binaryData': {name: chunk}})
-        sources.append({'configMap': {'name': name}})
-    return [{'name': 'source-archive', 'projected': {'sources': sources}},
-            {'name': 'current-source', 'emptyDir': {}}]
+def _migration_archive(repo):
+    # Only package the main database schema and migrations consumed by the Runtime script.
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode='w:gz') as bundle:
+        sql = repo / 'deploy/sql'
+        # run-sql-migrations.sh includes this file when applying the merged account migration.
+        legacy_emails = sql / 'tools/supabase_to_postgres/preserve_legacy_emails.sql'
+        for path in [sql / 'init.sql', legacy_emails, *sorted((sql / 'migrations').glob('*.sql'))]:
+            bundle.add(path, arcname=path.relative_to(repo / 'deploy'), recursive=False)
+    return base64.b64encode(archive.getvalue()).decode('ascii')
 
 
 def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=None):
@@ -116,14 +95,9 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
         ).read_text(encoding='utf-8')
     if scenario.startswith('group2'):
         data['ksm_group2_fixture.py'] = fixture.with_name('ksm_group2_fixture.py').read_text(encoding='utf-8')
-    mounts = [{'name': 'probe', 'mountPath': '/probe', 'readOnly': True}]
-    preloaded_image = os.environ.get('NEXENT_KSM_PRELOADED_IMAGE')
-    source_payload = None
-    if preloaded_image and runtime_overlay is None:
-        image = preloaded_image
-        source_payload = _verification_sources(repo, evidence, image, fixture)
-        mounts.append({'name': 'current-source', 'mountPath': '/current-source', 'readOnly': True})
-    elif runtime_overlay is None:
+    probe_mount = {'name': 'probe', 'mountPath': '/probe', 'readOnly': True}
+    mounts = [probe_mount]
+    if runtime_overlay is None:
         image = verification_image(repo, evidence)
     else:
         image = os.environ['NEXENT_KSM_RUNTIME_BASE']
@@ -162,8 +136,10 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
         api, rbac = client.CoreV1Api(transport), client.RbacAuthorizationV1Api(transport)
         api.create_namespace({'metadata': {'name': namespace, 'labels': {'nexent-test-owner': namespace}}})
         try:
-            api.create_namespaced_config_map(namespace, {'metadata': {'name': 'runtime-fixture'}, 'data': data})
-            source_volumes = _mount_verification_sources(api, namespace, source_payload) if source_payload else []
+            api.create_namespaced_config_map(namespace, {
+                'metadata': {'name': 'runtime-fixture'}, 'data': data,
+                'binaryData': {'sql.tar.gz': _migration_archive(repo)},
+            })
             api.create_namespaced_service_account(namespace, {'metadata': {'name': 'runtime'}})
             rbac.create_namespaced_role(namespace, {'metadata': {'name': 'runtime'}, 'rules': [
                 {'apiGroups': [''], 'resources': ['pods', 'services'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
@@ -175,13 +151,20 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
             api.create_namespaced_persistent_volume_claim(namespace, {'metadata': {'name': 'workspace'},
                 'spec': {'accessModes': ['ReadWriteOnce'], 'storageClassName': 'hostpath',
                          'resources': {'requests': {'storage': '1Gi'}}}})
-            api.create_namespaced_service(namespace, {'metadata': {'name': 'redis'}, 'spec': {
-                'selector': {'app': 'redis'}, 'ports': [{'port': 6379, 'targetPort': 6379}]}})
-            api.create_namespaced_pod(namespace, {'metadata': {'name': 'redis', 'labels': {'app': 'redis'}},
-                'spec': {'restartPolicy': 'Never', 'serviceAccountName': 'runtime', 'automountServiceAccountToken': False,
+            # Knowledge dispatch needs a migrated database even when the probe only runs sandbox tools.
+            # Share the disposable dependency Pod and Service; never connect to a developer database.
+            password = secrets.token_hex(24)
+            database = {'POSTGRES_USER': 'root', 'POSTGRES_DB': 'nexent'}
+            api.create_namespaced_service(namespace, {'metadata': {'name': 'state'}, 'spec': {
+                'selector': {'app': 'state'}, 'ports': [{'name': 'redis', 'port': 6379},
+                                                        {'name': 'postgres', 'port': 5432}]}})
+            api.create_namespaced_pod(namespace, {'metadata': {'name': 'state', 'labels': {'app': 'state'}},
+                'spec': {'restartPolicy': 'Never', 'automountServiceAccountToken': False,
                     'containers': [{'name': 'redis', 'image': 'redis:alpine', 'imagePullPolicy': 'IfNotPresent',
                         'args': ['redis-server', '--save', '', '--appendonly', 'no'],
-                        'resources': {'limits': {'memory': '128Mi', 'cpu': '0.5'}}}]}})
+                        'resources': {'limits': {'memory': '128Mi', 'cpu': '0.5'}}},
+                        {'name': 'postgres', 'image': 'postgres:15-alpine', 'imagePullPolicy': 'IfNotPresent',
+                         'env': [{'name': k, 'value': v} for k, v in dict(database, POSTGRES_PASSWORD=password).items()]}]}})
             if scenario == 'group2':
                 # Disposable object storage; no credentials or data from the developer stack.
                 api.create_namespaced_service(namespace, {'metadata': {'name': 'minio'}, 'spec': {
@@ -203,56 +186,57 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
                     'NEXENT_RUNTIME_DEPLOYMENT_ID': namespace, 'KUBERNETES_NAMESPACE': namespace,
                     'NEXENT_RUNTIME_CONTAINER_NAME': 'nexent-runtime',
                     'RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS': '8', 'AGENT_AUTOMATION_ENABLED': 'false',
-                    'RUNTIME_STATE_REDIS_URL': 'redis://redis:6379/0', 'REDIS_URL': 'redis://redis:6379/0',
+                    'RUNTIME_STATE_REDIS_URL': 'redis://state:6379/0', 'REDIS_URL': 'redis://state:6379/0',
                     'AGENT_WORKSPACE_ROOT': '/mnt/nexent/workdir', 'NEXENT_SANDBOX_WORKSPACE_MOUNT': '/mnt/nexent',
+                    'NEXENT_SANDBOX_WORKSPACE_MODE': 'bind', 'NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT': '/mnt/nexent/workdir',
                     'NEXENT_SANDBOX_WORKSPACE_CLAIM': 'workspace', 'NEXENT_SANDBOX_SINGLE_NODE_DEVELOPMENT': 'true',
                     'NEXENT_SANDBOX_DOCKER_IMAGE': os.environ.get('NEXENT_KSM_SANDBOX_IMAGE', 'nexent/nexent-sandbox-full:latest'),
                     'NEXENT_SANDBOX_NETWORK': 'enabled' if name == 'runtime-b' else 'disabled',
                     'JWT_SECRET': secrets.token_hex(32), 'ENABLE_TELEMETRY': 'false',
-                    # The isolated sandbox fixture has no Ops PostgreSQL or Elasticsearch services.
+                    **database, 'POSTGRES_HOST': 'state', 'POSTGRES_PORT': '5432', 'NEXENT_POSTGRES_PASSWORD': password,
+                    # The isolated fixture has no Ops database or Elasticsearch.
                     'OPS_MONITORING_ENABLED': 'false',
                     'GATEWAY_AUTH_ENABLED': 'true'}
                 if runtime_overlay is not None:
-                    values['PYTHONPATH'] = '/opt/backend'
-                if source_volumes:
-                    values['PYTHONPATH'] = '/current-source/sdk:/current-source:/current-source/backend'
+                    values['PYTHONPATH'] = '/opt:/opt/backend'
                 if scenario == 'group2-memory':
                     values['NEXENT_SANDBOX_MEMORY_LIMIT_MB'] = '192'
                 env = [{'name': k, 'value': v} for k, v in values.items()]
                 env += [{'name': key, 'valueFrom': {'fieldRef': {'fieldPath': field}}} for key, field in [
                     ('NEXENT_RUNTIME_POD_NAME', 'metadata.name'), ('NEXENT_RUNTIME_POD_NAMESPACE', 'metadata.namespace'),
                     ('NEXENT_RUNTIME_POD_UID', 'metadata.uid'), ('NEXENT_RUNTIME_POD_IP', 'status.podIP')]]
-                init_containers = [{'name': 'permissions', 'image': image, 'imagePullPolicy': 'Never',
-                    'command': ['python', '-c', "import os;os.chown('/mnt/nexent',-1,1000);os.chmod('/mnt/nexent',0o2775)"],
-                    'volumeMounts': [{'name': 'workspace', 'mountPath': '/mnt/nexent'}]}]
-                if source_volumes:
-                    init_containers.append({'name': 'source', 'image': image, 'imagePullPolicy': 'Never',
-                        'command': ['python', '-c', 'import io,tarfile; from pathlib import Path; '
-                                    'p=Path("/source-archive"); '
-                                    'b=io.BytesIO(b"".join(f.read_bytes() for f in sorted(p.glob("runtime-source-*")))); '
-                                    'tarfile.open(fileobj=b,mode="r:gz").extractall("/current-source",filter="data")'],
-                        'volumeMounts': [{'name': 'source-archive', 'mountPath': '/source-archive', 'readOnly': True},
-                                         {'name': 'current-source', 'mountPath': '/current-source'}]})
+                # Runtime Pods start sequentially. Only the first owner prepares the shared database.
+                init = []
+                if name == runtime_names[0]:
+                    init.append({'name': 'migrate', 'image': image, 'imagePullPolicy': 'Never', 'env': env,
+                        'command': ['bash', '-ec', 'tar xzf /probe/sql.tar.gz -C /opt/nexent && '
+                                    'exec /opt/nexent/scripts/run-sql-migrations.sh --migrate'],
+                        'volumeMounts': [probe_mount]})
                 api.create_namespaced_pod(namespace, {'metadata': {'name': name, 'labels': {'app': 'nexent-runtime'}},
                     'spec': {'enableServiceLinks': False, 'serviceAccountName': 'runtime', 'restartPolicy': 'Never',
-                        'initContainers': init_containers,
+                        'initContainers': [*init, {'name': 'permissions', 'image': image, 'imagePullPolicy': 'Never',
+                            'command': ['python', '-c', "import os;os.chown('/mnt/nexent',-1,1000);os.chmod('/mnt/nexent',0o2775)"],
+                            'volumeMounts': [{'name': 'workspace', 'mountPath': '/mnt/nexent'}]}],
                         'containers': [{'name': 'nexent-runtime', 'image': image, 'imagePullPolicy': 'Never',
                             'command': ['python', '/probe/runtime_fixture.py'], 'env': env,
                             'resources': {'limits': {'memory': '1200Mi', 'cpu': '1'}},
                             'volumeMounts': [{'name': 'workspace', 'mountPath': '/mnt/nexent'}, *mounts],
                             'readinessProbe': {'httpGet': {'path': '/health/ready', 'port': 5014}, 'periodSeconds': 2}}],
-                        'volumes': [{'name': 'workspace', 'persistentVolumeClaim': {'claimName': 'workspace'}},
-                                    {'name': 'probe', 'configMap': {'name': 'runtime-fixture'}}, *source_volumes]}})
+                        'volumes': [{'name': 'workspace', 'persistentVolumeClaim': {'claimName': 'workspace'}}, {'name': 'probe', 'configMap': {'name': 'runtime-fixture'}}]}})
                 deadline = time.monotonic() + 100
                 while True:
                     pod = api.read_namespaced_pod(name, namespace)
                     if any(c.type == 'Ready' and c.status == 'True' for c in pod.status.conditions or []):
                         break
+                    containers = (pod.status.init_container_statuses or []) + (pod.status.container_statuses or [])
+                    for container in containers:
+                        waiting = container.state.waiting
+                        if waiting and waiting.reason == 'ErrImageNeverPull':
+                            raise RuntimeError(f'{name}/{container.name}: image missing on node: {container.image}')
                     if pod.status.phase in ('Failed', 'Succeeded') or time.monotonic() >= deadline:
-                        for status in pod.status.init_container_statuses or []:
-                            if status.state.waiting:
-                                raise RuntimeError(f'Verification Runtime init {status.name}: {status.state.waiting.reason}')
-                        print(api.read_namespaced_pod_log(name, namespace, container='nexent-runtime', tail_lines=60))
+                        failed = next((c.name for c in containers if c.state.terminated
+                                       and c.state.terminated.exit_code), 'nexent-runtime')
+                        print(api.read_namespaced_pod_log(name, namespace, container=failed, tail_lines=60))
                         raise RuntimeError('Current Runtime startup failed: ' + name)
                     time.sleep(0.5)
                 receipt['runtimes'][name] = {'uid': pod.metadata.uid, 'ready': True, 'node': pod.spec.node_name,
@@ -311,7 +295,7 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
             probe_timeout = 600 if scenario == 'group2' else 240
             core_program = (
                 'import sys, urllib.request; '
-                'from gateway.identity.downstream import IDENTITY_HEADER, sign_identity; '
+                'from permission.identity.downstream import IDENTITY_HEADER, sign_identity; '
                 'path=sys.argv[1]; '
                 'identity={"user_id":"fixture-user","tenant_id":"fixture-tenant","kind":"session"}; '
                 'header=sign_identity(identity,"runtime","POST",path,b""); '

@@ -2,6 +2,7 @@
 
 """Component proof across Skill selection, snapshots, tool records and SDK reading."""
 
+from permission.authorization import workbench_plan
 from copy import deepcopy
 from pathlib import Path
 from shutil import copytree, rmtree
@@ -9,15 +10,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.agentos import EvaluationSkillTool, ToolBinding, WorkbenchSkillBinding
+from agentos.protocol import EvaluationSkillTool, ToolBinding, WorkbenchSkillBinding
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.skill_execution import skill_execution_revision
-from management.services.agent import resource_resolver, workbench
-from infrastructure.agent_snapshot import _workbench_skill_row
+from agentos.identity import ServicePrincipal
+from tools.snapshot.compiler import _workbench_skill_row
+from tools.skill.execution import skill_execution_revision
+from management.services.agent.preparation import resource_resolver
+from management.services.agent import workbench
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
-from runtime.agentos import prepared_evaluation, prepared_skills
+from runtime.agentos.prepared import evaluation as prepared_evaluation, skills as prepared_skills
 
 
 @pytest.mark.case_id("WB-SKILL-PRECEDENCE-D1-001")
@@ -69,7 +71,7 @@ def test_effective_skill_identity_survives_component_chain(monkeypatch, tmp_path
             mounts, "tenant", ({"skill_id": 1},), user_id="viewer", published_tenant_id=ASSET_OWNER_TENANT_ID,
         )
         assert [skill.skill_id for skill in resolved] == [skill_id]
-        snapshot = workbench.runtime_skill_snapshot(SimpleNamespace(root_skills=resolved))
+        snapshot = workbench_plan.runtime_skill_snapshot(SimpleNamespace(root_skills=resolved))
         records = resource_resolver._resolve_runtime_tool_records(7, "tenant", runtime_skill_snapshot=snapshot)
         assert [(tool["tool_id"], tool["name"]) for tool in records] == [(tool_id, "analyze_image")]
         assert records[0]["params"] == [{"name": "region", "default": region}]
@@ -120,13 +122,13 @@ def test_official_tool_override_survives_prepared_binding(monkeypatch, tmp_path)
     from fastapi import HTTPException
     from sqlalchemy import create_engine, text
     from sqlalchemy.orm import sessionmaker
-    from contracts.agentos import WorkbenchDebugSkillLookup
+    from agentos.protocol import WorkbenchDebugSkillLookup
     from contracts.errors.exceptions import ValidationError
-    from infrastructure.agent_portable_tools import compile_portable_tool_records
-    from infrastructure.agent_snapshot_local_tool import export_local_tool
-    from infrastructure.skill_execution import model_readable_skill_files
+    from tools.snapshot.portable import compile_portable_tool_records
+    from tools.snapshot.local_tool import export_local_tool
+    from tools.skill.execution import model_readable_skill_files
     from infrastructure.rdb import workbench_skill_records
-    from runtime.agentos.prepared_local_tool import materialize_local_tools
+    from runtime.agentos.prepared.local_tool import materialize_local_tools
 
     monkeypatch.setattr(environment, "JWT_SECRET", "workbench-official-component-fixture")
     original = {

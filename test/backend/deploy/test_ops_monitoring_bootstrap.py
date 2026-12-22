@@ -43,7 +43,7 @@ def launch(tmp_path, mode, enabled=None, *, ops_entry=False, missing_ops_helper=
     return result, log.read_text().splitlines() if log.exists() else []
 
 
-IMPORT_CALL = "import:-m backend.management.cli.import_env_system_config"
+IMPORT_CALL = "import:-m deploy.common.bootstrap.import_env_system_config"
 
 
 @pytest.mark.parametrize("mode,enabled,expected", [

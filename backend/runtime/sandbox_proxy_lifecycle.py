@@ -11,10 +11,10 @@ from pathlib import Path
 from time import monotonic
 
 from contracts.constants import environment
-from infrastructure.sandbox_deployment import validate_restricted_deployment
+from runtime.sandbox.deployment import validate_restricted_deployment
 from infrastructure.system_configuration.sandbox_proxy_status import PROXY_LEASE_SECONDS, retire_proxy_policy
 from nexent.core.agents.sandbox_contracts import SANDBOX_PROXY_PORT, SandboxBackendUnavailableError
-from runtime.identity import PROCESS_EPOCH
+from runtime.execution.identity import PROCESS_EPOCH
 from runtime.sandbox_proxy import ProxySource, SandboxProxyGate
 from runtime.sandbox_proxy_process import SandboxProxyRuntime, SquidPolicyProcess
 

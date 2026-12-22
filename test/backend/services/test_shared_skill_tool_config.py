@@ -67,7 +67,7 @@ def test_shared_idata_rejects_invalid_dataset_selections(value):
     (False, None, set()),
 ])
 def test_bulk_shared_selection_uses_the_draft_identity(monkeypatch, enabled, expected_fields, expected_tools):
-    from contracts.agent import AgentSkillInstanceRequest
+    from contracts.agent.requests import AgentSkillInstanceRequest
     from management.services.skill import shared_tool
 
     session = Mock()
@@ -96,7 +96,7 @@ def test_bulk_shared_selection_uses_the_draft_identity(monkeypatch, enabled, exp
 
 def test_runtime_does_not_derive_tool_for_a_shared_binding():
     from contracts.errors.exceptions import ValidationError
-    from infrastructure.agent_preparation_tools import merge_runtime_tool_records
+    from tools.snapshot.bindings import merge_runtime_tool_records
 
     paired = [({"uses_shared_tool_config": True}, {"tool_ids": [7]})]
     explicit = [{**TOOL, "tool_id": 7, "source": "local", "is_available": True,
@@ -120,7 +120,7 @@ def test_runtime_does_not_derive_tool_for_a_shared_binding():
     ("dify_search", "datasets"), ("idata_search", "spaces"), ("idata_search", "datasets"),
 ])
 def test_saved_knowledge_options_use_only_authorized_draft(monkeypatch, provider, kind):
-    from contracts.tool import KnowledgeOptionsRequest
+    from contracts.agent.tool import KnowledgeOptionsRequest
     from management.services.skill import shared_tool as shared
     from management.services.tool import knowledge_options as options
 
@@ -173,7 +173,7 @@ def test_saved_knowledge_options_use_only_authorized_draft(monkeypatch, provider
     ("idata_search", {"user_id": "other", "api_key": "********"}),
 ])
 def test_changing_connection_identity_cannot_reuse_hidden_key(mocker, name, change):
-    from contracts.tool import ToolInstanceInfoRequest
+    from contracts.agent.tool import ToolInstanceInfoRequest
     from management.services.skill import shared_tool as shared
 
     current = Mock(params={"server_url": "https://old.invalid", "user_id": "owner", "api_key": "dummy"})

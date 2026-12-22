@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 # Default path for LangChain tools
 LANGCHAIN_TOOLS_DIR = os.path.abspath(os.path.join(
     str(Path(__file__).resolve().parents[3]),
-    "tool_collection",
+    "tools",
     "langchain"
 ))
 

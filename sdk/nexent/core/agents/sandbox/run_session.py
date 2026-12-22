@@ -40,6 +40,10 @@ class RunSandboxSession:
         group = getattr(executor, "_nexent_session_container_group", None)
         if not isinstance(group, _SessionDockerContainerGroup):
             return
+        self.retain_group(group)
+
+    def retain_group(self, group: _SessionDockerContainerGroup):
+        """Keep the same verified owner alive regardless of which tool ran first."""
         with self._lock:
             if self._closed:
                 raise CancelledError("Sandbox run has closed")

@@ -11,14 +11,14 @@ import httpx
 import pytest
 from redis.exceptions import ResponseError
 
-from backend.http import logging as service_logging
-from contracts.agentos import (
+from web import logging as service_logging
+from agentos.protocol import (
     AgentOperation,
     RunSpecModel,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
-from infrastructure.agentos_client import AgentOSClient
+from agentos.errors import RuntimeUpstreamError
+from web.agentos_client import AgentOSClient
 from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
 from nexent.storage.errors import OutcomeUnknown, Unavailable
 from nexent.storage.models import TTL, OperationContext, Revision, StorageScope, TTLMode

@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
-from management.services.conversation import creator_checkpoints as checkpoints
-from management.services.conversation import creator_execution as execution
-from management.services.conversation import creator_runtime as runtime
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
+from management.services.conversation.creator import checkpoints as checkpoints
+from management.services.conversation.creator import execution as execution
+from management.services.conversation.creator import runtime as runtime
 
 
 @pytest.fixture
@@ -407,3 +407,47 @@ async def test_duplicate_request_id_does_not_create_another_conversation(store):
             stream_factory=factory,
         )
     assert len(store.rows) == 2 and factory.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_truncated_local_buffer_recovers_from_the_complete_memory_checkpoint(store, monkeypatch):
+    from web.server import stream_channels as channels
+
+    saved = [
+        {"unit_type": "final_answer", "unit_index": i, "unit_content": str(i)}
+        for i in range(3)
+    ]
+    store.rows.append(
+        {
+            "message_id": 2,
+            "role": "assistant",
+            "message_index": 1,
+            "message_content": "0",
+            "status": "streaming",
+            "units": saved,
+        }
+    )
+    # The raw tail retains only the last token; the complete checkpoint owns recovery.
+    database = MagicMock(side_effect=AssertionError("Local recovery must not read database units"))
+    monkeypatch.setattr(runtime, "get_message_units", database)
+    monkeypatch.setattr(
+        channels,
+        "runtime_state_service",
+        SimpleNamespace(append_stream_event_async=AsyncMock()),
+    )
+    channel = channels.StreamingChannel("91", store.user, history_size=1)
+    for i in range(3):
+        await channel.publish(
+            "data: "
+            + json.dumps({"type": "final_answer", "unit_index": i, "content": str(i)})
+            + "\n\n"
+        )
+    channel.complete("completed")
+    monkeypatch.setattr(
+        runtime.streaming_channel_manager, "get_channel", lambda *_: channel
+    )
+    resumed = await runtime.resume_creator(91, store.user)
+    events = [json.loads(event[6:]) async for event in resumed]
+    assert [event["unit_index"] for event in events] == [0, 1, 2]
+    assert [event["content"] for event in events] == ["0", "1", "2"]
+    database.assert_not_called()

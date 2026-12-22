@@ -12,13 +12,14 @@ import pytest
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
-from management.db.agent.models import AgentRelation
-from management.db.tag.models import (
+from infrastructure.rdb.agent_record import AgentRelation
+from infrastructure.rdb.tag_records import (
     ResourceTagAssignment, TagBucket, TagBucketResourceType, TagDefinition, TagValue,
 )
 from model_controls.nl2agent_evidence import tool_receipt
 from model_controls.runtime import runtime_fixture
-from runtime.agentos import nl2agent_draft_tools
+from management.services.agent.nl2agent import drafts as nl2agent_service
+from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 
 pytestmark = [pytest.mark.case_id("NL2A-CONFIG-D3-001"), pytest.mark.stage("D3")]
 PATH = "/api/agent/nl2agent/run"
@@ -151,6 +152,7 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
             )} == {11, 12}
         catalogs.assert_not_awaited()
 
+        from management.services.agent.nl2agent import configuration as nl2agent_configuration
         from infrastructure.rdb import nl2agent_collaborators
 
         with runtime.storage["sessions"]() as session:

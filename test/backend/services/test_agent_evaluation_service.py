@@ -28,7 +28,6 @@ if str(_BACKEND_DIR) not in sys.path:
 # The service imports a large dependency graph. Keep its test doubles scoped
 # to this module's fixture so they cannot leak into sibling test modules.
 _MODULE_ROOTS = (
-    "adapters.jiuwen_sdk_adapter",
     "boto3",
     "botocore",
     "consts",
@@ -201,9 +200,9 @@ if _services_pkg is None or not hasattr(_services_pkg, "__path__"):
     _services_pkg.__path__ = [str(_BACKEND_DIR / "services")]
     sys.modules["services"] = _services_pkg
 
-_agent_service_module = types.ModuleType("management.services.agent.service")
+_agent_service_module = types.ModuleType("management.services.agent.configuration")
 _agent_service_module.prepare_agent_run = MagicMock()
-sys.modules["management.services.agent.service"] = _agent_service_module
+sys.modules["management.services.agent.configuration"] = _agent_service_module
 _services_pkg.agent_service = _agent_service_module
 
 # database package and its submodules touched at import time
@@ -261,12 +260,12 @@ _evaluator_db_mock.get_evaluator = MagicMock(return_value={"evaluator_id": 1, "p
 sys.modules["management.db.evaluation.evaluator"] = _evaluator_db_mock
 _db_pkg.evaluator_db = _evaluator_db_mock
 
-# ---- 补齐 user_tenant_db（service：from management.db.identity.user_tenant import get_user_tenant_by_user_id）----
+# ---- 补齐 user_tenant_db（service：from infrastructure.rdb.membership import get_user_tenant_by_user_id）----
 # Default role is USER (fail-closed) so existing creator-only rejection tests
 # keep their semantics; the delete-permission tests override the role per case.
 _user_tenant_db_mock = MagicMock()
 _user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(return_value={"user_role": "USER"})
-sys.modules["management.db.identity.user_tenant"] = _user_tenant_db_mock
+sys.modules["infrastructure.rdb.membership"] = _user_tenant_db_mock
 _db_pkg.user_tenant_db = _user_tenant_db_mock
 
 # infrastructure.rdb.client / management.db.models are imported by both service modules.
@@ -287,9 +286,9 @@ _db_models_module.ModelRecord = MagicMock()
 sys.modules["management.db.models"] = _db_models_module
 _db_pkg.db_models = _db_models_module
 
-# contracts.agent referenced by the service
+# contracts.agent.requests referenced by the service
 _consts_pkg = _register_package("consts")
-_consts_model_module = types.ModuleType("contracts.agent")
+_consts_model_module = types.ModuleType("contracts.agent.requests")
 _consts_model_module.AgentRequest = MagicMock()
 install_business_contract_stubs(_consts_model_module)
 _consts_pkg.model = _consts_model_module
@@ -391,14 +390,9 @@ _consts_exceptions_module.VoiceServiceException = Exception
 install_shared_contract_stub(_consts_exceptions_module, 'exceptions')
 _consts_pkg.exceptions = _consts_exceptions_module
 
-# Disable the optional Jiuwen SDK in these evaluation unit tests.
-_jiuwen_module = MagicMock()
-_jiuwen_module.JiuwenSDKAdapter = None
-sys.modules["adapters.jiuwen_sdk_adapter"] = _jiuwen_module
-
 # Make sure pre-existing real utils package is in sys.modules so
 # the app test (and any sibling tests) can resolve doted paths like
-# ``management.services.permission.identity.session`` without hitting a stubbed package.
+# ``permission.authentication.session`` without hitting a stubbed package.
 _existing_utils = sys.modules.get("utils")
 if _existing_utils is None or not hasattr(_existing_utils, "__path__"):
     _utils_pkg = _register_package("utils")
@@ -434,10 +428,6 @@ _utils_eval_run_module.refresh_evaluation_case_reason = MagicMock()
 sys.modules["utils.evaluation_run"] = _utils_eval_run_module
 _utils_pkg.evaluation_run = _utils_eval_run_module
 
-_utils_llm_module = MagicMock()
-_utils_llm_module.call_llm_for_system_prompt = MagicMock()
-sys.modules["management.services.model.invocation"] = _utils_llm_module
-_utils_pkg.llm_utils = _utils_llm_module
 
 # management.services.agent.profile is imported lazily inside _generate_test_queries.
 # Declare fetch_agent_profile so set_import_attribute can patch it later.
@@ -449,10 +439,11 @@ _utils_pkg.agent_profile_utils = _agent_profile_stub
 
 _utils_prompt_template_module = MagicMock()
 _utils_prompt_template_module.get_prompt_template = MagicMock()
-sys.modules["management.services.agent.prompt"] = _utils_prompt_template_module
+sys.modules["nexent.core.agents.prompt.selection"] = _utils_prompt_template_module
 _utils_pkg.prompt_template_utils = _utils_prompt_template_module
 
 _nexent_core_models_module = types.ModuleType("nexent.core.models")
+_nexent_core_models_module.__path__ = [str(_REPO_ROOT / "sdk/nexent/core/models")]
 _nexent_core_models_module.OpenAIModel = MagicMock()
 sys.modules["nexent.core.models"] = _nexent_core_models_module
 _nexent_core.models = _nexent_core_models_module
@@ -479,11 +470,11 @@ sys.modules["services.evaluation_prompt_service"] = _eval_prompt_service_module
 _services_pkg.evaluation_prompt_service = _eval_prompt_service_module
 
 _thread_lifecycle_service_module = types.ModuleType(
-    "runtime.thread_management"
+    "runtime.execution.threads"
 )
 _thread_lifecycle_service_module.config_thread_manager = MagicMock()
 _thread_lifecycle_service_module.config_thread_manager = MagicMock()
-sys.modules["runtime.thread_management"] = _thread_lifecycle_service_module
+sys.modules["runtime.execution.threads"] = _thread_lifecycle_service_module
 sys.modules["management.thread_management"] = _thread_lifecycle_service_module
 _services_pkg.thread_lifecycle_service = _thread_lifecycle_service_module
 
@@ -498,8 +489,8 @@ _agent_service_module.list_model_providers_impl = MagicMock(return_value=[])
 # an attribute on the ``utils`` package, so doted ``patch`` resolution in
 # sibling tests can find it.
 try:
-    importlib.import_module("management.services.permission.identity.session")
-    _utils_pkg.auth_utils = sys.modules["management.services.permission.identity.session"]
+    importlib.import_module("permission.authentication.session")
+    _utils_pkg.auth_utils = sys.modules["permission.authentication.session"]
 except Exception:  # noqa: BLE001
     pass
 
@@ -599,11 +590,11 @@ def service_module(monkeypatch):
     previous_module_state = _capture_module_state()
     _apply_module_state(_STUB_MODULE_STATE)
     try:
-        sys.modules.pop("infrastructure.evaluation_scoring", None)
-        infrastructure = sys.modules.get("infrastructure")
-        if infrastructure is not None and "evaluation_scoring" in vars(infrastructure):
-            delattr(infrastructure, "evaluation_scoring")
-        for name in ("runs", "execution", "scoring", "case_generation", "analysis", "queries", "common"):
+        sys.modules.pop("nexent.core.agents.evaluation.scoring", None)
+        evaluation = sys.modules.get("nexent.core.agents.evaluation")
+        if evaluation is not None and "scoring" in vars(evaluation):
+            delattr(evaluation, "scoring")
+        for name in ("runs", "execution", "scoring", "rules", "case_generation", "analysis", "queries", "common"):
             sys.modules.pop("management.services.evaluation." + name, None)
             package = sys.modules.get("management.services.evaluation")
             if package is not None and name in vars(package):
@@ -625,14 +616,14 @@ def service_module(monkeypatch):
         agent_evaluation_service = importlib.import_module("management.services.evaluation.runs")
 
         async def forward_case(payload, user_id, tenant_id):
-            from runtime.agentos.evaluation import collect_observer_output
+            from runtime.agentos.evaluation.router import collect_observer_output
 
             info, _ = await agent_evaluation_service.prepare_agent_run()
             return await collect_observer_output(info, agent_evaluation_service.agent_run, MagicMock())
 
-        runtime_client = types.ModuleType("management.services.agent.runtime_client")
+        runtime_client = types.ModuleType("management.services.agent.runtime.client")
         runtime_client.forward_evaluation_case = forward_case
-        monkeypatch.setitem(sys.modules, "management.services.agent.runtime_client", runtime_client)
+        monkeypatch.setitem(sys.modules, "management.services.agent.runtime.client", runtime_client)
 
 
         # Make sure the freshly imported submodule is also visible as an
@@ -955,7 +946,7 @@ def test_run_agent_to_final_answer_extracts_final_answer_chunks(service_module):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("conversation_id", [None, -123])
 async def test_evaluation_preserves_its_scope_when_dispatched_through_agentos(service_module, monkeypatch, conversation_id):
-    from management.services.agent import runtime_client
+    from management.services.agent.runtime import client as runtime_client
 
     answer = types.SimpleNamespace(answer="answer", events=[])
     dispatch = AsyncMock(return_value=answer)
@@ -990,7 +981,7 @@ def test_dispatch_agent_evaluation_run_uses_management_dispatcher(service_module
 def test_run_agent_to_final_answer_propagates_agentos_error(service_module, monkeypatch):
     import asyncio
 
-    runtime_client = sys.modules["management.services.agent.runtime_client"]
+    runtime_client = sys.modules["management.services.agent.runtime.client"]
     forward = AsyncMock(side_effect=RuntimeError("agent failed"))
     monkeypatch.setattr(runtime_client, "forward_evaluation_case", forward)
 
@@ -1117,7 +1108,7 @@ def test_worker_submission_failure_keeps_a_persisted_evaluation_pending(service_
     bind_import_attribute(service_module, "update_agent_evaluation_status", update)
     future = MagicMock()
     future.cancelled.return_value = False
-    future.exception.return_value = EvaluationSubmissionError(500, "Failed to submit agent evaluation run")
+    future.exception.return_value = EvaluationSubmissionError("Failed to submit agent evaluation run")
 
     service_module._make_background_done_callback("t1", "u1", 99)(future)
 
@@ -1300,9 +1291,8 @@ class TestGenerateFriendlyErrorMessage:
     def test_returns_llm_response_when_openai_succeeds(
         self, service_module, monkeypatch
     ):
-        """When call_llm_for_system_prompt returns content, return it."""
+        """Return the friendly message from the Runtime worker."""
 
-        # The service calls call_llm_for_system_prompt (not openai directly).
         # Mock it to return a non-empty string so the helper returns it.
         bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='Friendly error from LLM'))
         bind_import_attribute(service_module, 'load_prompt', MagicMock(return_value={'USER_PROMPT': 'test', 'SYSTEM_PROMPT': 'test'}))
@@ -1404,9 +1394,9 @@ class TestValidateCodeEvaluator:
 
     def test_forbidden_operations_raises(self, service_module, monkeypatch):
         from contracts.errors.exceptions import AppException
-        set_import_attribute(monkeypatch,
-            service_module, "_scan_shell_calls", MagicMock(return_value=["open"])
-        )
+        from management.services.evaluation import rules
+
+        monkeypatch.setattr(rules, "_scan_shell_calls", MagicMock(return_value=["open"]))
         with pytest.raises(AppException, match="forbidden operations"):
             service_module.validate_code_evaluator("x = 1")
 
@@ -2008,7 +1998,7 @@ class TestEvaluateQuery:
 
 class TestCasePassStatusHelpers:
     def test_runtime_upstream_detail_handles_bytes_and_strings(self, service_module):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
         from management.services.evaluation.execution import _runtime_upstream_detail
 
         assert _runtime_upstream_detail(
@@ -2022,7 +2012,7 @@ class TestCasePassStatusHelpers:
         ) == "HTTP 503:"
 
     def test_friendly_error_message_surfaces_runtime_upstream_detail(self, service_module):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         exc = RuntimeUpstreamError(401, b'{"code":"TOKEN_EXPIRED"}', {})
         message = service_module._generate_friendly_error_message(
@@ -2193,7 +2183,7 @@ class TestSetupNoSetAndExecute:
         from management.services.evaluation.dispatch import EvaluationSubmissionError
 
         self._wire(service_module, models=[_make_eval_model(99, "llm")])
-        service_module._dispatch_agent_evaluation_run.side_effect = EvaluationSubmissionError(500)
+        service_module._dispatch_agent_evaluation_run.side_effect = EvaluationSubmissionError("Failed to submit agent evaluation run")
         update = MagicMock()
         bind_import_attribute(service_module, "update_agent_evaluation_status", update)
 
@@ -2203,7 +2193,7 @@ class TestSetupNoSetAndExecute:
         update.assert_not_called()
 
     def test_runtime_upstream_failure_reports_dispatch_detail(self, service_module, monkeypatch):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         # Model fallback stays healthy; the runtime 401 hits at dispatch time.
         bind_import_attribute(service_module, 'get_db_session', MagicMock(side_effect=RuntimeError('db down')))

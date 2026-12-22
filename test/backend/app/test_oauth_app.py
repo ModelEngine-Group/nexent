@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import unittest
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import ANY, patch, MagicMock, AsyncMock
 
 import pytest
 
@@ -111,14 +111,14 @@ auth_utils_mock.get_jwt_expiry_seconds = MagicMock(return_value=3600)
 auth_utils_mock.calculate_expires_at = MagicMock(return_value=1735689600)
 auth_utils_mock.get_supabase_admin_client = MagicMock()
 auth_utils_mock.generate_session_jwt = MagicMock(return_value="eyJ.mock.jwt.token")
-sys.modules["management.services.permission.identity.session"] = auth_utils_mock
+sys.modules["permission.authentication.session"] = auth_utils_mock
 
 oauth_service_mock = MagicMock()
 oauth_service_mock.parse_state = MagicMock(
     return_value={"provider": "github", "token": "tok", "link_user_id": ""}
 )
 oauth_service_mock.generate_pending_oauth_token = MagicMock(return_value="pending.jwt")
-oauth_service_mock.find_account_user_id_by_email = MagicMock(return_value=None)
+oauth_service_mock.resolve_oauth_login = MagicMock(return_value=None)
 oauth_service_mock.complete_pending_oauth_account = AsyncMock()
 oauth_service_mock.get_oauth_config = MagicMock(
     return_value={
@@ -137,10 +137,10 @@ oauth_service_mock.get_oauth_config = MagicMock(
 )
 sys.modules["services"] = MagicMock()
 auth_utils_mock.parse_state = oauth_service_mock.parse_state
-sys.modules["management.services.permission.identity.oauth"] = oauth_service_mock
-# management.api.identity.oauth imports management.services.monitor.audit; the blanket `services` MagicMock
+sys.modules["management.services.identity.oauth"] = oauth_service_mock
+# management.api.identity.oauth imports web.server.security_audit; the blanket `services` MagicMock
 # above is not a package, so the audit submodule must be pre-registered.
-sys.modules["management.services.monitor.audit"] = MagicMock()
+sys.modules["web.server.security_audit"] = MagicMock()
 
 nexent_mock = MagicMock()
 sys.modules["nexent"] = nexent_mock
@@ -310,7 +310,7 @@ class TestLink(unittest.TestCase):
 
 class TestCallback(unittest.TestCase):
     def setUp(self):
-        oauth_service_mock.find_account_user_id_by_email.return_value = None
+        oauth_service_mock.resolve_oauth_login.return_value = None
         oauth_service_mock.ensure_user_tenant_exists.side_effect = None
 
     def test_returns_error_when_provider_error(self):
@@ -340,11 +340,7 @@ class TestCallback(unittest.TestCase):
         auth_utils_mock.reset_mock()
         oauth_service_mock.reset_mock()
         oauth_service_mock.parse_state.return_value = {"provider": "github", "token": "tok", "link_user_id": ""}
-        database_oauth_mock.get_oauth_account_by_provider.return_value = {
-            "provider": "github",
-            "provider_user_id": "12345",
-            "user_id": "user-uuid-123",
-        }
+        oauth_service_mock.resolve_oauth_login.return_value = "user-uuid-123"
         database_oauth_mock.get_soft_deleted_oauth_account.return_value = None
         oauth_service_mock.exchange_code_for_provider_token.return_value = {
             "access_token": "ghu_provider_token_123",
@@ -380,11 +376,7 @@ class TestCallback(unittest.TestCase):
     def test_returns_readable_error_when_tenant_user_limit_is_reached(self):
         oauth_service_mock.reset_mock()
         oauth_service_mock.parse_state.return_value = {"provider": "github", "token": "tok", "link_user_id": ""}
-        database_oauth_mock.get_oauth_account_by_provider.return_value = {
-            "provider": "github",
-            "provider_user_id": "12345",
-            "user_id": "user-uuid-123",
-        }
+        oauth_service_mock.resolve_oauth_login.return_value = "user-uuid-123"
         oauth_service_mock.exchange_code_for_provider_token.return_value = {"access_token": "token"}
         oauth_service_mock.get_provider_user_info.return_value = {
             "id": "12345", "email": "octocat@github.com", "username": "octocat"
@@ -402,7 +394,7 @@ class TestCallback(unittest.TestCase):
 
     def test_new_unbound_oauth_requires_account_completion(self):
         oauth_service_mock.reset_mock()
-        oauth_service_mock.find_account_user_id_by_email.return_value = None
+        oauth_service_mock.resolve_oauth_login.return_value = None
         oauth_service_mock.parse_state.return_value = {"provider": "github", "token": "tok", "link_user_id": ""}
         database_oauth_mock.get_oauth_account_by_provider.return_value = None
         database_oauth_mock.get_soft_deleted_oauth_account.return_value = None
@@ -439,7 +431,8 @@ class TestCallback(unittest.TestCase):
         self.assertTrue(data["data"]["requires_account_completion"])
         self.assertEqual(data["data"]["pending_token"], "pending.jwt")
         self.assertEqual(data["data"]["provider_email"], "newuser@github.com")
-        oauth_service_mock.find_account_user_id_by_email.assert_called_once_with(
+        oauth_service_mock.resolve_oauth_login.assert_called_once_with(
+            "github", ANY,
             "newuser@github.com",
         )
         mock_admin_client.auth.admin.create_user.assert_not_called()
@@ -459,7 +452,7 @@ class TestCallback(unittest.TestCase):
             "email": "existing@example.com",
             "username": "existing-user",
         }
-        oauth_service_mock.find_account_user_id_by_email.return_value = "existing-user-id"
+        oauth_service_mock.resolve_oauth_login.return_value = "existing-user-id"
         oauth_service_mock.ensure_user_tenant_exists.return_value = {
             "user_id": "existing-user-id",
             "tenant_id": "t-1",
@@ -485,7 +478,8 @@ class TestCallback(unittest.TestCase):
         self.assertEqual(data["data"]["session"]["access_token"], "eyJ.existing.jwt")
 
         oauth_service_mock.generate_pending_oauth_token.assert_not_called()
-        oauth_service_mock.find_account_user_id_by_email.assert_called_once_with(
+        oauth_service_mock.resolve_oauth_login.assert_called_once_with(
+            "github", ANY,
             "existing@example.com",
         )
         oauth_service_mock.create_or_update_oauth_account.assert_called_once_with(
@@ -564,7 +558,7 @@ class TestCallback(unittest.TestCase):
         self.assertEqual(data["data"]["user"]["email"], "octocat@github.com")
 
         # Should NOT call database lookup when link_user_id is present
-        database_oauth_mock.get_oauth_account_by_provider.assert_not_called()
+        oauth_service_mock.resolve_oauth_login.assert_not_called()
 
         # Should bind to the specified user
         oauth_service_mock.create_or_update_oauth_account.assert_called_once_with(
@@ -623,11 +617,7 @@ class TestCallback(unittest.TestCase):
             "token": "tok",
             "link_user_id": "",
         }
-        database_oauth_mock.get_oauth_account_by_provider.return_value = {
-            "provider": "github",
-            "provider_user_id": "12345",
-            "user_id": "bound-user-uuid",
-        }
+        oauth_service_mock.resolve_oauth_login.return_value = "bound-user-uuid"
         oauth_service_mock.exchange_code_for_provider_token.return_value = {
             "access_token": "ghu_provider_token",
         }
@@ -740,7 +730,7 @@ class TestDeleteAccount(unittest.TestCase):
 
 class TestCallbackPagination(unittest.TestCase):
     def setUp(self):
-        oauth_service_mock.find_account_user_id_by_email.return_value = None
+        oauth_service_mock.resolve_oauth_login.return_value = None
 
     def test_finds_user_on_second_page(self):
         oauth_service_mock.reset_mock()
@@ -765,7 +755,7 @@ class TestCallbackPagination(unittest.TestCase):
             "provider_user_id": "12345",
             "user_id": "page2-uuid",
         }
-        oauth_service_mock.find_account_user_id_by_email.return_value = "page2-uuid"
+        oauth_service_mock.resolve_oauth_login.return_value = "page2-uuid"
 
         mock_admin_client = MagicMock()
         auth_utils_mock.get_supabase_admin_client.return_value = mock_admin_client
@@ -776,7 +766,8 @@ class TestCallbackPagination(unittest.TestCase):
         data = response.json()
         self.assertEqual(data["data"]["user"]["id"], "page2-uuid")
         self.assertEqual(data["data"]["user"]["email"], "page2user@github.com")
-        oauth_service_mock.find_account_user_id_by_email.assert_called_once_with(
+        oauth_service_mock.resolve_oauth_login.assert_called_once_with(
+            "github", ANY,
             "page2user@github.com",
         )
 
@@ -784,7 +775,7 @@ class TestCallbackPagination(unittest.TestCase):
 
     def test_stops_pagination_when_less_than_100_users(self):
         oauth_service_mock.reset_mock()
-        oauth_service_mock.find_account_user_id_by_email.return_value = None
+        oauth_service_mock.resolve_oauth_login.return_value = None
         database_oauth_mock.reset_mock()
         auth_utils_mock.reset_mock()
         auth_utils_mock.get_current_user_id.return_value = ("user-1", "t-1")
@@ -824,7 +815,8 @@ class TestCallbackPagination(unittest.TestCase):
         self.assertEqual(response.status_code, HTTPStatus.OK)
         data = response.json()
         self.assertTrue(data["data"]["requires_account_completion"])
-        oauth_service_mock.find_account_user_id_by_email.assert_called_once_with(
+        oauth_service_mock.resolve_oauth_login.assert_called_once_with(
+            "github", ANY,
             "newuser@github.com",
         )
         mock_admin_client.auth.admin.create_user.assert_not_called()
@@ -876,7 +868,7 @@ class TestCallbackEmailFallback(unittest.TestCase):
         self.assertTrue(data["data"]["requires_account_completion"])
         self.assertTrue(data["data"]["email_required"])
         self.assertEqual(data["data"]["provider_email"], "")
-        oauth_service_mock.find_account_user_id_by_email.assert_not_called()
+        oauth_service_mock.resolve_oauth_login.assert_called_once_with("github", "99999", "")
 
         auth_utils_mock.get_supabase_admin_client.return_value = MagicMock()
 

@@ -10,7 +10,7 @@ from itertools import count
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from runtime.identity import PROCESS_EPOCH
+from runtime.execution.identity import PROCESS_EPOCH
 
 if TYPE_CHECKING:
     from runtime.sandbox_proxy import ProxySource

@@ -9,9 +9,9 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, NotFoundException, UnauthorizedError
 from management.db.knowledge_base import personal_cleanup
 from management.services.knowledge_base.providers import shared_aidp
-from management.services.permission.identity import managed_deletion as deletion
-from management.services.permission.identity import password_reset as reset
-from management.services.permission.identity import users
+from management.services.identity import managed_deletion as deletion
+from management.services.identity import password_reset as reset
+from management.services.identity import users
 
 
 def member(role, tenant="tenant"):
@@ -145,11 +145,14 @@ async def test_managed_deletion_validates_entire_batch_and_cleans_up_after_commi
     mocker.patch.object(deletion, "active_admin_count", return_value=1)
     delete = mocker.patch.object(deletion, "delete_managed_user_records", side_effect=lambda *_: events.append("deleted"))
 
-    async def cleanup(tenant, user_ids):
-        assert (tenant, user_ids) == ("tenant", ["target"])
+    mocker.patch.object(deletion, "ENABLE_AIDP_KNOWLEDGE", False)
+    prepare = mocker.patch.object(deletion, "prepare_private_cleanup", return_value="plan")
+
+    async def cleanup(plan):
+        assert plan == "plan"
         events.append("cleaned")
 
-    clean = mocker.patch.object(deletion, "_cleanup_personal_kbs", side_effect=cleanup)
+    clean = mocker.patch.object(deletion, "execute_cleanup", side_effect=cleanup)
     if blocked:
         with pytest.raises(deletion.UserDeletionRejected) as error:
             await deletion.delete_managed_users("actor", "tenant", ids)
@@ -165,7 +168,8 @@ async def test_managed_deletion_validates_entire_batch_and_cleans_up_after_commi
     else:
         assert await deletion.delete_managed_users("actor", "tenant", ids + ids) == 1
         delete.assert_called_once_with("target", "actor", db)
-        assert events == ["deleted", "committed", "cleaned"]
+        prepare.assert_awaited_once_with("target", "tenant", "actor")
+        assert events == ["committed", "deleted", "committed", "cleaned"]
 
 
 @pytest.mark.asyncio

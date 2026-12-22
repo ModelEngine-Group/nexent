@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from infrastructure.redis.agent_events import JOURNAL_BATCH_SIZE, AsyncRunJournal
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 
 
 @pytest.mark.parametrize("cancel_count", [1, 3])

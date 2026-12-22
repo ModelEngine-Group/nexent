@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from management.services.conversation import creator_checkpoints as checkpoints
+from management.services.conversation.creator import checkpoints as checkpoints
 
 
 @pytest.fixture

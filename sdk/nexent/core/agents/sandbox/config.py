@@ -7,9 +7,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from nexent.core.agents.resources.workspace import DockerWorkspaceMount, SandboxWorkspace, validate_container_root
+from nexent.core.agents.sandbox.run_state import SandboxRunState
 from nexent.core.agents.sandbox_contracts import (
     SandboxBackendUnavailableError,
     SandboxOwner,
@@ -130,6 +131,10 @@ class SandboxConfig:
     run_lifecycle: Any = field(default=None, repr=False)
     # The deployment supplies this path separately from serialized Agent policies.
     docker_workspace_source: Optional[str] = None
+    # Runtime-only capability. Never hydrate this from serialized policies.
+    task_verifier: Callable[[Any], SandboxWorkspace] | None = field(default=None, repr=False, compare=False)
+    task_state: SandboxRunState | None = field(default=None, repr=False, compare=False)
+    docker_references: Any = field(default=None, repr=False, compare=False)
     # Set only by a trusted deployment adapter, never by serialized Agent policy.
     require_internal_docker_network: bool = False
     isolate_docker_session_network: bool = False

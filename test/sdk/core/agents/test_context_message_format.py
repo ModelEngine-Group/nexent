@@ -227,7 +227,7 @@ def test_child_and_nested_events_cannot_consume_root_native_call():
 
 
 def test_prepared_history_preserves_decoded_facts_without_format_configuration():
-    from contracts.agentos import PreparedHistoryExecutionRecord
+    from agentos.protocol import PreparedHistoryExecutionRecord
 
     value = records(count=1)[0]
     assert PreparedHistoryExecutionRecord.model_validate(value).model_dump(exclude_none=True) == {

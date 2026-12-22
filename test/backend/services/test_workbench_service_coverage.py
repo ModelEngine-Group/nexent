@@ -1,10 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from permission.authorization import workbench_plan
 from types import SimpleNamespace
 
 import pytest
 
 from contracts.errors.exceptions import ValidationError, WorkbenchError
-from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
+from contracts.agent.requests import SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench as workbench_service
 
@@ -328,7 +329,7 @@ def test_attach_runtime_knowledge_tree_returns_immutable_copy():
         origin="PERSISTED",
     )
     plan = workbench_service.ResolvedAgentPlan(
-        root=workbench_service.PublishedRootDescriptor(
+        root=workbench_plan.PublishedRootDescriptor(
             identity=identity,
             published_snapshot={"agent_id": 7},
         ),
@@ -403,7 +404,7 @@ def test_resolve_skill_mounts_skips_unrelated_tool_values(monkeypatch):
 
 
 def test_portable_workbench_keeps_tools_required_by_mounted_skills(monkeypatch):
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
 
     config = WorkbenchSessionConfig(mode="generic_chat", skill_mounts=[{"skill_id": 11}])
     request = AgentRequest(entrypoint="workbench", query="work", workbench=config)

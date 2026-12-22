@@ -11,8 +11,8 @@ from opentelemetry import context, propagate, trace
 from opentelemetry.baggage import set_baggage
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, TraceState
 
-from contracts.agentos import AgentOperation, AgentRunLookup
-from infrastructure import agentos_client
+from agentos.protocol import AgentOperation, AgentRunLookup
+from web import agentos_client
 from nexent.monitor import monitoring
 
 
@@ -27,7 +27,7 @@ def _request_headers():
 def manager(monkeypatch):
     instance = monitoring.get_monitoring_manager()
     monkeypatch.setattr(instance, '_config', monitoring.MonitoringConfig(enable_telemetry=True))
-    monkeypatch.setattr(agentos_client, 'sign_call', lambda *_: 'internal-only-jwt')
+    monkeypatch.setattr('agentos.client.sign_call', lambda *_, **kwargs: 'internal-only-jwt')
     return instance
 
 
@@ -57,14 +57,14 @@ def test_nb_ac005_propagator_cannot_inject_authorization_or_baggage(manager, mon
 
 def test_nb_ac004_northbound_enables_existing_monitoring_and_deployment_config():
     root = Path(__file__).resolve().parents[3]
-    tree = ast.parse((root/'backend/management/api/northbound_application.py').read_text())
+    tree = ast.parse((root/'backend/management/api/northbound/application.py').read_text())
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Name) and node.func.id == 'create_app']
     assert len(calls) == 1
     assert any(kw.arg == 'enable_monitoring' and ast.literal_eval(kw.value) is True for kw in calls[0].keywords)
     for name in ['docker-compose.yml', 'docker-compose.prod.yml']:
         services = yaml.safe_load((root/'deploy/docker/compose'/name).read_text())['services']
-        assert '../../env/monitoring.env' in services['nexent-config']['env_file']
+        assert '../../env/monitoring.env' in services['nexent-management']['env_file']
     rendered = subprocess.run(["helm", "template", "telemetry-fixture", str(root / "deploy/k8s/helm/nexent"),
         "--set", "global.sandboxNetworkPolicyVerified=true",
         "--set", "nexent-common.secrets.jwtSecret=telemetry-fixture"], capture_output=True, text=True, timeout=30)

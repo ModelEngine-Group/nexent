@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentMemoryStored
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import memory_delivery
+from agentos.protocol import AgentMemoryStored
+from agentos.identity import ServicePrincipal
+from runtime.agentos.memory import delivery as memory_delivery
 
 _ACTOR = ServicePrincipal("actor", "tenant")
 _NOTICE = AgentMemoryStored(memory_id=19, agent_id=7, agent_version_no=2, conversation_id=42)

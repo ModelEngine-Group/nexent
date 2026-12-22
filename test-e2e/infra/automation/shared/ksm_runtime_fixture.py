@@ -18,11 +18,11 @@ from types import SimpleNamespace
 
 import uvicorn
 from fastapi import HTTPException, Request
-from runtime.thread_management import runtime_thread_manager
-from runtime.adapters.nexent.sandbox import get_runtime_sandbox_options, resolve_sandbox_config
+from runtime.execution.threads import runtime_thread_manager
+from runtime.adapters.nexent.sandbox import resolve_deployed_sandbox
 from runtime.api.application import app
-from runtime.sandbox_runtime import get_coordinator
-from runtime.sandbox_services import bind_runtime_sandbox
+from runtime.sandbox.ownership import get_coordinator
+from runtime.sandbox.dependencies import bind_runtime_sandbox
 from smolagents.models import ChatMessage, Model
 from smolagents.tools import Tool
 
@@ -139,9 +139,7 @@ def prepare_run(owned):
                                 kind='DEBUG', cancel=scope.cancel)
     owned['lease'] = lease
     coordinator.activate(lease)
-    options = get_runtime_sandbox_options()
-    config = resolve_sandbox_config(None, None, workspace_mode='bind',
-        container_workspace_root='/mnt/nexent/workdir', failure_policy='error', **options)
+    config = resolve_deployed_sandbox(None)
     config.auto_sync_outputs = False
     bind_runtime_sandbox(config, execution_run_id=run_id)
     workspace = config.workspace_access.prepare_run('fixture-tenant', 'fixture-user', run_id)
@@ -506,7 +504,7 @@ def probe_core(owned):
 
 def probe_multiruntime(_owned):
     from infrastructure.redis.agent_events import START, RunJournal
-    from runtime.sandbox_coordination import SandboxRunBusy
+    from runtime.sandbox.coordination import SandboxRunBusy
 
     coordinator = get_coordinator()
     tenant, user, conversation = 'fixture-tenant', 'fixture-user', 1
@@ -617,14 +615,14 @@ async def controlled_core(request: Request, scenario: str):
 
 if __name__ == '__main__':
     from infrastructure.system_configuration import runtime as configuration_runtime
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
     from runtime.api import application as runtime_application
-    from runtime import recovery as execution_recovery
+    from runtime.execution import recovery as execution_recovery
 
     async def load_fixture_configuration():
         return dict(DEFAULT_CATALOG.defaults)
 
-    # These probes use a controlled model and no business database. Keep the
+    # These probes use a controlled model and a disposable database. Keep the
     # Runtime lifespan and Redis/PVC owner recovery in the real application.
     configuration_runtime._process_runtime = configuration_runtime.SystemConfigurationRuntime(
         loader=load_fixture_configuration,

@@ -140,6 +140,23 @@ class OwnedStack:
         )
         assert migration.wait(timeout=45)["StatusCode"] == 0, migration.logs(tail=35).decode(errors="replace")
 
+        # Replay the legacy configuration CHECK with an existing policy object.
+        # Use a retired row so the live policy still starts at version zero.
+        psql = ["psql", "-U", "root", "-d", "nexent", "-Atc"]
+        checked_exec(self.db, psql + [
+            "INSERT INTO nexent.sys_configuration_t "
+            "(configuration_key, configuration_value, created_by, updated_by, delete_flag) "
+            """VALUES ('SANDBOX_NETWORK_ALLOWLIST', '{"version":7,"rules":[]}', 'upgrade', 'upgrade', 'Y'); """
+            "UPDATE nexent.schema_migrations SET checksum='previous' "
+            "WHERE migration_id='v2.9.0_merged_migrations.sql'"
+        ])
+        migration.start()
+        assert migration.wait(timeout=45)["StatusCode"] == 0, migration.logs(tail=35).decode(errors="replace")
+        assert checked_exec(self.db, psql + [
+            "SELECT configuration_value->>'version' FROM nexent.sys_configuration_t "
+            "WHERE configuration_key='SANDBOX_NETWORK_ALLOWLIST' AND created_by='upgrade'"
+        ]) == "7"
+
         audit_folder = self.folder / "target"
         audit_folder.mkdir()
         self.audit = audit_folder / "requests"

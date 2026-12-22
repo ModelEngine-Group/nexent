@@ -52,6 +52,11 @@ def test_proxy_options_use_runtime_endpoint_and_preserve_non_proxy_environment(r
         assert options["environment"][key] == "http://172.20.0.2:19091"
     assert set(options["cap_drop"]) == {"NET_RAW", "NET_ADMIN"}
     env = sandbox_proxy_environment("2001:db8::1")
+    forwarded = env["KG_ENV_PROCESS_WHITELIST"].split(",")
+    assert set(forwarded) == {
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    }
     assert env["https_proxy"] == "http://[2001:db8::1]:19091"
     assert env["NO_PROXY"] == env["no_proxy"] == "127.0.0.1,localhost,::1,2001:db8::1,nexent-runtime"
 

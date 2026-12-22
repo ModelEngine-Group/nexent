@@ -231,8 +231,8 @@ def test_skill_binding_failure_does_not_acquire_any_resources(factory_execution,
     assert e.factory._sandbox_executors == []
     assert e.factory._sandbox_skill_runners == []
 
-    
-    
+
+
 @pytest.mark.parametrize("phase", ["acquire", "workspace"])
 def test_factory_cancellation_after_acquisition_releases_lease(factory_execution, phase):
     e = factory_execution

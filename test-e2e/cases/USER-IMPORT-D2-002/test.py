@@ -107,7 +107,7 @@ def test_import_rechecks_globally_unique_usernames(import_client):
 
     from infrastructure.rdb.client import get_db_session
     from management.db.identity.account import get_account_by_email
-    from management.db.identity.models import UserTenant
+    from infrastructure.rdb.account_record import UserTenant
 
     client, _ = import_client
     _, admin = create_user(client, "names-admin", "ADMIN")
@@ -156,7 +156,7 @@ def test_workbook_group_names_with_commas_require_explicit_resolution(import_cli
     from infrastructure.rdb.client import get_db_session
     from management.db.identity.account import get_account_by_email
     from management.db.identity.group import query_group_ids_by_user_in_tenant
-    from management.db.identity.models import TenantGroupInfo
+    from infrastructure.rdb.account_record import TenantGroupInfo
     from user_import_http import TENANT
 
     client, _ = import_client

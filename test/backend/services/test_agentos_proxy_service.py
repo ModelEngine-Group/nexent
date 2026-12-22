@@ -7,11 +7,12 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from contracts.agentos import AgentOperation, PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
+from agentos.protocol import AgentOperation, PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal, verify_call
-from management.services.agent import runtime_client as proxy
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import verify_call
+from management.services.agent.runtime import client as proxy
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 
 
@@ -22,7 +23,7 @@ def agentos_key(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_prepared_northbound_turn(monkeypatch):
-    from management.services.agent import prepared_turn
+    from management.services.agent.prepared import turn as prepared_turn
 
     monkeypatch.setattr(prepared_turn, "find_pending_turn", AsyncMock(return_value=None))
 
@@ -171,6 +172,126 @@ async def test_forward_agent_run_streams_body_and_closes_resources(monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_forward_agent_run_maps_timeout(monkeypatch):
+    async def handler(request: httpx.Request):
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(proxy, "create_httpx_client", lambda **_: client)
+
+    with pytest.raises(RuntimeServiceTimeoutError):
+        await proxy.forward_creator_run(
+            stream_payload(query="hello"),
+            user_id="user-a",
+            tenant_id="tenant-a",
+        )
+    assert client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_forward_agent_run_maps_request_error(monkeypatch):
+    async def handler(request: httpx.Request):
+        raise httpx.ConnectError("connection failed", request=request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(proxy, "create_httpx_client", lambda **_: client)
+
+    with pytest.raises(RuntimeServiceUnavailableError, match="unavailable"):
+        await proxy.forward_creator_run(
+            stream_payload(query="hello"),
+            user_id="user-a",
+            tenant_id="tenant-a",
+        )
+    assert client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_forward_agent_run_closes_client_on_unexpected_error(monkeypatch):
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: None))
+    monkeypatch.setattr(proxy, "create_httpx_client", lambda **_: client)
+
+    async def raise_unexpected(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(client, "send", raise_unexpected)
+
+    with pytest.raises(RuntimeError, match="unexpected"):
+        await proxy.forward_creator_run(
+            stream_payload(query="hello"),
+            user_id="user-a",
+            tenant_id="tenant-a",
+        )
+    assert client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_forward_agent_run_preserves_upstream_error(monkeypatch):
+    async def handler(request: httpx.Request):
+        return httpx.Response(
+            422,
+            headers={"content-type": "application/json"},
+            stream=TrackingStream([b'{"message":"invalid"}']),
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(proxy, "create_httpx_client", lambda **_: client)
+
+    response = await proxy.forward_creator_run(
+        stream_payload(query="hello"),
+        user_id="user-a",
+        tenant_id="tenant-a",
+    )
+    chunks = [chunk async for chunk in response.body_iterator]
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/json"
+    assert b"".join(chunks) == b'{"message":"invalid"}'
+    assert client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_forward_agent_run_closes_upstream_when_consumer_stops(monkeypatch):
+    stream = TrackingStream([b"data: one\n\n", b"data: two\n\n"])
+
+    async def handler(request: httpx.Request):
+        return httpx.Response(200, stream=stream)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(proxy, "create_httpx_client", lambda **_: client)
+
+    response = await proxy.forward_creator_run(
+        stream_payload(query="hello"),
+        user_id="user-a",
+        tenant_id="tenant-a",
+    )
+    iterator = response.body_iterator
+    assert await anext(iterator) == b"data: one\n\n"
+    await iterator.aclose()
+
+    assert stream.closed is True
+    assert client.is_closed is True
+
+
+@pytest.mark.asyncio
+async def test_agentos_stream_can_be_closed_before_reading(monkeypatch):
+    from agentos.protocol import AgentResume
+
+    stream = TrackingStream([b"data: one\n\n"])
+
+    async def handler(_request):
+        return httpx.Response(410, stream=stream)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(proxy, "create_httpx_client", lambda **_: client)
+    response = await proxy._agentos_client().resume(AgentResume(conversation_id=42, run_id="a" * 32), "user-a", "tenant-a")
+    assert not stream.closed and not client.is_closed
+
+    await response.background()
+
+    assert stream.closed and client.is_closed
+
+
+@pytest.mark.asyncio
 async def test_forward_agent_stop_returns_json(monkeypatch):
     captured = []
 
@@ -224,3 +345,60 @@ async def test_forward_agent_stop_preserves_upstream_error(monkeypatch, no_activ
     assert exc_info.value.content == b'{"message":"forbidden"}'
     assert exc_info.value.headers["content-type"] == "application/json"
     assert "connection" not in exc_info.value.headers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("transport_error", "expected_error"),
+    [
+        (httpx.ReadTimeout("timed out"), RuntimeServiceTimeoutError),
+        (httpx.ConnectError("connection failed"), RuntimeServiceUnavailableError),
+    ],
+)
+async def test_forward_agent_stop_maps_transport_errors(
+    monkeypatch,
+    transport_error,
+    expected_error,
+    no_active_northbound_run,
+):
+    async def handler(request: httpx.Request):
+        transport_error.request = request
+        raise transport_error
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        proxy,
+        "create_httpx_client",
+        lambda **_: httpx.AsyncClient(transport=transport),
+    )
+
+    with pytest.raises(expected_error):
+        await proxy.forward_agent_stop(123, "user-a", "tenant-a")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response_kwargs", "expected_message"),
+    [
+        ({"content": b"not-json"}, "not valid JSON"),
+        ({"json": ["not", "an", "object"]}, "not a JSON object"),
+    ],
+)
+async def test_forward_agent_stop_rejects_invalid_success_payload(
+    monkeypatch,
+    response_kwargs,
+    expected_message,
+    no_active_northbound_run,
+):
+    async def handler(request: httpx.Request):
+        return httpx.Response(200, **response_kwargs)
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        proxy,
+        "create_httpx_client",
+        lambda **_: httpx.AsyncClient(transport=transport),
+    )
+
+    with pytest.raises(RuntimeServiceUnavailableError, match=expected_message):
+        await proxy.forward_agent_stop(123, "user-a", "tenant-a")

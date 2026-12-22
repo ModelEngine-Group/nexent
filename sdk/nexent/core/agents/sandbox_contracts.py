@@ -20,9 +20,13 @@ def sandbox_proxy_environment(runtime_ip: str) -> dict[str, str]:
     host = f"[{address}]" if address.version == 6 else str(address)
     endpoint = f"http://{host}:{SANDBOX_PROXY_PORT}"
     no_proxy = f"127.0.0.1,localhost,::1,{address},nexent-runtime"
-    return {name: no_proxy if name.lower() == "no_proxy" else endpoint for name in (
+    env = {name: no_proxy if name.lower() == "no_proxy" else endpoint for name in (
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy",
     )}
+    # Task kernels submit their own env. Kernel Gateway then inherits only PATH
+    # and these deployment-owned proxy variables, never the full server env.
+    env["KG_ENV_PROCESS_WHITELIST"] = ",".join(env)
+    return env
 
 
 class SandboxProxyBinding(Protocol):

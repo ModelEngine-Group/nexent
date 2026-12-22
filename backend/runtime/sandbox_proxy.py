@@ -11,7 +11,7 @@ from time import monotonic
 
 import h11
 
-from contracts.configuration import SandboxAllowlist
+from contracts.system.configuration import SandboxAllowlist
 from infrastructure.system_configuration.sandbox_proxy_status import PolicySuperseded
 from runtime.sandbox_proxy_audit import ConnectionAudit, ProxyAudit, event
 from runtime.sandbox_proxy_dns import DomainPins

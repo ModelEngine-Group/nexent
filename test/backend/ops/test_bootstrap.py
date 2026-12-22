@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi.testclient import TestClient
 
-from ops import lifespan
+from ops.lifecycle import lifespan
 from ops.api.application import create_app
-from ops.lifespan import ops_lifespan
-from backend.http import ops_service
+from ops.lifecycle.lifespan import ops_lifespan
+from ops import launcher as ops_service
 
 BACKEND = Path(__file__).resolve().parents[3] / 'backend'
 
@@ -86,7 +86,7 @@ async def test_trajectory_and_monitoring_share_ops_readiness(monkeypatch):
     monkeypatch.setattr(lifespan.config, "OPS_MONITORING_ENABLED", True)
     monkeypatch.setattr(lifespan, "create_thread_manager", lambda: manager)
     monkeypatch.setattr(lifespan, "create_trajectory_workers", lambda: workers)
-    monkeypatch.setattr("ops.monitoring.runtime.ops_monitoring_lifespan", monitoring)
+    monkeypatch.setattr("ops.services.monitoring.lifespan.ops_monitoring_lifespan", monitoring)
     dispose = Mock()
     monkeypatch.setattr(lifespan.configuration_database, "dispose", dispose)
 
@@ -103,10 +103,10 @@ async def test_trajectory_and_monitoring_share_ops_readiness(monkeypatch):
 
 
 def test_launcher_uses_operations_settings(mocker):
-    run = mocker.patch('backend.http.ops_service.uvicorn.run')
-    mocker.patch('backend.http.ops_service.OPS_PORT', 12345)
+    run = mocker.patch('ops.launcher.uvicorn.run')
+    mocker.patch('ops.launcher.OPS_PORT', 12345)
     config = {'version': 1}
-    build_config = mocker.patch('backend.http.ops_service.get_uvicorn_logging_config', return_value=config)
+    build_config = mocker.patch('ops.launcher.get_uvicorn_logging_config', return_value=config)
     ops_service.main()
     build_config.assert_called_once_with(categories=['ops'])
     run.assert_called_once_with(ops_service.app, host='0.0.0.0', port=12345, log_config=config)
@@ -157,8 +157,8 @@ def test_invalid_configuration_fails_with_setting_name(overrides, setting):
 def test_operations_import_does_not_initialize_business_monitoring():
     result = subprocess.run(
         [sys.executable, "-c", "import sys; import ops.api.application; "
-         "assert 'infrastructure.trace.bootstrap' not in sys.modules; "
-         "assert 'backend.http.server.app_factory' not in sys.modules"],
+         "assert 'web.server.monitoring.bootstrap' not in sys.modules; "
+         "assert 'web.server.app_factory' not in sys.modules"],
         cwd=BACKEND, capture_output=True, text=True, timeout=30,
         env={**os.environ, "PYTHONPATH": os.pathsep.join([
             str(BACKEND.parent), os.environ.get("PYTHONPATH", ""),

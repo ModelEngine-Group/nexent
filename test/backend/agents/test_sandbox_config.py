@@ -133,7 +133,7 @@ def test_restricted_deployment_policy_reaches_runtime_unchanged(monkeypatch):
     from contracts.constants import environment
     from runtime.adapters.nexent.sandbox import resolve_deployed_sandbox
 
-    from infrastructure.sandbox_deployment import default_sandbox_policy
+    from runtime.sandbox.deployment import default_sandbox_policy
 
     monkeypatch.setattr(environment, 'NEXENT_SANDBOX_PROVIDER', 'docker')
     monkeypatch.setattr(environment, 'NEXENT_SANDBOX_DEFAULT_LEVEL', 'docker')

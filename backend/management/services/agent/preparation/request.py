@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve request configuration without loading the legacy execution facade."""
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 
 
 def apply_workbench_runtime_plan(
@@ -9,10 +9,8 @@ def apply_workbench_runtime_plan(
 ) -> None:
     """Attach a validated Workbench plan to one in-memory run request."""
     from management.services.knowledge_base.scope import snapshot_runtime_knowledge_tree
-    from management.services.agent.workbench import (
-        attach_runtime_knowledge_tree,
-        runtime_skill_snapshot,
-    )
+    from management.services.agent.workbench import attach_runtime_knowledge_tree
+    from permission.authorization.workbench_plan import runtime_skill_snapshot
 
     knowledge_tree = snapshot_runtime_knowledge_tree(
         int(resolved_plan.root.identity.agent_id),

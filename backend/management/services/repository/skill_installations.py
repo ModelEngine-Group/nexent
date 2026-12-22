@@ -6,11 +6,11 @@ from sqlalchemy import and_, or_, select
 
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.group import query_group_ids_by_user
-from management.db.skill.models import SkillInfo, SkillInstance
+from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from contracts.errors.exceptions import ForbiddenError
 from management.services.skill.permission import _can_edit_skill
-from management.services.skill.permission import can_view_skill, resolve_skill_permission
-from management.utils.serialization import convert_string_to_list
+from permission.authorization.workbench_skills import can_view_skill, resolve_skill_permission
+from infrastructure.rdb.serialization import convert_string_to_list
 
 
 def installation_states(
@@ -58,7 +58,7 @@ def get_installation_states(
 
 
 def uninstall_repository_copy(repository_id: int | None, skill_id: int, tenant_id: str, user_id: str) -> None:
-    from management.db.repository_transactions import repository_unit_of_work
+    from management.db.repository.transactions import repository_unit_of_work
     from management.services.skill.service import SkillService
 
     with repository_unit_of_work() as session:

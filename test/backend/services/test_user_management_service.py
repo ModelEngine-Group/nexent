@@ -6,17 +6,17 @@ from unittest.mock import patch, MagicMock
 from contracts.errors.exceptions import NoInviteCodeException, IncorrectInviteCodeException, UnauthorizedError
 from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID
 ASSET_OWNER_RESOURCES_ROUTE = "/asset-owner-resources"
-from management.services.permission.identity.authentication import (
+from management.services.identity.authentication import (
     get_provider_username, verify_invite_code, get_user_info,
     format_role_permissions, create_token, list_tokens_by_user, delete_token,
 )
 
-from management.services.permission.identity.session import get_session_by_authorization
+from permission.authentication.session import get_session_by_authorization
 
 class TestGetProviderUsername(unittest.TestCase):
     """Test provider username lookup for linked OAuth accounts."""
 
-    @patch('management.services.permission.identity.authentication.list_oauth_accounts_by_user_id')
+    @patch('management.services.identity.authentication.list_oauth_accounts_by_user_id')
     def test_returns_trimmed_username_for_matching_provider(self, mock_list_accounts):
         """Return the stored username after trimming surrounding whitespace."""
         mock_list_accounts.return_value = [
@@ -29,7 +29,7 @@ class TestGetProviderUsername(unittest.TestCase):
         self.assertEqual(result, "CAS User")
         mock_list_accounts.assert_called_once_with("user123")
 
-    @patch('management.services.permission.identity.authentication.list_oauth_accounts_by_user_id')
+    @patch('management.services.identity.authentication.list_oauth_accounts_by_user_id')
     def test_returns_none_when_username_is_missing_or_provider_does_not_match(self, mock_list_accounts):
         """Return None when no linked account has a non-empty matching username."""
         mock_list_accounts.return_value = [
@@ -41,7 +41,7 @@ class TestGetProviderUsername(unittest.TestCase):
 
         self.assertIsNone(result)
 
-    @patch('management.services.permission.identity.authentication.list_oauth_accounts_by_user_id')
+    @patch('management.services.identity.authentication.list_oauth_accounts_by_user_id')
     def test_returns_none_when_accounts_cannot_be_loaded(self, mock_list_accounts):
         """Return None when the linked account lookup fails."""
         mock_list_accounts.side_effect = RuntimeError("database unavailable")
@@ -55,13 +55,13 @@ class TestGetProviderUsername(unittest.TestCase):
 class TestVerifyInviteCode(unittest.IsolatedAsyncioTestCase):
     """Test verify_invite_code"""
 
-    @patch('management.services.permission.identity.authentication.INVITE_CODE', 'correct-code')
+    @patch('management.services.identity.authentication.INVITE_CODE', 'correct-code')
     async def test_verify_invite_code_success(self):
         """Test successful invite code verification"""
         # Should not raise exception
         await verify_invite_code('correct-code')
 
-    @patch('management.services.permission.identity.authentication.INVITE_CODE', None)
+    @patch('management.services.identity.authentication.INVITE_CODE', None)
     async def test_verify_invite_code_no_system_code(self):
         """Test when system has no invite code configured"""
         with self.assertRaises(NoInviteCodeException) as context:
@@ -69,7 +69,7 @@ class TestVerifyInviteCode(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("The system has not configured the admin invite code", str(context.exception))
 
-    @patch('management.services.permission.identity.authentication.INVITE_CODE', 'correct-code')
+    @patch('management.services.identity.authentication.INVITE_CODE', 'correct-code')
     async def test_verify_invite_code_no_user_code(self):
         """Test when user provides no invite code"""
         with self.assertRaises(IncorrectInviteCodeException) as context:
@@ -77,7 +77,7 @@ class TestVerifyInviteCode(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("Please enter the invite code", str(context.exception))
 
-    @patch('management.services.permission.identity.authentication.INVITE_CODE', 'correct-code')
+    @patch('management.services.identity.authentication.INVITE_CODE', 'correct-code')
     async def test_verify_invite_code_wrong_code(self):
         """Test when user provides wrong invite code"""
         with self.assertRaises(IncorrectInviteCodeException) as context:
@@ -89,7 +89,7 @@ class TestVerifyInviteCode(unittest.IsolatedAsyncioTestCase):
 class TestGetSessionByAuthorization(unittest.IsolatedAsyncioTestCase):
     """Test get_session_by_authorization"""
 
-    @patch('management.services.permission.identity.session.validate_token')
+    @patch('permission.authentication.session.validate_token')
     async def test_get_session_success(self, mock_validate_token):
         """Test successful session retrieval"""
         mock_user = MagicMock()
@@ -109,7 +109,7 @@ class TestGetSessionByAuthorization(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(result, expected)
 
-    @patch('management.services.permission.identity.session.validate_token')
+    @patch('permission.authentication.session.validate_token')
     async def test_get_session_default_role(self, mock_validate_token):
         """Test session retrieval with default role"""
         mock_user = MagicMock()
@@ -122,7 +122,7 @@ class TestGetSessionByAuthorization(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["user"]["role"], "user")
 
-    @patch('management.services.permission.identity.session.validate_token')
+    @patch('permission.authentication.session.validate_token')
     async def test_get_session_invalid_token(self, mock_validate_token):
         """Test session retrieval with invalid token"""
         mock_validate_token.return_value = (False, None)
@@ -250,10 +250,10 @@ class TestFormatRolePermissions(unittest.TestCase):
 class TestCreateToken(unittest.IsolatedAsyncioTestCase):
     """Tests for create_token function in user_management_service."""
 
-    @patch('management.services.permission.identity.authentication.soft_delete_tokens_by_user')
-    @patch('management.services.permission.identity.authentication.get_db_session')
-    @patch('management.services.permission.identity.authentication.create_token_record')
-    @patch('management.services.permission.identity.authentication.generate_access_key')
+    @patch('management.services.identity.authentication.soft_delete_tokens_by_user')
+    @patch('management.services.identity.authentication.get_db_session')
+    @patch('management.services.identity.authentication.create_token_record')
+    @patch('management.services.identity.authentication.generate_access_key')
     def test_create_token_success(
         self,
         mock_generate_access_key,
@@ -262,7 +262,7 @@ class TestCreateToken(unittest.IsolatedAsyncioTestCase):
         mock_soft_delete_tokens,
     ):
         """Test successful token creation."""
-        from management.services.permission.identity import authentication as ums
+        from management.services.identity import authentication as ums
 
         mock_generate_access_key.return_value = "nexent-abc123"
         mock_create_token_record.return_value = {
@@ -274,7 +274,7 @@ class TestCreateToken(unittest.IsolatedAsyncioTestCase):
         # This module replaces database.token_db with a MagicMock, so the mask
         # helper is stubbed to assert the display value is derived, not guessed.
         with patch(
-            'management.services.permission.identity.authentication.mask_access_key',
+            'management.services.identity.authentication.mask_access_key',
             side_effect=lambda key: f"masked:{key}",
         ):
             result = ums.create_token("user-123")
@@ -296,12 +296,12 @@ class TestCreateToken(unittest.IsolatedAsyncioTestCase):
 class TestListTokensByUser(unittest.IsolatedAsyncioTestCase):
     """Tests for list_tokens_by_user function in user_management_service."""
 
-    @patch('management.services.permission.identity.authentication.mask_access_key',
+    @patch('management.services.identity.authentication.mask_access_key',
             side_effect=lambda key: f"masked:{key}")
-    @patch('management.services.permission.identity.authentication.list_tokens_by_user_record')
+    @patch('management.services.identity.authentication.list_tokens_by_user_record')
     def test_list_tokens_by_user_success(self, mock_list_tokens, mock_mask_access_key):
         """Test successful token listing."""
-        from management.services.permission.identity import authentication as ums
+        from management.services.identity import authentication as ums
 
         mock_list_tokens.return_value = [
             {"token_id": 1, "access_key": "nexent-key1", "user_id": "user-123"},
@@ -323,13 +323,65 @@ class TestListTokensByUser(unittest.IsolatedAsyncioTestCase):
         # The record layer masks by default, so the opt-out is part of the contract.
         mock_list_tokens.assert_called_once_with("user-123", mask=False)
 
+    @patch('management.services.identity.authentication.mask_access_key',
+            side_effect=lambda key: f"masked:{key}")
+    @patch('management.services.identity.authentication.list_tokens_by_user_record')
+    def test_list_tokens_by_user_admin_receives_complete_key(self, mock_list_tokens, mock_mask_access_key):
+        from management.services.identity import authentication as ums
+
+        stored_key = "nexent-7593775c8d8798ae7565495b"
+        mock_list_tokens.return_value = [
+            {"token_id": 1, "access_key": stored_key, "user_id": "user-123"}
+        ]
+
+        result = ums.list_tokens_by_user("user-123", "ADMIN")
+
+        assert result[0]["access_key"] == stored_key
+        # Only the display value stays masked for a copy-capable role.
+        assert result[0]["masked_access_key"] == f"masked:{stored_key}"
+        assert result[0]["can_copy"] is True
+        mock_mask_access_key.assert_called_once_with(stored_key)
+        # Regression guard for the reported defect: administrators could copy a
+        # masked key ("nexent****11bb") because the record layer was never asked
+        # for the stored value.
+        mock_list_tokens.assert_called_once_with("user-123", mask=False)
+
+    @patch('management.services.identity.authentication.mask_access_key',
+            side_effect=lambda key: f"masked:{key}")
+    @patch('management.services.identity.authentication.list_tokens_by_user_record')
+    def test_list_tokens_by_user_dev_masks_middle(self, mock_list_tokens, mock_mask_access_key):
+        from management.services.identity import authentication as ums
+
+        mock_list_tokens.return_value = [
+            {"token_id": 1, "access_key": "nexent-1234567890abcdef", "user_id": "user-123"}
+        ]
+
+        result = ums.list_tokens_by_user("user-123", "DEV")
+
+        assert result[0]["access_key"] == "masked:nexent-1234567890abcdef"
+        assert result[0]["masked_access_key"] == "masked:nexent-1234567890abcdef"
+        assert result[0]["can_copy"] is False
+        mock_mask_access_key.assert_called_once_with("nexent-1234567890abcdef")
+
+    @patch('management.services.identity.authentication.list_tokens_by_user_record')
+    def test_list_tokens_by_user_empty(self, mock_list_tokens):
+        """Test listing tokens when user has none."""
+        from management.services.identity import authentication as ums
+
+        mock_list_tokens.return_value = []
+
+        result = ums.list_tokens_by_user("user-no-tokens", "USER")
+
+        assert result == []
+
+
 class TestDeleteToken(unittest.IsolatedAsyncioTestCase):
     """Tests for delete_token function in user_management_service."""
 
-    @patch('management.services.permission.identity.authentication.delete_token_record')
+    @patch('management.services.identity.authentication.delete_token_record')
     def test_delete_token_success(self, mock_delete_token):
         """Test successful token deletion."""
-        from management.services.permission.identity import authentication as ums
+        from management.services.identity import authentication as ums
 
         mock_delete_token.return_value = True
 
@@ -338,12 +390,24 @@ class TestDeleteToken(unittest.IsolatedAsyncioTestCase):
         assert result is True
         mock_delete_token.assert_called_once_with(1, "user-123")
 
+    @patch('management.services.identity.authentication.delete_token_record')
+    def test_delete_token_not_found(self, mock_delete_token):
+        """Test deleting non-existent token."""
+        from management.services.identity import authentication as ums
+
+        mock_delete_token.return_value = False
+
+        result = ums.delete_token(999, "user-123")
+
+        assert result is False
+
+
 class TestGetUserInfo(unittest.IsolatedAsyncioTestCase):
-    @patch('management.services.permission.identity.authentication.as_dict')
-    @patch('management.services.permission.identity.authentication.format_role_permissions')
-    @patch('management.services.permission.identity.authentication.get_db_session')
-    @patch('management.services.permission.identity.authentication.get_user_tenant_by_user_id')
-    @patch('management.services.permission.identity.authentication.query_group_ids_by_user')
+    @patch('management.services.identity.authentication.as_dict')
+    @patch('management.services.identity.authentication.format_role_permissions')
+    @patch('management.services.identity.authentication.get_db_session')
+    @patch('management.services.identity.authentication.get_user_tenant_by_user_id')
+    @patch('management.services.identity.authentication.query_group_ids_by_user')
     async def test_get_user_info_success(self, mock_query_group_ids, mock_get_user_tenant, mock_get_db_session, mock_format_permissions, mock_as_dict):
         """Test getting user information successfully"""
         # Setup mocks
@@ -399,8 +463,8 @@ class TestGetUserInfo(unittest.IsolatedAsyncioTestCase):
         ])
 
 
-    @patch('management.services.permission.identity.authentication.get_user_tenant_by_user_id')
-    @patch('management.services.permission.identity.authentication.query_group_ids_by_user')
+    @patch('management.services.identity.authentication.get_user_tenant_by_user_id')
+    @patch('management.services.identity.authentication.query_group_ids_by_user')
     async def test_get_user_info_exception_handling(self, mock_query_group_ids, mock_get_user_tenant):
         """Test get_user_info handles exceptions gracefully"""
         # Setup mocks to raise exception
@@ -415,14 +479,14 @@ class TestGetUserInfo(unittest.IsolatedAsyncioTestCase):
 
 class TestAssetOwnerUserManagementtest_format_role_permissions_excludes_asset_owner_route_when_disabled(unittest.IsolatedAsyncioTestCase):
     @patch("management.services.permission.asset_owner.ENABLE_ASSET_OWNER_ROLE", False)
-    @patch("management.services.permission.identity.authentication.filter_accessible_routes_for_asset_owner_feature")
+    @patch("management.services.identity.authentication.filter_accessible_routes_for_asset_owner_feature")
     def test_format_role_permissions_excludes_asset_owner_route_when_disabled(
         self, mock_filter_routes,
     ):
         import management.services.permission.asset_owner as aov
 
         mock_filter_routes.side_effect = aov.filter_accessible_routes_for_asset_owner_feature
-        from management.services.permission.identity.authentication import format_role_permissions
+        from management.services.identity.authentication import format_role_permissions
 
         permissions = [
             {
@@ -442,16 +506,16 @@ class TestAssetOwnerUserManagementtest_format_role_permissions_excludes_asset_ow
 
 
 class TestAssetOwnerUserManagementtest_get_user_info_resolves_asset_owner_virtual_tenant(unittest.IsolatedAsyncioTestCase):
-    @patch("management.services.permission.identity.authentication.query_group_ids_by_user")
-    @patch("management.services.permission.identity.authentication.get_user_tenant_by_user_id")
-    @patch("management.services.permission.identity.authentication.get_db_session")
+    @patch("management.services.identity.authentication.query_group_ids_by_user")
+    @patch("management.services.identity.authentication.get_user_tenant_by_user_id")
+    @patch("management.services.identity.authentication.get_db_session")
     async def test_get_user_info_resolves_asset_owner_virtual_tenant(
         self,
         mock_get_db_session,
         mock_get_user_tenant,
         mock_query_groups,
     ):
-        from management.services.permission.identity.authentication import get_user_info
+        from management.services.identity.authentication import get_user_info
 
         mock_get_user_tenant.return_value = {
             "user_id": "ao-user",

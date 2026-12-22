@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.configuration import SandboxAllowlist, SandboxAllowlistRule
+from contracts.system.configuration import SandboxAllowlist, SandboxAllowlistRule
 from runtime import sandbox_proxy_process as process
 
 

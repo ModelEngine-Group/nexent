@@ -17,7 +17,7 @@ def test_import_updates_existing_roles_and_groups_without_changing_passwords(imp
     from infrastructure.rdb.client import get_db_session
     from management.db.identity.account import get_account, get_account_by_email
     from management.db.identity.group import add_user_to_group, query_group_ids_by_user_in_tenant
-    from management.db.identity.models import TenantGroupInfo
+    from infrastructure.rdb.account_record import TenantGroupInfo
     from management.utils.account_passwords import verify_password
 
     client, _ = import_client
@@ -67,7 +67,7 @@ def test_import_updates_existing_roles_and_groups_without_changing_passwords(imp
 
 
 def test_close_and_timeout_remove_results(import_client, monkeypatch):
-    from management.services.permission.identity import user_import_cache
+    from management.services.identity import user_import_cache
 
     client, cache = import_client
     _, admin = create_user(client, "expire-import", "ADMIN")
@@ -92,7 +92,7 @@ def test_full_group_swap_uses_final_memberships(import_client, monkeypatch, orde
     from infrastructure.rdb.client import get_db_session
     from management.db.identity import group
     from management.db.identity.account import get_account_by_email
-    from management.db.identity.models import TenantGroupInfo
+    from infrastructure.rdb.account_record import TenantGroupInfo
 
     client, _ = import_client
     _, admin = create_user(client, "swap-admin", "ADMIN")
@@ -130,9 +130,9 @@ def test_tenant_lock_stale_preview_last_admin_and_rollback(import_client, monkey
 
     from infrastructure.rdb.client import get_db_session
     from management.db.identity.account import get_account, get_account_by_email
-    from management.db.identity.models import TenantGroupInfo
-    from management.services.permission.identity import user_import
-    from management.services.permission.identity.managed_deletion import bulk_user_operation
+    from infrastructure.rdb.account_record import TenantGroupInfo
+    from management.services.identity import user_import
+    from management.services.identity.managed_deletion import bulk_user_operation
 
     client, _ = import_client
     admin_id, admin = create_user(client, "protected-admin", "ADMIN")

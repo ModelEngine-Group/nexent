@@ -321,7 +321,7 @@ def test_new_pool_preserves_system_kernel(owned_pool, recovery_config, tmp_path,
                                         require_internal_docker_network=True, network_proxy=proxy)
                     fresh = sandbox.SandboxPoolManager()
                     try:
-                        with pytest.raises(sandbox.SandboxBackendUnavailableError, match="control network"):
+                        with pytest.raises(sandbox.SandboxBackendUnavailableError, match="network mode differs; container preserved"):
                             fresh.acquire_environment(protected, LOGGER)
                         assert not fresh._system_containers
                     finally:

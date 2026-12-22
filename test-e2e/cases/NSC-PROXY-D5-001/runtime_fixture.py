@@ -201,13 +201,13 @@ class OwnedDNS(asyncio.DatagramProtocol):
 
 
 async def run_runtime(name, control):
-    from contracts.configuration import SandboxAllowlistUpdate
+    from contracts.system.configuration import SandboxAllowlistUpdate
     from infrastructure.system_configuration.sandbox_proxy_status import PROXY_LEASE_SECONDS
     from nexent.core.agents.sandbox import execution as sandbox
     from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
-    from ops.services.system_configuration import read_sandbox_allowlist, save_sandbox_allowlist
+    from ops.services.system.configuration import read_sandbox_allowlist, save_sandbox_allowlist
     from runtime.adapters.nexent.sandbox import resolve_deployed_sandbox
-    from runtime.identity import PROCESS_EPOCH
+    from runtime.execution.identity import PROCESS_EPOCH
     from runtime.sandbox_proxy_lifecycle import start_sandbox_proxy, stop_sandbox_proxy
 
     logging.basicConfig()

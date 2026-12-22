@@ -11,14 +11,14 @@ from fastmcp.tools.tool import ToolResult
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, StrictBool
 
-from infrastructure.agent_tool_config import build_plan_tool_configs
+from nexent.core.agents.orchestration.builtin_tools import build_plan_tool_configs
 from infrastructure.planning_tool_context import PLAN_RECEIPT_KEY, bind_planning_context
-from tool_collection.mcp.plan_policy import plan_form, render_plan_review_text
+from tools.mcp.nl2agent.plan_policy import plan_form, render_plan_review_text
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError
 from nexent.core.utils.observer import ProcessType
 from runtime.agentos.plan_state import PlanningState
-from tool_collection.mcp.plan_tools import (
+from tools.mcp.nl2agent.plan_tools import (
     CreatePlanTool,
     PlanRegistrationRequired,
     UpdatePlanInput,
@@ -79,7 +79,7 @@ class PlanningRun(PlanningState):
         self._events.append({"type": kind.value, "content": deepcopy(content)})
 
     def _propose_plan(self, plan):
-        from tool_collection.mcp.plan_policy import build_plan
+        from tools.mcp.nl2agent.plan_policy import build_plan
 
         # Include inherited terminal facts in the existing confirmation byte budget.
         build_plan(
@@ -193,7 +193,7 @@ class PlanningRun(PlanningState):
     def classify_code_action(self, code):
         """Classify only the current model action, never historical user decisions."""
         from nexent.core.agents.contracts.host_actions import HostToolAction
-        from tool_collection.mcp.plan_policy import parse_plan_call, parse_plan_update_call
+        from tools.mcp.nl2agent.plan_policy import parse_plan_call, parse_plan_update_call
 
         creation = parse_plan_call(code)
         if creation is not None:
@@ -215,7 +215,7 @@ class PlanningRun(PlanningState):
     def validate_host_calls(self, calls, *, text_protocol, execution_tool, native_execution_tool):
         """Validate an exclusive current proposal before the runtime dispatches siblings."""
         from nexent.core.agents.contracts.host_actions import HostActionError
-        from tool_collection.mcp.plan_policy import build_plan, build_plan_revision
+        from tools.mcp.nl2agent.plan_policy import build_plan, build_plan_revision
 
         handled = False
         for name, arguments in calls:

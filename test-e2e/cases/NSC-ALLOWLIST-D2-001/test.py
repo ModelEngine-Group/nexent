@@ -6,10 +6,10 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from management.services.permission.identity.session import authenticate
+from permission.authentication.session import authenticate
 from ops.api.application import create_app
-from ops.services.system_configuration import SandboxAllowlistConflict
-from permissions.models import CurrentUser
+from ops.services.system.configuration import SandboxAllowlistConflict
+from permission.authorization.models import CurrentUser
 
 PATH = "/system_configurations/sandbox_network_allowlist"
 
@@ -26,10 +26,12 @@ def test_sandbox_allowlist_http_contract():
 
     grants = {"ops.configuration:read", "ops.configuration:update"}
     with (
+        patch("ops.lifecycle.lifespan.config.OPS_MONITORING_ENABLED", False),
+        patch("ops.lifecycle.lifespan.trajectory_enabled", return_value=False),
         TestClient(app) as client,
-        patch("permissions.operations.has_permission", side_effect=lambda roles, permission: permission in grants),
-        patch("ops.api.system_configurations.read_sandbox_allowlist", return_value=pending) as read,
-        patch("ops.api.system_configurations.save_sandbox_allowlist", return_value=pending) as save,
+        patch("permission.operations.scope.has_permission", side_effect=lambda roles, permission: permission in grants),
+        patch("ops.api.system.configuration.read_sandbox_allowlist", return_value=pending) as read,
+        patch("ops.api.system.configuration.save_sandbox_allowlist", return_value=pending) as save,
     ):
         app.dependency_overrides[authenticate] = lambda: user
         assert client.get(PATH).status_code == 403

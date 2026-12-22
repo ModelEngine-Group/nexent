@@ -16,7 +16,7 @@ import dns.asyncresolver
 import dns.exception
 import dns.rdatatype
 
-from contracts.configuration import SandboxAllowlist
+from contracts.system.configuration import SandboxAllowlist
 
 logger = logging.getLogger(__name__)
 RECHECK_SECONDS = 2.0

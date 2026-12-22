@@ -482,3 +482,103 @@ def test_cancel_during_session_kernel_creation_prevents_publication(docker_owner
             assert lease.connection is owner
             owner.cleanup.assert_not_called()
     owner.cleanup.assert_called_once()
+
+
+def test_verified_environment_rechecks_mapping_and_journals_kernel(docker_owner, tmp_path, mocker):
+    from pathlib import PurePosixPath
+
+    pool, config, owner, _, new_kernel = docker_owner
+    mapping = sandbox.SandboxWorkspace(tmp_path, PurePosixPath("/mnt/nexent/workdir/user") / ("a" * 32))
+    config.task_state, config.task_verifier, config.docker_references = Mock(), Mock(return_value=mapping), Mock()
+    policy = Mock(return_value=mapping)
+    mocker.patch.object(sandbox, "_wrap_executor", side_effect=lambda lease, *_: lease)
+    kernel = new_kernel.return_value
+    kernel.kernel_id = "owned"
+    owner.tls_client = Mock()
+    owner.tls_client.http.get.side_effect = [
+        Mock(status_code=200, json=lambda: {"id": "abandoned"}), Mock(status_code=404),
+    ]
+    owner.tls_client.http.delete.return_value.status_code = 204
+    with pool.acquire_environment(config, LOGGER, check_policy=policy) as lease:
+        config.task_state.pin_generation.assert_called_once_with(lease.generation)
+        generation, confirm = config.docker_references.reconcile.call_args.args
+        assert generation == lease.generation
+        assert confirm("kernel", "abandoned")
+        owner.tls_client.http.delete.assert_called_once_with("https://fixture/api/kernels/abandoned", timeout=5)
+        assert not confirm("exec", "")
+        assert pool._acquire_shared_docker_kernel(config, LOGGER, False, environment=lease) is kernel
+        config.docker_references.add.assert_called_once_with(generation, "kernel", "owned")
+        kernel._confine_task.assert_called_once_with(mapping)
+        assert kernel._task_state is config.task_state
+        config.task_verifier.return_value = replace(mapping, host_root=tmp_path / "other")
+        with pytest.raises(PermissionError, match="Conflicting"):
+            kernel._validate_task()
+        policy.return_value = None
+        with pytest.raises(PermissionError, match="changed"):
+            kernel._validate_task()
+        config.task_verifier.return_value = None
+        with pytest.raises(PermissionError, match="revoked"):
+            kernel._validate_task()
+    owner.cleanup.assert_not_called()
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_verified_python_excludes_writers_and_retains_unconfirmed_work(interrupted):
+    from nexent.core.agents.sandbox.run_state import SandboxRunState
+
+    kernel = object.__new__(sandbox._JupyterKernelLease)
+    state = SandboxRunState(SimpleNamespace(_retain_workspace=False))
+    kernel._task_state = state
+    kernel._validate_task = Mock()
+    kernel._execution_pending = interrupted
+
+    def run(code):
+        with pytest.raises(RuntimeError, match="busy"), state.reserve():
+            pytest.fail("Another reader entered during execution")
+        if interrupted:
+            raise ConnectionError("lost")
+        return code
+
+    kernel.run_code_raise_errors = run
+    if interrupted:
+        with pytest.raises(ConnectionError):
+            kernel("42")
+        assert state.root._retain_workspace
+    else:
+        assert kernel("42") == "42"
+        assert kernel._validate_task.call_count == 2
+        assert not state.root._retain_workspace
+
+
+def test_shared_kubernetes_executor_uses_verified_mount_and_network(tmp_path, mocker):
+    from pathlib import PurePosixPath
+
+    owner = sandbox.SandboxOwner("release", "namespace", "runtime", "uid", "10.0.0.1", "epoch")
+    profile = sandbox.SystemSandboxProfile("image", "claim", network_disabled=False)
+    mapping = sandbox.SandboxWorkspace(tmp_path, PurePosixPath("/mnt/nexent/workdir/user") / ("a" * 32))
+    config = sandbox.SandboxConfig(level=sandbox.SandboxLevel.KUBERNETES, scope=sandbox.SandboxScope.SYSTEM,
+                                   owner=owner, system_profile=profile, runtime_backend=Mock(), task_state=Mock(),
+                                   task_verifier=Mock(return_value=mapping), **profile.policy_defaults())
+    connection = config.runtime_backend.ensure_system.return_value
+    connection.assert_generation = Mock()
+    pool = sandbox.SandboxPoolManager()
+    mocker.patch.object(sandbox.SandboxPoolManager, "get_instance", return_value=pool)
+    mocker.patch.object(sandbox, "_wrap_executor", side_effect=lambda lease, *_: lease)
+    kernel = mocker.patch("nexent.core.agents.sandbox_kubernetes_lease.KubernetesKernelLease").return_value
+    assert sandbox.build_python_executor(config, LOGGER) is kernel
+    kernel._confine_task.assert_called_once_with(mapping)
+    assert kernel._task_network_enabled is True
+    assert kernel._task_state is config.task_state
+    config.task_state.pin_generation.assert_called_once_with(connection.generation)
+
+
+def test_missing_verified_workspace_never_publishes_kernel(docker_owner, mocker):
+    pool, config, owner, _, new_kernel = docker_owner
+    mocker.patch.object(sandbox.SandboxPoolManager, "get_instance", return_value=pool)
+    config.task_state, config.task_verifier = Mock(), Mock(return_value=None)
+    with pytest.raises(PermissionError, match="verification missing"):
+        sandbox.build_python_executor(config, LOGGER)
+    with pytest.raises(ValueError, match="verifier"):
+        sandbox.build_python_executor(replace(config, scope=sandbox.SandboxScope.SESSION), LOGGER)
+    new_kernel.assert_not_called()
+    owner.cleanup.assert_not_called()

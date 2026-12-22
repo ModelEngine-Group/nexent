@@ -5,7 +5,7 @@ import json
 
 import httpx
 
-from gateway.identity.protocol import IdentityError, sign_lookup
+from permission.identity.protocol import IdentityError, sign_lookup
 
 
 class IdentityUnavailable(RuntimeError):

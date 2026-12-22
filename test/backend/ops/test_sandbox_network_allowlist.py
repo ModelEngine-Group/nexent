@@ -6,14 +6,14 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
-from contracts.configuration import (
+from contracts.system.configuration import (
     SandboxAllowlist,
     SandboxAllowlistRule,
     SandboxAllowlistUpdate,
 )
 from infrastructure.system_configuration.sandbox_proxy_status import effective_proxy_policy
-from ops.services import system_configuration as service
-from ops.services.system_configuration import publish_configuration_change
+from ops.services.system import configuration as service
+from ops.services.system.configuration import publish_configuration_change
 from pydantic import ValidationError
 
 
@@ -157,7 +157,7 @@ def test_read_page_projects_only_selected_rules_and_same_version_receipt(store, 
 
 @pytest.mark.parametrize("action", ["add", "update", "delete", "clear"])
 def test_row_change_preserves_unseen_rules_and_notifies(store, action):
-    from contracts.configuration import SandboxAllowlistChange
+    from contracts.system.configuration import SandboxAllowlistChange
 
     expected = _policy().model_dump()["rules"]
     change = {"expected_version": 7, "action": action}
@@ -183,7 +183,7 @@ def test_row_change_preserves_unseen_rules_and_notifies(store, action):
 
 
 def test_change_conflict_duplicates_bounds_and_noop_do_not_write(store):
-    from contracts.configuration import SandboxAllowlistChange
+    from contracts.system.configuration import SandboxAllowlistChange
 
     def apply(**fields):
         return service.save_sandbox_allowlist(SandboxAllowlistChange(**fields), actor="su")
@@ -207,7 +207,7 @@ def test_change_conflict_duplicates_bounds_and_noop_do_not_write(store):
 def test_first_change_publishes_only_the_configuration_key_and_closes_client(store, mocker):
     import json
 
-    from contracts.configuration import SandboxAllowlistChange
+    from contracts.system.configuration import SandboxAllowlistChange
 
     service.repository.sandbox_allowlist_row.return_value = None
     store.publish.side_effect = publish_configuration_change

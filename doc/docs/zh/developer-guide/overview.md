@@ -107,7 +107,7 @@ flowchart LR
 
 - **目录**：`backend/`
 - **服务划分**：Gateway（`backend/gateway/`）、Management（`backend/management/`）、Runtime（`backend/runtime/`）与 Ops（`backend/ops/`），共享契约位于 `backend/contracts/`，技术适配位于 `backend/infrastructure/`
-- **接口层**：各服务的 `api/` 包负责请求解析、鉴权和 HTTP 错误映射；可运行的服务入口位于 `backend/http/`
+- **接口层**：各服务的 `api/` 包负责请求解析、鉴权和 HTTP 错误映射；各服务通过自身目录中的 `launcher.py` 启动
 - **服务层**：各服务的 `services/` 包负责编排业务逻辑并抛出领域异常
 - **配置入口**：环境变量统一在 `backend/contracts/constants/environment.py` 中读取，其他模块应从 `contracts.constants.environment` 导入配置
 - **详细信息**：查看 [后端概览](../backend/overview)

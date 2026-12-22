@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from contracts.errors.exceptions import ModelOutletConflictError
-from contracts.model import ModelOutletCreateRequest, ModelOutletValidationRequest
+from contracts.model.requests import ModelOutletCreateRequest, ModelOutletValidationRequest
 from nexent.core.model_service.contracts import AssistantMessage, ModelError, ModelEvent
 from nexent.core.model_service.service import ModelServiceError
 from management.services.model.profiles import build_outlet_draft, validate_model_outlet
@@ -62,6 +62,14 @@ def probe(monkeypatch, outlet_database):
     loader = Mock(return_value=(profile, "controlled-key", {}))
     monkeypatch.setattr(service, "_load_validation_outlet", loader)
 
+    from runtime.model.profile_probe import probe_model_profile
+
+    async def runtime_probe(profile, key, *, http_headers, user_id, tenant_id):
+        assert (user_id, tenant_id) == ("probe-owner", "tenant")
+        return await probe_model_profile(profile, key, http_headers=http_headers)
+
+    monkeypatch.setattr("management.services.model.probe.probe_model_profile", runtime_probe)
+
     async def run(_name, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
@@ -90,19 +98,7 @@ def probe(monkeypatch, outlet_database):
     monkeypatch.setattr(model_service.ModelService, "astream", stream)
     db, _ = outlet_database
     db.update_model_outlet_connectivity = Mock()
-    from contracts.agentos import ModelAdministrationOperation
-    from gateway.identity.context import identity_context
-    from management.clients.agentos import AgentOSClient
-    from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
-    from runtime.model.profile_probe import probe_model_profile
-
-    async def command(_client, operation, payload, user_id, tenant_id):
-        assert operation is ModelAdministrationOperation.PROFILE_PROBE
-        assert (user_id, tenant_id) == ("probe-owner", "tenant")
-        captured = ResolvedModelProfile.model_validate(payload.profile)
-        return await probe_model_profile(captured, payload.api_key, http_headers=payload.http_headers)
-
-    monkeypatch.setattr(AgentOSClient, "model_command", command)
+    from permission.identity.context import identity_context
     token = identity_context.set({"user_id": "probe-owner", "tenant_id": "tenant"})
     try:
         yield profile, loader, invoke, db.update_model_outlet_connectivity
@@ -173,7 +169,7 @@ async def test_cs03_disconnected_probe_never_overwrites_last_result(probe, disco
 
 
 def test_probe_and_agent_terminal_share_exact_bilingual_diagnostics():
-    from management.services.model.profiles import _probe_diagnostic
+    from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnostic
     from nexent.core.model_service.adapters.openai_chat import ModelAdapterError
     from nexent.core.model_service.compatibility.legacy_chat_model import LegacyChatModel
     from nexent.core.model_service.errors import normalize_model_error
@@ -195,7 +191,7 @@ def test_probe_and_agent_terminal_share_exact_bilingual_diagnostics():
 
 @pytest.mark.asyncio
 async def test_ecs01_edit_probe_checks_unsaved_patch_without_writing(probe):
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 
     profile, _, invoke, update = probe
     patch = ModelOutletPatchRequest(expected_revision=1, connection={"timeout_seconds": 17},
@@ -234,8 +230,8 @@ async def test_fd02_create_saves_draft_result_without_repeating_inference(probe,
 
 @pytest.mark.parametrize("patch,key", [({}, "old-key"), ({"api_key": None}, None), ({"api_key": "new-key"}, "new-key")])
 def test_ecs01_edit_credential_keep_clear_replace_share_the_same_merge(patch, key):
-    from contracts.model import ModelOutletPatchRequest
-    from management.services.model.profiles import _patch_credentials
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration import _patch_credentials
 
     request = ModelOutletPatchRequest(expected_revision=1, http_headers={"X-Gateway": None}, **patch)
     actual_key, headers = _patch_credentials(request, "old-key", {"x-gateway": "existing-secret"})
@@ -256,7 +252,7 @@ def test_ecs04_edit_checks_require_one_consistent_saved_revision(payload):
 
 @pytest.mark.parametrize("status", ["available", "unavailable", None])
 def test_fd04_draft_status_contract_accepts_only_completed_results(status):
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     assert ModelOutletPatchRequest(expected_revision=1, connect_status=status).connect_status == status
     assert ModelOutletCreateRequest(**draft_request().model_dump(), connect_status=status).connect_status == status
 
@@ -264,7 +260,7 @@ def test_fd04_draft_status_contract_accepts_only_completed_results(status):
 @pytest.mark.parametrize("field,value", [("connect_status", "detecting"), ("connect_status", "not_detected"),
                                         ("connect_status", True), ("check_receipt", "obsolete")])
 def test_fd04_draft_status_rejects_invalid_or_obsolete_fields(field, value):
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from pydantic import ValidationError
     for body, cls in [(dict(expected_revision=1), ModelOutletPatchRequest),
                       (draft_request().model_dump(), ModelOutletCreateRequest)]:

@@ -4,7 +4,7 @@
 
 import pytest
 
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb import conversation_projection as projection_store
 from test.backend.database.test_prepared_saved_user import database as database

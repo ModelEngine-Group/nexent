@@ -9,7 +9,7 @@ from unittest.mock import ANY, AsyncMock, Mock, call
 
 import pytest
 
-from contracts.configuration import SandboxAllowlist, SandboxAllowlistRule
+from contracts.system.configuration import SandboxAllowlist, SandboxAllowlistRule
 from runtime.sandbox_proxy import ProxySource, SandboxProxyGate
 from runtime.sandbox_proxy_http import HttpRelay
 from runtime.sandbox_proxy_process import CompiledPolicy, SandboxProxyRuntime, render_squid_policy
