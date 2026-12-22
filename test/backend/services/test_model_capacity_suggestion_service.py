@@ -264,19 +264,17 @@ def test_fuzzy_catalog_match_rejects_ambiguous_final_segment():
 
 @pytest.fixture(scope="module")
 def _pydantic_models():
-    """Lazy-load Pydantic models from contracts.agent, skipping the entire
+    """Lazy-load Pydantic models from contracts.agent.requests, skipping the entire
     test group when the SDK import chain is unavailable (e.g. missing
     smolagents/mem0 in the test environment)."""
     try:
-        from contracts.model import CapacityCoverageBareModel, CapacityCoverageResponse, CapacitySuggestionRequestFields as CapacitySuggestionFields, ModelCapacitySuggestionResponse
+        from contracts.model.requests import CapacitySuggestionRequestFields as CapacitySuggestionFields, ModelCapacitySuggestionResponse
         return {
             "CapacitySuggestionFields": CapacitySuggestionFields,
             "ModelCapacitySuggestionResponse": ModelCapacitySuggestionResponse,
-            "CapacityCoverageBareModel": CapacityCoverageBareModel,
-            "CapacityCoverageResponse": CapacityCoverageResponse,
         }
     except (ImportError, ModuleNotFoundError):
-        pytest.skip("contracts.agent import chain unavailable (missing SDK deps)")
+        pytest.skip("contracts.agent.requests import chain unavailable (missing SDK deps)")
 
 
 def test_capacity_suggestion_fields_model_dump_shape(_pydantic_models):
@@ -392,56 +390,3 @@ def test_model_capacity_suggestion_response_rejects_invalid_match_kind(_pydantic
             match_kind="invalid_kind",
             match_explanation="test",
         )
-
-
-def test_capacity_coverage_bare_model_shape(_pydantic_models):
-    """Pin the wire-format of CapacityCoverageBareModel.model_dump()."""
-    CapacityCoverageBareModel = _pydantic_models["CapacityCoverageBareModel"]
-
-    bare = CapacityCoverageBareModel(
-        model_id=42,
-        model_name="glm-5",
-        model_factory="OpenAI-API-Compatible",
-        model_type="llm",
-        max_tokens=131_072,
-        suggestion_available=True,
-    )
-    dumped = bare.model_dump()
-
-    assert set(dumped.keys()) == {
-        "model_id",
-        "model_name",
-        "model_factory",
-        "model_type",
-        "max_tokens",
-        "suggestion_available",
-    }
-    assert dumped["model_id"] == 42
-    assert dumped["model_type"] == "llm"
-    assert dumped["suggestion_available"] is True
-
-
-def test_capacity_coverage_response_shape(_pydantic_models):
-    """Pin the wire-format of CapacityCoverageResponse.model_dump()."""
-    CapacityCoverageBareModel = _pydantic_models["CapacityCoverageBareModel"]
-    CapacityCoverageResponse = _pydantic_models["CapacityCoverageResponse"]
-
-    response = CapacityCoverageResponse(
-        total_llm_vlm=5,
-        bare_count=2,
-        bare_models=[
-            CapacityCoverageBareModel(
-                model_id=1, model_name="m1", model_type="llm",
-            ),
-            CapacityCoverageBareModel(
-                model_id=2, model_name="m2", model_type="vlm",
-            ),
-        ],
-    )
-    dumped = response.model_dump()
-
-    assert set(dumped.keys()) == {"total_llm_vlm", "bare_count", "bare_models"}
-    assert dumped["total_llm_vlm"] == 5
-    assert dumped["bare_count"] == 2
-    assert len(dumped["bare_models"]) == 2
-    assert dumped["bare_models"][0]["model_id"] == 1

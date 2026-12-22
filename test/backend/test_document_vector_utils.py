@@ -60,7 +60,7 @@ patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: No
 patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock).start()
 
 from management.services.knowledge_base.clustering import calculate_document_embedding, auto_determine_k, kmeans_cluster_documents, analyze_cluster_coherence, merge_duplicate_documents_in_clusters
-from management.services.knowledge_base.summary import extract_representative_chunks_smart, summarize_document, summarize_cluster, summarize_clusters_map_reduce, merge_cluster_summaries, get_documents_from_es, process_documents_for_clustering
+from management.services.knowledge_base.summary.generate import extract_representative_chunks_smart, summarize_document, summarize_cluster, summarize_clusters_map_reduce, merge_cluster_summaries
 
 
 class TestDocumentEmbedding:
@@ -95,6 +95,12 @@ class TestDocumentEmbedding:
         # First chunk should NOT have extra 1.5x weight
         # Result should be weighted average where longer chunks have more weight
     
+    def test_calculate_document_embedding_empty_chunks(self):
+        """Test handling of empty chunks"""
+        chunks = []
+        result = calculate_document_embedding(chunks)
+        assert result is None
+    
     def test_calculate_document_embedding_no_embeddings(self):
         """Test handling of chunks without embeddings"""
         chunks = [
@@ -108,6 +114,20 @@ class TestDocumentEmbedding:
 class TestAutoDetermineK:
     """Test automatic K determination"""
     
+    def test_auto_determine_k_small_dataset(self):
+        """Test K determination for small dataset"""
+        embeddings = np.random.rand(10, 128)
+        k = auto_determine_k(embeddings, min_k=3, max_k=15)
+        
+        assert 3 <= k <= 15
+    
+    def test_auto_determine_k_large_dataset(self):
+        """Test K determination for large dataset"""
+        embeddings = np.random.rand(200, 128)
+        k = auto_determine_k(embeddings, min_k=3, max_k=15)
+        
+        assert 3 <= k <= 15
+    
     def test_auto_determine_k_very_small_dataset(self):
         """Test K determination for very small dataset"""
         embeddings = np.random.rand(5, 128)
@@ -116,6 +136,14 @@ class TestAutoDetermineK:
         assert k >= 2
         assert k <= 5
     
+    def test_auto_determine_k_minimum(self):
+        """Test K determination respects minimum"""
+        embeddings = np.random.rand(100, 128)
+        k = auto_determine_k(embeddings, min_k=5, max_k=15)
+        
+        assert k >= 5
+
+
 class TestKMeansClustering:
     """Test K-means clustering"""
     
@@ -207,6 +235,17 @@ class TestExtractRepresentativeChunksSmart:
 class TestSummarizeDocument:
     """Test document summarization"""
 
+    def test_summarize_document_no_model(self):
+        """Test document summarization without model"""
+        result = summarize_document(
+            document_content="Test content",
+            filename="test.pdf",
+            model_id=None,
+            tenant_id=None
+        )
+        assert isinstance(result, str)
+        assert "test.pdf" in result
+
     def test_summarize_document_with_model_placeholder(self):
         """Test document summarization with model ID but no actual LLM call"""
         result = summarize_document(
@@ -220,7 +259,7 @@ class TestSummarizeDocument:
 
     def test_summarize_document_with_model_success(self):
         """Test document summarization when model config exists and LLM returns value"""
-        with patch('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker') as mock_llm:
+        with patch('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker') as mock_llm:
             mock_llm.return_value = "Generated summary\n"
 
             result = summarize_document(
@@ -242,6 +281,16 @@ class TestSummarizeDocument:
 class TestSummarizeCluster:
     """Test cluster summarization"""
 
+    def test_summarize_cluster_no_model(self):
+        """Test cluster summarization without model"""
+        result = summarize_cluster(
+            document_summaries=["Summary 1", "Summary 2"],
+            model_id=None,
+            tenant_id=None
+        )
+        assert isinstance(result, str)
+        assert "Summary" in result
+
     def test_summarize_cluster_with_model_placeholder(self):
         """Test cluster summarization with model ID but no actual LLM call"""
         result = summarize_cluster(
@@ -254,7 +303,7 @@ class TestSummarizeCluster:
 
     def test_summarize_cluster_with_model_success(self):
         """Test cluster summarization when model config exists and LLM returns value"""
-        with patch('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker') as mock_llm:
+        with patch('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker') as mock_llm:
             mock_llm.return_value = "Cluster summary text  "
 
             result = summarize_cluster(
@@ -291,8 +340,8 @@ class TestSummarizeClustersMapReduce:
         }
         clusters = {0: ['doc1', 'doc2']}
 
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_summarize_doc, \
-             patch('management.services.knowledge_base.summary.summarize_cluster') as mock_summarize_cluster:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_summarize_doc, \
+             patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_summarize_cluster:
 
             mock_summarize_doc.return_value = "Document summary"
             mock_summarize_cluster.return_value = "Cluster summary"
@@ -318,8 +367,8 @@ class TestSummarizeClustersMapReduce:
         }
         clusters = {0: ['doc1']}
 
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_summarize_doc, \
-             patch('management.services.knowledge_base.summary.summarize_cluster') as mock_summarize_cluster:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_summarize_doc, \
+             patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_summarize_cluster:
 
             mock_summarize_doc.return_value = ""
             mock_summarize_cluster.return_value = "Mock cluster summary"
@@ -356,104 +405,51 @@ class TestMergeClusterSummaries:
         assert "<p>" in result  # Should use HTML p tags
 
 
-class TestGetDocumentsFromEs:
-    """Test ES document retrieval"""
+class TestAnalyzeClusterCoherence:
+    """Test cluster coherence analysis"""
 
-    def test_get_documents_from_es_mock(self):
-        """Test ES document retrieval with mocked VectorDatabaseCore search"""
-        mock_vdb_core = MagicMock()
-        mock_vdb_core.search.return_value = {
-            'hits': {
-                'hits': [
-                    {
-                        '_source': {
-                            'path_or_url': '/path/doc1.pdf',
-                            'filename': 'doc1.pdf',
-                            'content': 'Content 1',
-                            'embedding': [1.0, 2.0, 3.0],
-                            'create_time': '2024-01-01T00:00:00'
-                        }
-                    }
-                ]
+    def test_analyze_cluster_coherence(self):
+        """Test cluster coherence analysis"""
+        document_samples = {
+            'doc1': {
+                'filename': 'doc1.pdf',
+                'path_or_url': '/path/doc1.pdf'
             },
-            'aggregations': {
-                'unique_documents': {
-                    'buckets': [
-                        {
-                            'key': '/path/doc1.pdf',
-                            'doc_count': 1
-                        }
-                    ]
-                }
+            'doc2': {
+                'filename': 'doc2.pdf',
+                'path_or_url': '/path/doc2.pdf'
             }
         }
+        doc_ids = ['doc1', 'doc2']
 
-        result = get_documents_from_es(
-            'test_index', mock_vdb_core, sample_doc_count=10)
+        result = analyze_cluster_coherence(doc_ids, document_samples)
 
         assert isinstance(result, dict)
-        assert len(result) > 0
-        # Check that we have document data
-        first_doc = list(result.values())[0]
-        assert 'chunks' in first_doc
-        
-        # Verify that sort parameter is included in the query
-        call_args = mock_vdb_core.search.call_args
-        if call_args:
-            query_body = call_args[1].get('body') or call_args[0][1] if len(call_args[0]) > 1 else None
-            if query_body and 'sort' in query_body:
-                sort_config = query_body['sort']
-                assert isinstance(sort_config, list)
-                # Should have create_time sort
-                assert any('create_time' in str(sort_item) for sort_item in sort_config)
-
-
-class TestProcessDocumentsForClustering:
-    """Test document processing for clustering"""
-
-    def test_process_documents_for_clustering_mock(self):
-        """Test document processing with mocked functions"""
-        mock_vdb_core = MagicMock()
-        mock_vdb_core.client.search.return_value = {
-            'hits': {
-                'hits': [
-                    {
-                        '_source': {
-                            'path_or_url': '/path/doc1.pdf',
-                            'filename': 'doc1.pdf',
-                            'content': 'Content 1',
-                            'embedding': [1.0, 2.0, 3.0]
-                        }
-                    }
-                ]
-            },
-            'aggregations': {
-                'unique_documents': {
-                    'buckets': [
-                        {
-                            'key': '/path/doc1.pdf',
-                            'doc_count': 1
-                        }
-                    ]
-                }
-            }
-        }
-
-        with patch('management.services.knowledge_base.summary.calculate_document_embedding') as mock_calc_embedding:
-            mock_calc_embedding.return_value = np.array([1.0, 2.0, 3.0])
-
-            documents, embeddings = process_documents_for_clustering(
-                'test_index', mock_vdb_core, sample_doc_count=10
-            )
-
-            assert isinstance(documents, dict)
-            assert isinstance(embeddings, dict)
-            assert len(documents) == len(embeddings)
-
+        assert 'doc_count' in result
+        assert result['doc_count'] == 2
 
 
 class TestMergeDuplicateDocumentsInClusters:
     """Test duplicate document merging in clusters"""
+    
+    def test_merge_duplicate_documents_same_cluster(self):
+        """Test that documents in same cluster are not merged"""
+        clusters = {
+            0: ['doc1', 'doc2'],
+            1: ['doc3']
+        }
+        doc_embeddings = {
+            'doc1': np.array([1.0, 0.0]),
+            'doc2': np.array([0.9, 0.1]),
+            'doc3': np.array([0.0, 1.0])
+        }
+        
+        result = merge_duplicate_documents_in_clusters(clusters, doc_embeddings, similarity_threshold=0.98)
+        
+        # Documents with similarity < 0.98 should not be merged
+        assert len(result) == 2
+        assert 0 in result
+        assert 1 in result
     
     def test_merge_duplicate_documents_different_clusters(self):
         """Test that highly similar documents in different clusters are merged"""

@@ -5,6 +5,9 @@
 import asyncio
 import importlib
 import threading
+from concurrent.futures import Future
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -50,3 +53,35 @@ async def test_stop_signal_closes_consumer_before_blocked_worker_finishes(monkey
         if not task.done():
             task.cancel()
         await manager.shutdown(timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_batches_flush_available_messages_and_drain_last_snapshot_without_pacing(monkeypatch):
+    module = importlib.import_module("nexent.core.agents.orchestration.entry")
+    future = Future()
+    execution = SimpleNamespace(future=future, execution_id="test")
+    observer = Mock()
+    observer.get_cached_message.side_effect = [["first"], [str(i) for i in range(33)]]
+    info = SimpleNamespace(observer=observer, stop_event=threading.Event(), cancellation_scope=Mock())
+    sleeps = []
+
+    async def sleep(delay):
+        sleeps.append(delay)
+        future.set_result(None)
+
+    monkeypatch.setattr(module.asyncio, "sleep", sleep)
+    stream = module.agent_run(info, thread_manager=Mock(), execution=execution, deferred_run=Mock(), batch_size=32)
+    assert await anext(stream) == ["first"]
+    assert not sleeps
+    assert [batch async for batch in stream] == [[str(i) for i in range(32)], ["32"]]
+    assert sleeps == [0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [0, -1, 1.5, True])
+async def test_invalid_batch_size_fails_before_worker_admission(size):
+    module = importlib.import_module("nexent.core.agents.orchestration.entry")
+    manager = Mock()
+    with pytest.raises(ValueError, match="batch_size"):
+        await anext(module.agent_run(Mock(), thread_manager=manager, batch_size=size))
+    manager.submit.assert_not_called()

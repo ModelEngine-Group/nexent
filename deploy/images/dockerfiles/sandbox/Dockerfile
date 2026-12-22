@@ -94,6 +94,7 @@ RUN --mount=type=cache,id=nexent-sandbox-apt-cache-${TARGETARCH},target=/var/cac
         curl \
         vim \
         procps \
+        nftables \
         wget \
         less \
         fonts-wqy-zenhei \
@@ -170,6 +171,10 @@ RUN useradd --uid 1000 --create-home --shell /bin/bash sandbox && \
              /home/sandbox/workdir/tmp \
              /mnt/nexent/workdir && \
     chown -R sandbox:sandbox /home/sandbox /mnt/nexent
+
+# Keep the task guard outside writable workspaces and site-packages.
+COPY --chown=0:0 --chmod=0555 sdk/nexent/core/agents/sandbox/launcher.py sdk/nexent/core/agents/sandbox/task_guard.py /usr/local/libexec/nexent/
+COPY --chown=0:0 --chmod=0555 sdk/nexent/core/agents/sandbox/kernel.json /usr/local/share/jupyter/kernels/nexent-task/kernel.json
 
 WORKDIR /home/sandbox/workdir
 USER sandbox

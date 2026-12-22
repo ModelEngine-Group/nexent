@@ -26,7 +26,6 @@ from typing import Dict, List, Optional
 from contracts.errors.codes import (
     ERROR_CODE_HTTP_STATUS,
     ErrorCode,
-    RuntimeMetadataValidationCode,
 )
 from contracts.errors.messages import ErrorMessage
 
@@ -90,11 +89,6 @@ class AppException(Exception):
         return ERROR_CODE_HTTP_STATUS.get(self.error_code, 500)
 
 
-def raise_error(error_code: ErrorCode, message: str = None, details: dict = None):
-    """Raise an AppException with the given error code."""
-    raise AppException(error_code, message, details)
-
-
 # ==================== Legacy Framework: Simple Exception Classes ====================
 # These are simple exceptions that work with the old calling pattern.
 # The exception handler automatically maps class names to ErrorCode.
@@ -108,26 +102,8 @@ def raise_error(error_code: ErrorCode, message: str = None, details: dict = None
 # Exception handler will infer ErrorCode from class name.
 
 
-class AgentRunException(Exception):
-    """Exception raised when agent run fails."""
-
-    pass
-
-
-class RuntimeServiceUnavailableError(Exception):
-    """Raised when northbound cannot connect to the runtime service."""
-
-    pass
-
-
 class NorthboundStopInProgressError(Exception):
     """The targeted run still occupies its conversation after the Northbound wait."""
-
-
-class RuntimeServiceTimeoutError(Exception):
-    """Raised when a request to the runtime service times out."""
-
-    pass
 
 
 class AgentBackgroundError(Exception):
@@ -137,16 +113,6 @@ class AgentBackgroundError(Exception):
         super().__init__(code)
         self.code = code
         self.status_code = status_code
-
-
-class RuntimeUpstreamError(Exception):
-    """Preserve an explicit error response returned by the runtime service."""
-
-    def __init__(self, status_code: int, content: bytes, headers: dict[str, str]):
-        super().__init__(f"Runtime service returned HTTP {status_code}")
-        self.status_code = status_code
-        self.content = content
-        self.headers = headers
 
 
 class LimitExceededError(Exception):
@@ -179,12 +145,6 @@ class ForbiddenError(Exception):
 
 class SignatureValidationError(Exception):
     """Raised when X-Signature header is missing or does not match the expected HMAC value."""
-
-    pass
-
-
-class MemoryPreparationException(Exception):
-    """Raised when memory preprocessing or retrieval fails prior to agent run."""
 
     pass
 
@@ -238,7 +198,7 @@ class IncorrectInviteCodeException(Exception):
 
 
 class OfficeConversionException(Exception):
-    """Raised when Office-to-PDF conversion via data-process service fails."""
+    """Raised when Management Office-to-PDF conversion fails."""
 
     pass
 
@@ -273,15 +233,6 @@ class ValidationError(Exception):
     pass
 
 
-class RuntimeMetadataValidationError(ValueError):
-    """Describe a runtime metadata validation failure without retaining values."""
-
-    def __init__(self, code: RuntimeMetadataValidationCode, message: str):
-        self.code = code
-        self.message = message
-        super().__init__(message)
-
-
 class RuntimeMetadataVersionConflict(ValueError):
     """Raised when a runtime metadata optimistic-lock check fails."""
 
@@ -297,6 +248,13 @@ class WorkbenchError(ValidationError, ValueError):
         self.code = code
         self.status_code = status_code
         super().__init__(code)
+
+
+class FirstTurnPendingError(AppException):
+    """Conversation configuration is owned by an unconfirmed first turn."""
+
+    def __init__(self):
+        super().__init__(ErrorCode.CHAT_FIRST_TURN_PENDING)
 
 
 class WorkbenchConfigVersionConflict(ValueError):
@@ -379,32 +337,8 @@ class AgentNotFoundError(NotFoundException, ValueError):
     pass
 
 
-class MEConnectionException(Exception):
-    """Raised when ME connection fails."""
-
-    pass
-
-
-class VoiceServiceException(Exception):
-    """Raised when voice service fails."""
-
-    pass
-
-
 class VoiceConfigException(Exception):
     """Raised when voice configuration is invalid or missing."""
-
-    pass
-
-
-class STTConnectionException(Exception):
-    """Raised when STT service connection fails."""
-
-    pass
-
-
-class TTSConnectionException(Exception):
-    """Raised when TTS service connection fails."""
 
     pass
 
@@ -629,11 +563,10 @@ class RuntimeCoordinationUnavailableError(RuntimeError):
     """The authoritative execution state could not be read or written."""
 
 
-class RuntimeUserMessagePersistenceError(RuntimeError):
-    """An admitted Runtime turn could not persist the user message."""
-
-
 def __getattr__(name):
+    if name in {"VoiceServiceException", "STTConnectionException", "TTSConnectionException"}:
+        from nexent.core.models import voice_errors
+        return getattr(voice_errors, name)
     if name in {"ModelOutletConflictError", "ModelOutletValidationError"}:
         from nexent.core.model_service.profiles import configuration_errors
         return getattr(configuration_errors, name)
@@ -724,10 +657,6 @@ class ResourceBindingError(Exception):
 
 class HistorySummaryPersistenceError(ValueError):
     """Raised when a history-summary candidate violates persistence rules."""
-
-
-class StorageObjectConflictError(ValueError):
-    """Raised when an object identity is already bound to different accounting data."""
 
 
 class ReviewConflictError(Exception):

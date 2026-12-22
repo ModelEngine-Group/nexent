@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from management.services import northbound
+from management.services.northbound import service as northbound
 
 
 CURSOR = f"{'a' * 32}:5"

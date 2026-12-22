@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Shared storage operations for a staged conversation turn."""
 
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 import json
 from copy import deepcopy
 from dataclasses import dataclass
@@ -8,16 +9,16 @@ from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select, update
 
-from contracts.agentos import AgentRunReference
-from contracts.automation import AutomationProposalStatus
+from agentos.protocol import AgentRunReference
+from contracts.agent.automation import AutomationProposalStatus
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    AppException, AutomationNotFoundError, ConversationNotFoundError, RuntimeMetadataVersionConflict,
+    AppException, AutomationNotFoundError, ConversationNotFoundError, FirstTurnPendingError, RuntimeMetadataVersionConflict,
     WorkbenchConfigVersionConflict, WorkbenchError,
 )
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 from infrastructure.rdb.client import get_db_session
@@ -57,7 +58,6 @@ class LegacyTerminalMessage:
     status: str
 
 
-NO_ASSISTANT_MESSAGE = "no_assistant_message"
 _TERMINAL_RESUME_STATUSES = ("completed", "failed", "stopped")
 
 
@@ -76,6 +76,25 @@ def next_message_index_in_session(session, conversation_id):
         ConversationMessage.conversation_id == conversation_id, ConversationMessage.delete_flag == "N",
     ))
     return 0 if last is None else 2 * (last // 2 + 1)
+
+
+def first_turn_pending(conversation_id: int):
+    """SQL predicate for an owned conversation between the first receipt and confirmation."""
+    admission = ConversationRunAdmission
+    return select(1).where(
+        admission.conversation_id == conversation_id,
+        admission.delete_flag == "N",
+        or_(
+            admission.status.in_(("first_queued", "first_preparing")),
+            (admission.status == "dispatching") & admission.prepared_user_turn["first_submission"].as_boolean().is_(True),
+        ),
+    ).exists()
+
+
+def require_configuration_ready(session, conversation_id: int) -> None:
+    """Check after locking the conversation. Staging locks the admission first, so never lock it here."""
+    if session.scalar(select(first_turn_pending(conversation_id))) is True:
+        raise FirstTurnPendingError()
 
 
 def pending_prepared_turn(*conditions):
@@ -129,10 +148,12 @@ def close_prepared_turn(
         ) if key in memory_context
     } if (row.prepared_assistant_id is not None and "omitted_user_query" in memory_context
           and memory_context.get("memory_agent_id") is not None) else None
-    if row.status == "rejected" and memory_context.get("first_submission") and error_code is not None:
+    if row.status == "rejected" and memory_context.get("first_submission"):
+        # Staging committed model and knowledge choices. Runtime metadata requires admission.
         row.prepared_user_turn = {
             "first_user_message_id": memory_context.get("source_user_message_id"),
-            "first_error_code": error_code,
+            "configuration_saved": True,
+            **({"first_error_code": error_code} if error_code is not None else {}),
         }
     row.prepared_automation_context = None
     row.prepared_message_index = None

@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from contracts.errors.exceptions import RuntimeUpstreamError
-from management.services.agent import runtime_client
+from agentos.errors import RuntimeUpstreamError
+from management.services.agent.runtime import client as runtime_client
 
 
 def _auth_window_401():

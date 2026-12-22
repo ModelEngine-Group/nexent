@@ -8,7 +8,6 @@ The backend tests are organized in the following structure:
 
 ```
 test/backend/
-├── adapters/              # Adapter tests (e.g., jiuwen_sdk_adapter)
 ├── agents/                # Agent core tests
 │   ├── test_agent_run_manager.py
 │   ├── test_create_agent_info.py
@@ -49,7 +48,6 @@ test/backend/
 │   └── ...
 ├── utils/                 # Utility function tests
 │   ├── test_langchain_utils.py
-│   ├── test_llm_utils.py
 │   └── test_prompt_template_utils.py
 └── test_*.py              # Root-level integration-style tests (LLM integration, runtime services, etc.)
 ```

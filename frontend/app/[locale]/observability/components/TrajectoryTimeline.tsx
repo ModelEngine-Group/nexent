@@ -12,6 +12,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useToolDisplayNames } from "@/hooks/agent/useToolDisplayNames";
 import {
   BodyCache,
   filterTree,
@@ -70,6 +71,7 @@ export function TrajectoryTimeline({
   unavailable?: TrajectoryExecution[];
 }) {
   const { t } = useTranslation();
+  const resolveToolName = useToolDisplayNames();
   const sourceById = useMemo(
     () => new Map(sourceNodes.map((node) => [node.id, node])),
     [sourceNodes]
@@ -77,13 +79,13 @@ export function TrajectoryTimeline({
   const nodes = useMemo(() => {
     let changed = false;
     const localized = sourceNodes.map((node) => {
-      const name = trajectoryNodeName(node, t);
+      const name = trajectoryNodeName(node, t, resolveToolName);
       if (name === node.name) return node;
       changed = true;
       return { ...node, name };
     });
     return changed ? localized : sourceNodes;
-  }, [sourceNodes, t]);
+  }, [sourceNodes, t, resolveToolName]);
   const container = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const lastTop = useRef(0);

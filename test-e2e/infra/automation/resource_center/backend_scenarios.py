@@ -19,9 +19,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, text, update
 from sqlalchemy.orm import sessionmaker
 
-from contracts.review import ReviewDecisionRequest
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from contracts.system.review import ReviewDecisionRequest
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.client import db_client
 from management.api.repository.reviews import router
 from management.db.models import (
@@ -30,11 +30,11 @@ from management.db.models import (
     RolePermission, SkillInfo, SkillInstance, SkillRepository, SkillToolRelation,
     TenantGroupInfo, TenantGroupUser, ToolInfo, UserAccount, UserOAuthAccount, UserTenant,
 )
-from management.db.repository_reviews import REVIEW_MODELS
-from management.services.permission.identity.gateway_lookup import resolve_gateway_identity
+from management.db.repository.reviews import REVIEW_MODELS
+from management.services.identity.gateway_lookup import resolve_gateway_identity
 
 
-from management.db.resource_review_model import ResourceReview
+from infrastructure.rdb.resource_review_model import ResourceReview
 
 
 class Fixture:
@@ -78,9 +78,9 @@ class Fixture:
                 if getattr(column.default, "is_sequence", False):
                     maximum = session.scalar(select(func.max(column))) or 1
                     session.execute(select(func.setval(f"{self.schema}.{column.default.name}", maximum, True)))
-        from management.api.agent.agent_repository import agent_repository_router
-        from management.api.skill.skill_repository import skill_repository_router
-        from management.api.mcp.mcp_management import router as mcp_router
+        from management.api.agent.repository import agent_repository_router
+        from management.api.skill.repository import skill_repository_router
+        from management.api.mcp.management import router as mcp_router
         app = FastAPI()
         app.add_middleware(GatewayIdentityMiddleware, audience="management", required=True)
         for route in (agent_repository_router, skill_repository_router, mcp_router, router):
@@ -319,7 +319,7 @@ def installation_contract(fixture):
 
     from contracts.errors.exceptions import ForbiddenError
     from management.services.repository.skill_installations import get_installation_states, uninstall_repository_copy
-    from management.services.skill import skill_repository as skill_repository_service
+    from management.services.skill import repository as skill_repository_service
     from management.services.skill.service import SkillService
 
     # Only object/file storage is controlled; parsing, permissions, ORM and counters are real.

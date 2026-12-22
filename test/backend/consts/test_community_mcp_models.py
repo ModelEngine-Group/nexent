@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
-# Stub optional SDK deps and agent model imports used by contracts.agent.
+# Stub optional SDK deps and agent model imports used by contracts.agent.requests.
 sys.modules.setdefault("boto3", MagicMock())
 sys.modules.setdefault("botocore", MagicMock())
 sys.modules.setdefault("botocore.client", MagicMock())
@@ -28,8 +28,8 @@ sys.modules["nexent.core"].__path__ = [
 sys.modules.setdefault("nexent.core.agents", MagicMock())
 sys.modules["nexent.core.agents.contracts.config"] = _agent_model_mod
 
-from contracts.tool import CommunityPublishRequest, CommunityReviewActionRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
-from contracts.skill import SkillRepositoryListingCreateRequest
+from contracts.agent.tool import CommunityPublishRequest, CommunityReviewActionRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
+from contracts.agent.skill import SkillRepositoryListingCreateRequest
 
 
 @pytest.mark.parametrize(

@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Tooltip } from "antd";
 import { Settings } from "lucide-react";
-import i18n from "i18next";
 
 import log from "@/lib/logger";
 import { McpToolGroup } from "./McpToolGroup";
@@ -21,7 +20,7 @@ import { useConfig } from "@/hooks/useConfig";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { TOOL_SOURCE_TYPES } from "@/const/agentConfig";
 import { isManagedKnowledgeTool } from "@/lib/managedKnowledgeTools";
-import { cn } from "@/lib/utils";
+import { cn, getToolDisplayText } from "@/lib/utils";
 import type { Tool, ToolParam } from "@/types/agentConfig";
 import ToolConfigModal from "@/app/agents/components/capability/tool/ToolConfigModal";
 import { useMergedToolParams } from "@/app/agents/[agentId]/components/capability/tool/useMergedToolParams";
@@ -81,14 +80,6 @@ function getToolDisabledTooltipKey(
     return "toolPool.embeddingDisabledTooltip";
   }
   return null;
-}
-
-function getToolDescription(tool: Tool): string {
-  const locale = i18n.language || "en";
-  if (locale === "zh" && tool.description_zh) {
-    return tool.description_zh;
-  }
-  return tool.description || "";
 }
 
 const SOURCE_TABS: { key: string; labelKey: string; sourceValue: string }[] = [
@@ -232,7 +223,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
         )
           return false;
         if (kw) {
-          const desc = getToolDescription(tool);
+          const desc = getToolDisplayText(tool).description;
           const server =
             tool.source === TOOL_SOURCE_TYPES.MCP
               ? mcpServersByName.get(tool.usage || "")
@@ -648,7 +639,8 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
 
   const renderTool = (tool: Tool) => {
     const isSelected = selectedToolIds.has(parseInt(tool.id));
-    const description = getToolDescription(tool);
+    const display = getToolDisplayText(tool);
+    const description = display.description;
     const disabled = isToolDisabled(
       tool.name,
       isImageUnderstandingAvailable,
@@ -670,7 +662,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
       <ResourceItem
         item={{
           key: String(tool.id),
-          name: tool.name,
+          name: display.name,
           description,
           tags: getToolLabels(tool),
           raw: tool,

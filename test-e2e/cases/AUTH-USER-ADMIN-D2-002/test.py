@@ -19,7 +19,7 @@ def selection(*uids):
 
 def test_batch_rejects_invalid_selection_limit_and_busy_tenant(user_admin):
     from management.db.identity.account import get_account
-    from management.services.permission.identity.managed_deletion import bulk_user_operation
+    from management.services.identity.managed_deletion import bulk_user_operation
 
     actor, token = create_user(user_admin, "delete-su", "SU")
     admin, _ = create_user(user_admin, "last-admin", "ADMIN")
@@ -59,11 +59,11 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
 
     from infrastructure.rdb.client import get_db_session
     from management.db.identity.account import get_account
-    from management.db.identity.local_session import is_local_session_active
+    from infrastructure.rdb.session_access import is_local_session_active
     from management.db.knowledge_base.repository import update_knowledge_record
     from management.services.knowledge_base.providers import shared_aidp
-    from management.services.permission.identity import managed_deletion
-    from management.services.permission.identity.session import extract_session_id_from_authorization
+    from management.services.identity import managed_deletion
+    from permission.authentication.session import extract_session_id_from_authorization
 
     add_bulk_schema()
     prefix = "aidp" if use_aidp else "es"

@@ -1,7 +1,7 @@
 # Nexent operations backend
 
-The operations backend runs in its own process and container using the shared
-backend image. It owns historical trajectory queries, retrieval, administrator
+The operations backend runs in its own process and image. It owns historical
+trajectory queries, retrieval, administrator
 cleanup settings and background summary/statistics maintenance. Runtime retains
 Agent execution, capture identity, file writing and conversation-deletion hooks.
 
@@ -13,13 +13,11 @@ Use the existing Python 3.11 backend environment. From the repository root,
 with both the root and `backend/` on `PYTHONPATH`:
 
 ```shell
-bash deploy/common/start-ops.sh python -m backend.http.ops_service
+bash deploy/common/start-ops.sh python -m ops.launcher
 ```
 
 Compose and Helm use this module command through `start-ops.sh`, which
-initializes Ops storage when monitoring is enabled. Running
-`backend/http/ops_service.py` as a script places its directory first on Python's
-import path, where the shared `logging.py` shadows the standard library.
+initializes Ops storage before launching the service.
 
 The listener binds to `0.0.0.0`; `OPS_PORT` defaults to `5016`. Configuration
 reads remain centralized in `contracts/constants/environment.py`. Set
@@ -105,13 +103,13 @@ those dates.
 Unconfirmed failed Elasticsearch batches mark affected query scopes stale until
 they recover and the replacement statistics are published.
 
-Shared collection lives in `infrastructure.monitoring`; producer services do not
+Shared collection lives in `contracts.monitoring`; producer services do not
 import or package Ops business modules. Register producer schemas in
-`infrastructure.monitoring.facts.FACT_MODELS`. Ops consumes those same schemas.
+`contracts.monitoring.facts.FACT_MODELS`. Ops consumes those same schemas.
 
 Define a `MonitoringKind` with the typed fact and Elasticsearch fields. Supply
 a reducer when daily publication is available. Add the kind to `MONITORING_KINDS` in
-`ops.monitoring.runtime`. Ops installs the compatible mappings on its shared
+`ops.services.monitoring.lifespan`. Ops installs the compatible mappings on its shared
 indices at startup. The two monitoring tables are shared, with date state and
 publication tracked per tenant and kind. SDK callers submit sanitized events
 through `nexent.monitor.facts.emit_fact`; the backend producer owns transport
@@ -338,10 +336,11 @@ Readiness describes local resource startup; it does not poll PostgreSQL on each
 health request. Shutdown stops owned services and releases process-local query
 references.
 
-Historical summary backfill is now:
+After schema migration, stop old writers and run this in the Ops image with the
+trajectory archive mounted. It writes and verifies PostgreSQL summaries.
 
 ```shell
-python -m ops.scripts.backfill_trajectory_summaries
+python -m deploy.sql.tools.ops.backfill_trajectory_summaries
 ```
 
 ### Agent directory, trends and rankings
@@ -377,7 +376,7 @@ Count, total-Token and success-rate Top 5 are implemented. Northbound
 interfaces are live: the same monitoring router is mounted a second time under
 `/nb/v1/monitoring` (API-key identity, tenant locked to the key's owner,
 responses wrapped in the partner envelope by
-`ops/api/northbound_envelope.py`, refresh actions audited and rate limited);
+`ops/api/northbound/envelope.py`, refresh actions audited and rate limited);
 the gateway exposure snapshot registers the 24 mirror rows with
 `credential_kinds=["api_key"]` and `monitoring.*` capability ids. See
 [docs/handoffs/2026-11-27-northbound-monitoring-reuse-design.md](../../docs/handoffs/2026-11-27-northbound-monitoring-reuse-design.md).
@@ -435,13 +434,14 @@ uses a per-pod log directory to avoid concurrent rotation.
 
 ## Code boundaries
 
-- `backend/http/ops_service.py`: launcher.
+- `backend/ops/launcher.py`: launcher.
 - `ops/api/`: HTTP routes and application composition.
 - `ops/services/trajectory/`: query parsing, file retrieval and maintenance orchestration.
 - `ops/db/trajectory/`: authorized catalogs, list/statistics SQL and cleanup configuration.
-- `ops/concurrency.py`, `ops/lifespan.py`: process-owned resources.
+- `ops/lifecycle/concurrency.py`, `ops/lifecycle/lifespan.py`: process-owned resources.
 - `management/db/trajectory/`: shared ORM and transactional capture/projection writes.
-- `infrastructure/trace/`: shared file primitives and Runtime capture wiring.
+- `sdk/nexent/monitor/trajectory/`: shared trajectory file formats and processing.
+- `backend/runtime/execution/trajectory_capture.py`: Runtime capture wiring.
 
-Database identity and permission access is reused from management. Resource inventory
+Ops shares authentication and authorization through permission/ and reads data through infrastructure/rdb/. Resource inventory
 selects metadata fields explicitly and excludes credentials and content.

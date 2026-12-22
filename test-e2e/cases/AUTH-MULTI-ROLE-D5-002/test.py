@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, select, text
 
 from local_auth import ROOT, disposable_database
 from management.db.models import RolePermission
-from management.services.permission.identity.authentication import format_role_permissions
+from management.services.identity.authentication import format_role_permissions
 
 pytestmark = [pytest.mark.case_id("AUTH-MULTI-ROLE-D5-002"), pytest.mark.stage("D5")]
 

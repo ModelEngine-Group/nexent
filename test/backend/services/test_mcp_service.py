@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
-Unit tests for backend/http/mcp_service.py
+Unit tests for backend/mcp/launcher.py
 Tests MCP service for OpenAPI service registration and management.
 """
 
@@ -112,8 +112,8 @@ stub_uvicorn = types.ModuleType("uvicorn")
 stub_uvicorn.run = MagicMock()
 sys.modules['uvicorn'] = stub_uvicorn
 
-# Stub tool_collection.mcp.local_mcp_service
-stub_local_mcp = types.ModuleType("tool_collection.mcp.local_mcp_service")
+# Stub backend.tools.mcp.local
+stub_local_mcp = types.ModuleType("backend.tools.mcp.local")
 mock_local_service = MagicMock()
 mock_local_service.name = "local_mcp"
 stub_local_mcp.local_mcp_service = mock_local_service
@@ -121,11 +121,11 @@ stub_local_mcp.LOCAL_MCP_TOOL_NAME_OVERRIDES = {
     "nl2a_search_installed_mcp_tools": "nl2a_search_installed_mcp_tools",
     "nl2a_wrapper": "nl2a_wrapper",
 }
-sys.modules['tool_collection'] = types.ModuleType("tool_collection")
-sys.modules['tool_collection.mcp'] = types.ModuleType("tool_collection.mcp")
-sys.modules['tool_collection.mcp.local_mcp_service'] = stub_local_mcp
+sys.modules['backend.tools'] = types.ModuleType("backend.tools")
+sys.modules['backend.tools.mcp'] = types.ModuleType("backend.tools.mcp")
+sys.modules['backend.tools.mcp.local'] = stub_local_mcp
 
-# Stub logging.config so that mcp_service.py line 22
+# Stub logging.config for launcher initialization
 #   logging.config.dictConfig(get_uvicorn_logging_config(...))
 # does not fail when it tries to call dictConfig on a real dict.
 # Must stub both sys.modules AND patch the logging module's .config attribute.
@@ -140,14 +140,14 @@ logging.config = logging_config_mod  # patch the actual logging module too
 # Stub utils
 stub_utils = types.ModuleType("utils")
 stub_utils.__path__ = [os.path.abspath(os.path.join(current_dir, "../../../backend/utils"))]
-stub_utils.logging_utils = types.ModuleType("backend.http.logging")
+stub_utils.logging_utils = types.ModuleType("web.logging")
 stub_utils.logging_utils.configure_logging = MagicMock()
 stub_utils.logging_utils.configure_elasticsearch_logging = MagicMock()
 stub_utils.logging_utils.get_uvicorn_logging_config = MagicMock(
     return_value={"version": 1, "disable_existing_loggers": False, "formatters": {}, "handlers": {}, "root": {"level": "INFO", "handlers": []}}
 )
 sys.modules['utils'] = stub_utils
-sys.modules['backend.http.logging'] = stub_utils.logging_utils
+sys.modules['web.logging'] = stub_utils.logging_utils
 
 # Stub database
 stub_database = types.ModuleType("database")
@@ -204,7 +204,7 @@ sys.modules['mcpadapt'] = stub_mcpadapt
 sys.modules['mcpadapt.smolagents_adapter'] = stub_mcpadapt.smolagents_adapter
 
 # Import the module under test
-from backend.http import mcp_service
+from backend.mcp import launcher as mcp_service
 
 # Update module-level references to use our mocks
 mcp_service.MCPTool = MockMCPTool
@@ -262,9 +262,84 @@ def reset_global_state():
 # ---------------------------------------------------------------------------
 
 
+class TestCustomFunctionToolInit:
+    """Test CustomFunctionTool initialization"""
+
+    def test_init_with_all_parameters(self):
+        """Test initialization with all parameters"""
+        def sample_fn():
+            pass
+
+        tool = mcp_service.CustomFunctionTool(
+            name="test_tool",
+            fn=sample_fn,
+            description="A test tool",
+            parameters={"type": "object"},
+            output_schema={"type": "string"}
+        )
+
+        assert tool.name == "test_tool"
+        assert tool.fn == sample_fn
+        assert tool.description == "A test tool"
+        assert tool.parameters == {"type": "object"}
+        assert tool.output_schema == {"type": "string"}
+        assert tool.tags == set()
+        assert tool.enabled is True
+        assert tool.annotations is None
+
+    def test_init_with_minimal_parameters(self):
+        """Test initialization with minimal parameters"""
+        def sample_fn():
+            pass
+
+        tool = mcp_service.CustomFunctionTool(
+            name="minimal_tool",
+            fn=sample_fn,
+            description="A minimal tool",
+            parameters={}
+        )
+
+        assert tool.name == "minimal_tool"
+        assert tool.key == "minimal_tool"
+        assert tool.output_schema is None
+
+    def test_init_without_output_schema(self):
+        """Test initialization without output_schema"""
+        def sample_fn():
+            pass
+
+        tool = mcp_service.CustomFunctionTool(
+            name="no_output_tool",
+            fn=sample_fn,
+            description="No output schema",
+            parameters={"type": "object"}
+        )
+
+        assert tool.output_schema is None
+
 
 class TestCustomFunctionToolToMcpTool:
     """Test CustomFunctionTool.to_mcp_tool method"""
+
+    def test_to_mcp_tool_success(self):
+        """Test successful conversion to MCP tool"""
+        def sample_fn():
+            pass
+
+        tool = mcp_service.CustomFunctionTool(
+            name="convert_tool",
+            fn=sample_fn,
+            description="Convert test",
+            parameters={"type": "object", "properties": {"id": {"type": "string"}}},
+            output_schema={"type": "string"}
+        )
+
+        result = tool.to_mcp_tool()
+
+        assert result.name == "convert_tool"
+        assert result.description == "Convert test"
+        assert result.inputSchema == {"type": "object", "properties": {"id": {"type": "string"}}}
+        assert result.outputSchema == {"type": "string"}
 
     def test_to_mcp_tool_with_custom_name(self):
         """Test conversion with custom name override"""
@@ -285,6 +360,24 @@ class TestCustomFunctionToolToMcpTool:
 
 class TestCustomFunctionToolRun:
     """Test CustomFunctionTool.run method"""
+
+    @pytest.mark.asyncio
+    async def test_run_sync_function(self):
+        """Test running a synchronous function"""
+        def sync_fn(x: int, y: int) -> int:
+            return x + y
+
+        tool = mcp_service.CustomFunctionTool(
+            name="add_tool",
+            fn=sync_fn,
+            description="Adds two numbers",
+            parameters={"type": "object"}
+        )
+
+        result = await tool.run({"x": 5, "y": 3})
+
+        assert isinstance(result, RealToolResult)
+        assert result.content == "8"
 
     @pytest.mark.asyncio
     async def test_run_async_function(self):
@@ -352,10 +445,54 @@ class TestSanitizeFunctionName:
         result = mcp_service._sanitize_function_name("valid_name")
         assert result == "valid_name"
 
+    def test_name_with_special_chars(self):
+        """Test name with special characters"""
+        result = mcp_service._sanitize_function_name("tool-name_v1.0")
+        assert result == "tool_name_v1_0"
+
+    def test_name_starting_with_numbers(self):
+        """Test name starting with numbers"""
+        result = mcp_service._sanitize_function_name("123tool")
+        assert result == "tool"
+
+    def test_name_with_only_numbers(self):
+        """Test name with only numbers"""
+        result = mcp_service._sanitize_function_name("456")
+        # First pass: no special chars -> "456"
+        # Second pass: remove leading non-alpha -> "" (empty)
+        # Third pass: empty string, prefix with "tool_"
+        assert result == "tool_"
+
+    def test_empty_string(self):
+        """Test empty string"""
+        result = mcp_service._sanitize_function_name("")
+        assert result == "tool_"
+
+    def test_name_with_spaces(self):
+        """Test name with spaces"""
+        result = mcp_service._sanitize_function_name("tool name")
+        assert result == "tool_name"
+
     def test_name_with_unicode_chars(self):
         """Test name with unicode characters"""
         result = mcp_service._sanitize_function_name("工具_测试")
         assert result == "tool_"
+
+    def test_name_with_dots(self):
+        """Test name with dots"""
+        result = mcp_service._sanitize_function_name("tool.name.test")
+        assert result == "tool_name_test"
+
+    def test_name_starting_with_underscore(self):
+        """Test name starting with underscore"""
+        result = mcp_service._sanitize_function_name("_tool")
+        assert result == "tool"
+
+    def test_mixed_special_chars(self):
+        """Test name with mixed special characters"""
+        result = mcp_service._sanitize_function_name("api@v2#test!")
+        assert result == "api_v2_test_"
+
 
 # ---------------------------------------------------------------------------
 # Test register_openapi_service
@@ -368,6 +505,32 @@ class TestRegisterOpenapiService:
     @staticmethod
     def _headers_template():
         return {}
+
+    def test_register_service_success(self):
+        """Test successful OpenAPI service registration"""
+        service_name = "test_service"
+        openapi_json = {
+            "openapi": "3.0.0",
+            "info": {"title": "Test API", "version": "1.0.0"},
+            "paths": {}
+        }
+        server_url = "https://api.example.com"
+
+        result = mcp_service.register_openapi_service(
+            service_name,
+            openapi_json,
+            server_url,
+            self._headers_template()
+        )
+
+        assert result is True
+        assert service_name in mcp_service._openapi_mcp_services
+        assert len(mcp_service.nexent_mcp._mounted_servers) > 0
+
+    def test_register_service_empty_name(self):
+        """Test registration with empty service name"""
+        result = mcp_service.register_openapi_service("", {}, "https://api.example.com", self._headers_template())
+        assert result is False
 
     def test_register_service_none_name(self):
         """Test registration with None service name"""
@@ -405,6 +568,53 @@ class TestRegisterOpenapiService:
         result = mcp_service.register_openapi_service(service_name, openapi_json, "", self._headers_template())
 
         assert result is True
+
+    def test_register_service_copies_openapi_spec(self):
+        """Test that registration copies the OpenAPI spec"""
+        service_name = "copy_test_service"
+        openapi_json = {"openapi": "3.0.0", "info": {}, "paths": {}}
+
+        original_json = openapi_json.copy()
+
+        mcp_service.register_openapi_service(
+            service_name,
+            openapi_json,
+            "https://api.example.com",
+            self._headers_template()
+        )
+
+        # Verify original was not modified
+        assert openapi_json == original_json
+        assert "servers" not in openapi_json
+
+    @patch.object(mcp_service, 'FastMCP')
+    @patch.object(mcp_service.httpx, 'AsyncClient')
+    def test_register_service_passes_headers_template_to_async_client(
+        self, mock_async_client, mock_fastmcp
+    ):
+        """Test registration passes headers_template to HTTP client."""
+        mock_client = MagicMock()
+        mock_async_client.return_value = mock_client
+        mock_fastmcp.from_openapi.return_value = MagicMock()
+        headers_template = {
+            "Authorization": "Bearer {{token}}",
+            "X-Tenant-ID": "{{tenant_id}}"
+        }
+
+        result = mcp_service.register_openapi_service(
+            "headers_service",
+            {"openapi": "3.0.0", "info": {}, "paths": {}},
+            "https://api.example.com",
+            headers_template
+        )
+
+        assert result is True
+        mock_async_client.assert_called_once_with(
+            base_url="https://api.example.com",
+            timeout=120.0,
+            headers=headers_template
+        )
+        mock_fastmcp.from_openapi.assert_called_once()
 
     @patch.object(mcp_service, 'FastMCP')
     def test_register_service_from_openapi_failure(self, mock_fastmcp):
@@ -465,6 +675,27 @@ class TestUnregisterOpenapiService:
 # ---------------------------------------------------------------------------
 
 
+class TestGetRegisteredOpenapiServices:
+    """Test get_registered_openapi_services function"""
+
+    def test_get_services_empty(self):
+        """Test getting services when empty"""
+        result = mcp_service.get_registered_openapi_services()
+        assert result == []
+
+    def test_get_services_with_data(self):
+        """Test getting registered services"""
+        mcp_service._openapi_mcp_services["service1"] = MagicMock()
+        mcp_service._openapi_mcp_services["service2"] = MagicMock()
+
+        result = mcp_service.get_registered_openapi_services()
+
+        assert len(result) == 2
+        service_names = [s["service_name"] for s in result]
+        assert "service1" in service_names
+        assert "service2" in service_names
+        assert all(s["status"] == "registered" for s in result)
+
 
 # ---------------------------------------------------------------------------
 # Test refresh_openapi_services_by_tenant
@@ -473,6 +704,38 @@ class TestUnregisterOpenapiService:
 
 class TestRefreshOpenapiServicesByTenant:
     """Test refresh_openapi_services_by_tenant function"""
+
+    def test_refresh_with_services(self):
+        """Test refreshing with available services"""
+        services_data = [
+            {
+                "mcp_service_name": "api_service_1",
+                "openapi_json": {"openapi": "3.0.0", "info": {}, "paths": {}},
+                "server_url": "https://api1.example.com"
+            },
+            {
+                "mcp_service_name": "api_service_2",
+                "openapi_json": {"openapi": "3.0.0", "info": {}, "paths": {}},
+                "server_url": "https://api2.example.com"
+            }
+        ]
+        mcp_service.query_available_openapi_services.return_value = services_data
+
+        result = mcp_service.refresh_openapi_services_by_tenant("tenant1")
+
+        assert result["registered"] == 2
+        assert result["skipped"] == 0
+        assert result["total"] == 2
+
+    def test_refresh_with_empty_services(self):
+        """Test refreshing with no services"""
+        mcp_service.query_available_openapi_services.return_value = []
+
+        result = mcp_service.refresh_openapi_services_by_tenant("tenant1")
+
+        assert result["registered"] == 0
+        assert result["skipped"] == 0
+        assert result["total"] == 0
 
     def test_refresh_skips_service_without_openapi_json(self):
         """Test that services without OpenAPI JSON are skipped"""
@@ -495,6 +758,86 @@ class TestRefreshOpenapiServicesByTenant:
         assert result["registered"] == 1
         assert result["skipped"] == 1
         assert result["total"] == 2
+
+    def test_refresh_does_not_clear_another_tenants_services(self):
+        """Refreshing one tenant must preserve another tenant's registry."""
+        mcp_service._tenant_mcp_servers["tenant2"] = MagicMock()
+        mcp_service._tenant_mcp_servers["tenant2"]._nexent_openapi_services = {
+            "tenant2_service": MagicMock()
+        }
+
+        mcp_service.query_available_openapi_services.return_value = [
+            {
+                "mcp_service_name": "new_service",
+                "openapi_json": {"openapi": "3.0.0", "info": {}, "paths": {}},
+                "server_url": "https://api.example.com"
+            }
+        ]
+
+        result = mcp_service.refresh_openapi_services_by_tenant("tenant1")
+
+        assert "tenant2_service" in mcp_service._tenant_mcp_servers["tenant2"]._nexent_openapi_services
+        assert "new_service" in mcp_service._tenant_mcp_servers["tenant1"]._nexent_openapi_services
+
+    def test_same_service_name_is_isolated_per_tenant(self):
+        """The same OpenAPI service name can be registered for two tenants."""
+        service = {
+            "mcp_service_name": "shared_name",
+            "openapi_json": {"openapi": "3.0.0", "info": {}, "paths": {}},
+            "server_url": "https://api.example.com",
+        }
+        mcp_service.query_available_openapi_services.side_effect = [[service], [service]]
+
+        mcp_service.refresh_openapi_services_by_tenant("tenant1")
+        mcp_service.refresh_openapi_services_by_tenant("tenant2")
+
+        assert "shared_name" in mcp_service._tenant_mcp_servers["tenant1"]._nexent_openapi_services
+        assert "shared_name" in mcp_service._tenant_mcp_servers["tenant2"]._nexent_openapi_services
+
+    @patch.object(mcp_service, 'register_openapi_service')
+    def test_refresh_passes_headers_template_to_register(self, mock_register):
+        """Test refresh passes headers_template to register_openapi_service."""
+        services_data = [
+            {
+                "mcp_service_name": "api_service_1",
+                "openapi_json": {"openapi": "3.0.0", "info": {}, "paths": {}},
+                "server_url": "https://api1.example.com",
+                "headers_template": {
+                    "Authorization": "Bearer {{token}}",
+                    "X-Tenant-ID": "{{tenant_id}}"
+                }
+            }
+        ]
+        mcp_service.query_available_openapi_services.return_value = services_data
+        mock_register.return_value = True
+
+        result = mcp_service.refresh_openapi_services_by_tenant("tenant1")
+
+        assert result["registered"] == 1
+        assert result["skipped"] == 0
+        assert result["total"] == 1
+        mock_register.assert_called_once_with(
+            "api_service_1",
+            {"openapi": "3.0.0", "info": {}, "paths": {}},
+            "https://api1.example.com",
+            {
+                "Authorization": "Bearer {{token}}",
+                "X-Tenant-ID": "{{tenant_id}}"
+            },
+            mcp_server=mcp_service._tenant_mcp_servers["tenant1"],
+            tenant_id="tenant1",
+        )
+
+    def test_refresh_remounts_local_service(self):
+        """Test that refresh re-mounts local MCP service"""
+        mcp_service.query_available_openapi_services.return_value = []
+
+        initial_mount_count = len(mcp_service.nexent_mcp._mounted_servers)
+
+        mcp_service.refresh_openapi_services_by_tenant("tenant1")
+
+        # Should have at least the local service mounted
+        assert len(mcp_service.nexent_mcp._mounted_servers) >= initial_mount_count
 
     @patch.object(mcp_service, "register_openapi_service", return_value=False)
     def test_refresh_counts_failed_registration_as_skipped(self, mock_register):
@@ -562,6 +905,15 @@ class TestRefreshSingleOpenapiService:
         assert result["service_name"] == "deleted_service"
         assert "deleted_service" not in mcp_service._openapi_mcp_services
 
+    def test_refresh_nonexistent_service_not_in_db(self):
+        """Test refreshing a service that doesn't exist anywhere"""
+        mcp_service.query_available_openapi_services.return_value = []
+
+        result = mcp_service.refresh_single_openapi_service("nonexistent", "tenant1")
+
+        # Should return deleted status since it's not in DB
+        assert result["status"] == "deleted"
+
     def test_refresh_service_without_openapi_json(self):
         """Test refreshing a service without OpenAPI JSON"""
         services_data = [
@@ -577,6 +929,26 @@ class TestRefreshSingleOpenapiService:
 
         assert result["status"] == "error"
         assert "error" in result
+
+    def test_refresh_removes_old_instance(self):
+        """Test that refresh removes old service instance first"""
+        # Add existing instance
+        old_mock = MagicMock()
+        mcp_service._openapi_mcp_services["old_service"] = old_mock
+
+        services_data = [
+            {
+                "mcp_service_name": "old_service",
+                "openapi_json": {"openapi": "3.0.0", "info": {}, "paths": {}},
+                "server_url": "https://api.example.com",
+                "headers_template": self._headers_template()
+            }
+        ]
+        mcp_service.query_available_openapi_services.return_value = services_data
+
+        result = mcp_service.refresh_single_openapi_service("old_service", "tenant1")
+
+        assert result["status"] == "refreshed"
 
     @patch.object(mcp_service, 'register_openapi_service')
     def test_refresh_existing_service_passes_headers_template(self, mock_register):
@@ -604,6 +976,73 @@ class TestRefreshSingleOpenapiService:
             tenant_id="tenant1",
         )
 
+    def test_refresh_deleted_service_removes_from_mounted_servers(self):
+        """Test that deleting a service removes it from mounted_servers"""
+        service_name = "mounted_delete_test"
+
+        # Add the service to _openapi_mcp_services
+        mcp_service._tenant_mcp_servers["tenant1"] = MagicMock()
+        mcp_service._tenant_mcp_servers["tenant1"]._nexent_openapi_services = {
+            service_name: MagicMock()
+        }
+
+        # Return empty list (service deleted from DB)
+        mcp_service.query_available_openapi_services.return_value = []
+
+        result = mcp_service.refresh_single_openapi_service(service_name, "tenant1")
+
+        assert result["status"] == "deleted"
+        assert result["service_name"] == service_name
+        # Verify the service was removed from mounted_servers
+        prefixes = [m.prefix for m in mcp_service.nexent_mcp._mounted_servers]
+        assert service_name not in prefixes
+        # Verify it was also removed from tool_manager._mounted_servers
+        prefixes_tm = [m.prefix for m in mcp_service.nexent_mcp._tool_manager._mounted_servers]
+        assert service_name not in prefixes_tm
+
+    def test_refresh_deleted_service_handles_missing_mounted_servers_attr(self):
+        """Test deleting service when nexent_mcp lacks _mounted_servers attribute"""
+        service_name = "no_mounted_attr_test"
+
+        mcp_service._tenant_mcp_servers["tenant1"] = MagicMock()
+        mcp_service._tenant_mcp_servers["tenant1"]._nexent_openapi_services = {
+            service_name: MagicMock()
+        }
+
+        # Remove _mounted_servers attribute if it exists
+        if hasattr(mcp_service.nexent_mcp, '_mounted_servers'):
+            delattr(mcp_service.nexent_mcp, '_mounted_servers')
+
+        # Return empty list (service deleted from DB)
+        mcp_service.query_available_openapi_services.return_value = []
+
+        result = mcp_service.refresh_single_openapi_service(service_name, "tenant1")
+
+        assert result["status"] == "deleted"
+        assert result["service_name"] == service_name
+
+    def test_refresh_deleted_service_handles_missing_tool_manager_mounted_servers(self):
+        """Test deleting service when _tool_manager lacks _mounted_servers attribute"""
+        service_name = "no_tool_manager_mounted_test"
+
+        mcp_service._tenant_mcp_servers["tenant1"] = MagicMock()
+        mcp_service._tenant_mcp_servers["tenant1"]._nexent_openapi_services = {
+            service_name: MagicMock()
+        }
+
+        # Remove _mounted_servers from tool_manager
+        if hasattr(mcp_service.nexent_mcp._tool_manager, '_mounted_servers'):
+            delattr(mcp_service.nexent_mcp._tool_manager, '_mounted_servers')
+
+        # Return empty list (service deleted from DB)
+        mcp_service.query_available_openapi_services.return_value = []
+
+        result = mcp_service.refresh_single_openapi_service(service_name, "tenant1")
+
+        assert result["status"] == "deleted"
+        assert result["service_name"] == service_name
+
+
 # ---------------------------------------------------------------------------
 # Test get_mcp_management_app
 # ---------------------------------------------------------------------------
@@ -618,6 +1057,18 @@ class TestGetMcpManagementApp:
         app2 = mcp_service.get_mcp_management_app()
 
         assert app1 is app2
+
+    def test_app_has_routes(self):
+        """Test that app has expected routes"""
+        app = mcp_service.get_mcp_management_app()
+        paths = app.openapi()["paths"]
+
+        assert "/tools/outer_api/refresh" in paths
+        assert "/tools/openapi_service/refresh" in paths
+        assert "/tools/openapi_service" in paths
+        assert "/tools/openapi_service/{service_name}/refresh" in paths
+        assert "/tools/outer_api" in paths
+
 
 # ---------------------------------------------------------------------------
 # Test FastAPI Endpoints
@@ -737,6 +1188,22 @@ class TestListOpenapiServicesEndpoint:
     """Test /tools/openapi_service endpoint"""
 
     @pytest.mark.asyncio
+    async def test_list_services_empty(self):
+        """Test listing services when empty"""
+        app = mcp_service.get_mcp_management_app()
+
+        async with AsyncTestClient(app) as client:
+            response = await client.get(
+                "/tools/openapi_service",
+                params={"tenant_id": "tenant1"}
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["data"] == []
+
+    @pytest.mark.asyncio
     async def test_list_services_with_data(self):
         """Test listing services with data"""
         mcp_service._tenant_mcp_servers["tenant1"] = MagicMock()
@@ -789,6 +1256,24 @@ class TestRefreshSingleOpenapiServiceEndpoint:
         assert data["status"] == "success"
 
     @pytest.mark.asyncio
+    async def test_refresh_single_service_deleted(self):
+        """Test refreshing deleted service"""
+        mcp_service.query_available_openapi_services.return_value = []
+
+        app = mcp_service.get_mcp_management_app()
+
+        async with AsyncTestClient(app) as client:
+            response = await client.post(
+                "/tools/openapi_service/deleted_service/refresh",
+                params={"tenant_id": "tenant1"}
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["data"]["status"] == "deleted"
+
+    @pytest.mark.asyncio
     async def test_refresh_single_service_exception(self):
         """Test refresh endpoint handles exceptions"""
         mcp_service.query_available_openapi_services.side_effect = Exception("DB error")
@@ -836,7 +1321,7 @@ class TestRunMcpServerWithManagement:
         assert callable(mcp_service.run_mcp_server_with_management)
 
     @patch.object(Thread, 'start')
-    @patch('backend.http.mcp_service.uvicorn')
+    @patch('backend.mcp.launcher.uvicorn')
     def test_starts_fastapi_server(self, mock_uvicorn, mock_thread_start):
         """Test that function starts FastAPI server in thread"""
         # Reset global state
@@ -853,7 +1338,7 @@ class TestRunMcpServerWithManagement:
             pass
 
     @patch.object(Thread, 'start')
-    @patch('backend.http.mcp_service.uvicorn')
+    @patch('backend.mcp.launcher.uvicorn')
     @patch.object(mcp_service, 'nexent_mcp')
     def test_run_mcp_server_calls_nexent_run(self, mock_nexent_mcp, mock_uvicorn, mock_thread_start):
         """Test that run_mcp_server_with_management calls nexent_mcp.run"""
@@ -868,7 +1353,7 @@ class TestRunMcpServerWithManagement:
             pass
 
     @patch.object(Thread, 'start')
-    @patch('backend.http.mcp_service.uvicorn')
+    @patch('backend.mcp.launcher.uvicorn')
     def test_run_mcp_server_with_management_thread_creation(self, mock_uvicorn, mock_thread_start):
         """Test that function creates a daemon thread for FastAPI server"""
         mcp_service._mcp_management_app = None
@@ -925,10 +1410,25 @@ class TestTenantMCPRouter:
         assert sent[0]["status"] == expected_status
 
     @pytest.mark.asyncio
+    async def test_missing_authorization_is_rejected(self):
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        await mcp_service.TenantMCPRouter()(
+            {"type": "http", "path": "/mcp/tenant1/sse", "headers": []},
+            None,
+            send,
+        )
+
+        assert sent[0]["status"] == 403
+
+    @pytest.mark.asyncio
     async def test_path_tenant_must_match_authenticated_tenant(self, monkeypatch):
-        auth_module = types.ModuleType("management.services.permission.identity.session")
+        auth_module = types.ModuleType("permission.authentication.session")
         auth_module.get_current_user_id = lambda authorization: ("user1", "tenant2")
-        monkeypatch.setitem(sys.modules, "management.services.permission.identity.session", auth_module)
+        monkeypatch.setitem(sys.modules, "permission.authentication.session", auth_module)
         sent = []
 
         async def send(message):
@@ -966,9 +1466,9 @@ class TestTenantMCPRouter:
 
     @pytest.mark.asyncio
     async def test_invalid_authorization_returns_forbidden(self, monkeypatch):
-        auth_module = types.ModuleType("management.services.permission.identity.session")
+        auth_module = types.ModuleType("permission.authentication.session")
         auth_module.get_current_user_id = MagicMock(side_effect=ValueError("invalid token"))
-        monkeypatch.setitem(sys.modules, "management.services.permission.identity.session", auth_module)
+        monkeypatch.setitem(sys.modules, "permission.authentication.session", auth_module)
         sent = []
 
         async def send(message):
@@ -987,10 +1487,45 @@ class TestTenantMCPRouter:
         assert sent[0]["status"] == 403
 
     @pytest.mark.asyncio
-    async def test_lazy_initialization_failure_returns_not_found(self, monkeypatch):
-        auth_module = types.ModuleType("management.services.permission.identity.session")
+    async def test_lazy_initialization_delegates_to_tenant_app(self, monkeypatch):
+        auth_module = types.ModuleType("permission.authentication.session")
         auth_module.get_current_user_id = lambda authorization: ("user1", "tenant1")
-        monkeypatch.setitem(sys.modules, "management.services.permission.identity.session", auth_module)
+        monkeypatch.setitem(sys.modules, "permission.authentication.session", auth_module)
+        delegated = []
+
+        async def tenant_app(scope, receive, send):
+            delegated.append(scope)
+
+        def lazy_refresh(tenant_id):
+            mcp_service._tenant_mcp_apps[tenant_id] = tenant_app
+            return {"registered": 0}
+
+        with patch.object(mcp_service, "refresh_openapi_services_by_tenant", side_effect=lazy_refresh):
+            await mcp_service.TenantMCPRouter()(
+                {
+                    "type": "http",
+                    "path": "/mcp/tenant1/sse",
+                    "root_path": "/api",
+                    "headers": [(b"authorization", b"Bearer valid")],
+                },
+                "receive",
+                "send",
+            )
+
+        assert delegated == [
+            {
+                "type": "http",
+                "path": "/sse",
+                "root_path": "/api/mcp/tenant1",
+                "headers": [(b"authorization", b"Bearer valid")],
+            }
+        ]
+
+    @pytest.mark.asyncio
+    async def test_lazy_initialization_failure_returns_not_found(self, monkeypatch):
+        auth_module = types.ModuleType("permission.authentication.session")
+        auth_module.get_current_user_id = lambda authorization: ("user1", "tenant1")
+        monkeypatch.setitem(sys.modules, "permission.authentication.session", auth_module)
         sent = []
 
         async def send(message):
@@ -1015,9 +1550,9 @@ class TestTenantMCPRouter:
 
     @pytest.mark.asyncio
     async def test_lazy_initialization_without_app_returns_not_found(self, monkeypatch):
-        auth_module = types.ModuleType("management.services.permission.identity.session")
+        auth_module = types.ModuleType("permission.authentication.session")
         auth_module.get_current_user_id = lambda authorization: ("user1", "tenant1")
-        monkeypatch.setitem(sys.modules, "management.services.permission.identity.session", auth_module)
+        monkeypatch.setitem(sys.modules, "permission.authentication.session", auth_module)
         sent = []
 
         async def send(message):
@@ -1038,6 +1573,11 @@ class TestTenantMCPRouter:
 
 
 class TestTenantMcpAppBuilder:
+    def test_build_app_uses_sse_app_when_available(self):
+        app = object()
+        server = types.SimpleNamespace(sse_app=lambda: app)
+        assert mcp_service._build_tenant_mcp_app(server) is app
+
     def test_build_app_falls_back_to_http_sse_app(self):
         app = object()
         server = types.SimpleNamespace(http_app=lambda transport: app)
@@ -1080,7 +1620,7 @@ def test_run_mcp_server_with_management_starts_and_cleans_up_services():
 
 
     @patch.object(Thread, 'start')
-    @patch('backend.http.mcp_service.uvicorn')
+    @patch('backend.mcp.launcher.uvicorn')
     def test_run_mcp_server_with_management_creates_new_event_loop(self, mock_uvicorn, mock_thread_start):
         """Test that FastAPI server thread creates a new event loop"""
         import asyncio

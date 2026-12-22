@@ -23,7 +23,7 @@ def test_obsolete_implementation_packages_are_empty(legacy):
     assert not list((BACKEND / legacy).glob("*.py"))
 
 
-@pytest.mark.parametrize("service", ["management", "runtime", "data_process"])
+@pytest.mark.parametrize("service", ["management", "runtime"])
 def test_business_api_modules_are_importable_packages(service):
     api = BACKEND / service / "api"
     assert (api / "__init__.py").is_file()
@@ -31,11 +31,15 @@ def test_business_api_modules_are_importable_packages(service):
     assert routes
     for path in routes:
         source = path.read_text(encoding="utf-8")
-        compile(source, str(path), "exec")
-        tree = ast.parse(source)
+        tree = ast.parse(source, filename=str(path))
+        compile(tree, str(path), "exec")
         classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
         if path == BACKEND / "runtime/api/exception_handler.py":
             assert classes == {"ExceptionHandlerMiddleware"}
+        elif path == BACKEND / "management/api/system/agentos_request.py":
+            assert classes == {"ConversationIngressRoute"}
+        elif path == BACKEND / "management/api/file/http.py":
+            assert classes == {"ObjectStreamingResponse"}
         else:
             assert not classes, path
 
@@ -76,7 +80,8 @@ def test_project_imports_do_not_reference_removed_packages(source_root):
 
 def test_shared_helpers_do_not_import_database_clients():
     helpers = [BACKEND / "management/utils" / name
-               for name in ("audit_fields.py", "skill_params.py", "a2a.py")]
+               for name in ("group_tree.py", "skill_params.py", "a2a.py")]
+    helpers.append(ROOT / "infrastructure/rdb/audit_fields.py")
     for path in [ROOT / "infrastructure/rdb/orm.py", BACKEND / "management/api/file/http.py", *helpers]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -95,11 +100,11 @@ def test_model_registry_retains_shared_metadata_without_opening_clients():
 import json
 import sys
 from management.db import models
-from management.db.base import SimpleTableBase, TableBase
+from infrastructure.rdb.base import SimpleTableBase, TableBase
 classes = {value for value in vars(models).values()
            if isinstance(value, type) and hasattr(value, '__tablename__')}
-assert len(classes) == 77
-assert len(TableBase.metadata.tables) == 72
+assert len(classes) == 78
+assert len(TableBase.metadata.tables) == 73
 assert len(SimpleTableBase.metadata.tables) == 5
 assert models.ResourceReview.__module__ == 'infrastructure.rdb.resource_review_model'
 assert models.OuterApiTool is models.OuterApiService
@@ -127,4 +132,22 @@ print(json.dumps({'tables': len(classes), 'client_loaded': False}))
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout) == {"tables": 77, "client_loaded": False}
+    assert json.loads(result.stdout) == {"tables": 78, "client_loaded": False}
+
+
+@pytest.mark.parametrize(("directory", "forbidden"), [
+    (ROOT / "infrastructure", "management"),
+    (BACKEND / "management/db", "management.services"),
+])
+def test_persistence_does_not_import_business_services(directory, forbidden):
+    for path in directory.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_bytes())):
+            if isinstance(node, ast.ImportFrom):
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            for name in names:
+                module = name.removeprefix("backend.")
+                assert module != forbidden and not module.startswith(forbidden + "."), (path, node.lineno, module)

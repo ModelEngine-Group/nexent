@@ -40,15 +40,15 @@ def test_config_lifespan_startup_recovery_shutdown_capacity(case, monkeypatch, c
     from contracts.constants.constants import CONFIG_SERVICE_NAME
 
     from management.services.evaluation import maintenance as evaluation_maintenance
-    from management import recovery as startup_recovery
+    from management.services.system import recovery as startup_recovery
 
     from fastapi.testclient import TestClient
 
-    from management.api import application as config_app
-    from management.api import northbound_application as northbound_app
-    from management.services.agent import prepared_turn
+    from management.api.system import application as config_app
+    from management.api.northbound import application as northbound_app
+    from management.services.agent.prepared import turn as prepared_turn
     from management.services.automation import scheduler
-    from management.services.conversation import creator_runtime
+    from management.services.conversation.creator import runtime as creator_runtime
     from management.services.memory import prepared_completion
     from nexent.core.concurrency import ManagerState, ThreadManager
 
@@ -189,7 +189,7 @@ def test_config_lifespan_startup_recovery_shutdown_capacity(case, monkeypatch, c
     assert len(recover_runs) == 1
     pool_name, task_name, owner = recover_runs[0]
     assert pool_name == 'control-io'
-    assert owner == 'management.api.application'
+    assert owner == 'management.api.system.application'
 
     assert 'nexent-config' in calls['schedule_cleanup']
     assert cleanup_tasks and all(task.cancelled() for task in cleanup_tasks)

@@ -133,6 +133,19 @@ class TestExceptionHandlerMiddleware:
     """Test class for ExceptionHandlerMiddleware."""
 
     @pytest.mark.asyncio
+    async def test_quota_error_preserves_counts_without_internal_message(self):
+        from contracts.errors.exceptions import QuotaExceededError
+
+        middleware = ExceptionHandlerMiddleware(app=MagicMock())
+        request = MagicMock(spec=Request)
+        request.state = MagicMock()
+        error = QuotaExceededError("private storage details", 1024, 512, 512)
+        response = await middleware.dispatch(request, AsyncMock(side_effect=error))
+        assert response.status_code == 413
+        assert b"private storage details" not in response.body
+        assert b'"usage_bytes":1024' in response.body
+
+    @pytest.mark.asyncio
     async def test_dispatch_app_exception(self):
         """Test handling of AppException."""
         middleware = ExceptionHandlerMiddleware(app=MagicMock())
@@ -217,25 +230,9 @@ class TestErrorResponseFormat:
 class TestNewErrorCodes:
     """Test class for new error codes."""
 
-    def test_datamate_connection_failed(self):
-        """Test DATAMATE_CONNECTION_FAILED error code."""
-        assert ErrorCode.DATAMATE_CONNECTION_FAILED.value == "130101"
-
-    def test_me_connection_failed(self):
-        """Test ME_CONNECTION_FAILED error code."""
-        assert ErrorCode.ME_CONNECTION_FAILED.value == "130301"
-
-    def test_northbound_request_failed(self):
-        """Test NORTHBOUND_REQUEST_FAILED error code."""
-        assert ErrorCode.NORTHBOUND_REQUEST_FAILED.value == "140101"
-
     def test_northbound_config_invalid(self):
         """Test NORTHBOUND_CONFIG_INVALID error code."""
         assert ErrorCode.NORTHBOUND_CONFIG_INVALID.value == "140201"
-
-    def test_dataprocess_task_failed(self):
-        """Test DATAPROCESS_TASK_FAILED error code."""
-        assert ErrorCode.DATAPROCESS_TASK_FAILED.value == "150101"
 
     def test_dataprocess_parse_failed(self):
         """Test DATAPROCESS_PARSE_FAILED error code."""
@@ -248,14 +245,6 @@ class TestNewErrorCodes:
     def test_agentspace_agent_not_found(self):
         """Test AGENTSPACE_AGENT_NOT_FOUND error code."""
         assert ErrorCode.AGENTSPACE_AGENT_NOT_FOUND.value == "030101"
-
-    def test_knowledge_not_found(self):
-        """Test KNOWLEDGE_NOT_FOUND error code."""
-        assert ErrorCode.KNOWLEDGE_NOT_FOUND.value == "060101"
-
-    def test_memory_not_found(self):
-        """Test MEMORY_NOT_FOUND error code."""
-        assert ErrorCode.MEMORY_NOT_FOUND.value == "100101"
 
     def test_profile_user_not_found(self):
         """Test PROFILE_USER_NOT_FOUND error code."""
@@ -272,10 +261,6 @@ class TestNewErrorCodes:
     def test_mcp_name_illegal(self):
         """Test MCP_NAME_ILLEGAL error code."""
         assert ErrorCode.MCP_NAME_ILLEGAL.value == "070301"
-
-    def test_model_not_found(self):
-        """Test MODEL_NOT_FOUND error code."""
-        assert ErrorCode.MODEL_NOT_FOUND.value == "090101"
 
 
 class TestAppExceptionToDict:

@@ -152,13 +152,13 @@ def test_docker_preflight_rejects_bridge_kept_only_in_engine_metadata(monkeypatc
     assert [call.args[0][1:3] for call in run.call_args_list] == [["context", "inspect"], ["network", "inspect"]]
 
 
-@pytest.mark.parametrize("mismatch", [None, "gateway", "/nexent-config", "/nexent-runtime"])
+@pytest.mark.parametrize("mismatch", [None, "gateway", "/nexent-management", "/nexent-runtime"])
 def test_jiuwen_requires_agreement_between_gateway_and_service_containers(tmp_path, mismatch):
     switch = modes.ModeSwitch(tmp_path, tmp_path, tmp_path / "run", {}, {}, None)
     switch.jiuwen_requested = True
     containers = [
         {"Name": name, "Config": {"Env": ["NEXENT_AGENT_CORE=" + ("jiuwen" if name != mismatch else "smolagents")]}}
-        for name in ("/nexent-config", "/nexent-runtime", "/nexent-web", "/nexent-data-process")
+        for name in ("/nexent-management", "/nexent-runtime", "/nexent-web")
     ]
     gateway = {"enable_aidp_knowledge": False, "agent_core": "smolagents" if mismatch == "gateway" else "jiuwen"}
     with patch.object(switch, "_gateway_deployment_mode", return_value=gateway), \
@@ -217,7 +217,7 @@ def test_tfp_mode_verifies_active_bind_mount_and_requires_local_volume_on_restor
     local = {"Source": "/docker/volume", "Destination": "/mnt/nexent/workdir", "Type": "volume", "RW": True}
     bound = {"Source": mount_path, "Destination": mount_path, "Type": "bind", "RW": True}
     runtime = {"Name": "/nexent-runtime", "Config": {"Env": []}, "Mounts": [local]}
-    management = {"Name": "/nexent-config", "Config": {"Env": []}}
+    management = {"Name": "/nexent-management", "Config": {"Env": []}}
     monkeypatch.setattr(switch, "_gateway_deployment_mode", AsyncMock(return_value={"enable_aidp_knowledge": False}))
     monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: json.dumps([runtime, management]))
     monkeypatch.setattr(modes.time, "sleep", lambda _: None)
@@ -401,7 +401,7 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
     monkeypatch.setattr(switch, "_gateway_deployment_mode", deployment_mode)
     monkeypatch.setattr(modes.time, "sleep", lambda _: None)
     monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: json.dumps([
-        {"Name": "/nexent-config", "Config": {"Env": management_env}},
+        {"Name": "/nexent-management", "Config": {"Env": management_env}},
         {"Name": "/nexent-runtime", "Config": {"Env": []}},
     ]))
 
@@ -415,7 +415,7 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
     switch.verify({}, "restore-local")
 
 
-@pytest.mark.parametrize("missing_on", [None, "nexent-config", "nexent-runtime"])
+@pytest.mark.parametrize("missing_on", [None, "nexent-management", "nexent-runtime"])
 def test_mode_verification_checks_aidp_only_on_its_consumers(tmp_path, monkeypatch, missing_on):
     switch = modes.ModeSwitch(REPO, tmp_path, tmp_path, {}, {}, None)
     switch.baseline_values = {"AIDP_API_KEY": "synthetic-aidp-key"}
@@ -425,8 +425,8 @@ def test_mode_verification_checks_aidp_only_on_its_consumers(tmp_path, monkeypat
 
     containers = {
         name: {"Name": "/" + name, "Config": {"Env": ["AIDP_API_KEY=synthetic-aidp-key"]
-                                                if name != missing_on and name in {"nexent-config", "nexent-runtime"} else []}}
-        for name in ("nexent-config", "nexent-runtime", "nexent-web", "nexent-data-process")
+                                                if name != missing_on and name in {"nexent-management", "nexent-runtime"} else []}}
+        for name in ("nexent-management", "nexent-runtime", "nexent-web")
     }
     monkeypatch.setattr(switch, "_gateway_deployment_mode", deployment_mode)
     monkeypatch.setattr(modes.subprocess, "check_output",

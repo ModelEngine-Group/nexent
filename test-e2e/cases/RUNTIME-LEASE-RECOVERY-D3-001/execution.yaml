@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: RUNTIME-LEASE-RECOVERY-D3-001
+timeout_seconds: 60
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_reclaim_
+  profiles: [mock]
+acceptance_bindings:
+  AC-01: [test_reclaim_deleted_runs, test_reclaim_backlog_in_bounded_batches]
+  AC-02: [test_reclaim_deleted_runs]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Runtime owns this isolated ledger. The case creates its own schema in the test PostgreSQL service, closes peer sessions, verifies schema removal and disposes the engine. Journal delivery uses a local test double.

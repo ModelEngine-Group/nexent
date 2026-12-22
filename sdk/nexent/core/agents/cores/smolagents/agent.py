@@ -599,7 +599,8 @@ class NexentAgent(AgentResources):
                 instructions=agent_config.instructions,
                 context_runtime=context_runtime,
                 enable_planning=agent_config.enable_planning,
-                redis_client=self.redis_client,
+                local_tool_context=(getattr(self.core_run_info, "local_tool_context", None)
+                                    if agent_config.enable_planning else None),
                 conversation_id=self.conversation_id,
                 user_id=self.user_id,
                 executor=python_executor,
@@ -617,22 +618,6 @@ class NexentAgent(AgentResources):
             agent._delegation_collaborators = [
                 *agent_config.worker_agents, *external_a2a_agents,
             ]
-
-            # Wire plan tool deps if the plan tools are present in agent_config.tools.
-            # CoreAgent already knows enable_planning (set above); use that to gate wiring.
-            if agent.enable_planning:
-                if (create_plan := agent.tools.get("create_plan")) is not None:
-                    create_plan.observer = agent.observer
-                    create_plan.plan_repo = agent.plan_repo
-                    create_plan._on_plan_created = agent._on_plan_created
-                    create_plan._get_conversation_id = agent._get_conversation_id
-                    create_plan._get_user_id = agent._get_user_id
-                if (update_step := agent.tools.get("update_plan_step")) is not None:
-                    update_step.observer = agent.observer
-                    update_step.plan_repo = agent.plan_repo
-                    update_step._on_step_updated = agent._on_step_updated
-                    update_step._get_conversation_id = agent._get_conversation_id
-                    update_step._get_user_id = agent._get_user_id
 
             return agent
         except CancelledError:
@@ -1070,6 +1055,8 @@ class NexentAgent(AgentResources):
             f.write("\n".join(lines) + "\n")
 
     def _resolve_tool_class(self, name):
+        if name == "KnowledgeBaseSearchTool":
+            return super()._resolve_tool_class(name)
         return globals().get(name)
 
     @contextmanager

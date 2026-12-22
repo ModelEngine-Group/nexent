@@ -26,9 +26,9 @@ patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 
 from contracts.errors.exceptions import ValidationError  # noqa: E402
-from management.services.permission.identity.groups import delete_group  # noqa: E402
+from management.services.identity.groups import delete_group  # noqa: E402
 
-SERVICE = "management.services.permission.identity.groups"
+SERVICE = "management.services.identity.groups"
 TENANT = "tenant-a"
 
 

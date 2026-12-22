@@ -5,20 +5,22 @@
 from unittest.mock import AsyncMock
 
 import pytest
+
+from tools.nl2agent.binding_facts import _flatten_resource_text
 from nexent.core import concurrency
 from nexent.core.tools.send_email_tool import SendEmailTool
 
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     RequirementEdit, ResourceCardAction, ResourceInstallationRequest, ResourceLinkRequest, VerificationCheck,
 )
 from backend.mcp.thread_management import mcp_thread_manager
 from management.db.mcp import remote
 from management.db.tool import outer_api
 from management.services.mcp import service as mcp_service
-from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
-from infrastructure.nl2agent_resource_flow import apply_requirement_edits, validate_checks
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from tools.nl2agent.resources.flow import apply_requirement_edits, validate_checks
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.mark.asyncio
@@ -241,7 +243,7 @@ def test_send_email_is_recalled_for_send_requests(query, search_query, expected)
         "names": [SendEmailTool.name],
         "labels": ["email"],
         "descriptions": [SendEmailTool.description, SendEmailTool.description_zh],
-        "interfaces": flow.legacy._flatten_resource_text(SendEmailTool.inputs),
+        "interfaces": _flatten_resource_text(SendEmailTool.inputs),
         "installed": True,
         "quality": 1.0,
     }]

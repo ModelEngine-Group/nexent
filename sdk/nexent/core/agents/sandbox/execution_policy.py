@@ -54,13 +54,13 @@ def classify_tool_execution(
         return ExecutionType.SANDBOX
 
     from nexent.core.ext_components.aidp.aidp_search_tool import AidpSearchTool
-    from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
     from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
     from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
 
     implementations = {
-        cls.__name__: cls for cls in (KnowledgeBaseSearchTool, ReadSkillMdTool, ReadSkillConfigTool, AidpSearchTool)
+        cls.__name__: cls for cls in (ReadSkillMdTool, ReadSkillConfigTool, AidpSearchTool)
     }
+    implementations["KnowledgeBaseSearchTool"] = getattr(configuration, "_knowledge_tool_class", None)
     if type(tool) is implementations.get(configuration.class_name):
         return ExecutionType.DIRECT
     return ExecutionType.SANDBOX

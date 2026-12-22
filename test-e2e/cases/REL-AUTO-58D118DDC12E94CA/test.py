@@ -9,7 +9,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select, text, update
 
-from management.db.automation.repository import claim_due_tasks, create_run, create_task, recover_orphaned_runs, release_all_task_locks
+from management.db.automation.repository import (
+    claim_due_tasks,
+    create_run,
+    recover_orphaned_runs,
+    release_all_task_locks,
+)
+from infrastructure.rdb.automation_execution import create_task
 from infrastructure.rdb.client import get_db_session
 from management.db.models import AgentAutomationRun, AgentAutomationTask
 

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Project a conversation without letting historical matches replace its latest state."""
 
-from contracts.trajectory import filter_values
+from contracts.system.trajectory import filter_values
 
 
 def sum_usage(items):

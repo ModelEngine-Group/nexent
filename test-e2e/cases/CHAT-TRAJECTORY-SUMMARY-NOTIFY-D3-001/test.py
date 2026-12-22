@@ -21,13 +21,14 @@ from infrastructure.rdb.client import db_client
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
 from infrastructure.rdb.trajectory.repository import ExecutionRepository, scope_uuid
-from infrastructure.trace import bootstrap, trajectory_notifications
-from infrastructure.trace.trajectory_store import CaptureIdentity
+from web.server.monitoring import bootstrap
+from infrastructure.redis import trajectory_notifications
+from nexent.monitor.trajectory.store import CaptureIdentity
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from ops.services.trajectory.lifecycle import create_maintenance_processor
 from ops.services.trajectory.primitives import Budget
 from ops.services.trajectory.statistics import SummaryWorker
-from runtime.trajectory import configure_runtime_trajectory
+from runtime.execution.trajectory import configure_runtime_trajectory
 from shared.factories.redis_target import deployed_redis_urls
 from shared.postgres import postgres_url
 

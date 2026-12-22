@@ -1,9 +1,6 @@
 system_sections:
   outline_execution: '## 执行协议'
   outline_constraints: '## 约束与环境'
-  planning_guidance: |-
-    ### 任务规划
-    如果任务预计超过三个步骤，请在第一次行动前调用 create_plan。steps 至少包含三个步骤，使用稳定 id、简短标题和详细描述；简单任务可直接执行。
   execution_flow: |-
     ### 思考与行动
     要解决任务，你必须通过一系列步骤向前规划，以'思考：'和'代码：'序列循环进行。

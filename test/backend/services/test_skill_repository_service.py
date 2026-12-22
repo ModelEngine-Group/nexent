@@ -25,9 +25,10 @@ _MOCKED_MODULE_NAMES = [
     "management.db.skill.repository",
     "management.db.tag.repository",
     "management.db.identity.user_tenant",
+    "infrastructure.rdb.membership",
     "management.services.skill.service",
     "management.services.notification.service",
-    "management.utils.serialization",
+    "infrastructure.rdb.serialization",
 ]
 _ORIGINAL_MODULES = {
     name: sys.modules.get(name)
@@ -92,7 +93,7 @@ _group_db_mock = MagicMock()
 _group_db_mock.query_group_ids_by_user = MagicMock(return_value=[])
 sys.modules["management.db.identity.group"] = _group_db_mock
 
-_utils_str_utils_mock = types.ModuleType("management.utils.serialization")
+_utils_str_utils_mock = types.ModuleType("infrastructure.rdb.serialization")
 _utils_str_utils_mock.convert_string_to_list = MagicMock(
     side_effect=lambda value: [
         int(item)
@@ -100,7 +101,7 @@ _utils_str_utils_mock.convert_string_to_list = MagicMock(
         if item.strip().isdigit()
     ]
 )
-sys.modules["management.utils.serialization"] = _utils_str_utils_mock
+sys.modules["infrastructure.rdb.serialization"] = _utils_str_utils_mock
 
 _skill_db_mock = MagicMock()
 _skill_db_mock.get_skill_by_name = MagicMock(return_value=None)
@@ -119,6 +120,7 @@ sys.modules["management.db.tag.repository"] = _tag_management_db_mock
 _user_tenant_db_mock = MagicMock()
 _user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock()
 sys.modules["management.db.identity.user_tenant"] = _user_tenant_db_mock
+sys.modules["infrastructure.rdb.membership"] = _user_tenant_db_mock
 
 
 class _SkillServiceMock:
@@ -220,7 +222,7 @@ if not _has_duplicate_names:
 
     exceptions_module.SkillDuplicateError = SkillDuplicateError
 
-from management.services.skill import skill_repository as srs
+from management.services.skill import repository as srs
 
 from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, RESOURCE_TYPE_SKILL_REPOSITORY
 
@@ -330,35 +332,7 @@ def test_summary_item_carries_update_time_as_updated_at():
     assert missing["updated_at"] is None
 
 
-def test_create_skill_repository_listing_inserts_new_record():
-    service = types.ModuleType("management.services.repository.reviews")
-    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
-    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
-        result = srs.create_skill_repository_listing_impl(10, "tenant-1", "user-1", card_fields={"content": "note"})
-    assert result == {"review_id": "41", "repository_id": None}
-    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
-    _skill_repo_db_mock.update_skill_repository_by_id.assert_not_called()
-    _skill_repo_db_mock.reset_skill_repository_status.assert_not_called()
-    assert service.save_submission.call_args.args[:4] == ("skill", 10, "tenant-1", "user-1")
-    assert service.save_submission.call_args.args[5]["content"] == "note"
-    assert service.save_submission.call_args.args[5]["skill_zip_base64"]
-
-
-def test_create_skill_repository_listing_updates_existing_record():
-    service = types.ModuleType("management.services.repository.reviews")
-    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
-    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
-        result = srs.create_skill_repository_listing_impl(10, "tenant-1", "user-1", card_fields={"content": "note"})
-    assert result == {"review_id": "41", "repository_id": None}
-    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
-    _skill_repo_db_mock.update_skill_repository_by_id.assert_not_called()
-    _skill_repo_db_mock.reset_skill_repository_status.assert_not_called()
-    assert service.save_submission.call_args.args[:4] == ("skill", 10, "tenant-1", "user-1")
-    assert service.save_submission.call_args.args[5]["content"] == "note"
-    assert service.save_submission.call_args.args[5]["skill_zip_base64"]
-
-
-def test_create_skill_repository_listing_does_not_repeat_pending_notification():
+def test_create_skill_repository_listing_delegates_submission_to_review_service():
     service = types.ModuleType("management.services.repository.reviews")
     service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
     with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
@@ -432,20 +406,6 @@ def test_takedown_retires_or_keeps_slot_based_on_source(source_active, kept_id):
     _skill_repo_db_mock.retire_inactive_skill_listings.assert_called_once_with(
         10, "tenant-1", user_id="user-1", db_session=_transaction, keep_repository_id=kept_id
     )
-
-
-def test_create_skill_repository_listing_does_not_overwrite_shared_record():
-    service = types.ModuleType("management.services.repository.reviews")
-    service.save_submission = MagicMock(return_value={"review_id": "41", "repository_id": None})
-    with patch.dict(sys.modules, {"management.services.repository.reviews": service}):
-        result = srs.create_skill_repository_listing_impl(10, "tenant-1", "user-1", card_fields={"content": "note"})
-    assert result == {"review_id": "41", "repository_id": None}
-    _skill_repo_db_mock.insert_skill_repository_record.assert_not_called()
-    _skill_repo_db_mock.update_skill_repository_by_id.assert_not_called()
-    _skill_repo_db_mock.reset_skill_repository_status.assert_not_called()
-    assert service.save_submission.call_args.args[:4] == ("skill", 10, "tenant-1", "user-1")
-    assert service.save_submission.call_args.args[5]["content"] == "note"
-    assert service.save_submission.call_args.args[5]["skill_zip_base64"]
 
 
 def test_create_skill_repository_listing_rejects_non_owner_dev():
@@ -807,9 +767,9 @@ def test_update_status_validates_input_and_missing_records():
 @pytest.mark.parametrize("user_role", ["USER", "user", "OPS", ""])
 def test_skill_repository_access_rejects_ordinary_users(user_role):
     _user_tenant_db_mock.get_user_tenant_by_user_id.return_value = {"user_role": user_role}
-    permission = types.ModuleType("management.db.identity.role_permission")
+    permission = types.ModuleType("infrastructure.rdb.role_permissions")
     permission.check_role_permission = MagicMock(return_value=False)
-    with patch.dict(sys.modules, {"management.db.identity.role_permission": permission}), pytest.raises(ForbiddenError, match="not authorized"):
+    with patch.dict(sys.modules, {"infrastructure.rdb.role_permissions": permission}), pytest.raises(ForbiddenError, match="not authorized"):
         srs.ensure_skill_repository_access("user-1")
 
 
@@ -1353,7 +1313,7 @@ def test_repository_detail_not_found():
 def isolate_repository_transaction_boundary(monkeypatch):
     """Service UT isolates the DB owner; transaction behavior has dedicated tests."""
     from contextlib import nullcontext
-    import management.db.repository_transactions as transactions
+    import management.db.repository.transactions as transactions
 
     monkeypatch.setattr(transactions, "repository_unit_of_work", lambda: nullcontext())
     monkeypatch.setattr(srs, "enrich_repository_identities", lambda *_args: None)
@@ -1361,7 +1321,7 @@ def isolate_repository_transaction_boundary(monkeypatch):
 
 @pytest.mark.parametrize("roles,allowed", [(["USER", "DEV", "OPS"], True), (["USER", "OPS"], False)])
 def test_skill_repository_access_uses_the_authoritative_role_union(roles, allowed, monkeypatch):
-    monkeypatch.setattr("management.db.identity.role_permission.check_role_permission", lambda *args, **kwargs: False)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.check_role_permission", lambda *args, **kwargs: False)
     _user_tenant_db_mock.get_user_tenant_by_user_id.return_value = {"roles": roles, "user_role": "USER"}
     if allowed:
         srs.ensure_skill_repository_access("user-1")

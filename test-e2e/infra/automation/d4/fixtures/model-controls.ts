@@ -12,7 +12,7 @@ const budgetMaximum = 1_000_000;
 
 export async function prepareControls(page: Page, histories: Array<Record<string, any>> = []) {
   const base = await prepareWorkbench(page, 1, { reasoning: true, histories });
-  const state = { ...base, requests: [] as Array<{ path: string; body: any; effective: any; explicit: any }>,
+  const state = { ...base, delayedRunId: "", requests: [] as Array<{ path: string; body: any; effective: any; explicit: any }>,
     unavailable: false, delayed: false, release: () => {}, configDelay: 0,
     omitEffortDefault: false, omitBudgetDefault: false, omitSamplingDefaults: false, effortModelName: "Effort B",
     configGate: undefined as Promise<void> | undefined,
@@ -27,6 +27,7 @@ export async function prepareControls(page: Page, histories: Array<Record<string
   const effort = { status: "supported", source: "catalog", levels, controls: [{ type: "effort", values: levels }] };
   const snapshots = new Map<number, { selected_model_id: number | null; model_parameter_preferences: Record<string, any> }>();
   const resources = new Map<number, any>();
+  const submissions = new Map<string, { conversation_id: number; run_id: string }>();
   let nextConversation = 501;
   const snapshot = (id: number) => {
     if (!snapshots.has(id)) snapshots.set(id, { selected_model_id: id === 91 ? 999 : id === 92 ? 3 : null,
@@ -49,6 +50,11 @@ export async function prepareControls(page: Page, histories: Array<Record<string
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: any, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (path === "/api/agent/run/submission") {
+      const receipt = submissions.get(route.request().headers()["idempotency-key"]);
+      return receipt ? json({ ...receipt, status: "admitted" }) : json({}, 404);
+    }
+    if (path.startsWith("/api/agent/stop/")) return json({ cancellation_requested: true });
     const selectionMatch = path.match(/^\/api\/conversation\/(\d+)\/model_preferences$/);
     const preferenceMatch = path.match(/^\/api\/conversation\/(\d+)\/model_preferences\/(\d+)$/);
     const outletMatch = path.match(/^\/api\/model\/outlets\/(\d+)$/);
@@ -98,7 +104,15 @@ export async function prepareControls(page: Page, histories: Array<Record<string
         saved.model_parameter_preferences[String(modelId)] = { ...explicit };
         if (body.workbench || body.workbench_config) resources.set(conversationId!, body.workbench || body.workbench_config);
       }
-      if (state.delayed) await new Promise<void>(resolve => { state.release = resolve; });
+      const key = route.request().headers()["idempotency-key"];
+      const runId = state.requests.length.toString(16).padStart(32, "0");
+      if (path === "/api/agent/run" && conversationId && key) {
+        submissions.set(key, { conversation_id: conversationId, run_id: runId });
+      }
+      if (state.delayed) {
+        state.delayedRunId = runId;
+        await new Promise<void>(resolve => { state.release = resolve; });
+      }
       const events = path.includes("nl2skill") ? [
         { type: "skill_body", content: "---\nname: model-control-fixture\ndescription: Fixture skill\n---\n# Fixture" },
         { type: "summary", content: "Fixture generated" },
@@ -106,7 +120,7 @@ export async function prepareControls(page: Page, histories: Array<Record<string
         { type: "nl2a_state", content: JSON.stringify({ event: "agent_draft_fields_saved", agent_id: 42, updated_fields: ["description"] }) },
         { type: "final_answer", content: "Fixture draft updated" },
       ] : [{ type: "final_answer", content: "Fixture response" }];
-      await route.fulfill({ status: 200, headers: conversationId ? { conversation_id: String(conversationId) } : {}, contentType: "text/event-stream", body: [...events, { type: "done", content: "" }].map(e => `data: ${JSON.stringify(e)}\n\n`).join("") }).catch(() => {});
+      await route.fulfill({ status: 200, headers: conversationId ? { conversation_id: String(conversationId), run_id: runId, "X-Conversation-Title-Managed": "true" } : {}, contentType: "text/event-stream", body: [...events, { type: "done", content: "" }].map(e => `data: ${JSON.stringify(e)}\n\n`).join("") }).catch(() => {});
       return;
     }
     if (path === "/api/model/list") return json({ data: [model(1, "Default A", effort), model(3, state.effortModelName, effort),

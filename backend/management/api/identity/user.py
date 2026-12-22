@@ -23,7 +23,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     tenant_resource_limit_error_payload,
 )
-from contracts.identity import (
+from contracts.access.identity import (
     ManagedUserSelection,
     PasswordResetProof,
     PasswordResetRequest,
@@ -31,33 +31,32 @@ from contracts.identity import (
     UserListRequest,
     UserUpdateRequest,
 )
-from contracts.roles import has_any_role, roles_from_record
-from management.services.permission.identity.session import (
+from contracts.access.roles import has_any_role, roles_from_record
+from permission.authentication.session import (
     extract_session_id_from_authorization,
     get_current_user_context,
     get_current_user_id,
 )
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.roles import assignable_roles
-from management.services.permission.identity.managed_deletion import (
+from web.server.security_audit import record_security_event
+from management.services.identity.roles import assignable_roles
+from management.services.identity.managed_deletion import delete_managed_user
+from management.services.identity.managed_deletion import (
     BulkUserOperationBusy,
     UserDeletionRejected,
     delete_managed_users,
     preview_managed_deletion,
 )
-from management.services.permission.identity.password_reset import (
+from management.services.identity.password_reset import (
     propose_reset_password,
     reset_user_password,
     verify_reset_actor,
 )
-from management.services.permission.identity.users import get_users_for_requester, update_user_for_requester
-from management.services.permission.identity import user_import
-from management.services.permission.identity.user_import_cache import ImportBatchError
-from management.services.permission.identity.user_import_workbook import (
+from management.services.identity.users import get_users_for_requester, update_user_for_requester
+from management.services.identity import user_import
+from management.services.identity.user_import_cache import ImportBatchError
+from management.services.identity.user_import_workbook import (
     MAX_WORKBOOK_BYTES, WORKBOOK_TYPE, ImportWorkbookError, write_import_template,
 )
-from permissions.role_assignment import check_managed_target
 
 logger = logging.getLogger("user_app")
 router = APIRouter(prefix="/users", tags=["users"])
@@ -384,25 +383,7 @@ async def delete_user_endpoint(
         # Get current user ID from token for access control
         current_user_id, operator_tenant_id = get_current_user_id(authorization)
 
-        # Get user tenant ID for cleanup operations
-        user_tenant = get_user_tenant_by_user_id(user_id)
-        if not user_tenant:
-            raise ValueError(f"User {user_id} not found")
-
-        tenant_id = user_tenant["tenant_id"]
-
-        actor = get_user_tenant_by_user_id(current_user_id)
-        if not actor:
-            raise UnauthorizedError("User not found")
-        # Preserve tenant-admin denials. The locked deletion check also covers platform admins.
-        if not has_any_role(roles_from_record(actor), SU_ROLES):
-            check_managed_target(actor, user_tenant)
-        if current_user_id == user_id:
-            raise UserDeletionRejected([{
-                "user_id": user_id, "email": user_tenant.get("user_email"), "reason": "current_account",
-            }])
-
-        await delete_managed_users(current_user_id, tenant_id, [user_id])
+        tenant_id = await delete_managed_user(user_id, current_user_id)
 
         logger.info(f"Permanently deleted user {user_id} by admin {current_user_id}")
 

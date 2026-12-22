@@ -2,7 +2,7 @@
 
 
 from typing import Any
-from management.db.repository_transactions import after_repository_commit
+from management.db.repository.transactions import after_repository_commit
 from typing import Dict
 from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING
 from typing import Optional

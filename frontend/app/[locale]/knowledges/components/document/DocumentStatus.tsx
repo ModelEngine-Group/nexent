@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Popover, Progress } from "antd";
@@ -68,6 +70,9 @@ export const DocumentStatus: React.FC<DocumentStatusProps> = ({
       case DOCUMENT_STATUS.WAIT_FOR_PROCESSING:
         return t("document.status.waitForProcessing");
       case DOCUMENT_STATUS.WAIT_FOR_FORWARDING:
+        if (errorCode === "KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE") {
+          return t("document.status.waitForIngestionService");
+        }
         return t("document.status.waitForForwarding");
       case DOCUMENT_STATUS.PROCESSING:
         return t("document.status.processing");

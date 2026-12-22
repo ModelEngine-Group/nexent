@@ -14,12 +14,16 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from shared.postgres import apply_product_postgres_env
 
 apply_product_postgres_env()
+from infrastructure.rdb import automation_execution, conversation_projection
 
+from infrastructure.rdb import automation_messages as messages
 from management.db.automation import repository as runs
-from infrastructure.rdb import agent_execution
+from infrastructure.rdb import agent_execution, conversation_state, model_records
+from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.model_record import ModelRecord
-from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+from management.db.conversation import prepared_turn, repository as conversations
+from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from management.db.models import (
     AgentAutomationRun, AgentAutomationTask, AgentInfo, ConversationMessage, ConversationMessageUnit,
     ConversationRecord, ConversationSourceImage, ConversationSourceSearch, TrajectoryExecution, UserAccount, UserTenant,
@@ -33,7 +37,7 @@ def run_store(monkeypatch):
     engine = base_engine.execution_options(schema_translate_map={"nexent": schema})
     with engine.begin() as connection:
         connection.execute(CreateSchema(schema))
-        for model in (AgentInfo, ConversationRecord, ConversationMessage, ConversationMessageUnit,
+        for model in (AgentInfo, ConversationRunAdmission, ConversationRecord, ConversationMessage, ConversationMessageUnit,
                       ConversationSourceSearch, ConversationSourceImage, AgentAutomationTask, AgentAutomationRun,
                       ConversationProjectionReceipt, TrajectoryExecution, UserAccount, UserTenant, ModelRecord,
                       agent_execution.AgentExecution):
@@ -55,6 +59,9 @@ def run_store(monkeypatch):
         with factory.begin() as session:
             yield session
 
+    for module in (messages, runs, automation_execution, conversations, conversation_projection, prepared_turn,
+                   conversation_state, agent_execution, model_records):
+        monkeypatch.setattr(module, "get_db_session", sessions)
     event.listen(engine, "before_cursor_execute", scope_scheduler_sql, retval=True)
     monkeypatch.setattr(db_client, "engine", engine)
     monkeypatch.setattr(db_client, "session_maker", factory)
@@ -77,7 +84,7 @@ def run_store(monkeypatch):
                                     tenant_id="tenant", delete_flag="N"))
             session.add(ConversationRecord(conversation_id=1, conversation_title="Fixture",
                                            selected_model_id=102, created_by="owner", updated_by="owner", delete_flag="N"))
-        task = runs.create_task(task_data, "owner")
+        task = automation_execution.create_task(task_data, "owner")
 
         def new_run():
             return runs.create_run(dict(task_id=task["task_id"], tenant_id="tenant", user_id="owner",

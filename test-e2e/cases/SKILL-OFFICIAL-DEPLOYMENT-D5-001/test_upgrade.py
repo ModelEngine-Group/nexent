@@ -171,7 +171,7 @@ class Deployment:
 
     def cli(self, *flags, expected=0):
         return self.service_json("management", [
-            "/opt/backend/scripts/migrate_official_skill_drafts.py", "--tenant", TENANT, "--package", PACKAGE,
+            "/opt/deploy/sql/tools/migrate_official_skill_drafts.py", "--tenant", TENANT, "--package", PACKAGE,
             *flags,
         ], expected=expected)["rows"]
 
@@ -179,7 +179,7 @@ class Deployment:
         return self.service_json("runtime", ["-c", """
 import json
 import sys
-from infrastructure.agent_preparation_tools import read_runtime_tool_records
+from runtime.agentos.prepared.tool_bindings import read_runtime_tool_records
 from infrastructure.system_configuration.runtime import load_system_configuration
 load_system_configuration()
 print(json.dumps([

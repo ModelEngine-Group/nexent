@@ -9,7 +9,7 @@ and one row per resolved receiver is written to notification_receiver_t.
 
 import logging
 from typing import Any, Dict, List, Optional
-from management.db.repository_transactions import after_repository_commit
+from management.db.repository.transactions import after_repository_commit
 
 from contracts.constants.constants import (
     SCOPE_SU,

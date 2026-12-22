@@ -13,7 +13,7 @@ import re
 from starlette.convertors import CONVERTOR_TYPES
 from starlette.routing import compile_path
 
-from gateway.identity.policy import is_public_request
+from permission.identity.policy import is_public_request
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +156,6 @@ def _excluded_capabilities():
     and exposed separation: the snapshot stays the code truth, the env is
     the deployment truth).
     """
-    from gateway.configuration import load_settings
+    from gateway.utils.configuration import load_settings
 
     return load_settings().nb_excluded_capabilities

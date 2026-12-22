@@ -160,6 +160,15 @@ In the service card or detail dialog, you can:
   <img src="../assets/mcp-space/mymcp-mcpcard.png" style="width: 40%; height: auto;" alt="MCP service card" />
 </div>
 
+### Editing Tool Display Text
+
+In the "View Tool List" dialog, you can edit a tool's display name and description inline: click the text or the adjacent edit button to enter edit mode, the input prefills the current value, Save or Cancel commits or discards, and pressing `Esc` discards the edit.
+
+- **Permission**: The edit entry appears only when you have edit permission on the tool's MCP service (service creator, full-edit administrator, public MCP, or an EDIT role in your user group). API-type tools imported from an OpenAPI specification do not support display-text editing.
+- **Unregistered tools**: Tools seen by a live scan but not yet registered have no editable registry row, so the edit entry is disabled; refresh the tool list before editing.
+- **Display vs. model isolation**: Display text only affects the UI and never changes the tool description or prompt seen by the model. When no display text is set, the UI falls back to the raw tool name and English description; switching the UI language requires no new request.
+- **Validation and failure handling**: Names are limited to 100 characters and descriptions to 500; whitespace-only input clears the field. On save failure the original value is kept and you can retry.
+
 ### Sharing Configuration
 
 When adding or editing a service, you can check user groups and user permissions to share the service configuration with other members, making it easy to reuse within the team.

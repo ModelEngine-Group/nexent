@@ -23,7 +23,7 @@ from nexent.memory.providers.retry import (
 )
 from nexent.memory.retrieval.normalizer import Normalizer
 
-from backend.memory_provider_plugins.mem0.provider import Mem0Provider
+from backend.plugins.memory.mem0.provider import Mem0Provider
 
 
 def _install_transport(monkeypatch, handler):

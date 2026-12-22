@@ -111,9 +111,9 @@ def test_mount_service_maps_database_failure(mocker):
 @pytest.mark.parametrize("view", [None, "full", "mount"])
 @pytest.mark.parametrize("include_content", [None, False, True])
 def test_skill_api_routes_opt_in_without_changing_full_default(mocker, view, include_content):
-    from management.services.configuration.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
-    policy = mocker.patch("management.services.configuration.resource_denylist.load_tool_denylist",
+    policy = mocker.patch("permission.resources.denylist.load_tool_denylist",
                           return_value=ToolDenylist(frozenset(), frozenset({"skill:1"})))
     mocker.patch.object(skill_api, "get_current_user_id", return_value=("viewer", "tenant-a"))
     mocker.patch.object(skill_api, "resource_read_tenant", return_value=None)

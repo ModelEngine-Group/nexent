@@ -113,7 +113,7 @@ spec:
             - /opt/nexent/scripts/start-backend.sh
             - python
             - -m
-            - backend.http.runtime_service
+            - runtime.launcher
           envFrom:
             - configMapRef:
                 name: nexent-config
@@ -178,14 +178,12 @@ spec:
             timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
             failureThreshold: {{ .Values.probes.startup.failureThreshold }}
           livenessProbe:
-            httpGet:
-              path: /health/live
+            tcpSocket:
               port: 5014
             initialDelaySeconds: 10
             periodSeconds: 10
           readinessProbe:
-            httpGet:
-              path: /health/ready
+            tcpSocket:
               port: 5014
             initialDelaySeconds: 5
             periodSeconds: 5
