@@ -131,11 +131,24 @@ def test_edge_cases(long_context_model):
     long_context_model.count_tokens = MagicMock(return_value=0)
     assert long_context_model.truncate_text("", 100) == ""
 
-    long_context_model.count_tokens = MagicMock(return_value=10)
-    assert len(long_context_model.truncate_text("test", 1)) > 0
-
     long_context_model.count_tokens = MagicMock(return_value=100)
     assert long_context_model.truncate_text("test", 100) == "test"
+
+
+def test_truncation_keeps_text_when_encoding_fits_after_overestimate(long_context_model, mock_tokenizer):
+    long_context_model.count_tokens = MagicMock(return_value=10)
+    mock_tokenizer.encode.return_value = [42]
+    with patch.object(openai_long_context_model.tiktoken, "get_encoding", return_value=mock_tokenizer):
+        assert long_context_model.truncate_text("test", 1) == "test"
+    mock_tokenizer.encode.assert_called_once_with("test")
+    mock_tokenizer.decode.assert_not_called()
+
+
+def test_truncation_uses_character_limit_when_encoding_load_fails(long_context_model):
+    long_context_model.count_tokens = MagicMock(return_value=10)
+    with patch.object(openai_long_context_model.tiktoken, "get_encoding", side_effect=OSError("cache unavailable")):
+        assert long_context_model.truncate_text("test", 1) == "test"
+        assert long_context_model.truncate_text("testing", 1) == "test"
 
 
 def test_token_calculation_accuracy(long_context_model):
