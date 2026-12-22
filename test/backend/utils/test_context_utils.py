@@ -247,11 +247,15 @@ def test_invalid_memory_payload_fails_at_backend_boundary():
         build_context_inputs(memory_list=[object()])
 
 
-def test_memory_tool_policy_is_a_required_system_item_rendered_verbatim():
-    from nexent.core.prompts import load_prompt
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_memory_tool_policy_renders_length_guidance_in_required_system_item(language):
+    from nexent.core.prompts import load_prompt, render_prompt_text
+    from nexent.memory.length import AGENT_MEMORY_TARGET_CHARS
 
-    policy = load_prompt("en", "agent/memory_tool_policy")["policy"]
-    items = build_context_inputs(enable_memory_tool_policy=True, language="en")
+    policy = render_prompt_text(load_prompt(language, "agent/memory_tool_policy")["policy"],
+                                {"max_chars": AGENT_MEMORY_TARGET_CHARS})
+    assert str(AGENT_MEMORY_TARGET_CHARS) in policy
+    items = build_context_inputs(enable_memory_tool_policy=True, language=language)
     policy_items = [item for item in items if item.id == "system:memory_tool_policy"]
 
     assert len(policy_items) == 1

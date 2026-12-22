@@ -8,14 +8,21 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from contracts.agentos import (
     AgentResource,
+    EvaluationAgentOptions,
     ModelBindings,
     PreparedAgentRun,
+    PreparedExternalMemoryHit,
+    PreparedMemoryHit,
     PreparedMemorySearch,
     RunInput,
     RunModelBinding,
 )
 from nexent.memory.models import MemorySearchRequest, MemorySearchResult
 from runtime.agentos import memory_preparation as preparation
+from runtime.agentos import prepared_evaluation, prepared_memory
+from contracts.constants import environment
+from nexent.core.agents.prompt import AgentPromptComposer
+from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload, model_record
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.memory_prompt import PromptMemorySettings
@@ -69,7 +76,9 @@ async def test_snapshot_binds_memory_to_authorized_agent_versions_only(mocker):
     policy = mocker.patch.object(preparation, "prepare_prompt_memory", side_effect=[
         preparation.PromptMemory(
             [{"memory": "Rule", "memory_level": "tenant", "scope": "tenant", "version_id": 9}],
-            PreparedMemorySearch(query="prompt", result="Found one memory"),
+            PreparedMemorySearch(query="prompt", result="Found one memory", local_hits=[
+                PreparedMemoryHit(record_id=7, score=0.9),
+            ]),
         ),
         None,
     ])
@@ -84,10 +93,65 @@ async def test_snapshot_binds_memory_to_authorized_agent_versions_only(mocker):
     assert enriched.resource.memory_search.query == "prompt"
     contextual = {item["id"]: item for item in enriched.resource.evaluation_options.context_items}
     assert contextual["memory:0"]["content"]["memory"] == "Rule"
-    assert contextual["memory:1"]["content"]["memory"] == "Found one memory"
+    assert "memory:1" not in contextual
+    assert enriched.resource.memory_search.result == ""
+    assert enriched.resource.memory_search.local_hits[0].record_id == 7
     assert contextual["tool:store_memory"]["type"] == "tool"
     assert enriched.resource.subagents == [child]
     assert snapshot.resource.tools == []
+
+
+@pytest.mark.parametrize("remaining,legacy", [({8, 3}, False), (set(), False), (None, False), (None, True)])
+def test_run_prompt_and_observer_only_include_still_active_selected_memories(mocker, tmp_path, remaining, legacy):
+    raw = evaluation_payload()
+    raw.update(run_id="a" * 32, conversation_id=42)
+    snapshot = PreparedAgentRun.model_validate(raw)
+    search = (
+        PreparedMemorySearch(query="question", result="Found stale private text")
+        if legacy else PreparedMemorySearch(
+            query="question", result="",
+            local_hits=[PreparedMemoryHit(record_id=i, score=0.9) for i in (8, 1, 3)],
+            external_hits=[PreparedExternalMemoryHit(content="external memory", score=0.8, source="external")],
+        )
+    )
+    items = [{"memory": "long-term memory", "scope": "user", "memory_level": "user"}]
+    if legacy:
+        items.append({"memory": search.result, "memory_level": "agent"})
+    resource = snapshot.resource.model_copy(update={
+        "memory_search": search,
+        "evaluation_options": EvaluationAgentOptions(context_items=[
+            item.model_dump(mode="json") for item in AgentPromptComposer.memory_context_items(items, "question", "en")
+        ]),
+    })
+    snapshot = PreparedAgentRun.model_validate_json(snapshot.model_copy(update={"resource": resource}).model_dump_json())
+    mocker.patch.object(prepared_evaluation, "AGENT_WORKSPACE_ROOT", str(tmp_path))
+    mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model_record())
+    mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
+    mocker.patch.object(prepared_evaluation, "get_coordinator", return_value=None)
+    mocker.patch("runtime.model.parameters.read_agent_model_overrides", return_value={})
+    read = mocker.patch.object(prepared_memory, "optional_memory_io", return_value=(
+        {i: {"content": f"active memory {i}"} for i in sorted(remaining)} if remaining is not None else None
+    ))
+
+    run = prepared_evaluation.prepare_run_snapshot(snapshot, ServicePrincipal("user-a", "tenant-a"))
+
+    memories = [item.content["memory"] for item in run.context_input.items if item.type == "memory"]
+    assert memories[0] == "long-term memory"
+    result = run.agent_config.pre_run_tool_events[1]["content"]
+    if legacy:
+        read.assert_not_awaited()
+        assert memories == ["long-term memory"]
+        assert result == "No relevant memories found."
+    else:
+        _, _, request, ids = read.await_args.args
+        assert (request.tenant_id, request.user_id, request.agent_id, ids) == ("tenant-a", "user-a", "7", [8, 1, 3])
+        assert memories == ["long-term memory", result]
+        assert "external memory" in result
+        if remaining:
+            assert result.index("active memory 8") < result.index("active memory 3")
+        else:
+            assert "Agent Short-term Memory" not in result
+        assert "active memory 1" not in result
 
 
 @pytest.mark.asyncio
@@ -229,6 +293,9 @@ async def test_presearch_trace_distinguishes_rechecked_local_external_and_long_t
     assert result.long_term_items == settings.long_term_items
     assert "Prefers natural light" in result.search.result
     assert "Just disabled" not in result.search.result
+    assert [item.record_id for item in result.search.local_hits] == [7]
+    assert "Prefers a desk lamp" in [item.content for item in result.search.external_hits]
+    assert len(result.search.external_hits) == result.search.result.count("Prefers a desk lamp")
     manager.return_value.submit.assert_called_once()
     assert [item.memory_id for item in manager.return_value.submit.call_args.args[-1]] == [7]
     assert store.index_service.search_similar.call_args.kwargs["eligible_ids"] == [7, 8]

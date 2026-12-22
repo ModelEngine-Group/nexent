@@ -221,21 +221,26 @@ async def test_extraction_retries_only_the_item_above_the_character_limit(retry_
 
 
 @pytest.mark.asyncio
-async def test_dated_fa_deduplication_distinguishes_turns_and_is_stable_on_retry(monkeypatch):
+@pytest.mark.parametrize(("first_content", "later_content", "same_fact"), [
+    ("I like walking", "I like walking", True),
+    ("I plan to walk on 2026-12-19", "I plan to walk on 2026-12-19", True),
+    ("I plan to walk on 2026-12-18", "I plan to walk on 2026-12-19", False),
+])
+async def test_fa_deduplication_uses_normalized_content(monkeypatch, first_content, later_content, same_fact):
     from contracts.agentos import AgentMemoryReceipt
 
     store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=19, event="ADD"))
     monkeypatch.setattr(completion, "get_memory_store_service", lambda: SimpleNamespace(store=store))
     monkeypatch.setattr(completion, "notify_memory_stored", AsyncMock())
-    for source, time in [("101", "2026-12-17T20:00:00+08:00"), ("101", "2026-12-17T20:00:00+08:00"),
-                         ("102", "2026-12-18T20:00:00+08:00")]:
+    for content, time in ((first_content, "2026-12-17T20:00:00+08:00"),
+                          (later_content, "2026-12-18T20:00:00+08:00")):
         service = completion.build_memory_service_for_fa_extraction(
-            agent_version_no=1, source_turn_time=time, source_turn_id=source,
+            agent_version_no=1, source_turn_time=time,
         )
-        await service.store_memory(content="I plan to walk tomorrow", tenant_id="tenant", user_id="user",
+        await service.store_memory(content=content, tenant_id="tenant", user_id="user",
                                    agent_id="7", conversation_id="42")
-    first, retry, later = [call.args[0] for call in store.await_args_list]
-    assert first.idempotency_key == retry.idempotency_key != later.idempotency_key
+    first, later = [call.args[0] for call in store.await_args_list]
+    assert (first.idempotency_key == later.idempotency_key) is same_fact
     assert first.source_turn_time != later.source_turn_time
 
 

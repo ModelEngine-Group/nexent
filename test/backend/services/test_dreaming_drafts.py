@@ -52,9 +52,15 @@ def draft_storage(monkeypatch):
     ])
 
     def summarize(request):
-        parts = [request.prior_markdown or "## Interests"]
-        parts.extend(unit.content.removeprefix("## Interests").strip() for unit in request.units if unit.is_new)
-        return DreamingSummarizationOutput(markdown="\n\n".join(parts))
+        items = [
+            line.strip().removeprefix("- ")
+            for unit in request.units
+            for line in unit.content.splitlines()
+            if line.strip() and not line.startswith("## ")
+        ]
+        return DreamingSummarizationOutput(
+            markdown="## Interests\n\n" + "\n".join(f"- {item}" for item in items),
+        )
 
     units = [DreamingMemoryUnit(unit_id=str(key), content=value, evidence_ids=[str(key)])
              for key, value in sources.items()]
@@ -64,9 +70,9 @@ def draft_storage(monkeypatch):
     }, datetime(2026, 12, 21))
     state["decision_count"] = 2
 
-    def step():
+    def step(summarizer=summarize):
         result = drafts.advance(run_id=1, tenant_id="t", user_id="u", agent_id="7", state=state,
-                                deadline=monotonic() + 30, summarize=summarize,
+                                deadline=monotonic() + 30, summarize=summarizer,
                                 authorize=lambda sources: None, oversized=lambda _: False)
         # Subsequent execution starts from the persisted snapshot.
         snapshot = deepcopy(state)
@@ -91,9 +97,29 @@ def test_draft_maps_then_reduces_before_single_publish(draft_storage, omit_one):
     data.publish.assert_not_called()
     assert data.step()["version"] == {"version_id": 3}
     assert data.publish.call_args.kwargs["evidence_ids"] == (["1"] if omit_one else ["1", "2"])
+    assert data.publish.call_args.kwargs["fallback_details"]["used"] is False
     assert "Sketches landscapes" in data.publish.call_args.kwargs["content"]
     assert data.finish.call_args.kwargs["deferred_count"] == int(omit_one)
     assert not data.batches
+
+
+@pytest.mark.parametrize("has_parent", [False, True])
+def test_draft_publication_reports_fallback_from_a_persisted_batch(draft_storage, has_parent):
+    data = draft_storage
+    if not has_parent:
+        data.active.return_value = None
+        data.state["parent_id"] = None
+    data.state["batches"] = data.state["batches"][:1]
+    data.state["decision_count"] = 1
+
+    # An invalid summary allows the ordinary Map input to use mechanical fallback.
+    assert data.step(lambda _: DreamingSummarizationOutput(markdown="invalid"))["status"] == "queued"
+    assert drafts.jobs.update_audit.call_args.args[1]["draft"]["fallback_used"] is True
+    assert data.step()["status"] == "completed"
+    publication = data.publish.call_args.kwargs
+    assert publication["fallback_details"]["used"] is True
+    assert publication["generation_audit"]["status"] == ("summarized" if has_parent else "mechanical_fallback")
+    assert publication["evidence_ids"] == ["1"]
 
 
 def test_empty_draft_carries_missing_evidence_without_publishing(draft_storage):

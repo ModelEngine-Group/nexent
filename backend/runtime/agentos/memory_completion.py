@@ -2,7 +2,6 @@
 """Deliver recoverable Memory work from committed conversation projections."""
 
 import asyncio
-import hashlib
 import logging
 
 from dataclasses import dataclass
@@ -50,20 +49,16 @@ class RuntimeMemoryExtractionModel:
 
 
 def build_memory_service_for_fa_extraction(
-    *, agent_version_no: int, source_turn_time: str | None = None, source_turn_id: str | None = None,
+    *, agent_version_no: int, source_turn_time: str | None = None,
 ) -> MemoryService:
     original_turn = datetime.fromisoformat(source_turn_time) if source_turn_time else None
 
     async def store(payload):
         actor = ServicePrincipal(payload["user_id"], payload["tenant_id"])
-        key = payload["idempotency_key"]
-        # Equal text in a different dated turn can refer to a different event.
-        if original_turn is not None and source_turn_id is not None:
-            key = hashlib.sha256(f"fa-turn:{source_turn_id}:{key}".encode()).hexdigest()
         request = AgentMemoryStore(
             agent_id=int(payload["agent_id"]), agent_version_no=agent_version_no,
             conversation_id=int(payload["conversation_id"]), content=payload["content"],
-            idempotency_key=key, embedding=payload.get("embedding"),
+            idempotency_key=payload["idempotency_key"], embedding=payload.get("embedding"),
             source_turn_time=original_turn,
         )
         deadline = memory_write_deadline()
@@ -109,7 +104,6 @@ async def _extract_answer(job, source, span, deadline: float):
         tenant_id=source.tenant_id, user_id=source.user_id, agent_id=str(job.agent_id),
         conversation_id=str(source.conversation_id), memory_service=build_memory_service_for_fa_extraction(
             agent_version_no=source.agent_version_no, source_turn_time=source.turn_time,
-            source_turn_id=f"message:{job.source_message_id}" if job.source_message_id is not None else f"run:{job.run_id}",
         ),
     )
     async def select_model():

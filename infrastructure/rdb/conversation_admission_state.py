@@ -3,7 +3,7 @@
 
 import json
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select, update
@@ -144,11 +144,13 @@ def close_prepared_turn(
     memory_context = row.prepared_user_turn or {}
     row.prepared_user_turn = {
         key: memory_context[key] for key in (
-            "omitted_user_query", "memory_agent_id", "background_run", "source_user_message_source", "memory_turn_time",
+            "omitted_user_query", "memory_agent_id", "background_run", "source_user_message_source",
+            "source_user_message_id", "memory_turn_time",
         ) if key in memory_context
     } if (row.prepared_assistant_id is not None
-          and ("omitted_user_query" in memory_context or "memory_turn_time" in memory_context)
-          and memory_context.get("memory_agent_id") is not None) else None
+          and ("memory_turn_time" in memory_context or (
+              "omitted_user_query" in memory_context and memory_context.get("memory_agent_id") is not None
+          ))) else None
     if row.status == "rejected" and memory_context.get("first_submission"):
         # Staging committed model and knowledge choices. Runtime metadata requires admission.
         row.prepared_user_turn = {
@@ -304,6 +306,7 @@ class SavedUserTurn:
     message_id: int
     message_index: int
     message_source: str
+    memory_turn_time: datetime | None = field(default=None, compare=False)
 
 
 def saved_user_message(session, conversation_id, user_id, message_index, query, files):
@@ -374,7 +377,32 @@ def read_retry_user_turn(conversation_id, user_id, tenant_id, message_id, messag
         lock_conversation_limit_scope(session, f"conversation-turn-limit:{conversation_id}")
         if owned_conversation(session, conversation_id, user_id) is None:
             raise AdmissionScopeError
-        return _retry_user_turn(session, conversation_id, user_id, message_id, message_index, query, files)
+        source = _retry_user_turn(session, conversation_id, user_id, message_id, message_index, query, files)
+        admission = ConversationRunAdmission
+        context = admission.prepared_user_turn
+        time_value = context["memory_turn_time"].as_string()
+        source_id = context["source_user_message_id"].as_integer()
+        assistant = ConversationMessage
+        # Older projections kept the clock but cleared the source ID when closing.
+        legacy_reply = select(assistant.message_id).where(
+            assistant.message_id == admission.prepared_assistant_id, assistant.message_id > source.message_id,
+            assistant.conversation_id == conversation_id, assistant.created_by == user_id,
+            assistant.message_index == source.message_index + 1, assistant.message_role == "assistant",
+            assistant.message_source == source.message_source,
+        ).exists()
+        original_time = session.scalar(select(time_value).where(
+            admission.conversation_id == conversation_id, admission.created_by == user_id,
+            admission.tenant_id == tenant_id, admission.status == "admitted", admission.delete_flag == "N",
+            or_(source_id == source.message_id, source_id.is_(None) & legacy_reply), time_value.is_not(None),
+        ).order_by(admission.create_time, admission.scope_sha256).limit(1))
+        if original_time:
+            try:
+                turn_time = datetime.fromisoformat(original_time)
+            except (TypeError, ValueError):
+                return source
+            if turn_time.tzinfo is not None:
+                return replace(source, memory_turn_time=turn_time)
+        return source
 
 
 def require_retry_user(session, conversation_id, user_id, source, user_turn):

@@ -185,9 +185,9 @@ def build_user_memory_summary(
                 )
                 if not isinstance(output, DreamingSummarizationOutput):
                     raise TypeError("summarizer must return DreamingSummarizationOutput")
-            except TimeoutError:
-                raise
             except Exception as exc:
+                if deadline is not None and isinstance(exc, TimeoutError):
+                    raise
                 feedback = [f"summarizer_error:{type(exc).__name__}:{str(exc)[:100]}"]
                 summarization_audit.append(
                     {

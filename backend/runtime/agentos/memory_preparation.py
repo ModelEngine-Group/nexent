@@ -8,9 +8,14 @@ from dataclasses import dataclass
 from functools import cache
 
 from contracts.agentos import (
+    MEMORY_SEARCH_EMPTY,
+    MEMORY_SEARCH_VECTOR_UNAVAILABLE,
+    PREPARED_MEMORY_RESULT_LIMIT,
     AgentResource,
     EvaluationAgentOptions,
     PreparedAgentRun,
+    PreparedExternalMemoryHit,
+    PreparedMemoryHit,
     PreparedMemorySearch,
     ToolBinding,
 )
@@ -274,6 +279,8 @@ async def prepare_prompt_memory(
                     deadline=deadline,
                 ) if query else asyncio.sleep(0, result=[]),
             )
+            local_hits = []
+            external_hits = []
             if local or external:
                 try:
                     context = _retrieval_pipeline().run(
@@ -282,6 +289,18 @@ async def prepare_prompt_memory(
                     _record_selected_hits(request, local or [], context)
                     result = SearchMemoryTool().format_search_context(context, external)
                     internal = context.agent_short_term
+                    local_hits = [
+                        PreparedMemoryHit(record_id=item.memory_id, score=item.score)
+                        for item in internal if item.memory_id is not None
+                    ]
+                    remaining = PREPARED_MEMORY_RESULT_LIMIT
+                    for item in context.external if local_hits else ():
+                        external_hits.append(PreparedExternalMemoryHit(
+                            content=item.content[:remaining], score=item.score, source=getattr(item, "source", "n/a"),
+                        ))
+                        remaining -= len(item.content)
+                        if remaining <= 0:
+                            break
                     if memory_payload_enabled(span):
                         memory_payload(span, output_value={
                             "short_term": memory_sample(internal, _trace_result),
@@ -300,9 +319,9 @@ async def prepare_prompt_memory(
                     memory_facts(span, outcome="ranking_failed")
                     return PromptMemory(settings.long_term_items, None)
             elif local is None:
-                result = "Vector memory unavailable. Continuing with other available context."
+                result = MEMORY_SEARCH_VECTOR_UNAVAILABLE
             else:
-                result = "No relevant memories found."
+                result = MEMORY_SEARCH_EMPTY
             if not (local or external) and memory_payload_enabled(span):
                 memory_payload(span, output_value={
                     "result": result,
@@ -315,7 +334,9 @@ async def prepare_prompt_memory(
             memory_facts(span, outcome="selected" if local or external else
                          "vector_unavailable" if local is None else "no_relevant_records",
                          local_candidate_count=len(local or ()), external_candidate_count=len(external or ()))
-        return PromptMemory(settings.long_term_items, PreparedMemorySearch(query=query, result=result[:131072]))
+        return PromptMemory(settings.long_term_items, PreparedMemorySearch(
+            query=query, result=result[:PREPARED_MEMORY_RESULT_LIMIT], local_hits=local_hits, external_hits=external_hits,
+        ))
 
 
 async def prepare_snapshot_memory(
@@ -337,8 +358,13 @@ async def prepare_snapshot_memory(
         options = resource.evaluation_options or EvaluationAgentOptions()
         context = list(options.context_items or [])
         items = list(memory.long_term_items)
-        if memory.search is not None and memory.search.result.startswith("Found "):
-            items.append({"memory": memory.search.result, "memory_level": "agent"})
+        search = memory.search
+        if search is not None:
+            if search.local_hits:
+                # Runtime loads the selected bodies again just before prompt assembly.
+                search = search.model_copy(update={"result": ""})
+            elif search.result.startswith("Found "):
+                items.append({"memory": search.result, "memory_level": "agent"})
         store = build_store_memory_tool(None)
         prompt_tools = filter_agent_prompt_tools([store], options.prompt_tool_policy_snapshot)
         if should_enable_memory_tool_policy(prompt_tools):
@@ -354,7 +380,7 @@ async def prepare_snapshot_memory(
         return resource.model_copy(update={
             "subagents": [child for child, _ in children],
             "tools": [*resource.tools, ToolBinding(tool_id=STORE_MEMORY_TOOL, version="1")],
-            "memory_search": memory.search,
+            "memory_search": search,
             "evaluation_options": options.model_copy(update={"context_items": context}),
         }), True
 

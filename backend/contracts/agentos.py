@@ -588,11 +588,29 @@ class ExternalA2AExecutionBinding(RunSpecModel):
     invocation_name: str | None = Field(default=None, min_length=1)
 
 
+PREPARED_MEMORY_RESULT_LIMIT = 131072
+MEMORY_SEARCH_EMPTY = "No relevant memories found."
+MEMORY_SEARCH_VECTOR_UNAVAILABLE = "Vector memory unavailable. Continuing with other available context."
+
+
+class PreparedMemoryHit(RunSpecModel):
+    record_id: PositiveInt
+    score: float
+
+
+class PreparedExternalMemoryHit(RunSpecModel):
+    content: str
+    score: float
+    source: str
+
+
 class PreparedMemorySearch(RunSpecModel):
     # Preserve the complete, already-validated user request so signed snapshots
     # can replay memory presearch without a second, narrower character limit.
     query: str
-    result: str = Field(max_length=131072)
+    result: str = Field(max_length=PREPARED_MEMORY_RESULT_LIMIT)
+    local_hits: list[PreparedMemoryHit] | None = None
+    external_hits: list[PreparedExternalMemoryHit] = Field(default_factory=list)
 
     def observer_events(self) -> list[dict[str, JsonValue]]:
         return [

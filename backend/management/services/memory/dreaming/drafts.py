@@ -141,6 +141,8 @@ def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize,
                         and outcome.summarization_status == "mechanical_fallback")):
                 raise TimeoutError("Dreaming could not fit this batch without losing evidence")
             markdown = outcome.markdown
+            if outcome.summarization_status == "mechanical_fallback":
+                state["fallback_used"] = True
             memory_facts(span, outcome=outcome.summarization_status, attempts=outcome.summarization_attempts)
             memory_payload(span, output_value={"markdown": memory_text(markdown)})
 
@@ -165,12 +167,17 @@ def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize,
                     (item for batch in batches for item in batch if item[0] in included),
                     authorize, for_share=True,
                 )
+                fallback_used = state.get("fallback_used", False)
+                status = outcome.summarization_status if outcome else (
+                    "mechanical_fallback" if fallback_used else "summarized"
+                )
                 version = long_term.create_and_activate(
                     tenant_id=tenant_id, scope="user", subject_id=user_id, actor_user_id=user_id,
                     source="dreaming", dreaming_run_id=run_id, content=markdown,
                     expected_active_version_id=state["parent_id"],
                     evidence_ids=sorted(set((parent or {}).get("evidence_ids") or []) | set(map(str, evidence_ids))),
-                    generation_audit={"status": outcome.summarization_status if outcome else "summarized",
+                    fallback_details={"used": fallback_used},
+                    generation_audit={"status": status,
                                       "map_batches": len(batches), "reduce_levels": stage - 1},
                 )
                 if version is None:

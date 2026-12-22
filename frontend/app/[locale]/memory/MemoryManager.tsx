@@ -38,11 +38,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
+import { useBlocker } from "react-router";
 
 import { Can } from "@/components/permission/Can";
 import { useTenantMemorySettings } from "@/hooks/memory/useTenantMemorySettings";
 import { DreamingConfigCards } from "./DreamingConfigCards";
-import { LongTermMemoryPanel } from "./LongTermMemoryPanel";
+import { LongTermMemoryPanel, type DraftSaveState } from "./LongTermMemoryPanel";
 import { ProviderConfigCard } from "./ProviderConfigCard";
 import {
   loadMemoryConfig,
@@ -50,6 +51,7 @@ import {
   setMemorySwitch,
   subscribeMemorySwitch,
   type MemoryConfig,
+  type LongTermScope,
 } from "@/services/memoryService";
 import {
   createMemoryRecord,
@@ -131,6 +133,26 @@ export function MemoryManager() {
   const { t } = useTranslation("common");
   const [activeTab, setActiveTab] = useState<TabKey>("base");
   const [visitedLongTerm, setVisitedLongTerm] = useState({ tenant: false, user: false });
+  const [draftSaveStates, setDraftSaveStates] = useState<Record<LongTermScope, DraftSaveState>>({
+    tenant: "idle",
+    user: "idle",
+  });
+  const reportDraftSaveState = useCallback((scope: LongTermScope, state: DraftSaveState) => {
+    setDraftSaveStates((previous) => ({ ...previous, [scope]: state }));
+  }, []);
+  const hasPendingDraft = Object.values(draftSaveStates).some((state) => state !== "idle");
+  const hasFailedDraft = Object.values(draftSaveStates).includes("failed");
+  const blocker = useBlocker(hasPendingDraft);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (hasFailedDraft) {
+      blocker.reset();
+      message.error(t("memory.longTerm.draftSaveFailed"));
+    } else if (!hasPendingDraft) {
+      blocker.proceed();
+    }
+  }, [blocker, hasFailedDraft, hasPendingDraft, message, t]);
+
   const [recordsByScope, setRecordsByScope] = useState(emptyRecordsByScope);
   const [config, setConfig] = useState<MemoryConfig>(defaultConfig);
   const [query, setQuery] = useState("");
@@ -764,7 +786,7 @@ export function MemoryManager() {
       {activeTab === "agent" && renderRecordTable()}
       {(["tenant", "user"] as const).map((scope) => visitedLongTerm[scope] && (
         <div key={scope} hidden={activeTab !== scope}>
-          <LongTermMemoryPanel scope={scope} />
+          <LongTermMemoryPanel scope={scope} onDraftSaveStateChange={reportDraftSaveState} />
         </div>
       ))}
 

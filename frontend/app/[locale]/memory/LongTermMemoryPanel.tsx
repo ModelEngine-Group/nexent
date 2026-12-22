@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   App,
@@ -34,7 +34,15 @@ import {
 
 const { Text, Title } = Typography;
 
-export function LongTermMemoryPanel({ scope }: { scope: LongTermScope }) {
+export type DraftSaveState = "idle" | "pending" | "failed";
+
+export function LongTermMemoryPanel({
+  scope,
+  onDraftSaveStateChange,
+}: {
+  scope: LongTermScope;
+  onDraftSaveStateChange?: (scope: LongTermScope, state: DraftSaveState) => void;
+}) {
   const { message, modal } = App.useApp();
   const { t, i18n } = useTranslation("common");
   const [active, setActive] = useState<LongTermMemoryVersion | null>(null);
@@ -53,6 +61,13 @@ export function LongTermMemoryPanel({ scope }: { scope: LongTermScope }) {
   const [saveError, setSaveError] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const dirty = editing && draft !== (savedDraft?.content ?? active?.content ?? "");
+  const hasPendingEdits = dirty || saving;
+
+  useLayoutEffect(() => {
+    onDraftSaveStateChange?.(
+      scope, hasPendingEdits ? (saveError ? "failed" : "pending") : "idle",
+    );
+  }, [scope, hasPendingEdits, saveError, onDraftSaveStateChange]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -106,14 +121,14 @@ export function LongTermMemoryPanel({ scope }: { scope: LongTermScope }) {
 
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
-      if (dirty) {
+      if (hasPendingEdits) {
         event.preventDefault();
         event.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
-  }, [dirty]);
+  }, [hasPendingEdits]);
 
   const choose = async (id: number) => {
     const value = await fetchLongTermVersion(scope, id);

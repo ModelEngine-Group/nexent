@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from datetime import datetime
+from time import monotonic
 
 import pytest
 
@@ -42,13 +43,34 @@ def test_ac061_invalid_markup_and_missing_literal_use_fallback():
         assert result.summarization_audit[0]["outcome"] == "rejected"
 
 def test_model_timeout_is_deferred_without_retries_or_fallback():
-    def summarize(_request):
+    attempts = []
+
+    def summarize(request):
+        attempts.append(request.attempt)
         raise TimeoutError
 
     with pytest.raises(TimeoutError):
         build_user_memory_summary(
             parent_units=[], new_units=[_unit("n", "value", new=True)], summarizer=summarize,
+            deadline=monotonic() + 30,
         )
+    assert attempts == [1]
+
+
+@pytest.mark.parametrize("retry_succeeds", [False, True])
+def test_model_timeout_without_deadline_retries_then_allows_fallback(retry_succeeds):
+    def summarize(request):
+        if retry_succeeds and request.attempt == 2:
+            return DreamingSummarizationOutput(markdown="## Preferences\n\n- Prefers quiet rooms.")
+        raise TimeoutError
+
+    result = build_user_memory_summary(
+        parent_units=[], new_units=[_unit("n", "Prefers quiet rooms.", new=True)],
+        summarizer=summarize, backoff_base_seconds=0,
+    )
+    assert result.summarization_attempts == 2
+    assert result.summarization_audit[0]["outcome"] == "model_error"
+    assert result.summarization_status == ("summarized" if retry_succeeds else "mechanical_fallback")
 
 
 def test_dreaming_receives_source_time_beside_verbatim_short_term_text():

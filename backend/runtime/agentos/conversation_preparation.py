@@ -2,7 +2,7 @@
 """Stage a public conversation using Runtime-owned snapshots and admission."""
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import uuid4
 
@@ -302,12 +302,14 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         historical_context=history, runtime_metadata=metadata, runtime_metadata_version=metadata_version,
         workbench_config_version=old_workbench_version + int(workbench_changed) if workbench is not None else None,
     )
+    user_query = strip_current_time_prefix(request.query) if request.retry_user_message_id is not None else request.query
     query = prepend_current_time(
-        format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language, now=now,
+        format_annotations_for_llm(user_query, request.annotations), now.tzinfo if now else None,
+        language=payload.language, now=now,
     )
     resolved_input = build_evaluation_input(query, request.minio_files, input_history, user, tenant)
     if query != request.query:
-        resolved_input = resolved_input.model_copy(update={"user_query": request.query})
+        resolved_input = resolved_input.model_copy(update={"user_query": user_query})
     options = {
         "model_id": model_id, "tool_params": request.tool_params, "model_parameter_preferences": preferences,
         "language": payload.language, "knowledge": knowledge,
@@ -382,7 +384,14 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
                 request.query, conversation_id, tenant, user, boundary,
                 request.model_id or conversation.get("selected_model_id"), previous_invitation=previous, classify_reply=classify_reply,
             )
-        turn_time = datetime.now(timezone.utc)
+        turn_time = None
+        if request.retry_user_message_id is not None and saved_user is not None:
+            turn_time = saved_user.memory_turn_time
+        elif payload.timezone:
+            try:
+                turn_time = datetime.now(ZoneInfo(payload.timezone)).replace(microsecond=0)
+            except (ValueError, ZoneInfoNotFoundError):
+                pass
         prepared = await _io(
             "prepared-turn-snapshot", _compile_turn, payload, request, reference, actor,
             conversation=conversation, boundary=boundary, confirmation=confirmation, northbound=northbound, now=turn_time,
@@ -394,16 +403,11 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
         if not created and (await find_active(CompatibilityStop(conversation_id=conversation_id), actor)).run_id is not None:
             raise _active_conflict()
         user_turn, opening_events = _turn_record(request, prepared, snapshot, conversation, confirmation)
-        if payload.timezone and request.retry_user_message_id is None and user_turn.get("memory_agent_id") is not None:
-            try:
-                local_time = turn_time.astimezone(ZoneInfo(payload.timezone))
-            except (ValueError, ZoneInfoNotFoundError):
-                pass
-            else:
-                user_turn["memory_turn_time"] = local_time.isoformat(timespec="seconds")
-                snapshot = snapshot.model_copy(update={
-                    "input": snapshot.input.model_copy(update={"source_turn_time": local_time}),
-                })
+        if turn_time is not None:
+            user_turn["memory_turn_time"] = turn_time.isoformat(timespec="seconds")
+            snapshot = snapshot.model_copy(update={
+                "input": snapshot.input.model_copy(update={"source_turn_time": turn_time}),
+            })
         if payload.metrics_started_ns is not None:
             user_turn["metrics_started_ns"] = payload.metrics_started_ns
         initial_title = (DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE) if created else None
