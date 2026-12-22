@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useAgentList } from "@/hooks/agent/useAgentList";
+import { VersionContents } from "./VersionContents";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -135,12 +136,20 @@ function Picker({
     <Flex vertical gap={12} className="rounded-lg border p-4">
       <Flex align="center" wrap gap={8}>
         <strong className="break-all">{binding.name}</strong>
-        <Tag>
-          {t("live")} {label(version(binding.live_id))}
-        </Tag>
-        <Tag color="blue">
-          {t("draft")} {label(version(binding.draft_id))}
-        </Tag>
+        {binding.live_id === binding.draft_id ? (
+          <Tag>
+            {t("current")} {label(version(binding.draft_id))}
+          </Tag>
+        ) : (
+          <>
+            <Tag>
+              {t("live")} {label(version(binding.live_id))}
+            </Tag>
+            <Tag color="blue">
+              {t("draft")} {label(version(binding.draft_id))}
+            </Tag>
+          </>
+        )}
       </Flex>
       {binding.versions.length ? (
         <Select
@@ -175,17 +184,15 @@ function Picker({
           {(preview.isError || save.isError) && (
             <Alert type="error" title={t("error")} />
           )}
-          {target.managed && (
-            <span className="text-gray-500">
-              {t("references", { count: target.references })}
-            </span>
-          )}
           {target.disabled ? (
             <Alert type="error" title={t("disabled")} />
           ) : (
             preview.data && (
               <>
                 <ResourceDifference preview={preview.data} />
+                {binding.kind === "tool" && target.id !== binding.draft_id && (
+                  <span className="text-sm text-gray-500">{t("hint")}</span>
+                )}
                 {Object.entries(preview.data.overrides).map(([key, value]) => (
                   <Checkbox
                     key={key}
@@ -207,21 +214,35 @@ function Picker({
               </>
             )
           )}
-          <Flex gap={8} wrap>
-            {!target.disabled &&
-              control(
-                "apply",
-                !preview.data ||
-                  !!preview.data.issue ||
-                  preview.isError ||
-                  preview.isFetching ||
-                  (target.id === binding.draft_id && !adopt.length)
-              )}
-            {target.managed &&
-              !target.disabled &&
-              control(target.shared ? "withdraw" : "share")}
-            {target.managed && control(target.disabled ? "enable" : "disable")}
-          </Flex>
+          {!target.disabled &&
+            (target.id !== binding.draft_id || !!adopt.length) && (
+              <div>
+                {control(
+                  "apply",
+                  !preview.data ||
+                    !!preview.data.issue ||
+                    preview.isError ||
+                    preview.isFetching
+                )}
+              </div>
+            )}
+          {target.managed && (
+            <details key={target.id} className="border-t pt-3">
+              <summary className="cursor-pointer text-sm">
+                {t("manage")}
+              </summary>
+              <Flex vertical gap={8} className="mt-2">
+                <span className="text-sm text-gray-500">
+                  {t("references", { count: target.references })}
+                </span>
+                <Flex gap={8} wrap>
+                  {!target.disabled &&
+                    control(target.shared ? "withdraw" : "share")}
+                  {control(target.disabled ? "enable" : "disable")}
+                </Flex>
+              </Flex>
+            </details>
+          )}
         </>
       )}
     </Flex>
@@ -251,11 +272,14 @@ function AgentSelector({ select }: { select: (value: number) => void }) {
 export function ResourceVersions({
   agent: fixedAgent,
   kind,
+  liveVersion,
 }: {
   agent?: number;
+  liveVersion?: number;
   kind?: ResourceKind;
 }) {
   const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
+  const title = t(kind || "title");
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<number>();
   const agent = fixedAgent ?? selected;
@@ -271,9 +295,10 @@ export function ResourceVersions({
     <>
       <Button
         size={fixedAgent ? "small" : "middle"}
+        type={fixedAgent && kind ? "link" : "default"}
         onClick={() => setOpen(true)}
       >
-        {t("title")}
+        {title}
       </Button>
       <Drawer
         open={open}
@@ -282,16 +307,20 @@ export function ResourceVersions({
           setSelected(undefined);
         }}
         destroyOnHidden
-        title={t("title")}
+        title={title}
+        extra={
+          fixedAgent && liveVersion && kind ? (
+            <VersionContents
+              agentId={fixedAgent}
+              version={liveVersion}
+              tab={kind}
+            />
+          ) : null
+        }
         size="min(740px, 100vw)"
       >
         <Flex vertical gap={16}>
-          <Alert
-            showIcon
-            type="info"
-            title={t("scope")}
-            description={t("hint")}
-          />
+          <div className="text-sm text-gray-500">{t("scope")}</div>
           {!fixedAgent && open && <AgentSelector select={setSelected} />}
           {!agent ? null : list.isLoading ? (
             <Spin />
@@ -300,7 +329,7 @@ export function ResourceVersions({
           ) : rows?.length ? (
             rows.map((row) => (
               <Picker
-                key={row.kind + row.revision}
+                key={[agent, row.kind, row.binding_id, row.revision].join(":")}
                 agent={agent}
                 binding={row}
               />

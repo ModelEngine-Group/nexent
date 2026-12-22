@@ -713,15 +713,18 @@ export default function AgentConfig({
                       containerRef={skillsSectionRef}
                       headerActions={
                         <>
-                          {agentId && currentVersionNo ? (
+                          {agentId && !isReadOnly ? (
+                            <ResourceVersions
+                              agent={agentId}
+                              kind="skill"
+                              liveVersion={currentVersionNo}
+                            />
+                          ) : agentId && currentVersionNo ? (
                             <VersionContents
                               agentId={agentId}
                               version={currentVersionNo}
                               tab="skill"
                             />
-                          ) : null}
-                          {agentId && !isReadOnly ? (
-                            <ResourceVersions agent={agentId} kind="skill" />
                           ) : null}
                           {actions}
                         </>
@@ -748,15 +751,18 @@ export default function AgentConfig({
                       containerRef={toolsSectionRef}
                       headerActions={
                         <>
-                          {agentId && currentVersionNo ? (
+                          {agentId && !isReadOnly ? (
+                            <ResourceVersions
+                              agent={agentId}
+                              kind="tool"
+                              liveVersion={currentVersionNo}
+                            />
+                          ) : agentId && currentVersionNo ? (
                             <VersionContents
                               agentId={agentId}
                               version={currentVersionNo}
                               tab="tool"
                             />
-                          ) : null}
-                          {agentId && !isReadOnly ? (
-                            <ResourceVersions agent={agentId} kind="tool" />
                           ) : null}
                           {actions}
                         </>

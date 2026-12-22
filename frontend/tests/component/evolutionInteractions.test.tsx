@@ -628,7 +628,8 @@ it("keeps the online draft timeline focused on actions and outcomes", async () =
   expect(timeline).not.toHaveTextContent(
     /evidence|internal-trace|shipping fees|long requirements|full draft text/
   );
-  fireEvent.click(within(timeline).getByText("viewArtifact"));
+  expect(within(timeline).queryByText("viewArtifact")).toBeNull();
+  fireEvent.click(screen.getByText("artifacts"));
   const drawer = await screen.findByRole("dialog");
   expect(await within(drawer).findByText("full draft text")).toBeVisible();
 });
@@ -1211,7 +1212,7 @@ it.each(["DRAFT", "VALIDATED", "APPROVED"])(
       cumulative_diff: [changes[0]],
     });
     mount(<TaskView id={5} />);
-    const artifact = await screen.findByText("viewArtifact");
+    const artifact = await screen.findByText("artifacts");
     expect(screen.queryByText("tryCandidate")).toBeNull();
     expect(screen.queryByRole("link", { name: "goChat" })).toBeNull();
     fireEvent.click(artifact);
@@ -1273,9 +1274,7 @@ it("never fetches a historical candidate when the display id is absent", async (
 });
 it("ignores historical ids and only approves the designated candidate", async () => {
   api.candidateAction.mockResolvedValue({ status: "APPROVED" });
-  mount(
-    <Artifacts id={5} candidateId={11} initialKey="tool:7" onClose={vi.fn()} />
-  );
+  mount(<Artifacts id={5} candidateId={11} onClose={vi.fn()} />);
   fireEvent.click(await screen.findByText("approve C4"));
   expect(api.candidate).toHaveBeenCalledTimes(1);
   expect(api.candidate).toHaveBeenCalledWith(14);
@@ -2396,13 +2395,22 @@ it("passes reviewed trace material and a distinct control to the current candida
   expect(payload).not.toHaveProperty("evaluation_set_id");
 });
 
-it("shows localized rules for a legacy English diagnosis in Chinese without changing the original", async () => {
+it("shows the exact baseline exchange once for legacy English diagnostics", async () => {
+  api.reportAnswers.mockResolvedValue(
+    new Map([
+      [
+        131,
+        { question: "分币种汇总", answer: "USD=15", expected: "USD=10,EUR=5" },
+      ],
+    ])
+  );
   api.locale = "zh";
   api.canAccessRoute.mockReturnValue(true);
   api.task.mockResolvedValue({
     ...task,
     attempts: attempts.map((a) => ({
       ...a,
+      target_ids: [131],
       diagnosis_category: "instruction",
       diagnosis: "The invoice rule mixes currencies.",
       recommended_action: "Group the invoice amounts.",
@@ -2419,11 +2427,22 @@ it("shows localized rules for a legacy English diagnosis in Chinese without chan
     task_id: 5,
     candidate_id: 14,
     delta,
+    validation: { baseline: { report_evaluation_id: 283 } },
     cumulative_diff: [delta],
     actions: [],
   });
   mount(<TaskView id={5} />);
-  expect(await screen.findByText("previousRule")).toBeVisible();
+  expect(await screen.findByText("分币种汇总")).toBeVisible();
+  expect(api.reportAnswers).toHaveBeenCalledWith(
+    283,
+    expect.any(AbortSignal),
+    131
+  );
+  expect(screen.getByText("USD=15")).toBeVisible();
+  expect(screen.getByText("USD=10,EUR=5")).toBeVisible();
+  expect(screen.queryByText("previousRule")).toBeNull();
+  expect(screen.getAllByText("artifacts")).toHaveLength(1);
+  expect(screen.queryByText("viewArtifact")).toBeNull();
   expect(
     screen.queryByText(
       /Group the invoice amounts|The old skill|Separate currencies|destination/
@@ -2436,9 +2455,53 @@ it("shows localized rules for a legacy English diagnosis in Chinese without chan
   expect(screen.getByText("after").parentElement).toHaveTextContent(
     "按币种分别汇总"
   );
-  const raw = screen.getByText(/The invoice rule mixes currencies/);
-  expect(raw).not.toBeVisible();
-  expect(screen.queryByText(/instruction/)).toBeNull();
-  fireEvent.click(screen.getAllByText("viewOriginalExplanation")[0]);
-  await waitFor(() => expect(raw).toBeVisible());
+  expect(
+    screen.queryByText(
+      /The invoice rule mixes currencies|instruction|viewOriginalExplanation/
+    )
+  ).toBeNull();
 });
+
+it.each(["restricted", "multiple", "unavailable", "missing", "localized"])(
+  "keeps the original diagnosis when %s",
+  async (mode) => {
+    api.locale = "zh";
+    api.canAccessRoute.mockReturnValue(mode !== "restricted");
+    const diagnosis =
+      mode === "localized" ? "旧运费规则错误" : "The shipping rule is wrong.";
+    api.task.mockResolvedValue({
+      ...task,
+      candidate_actions: ["approve"],
+      attempts: [
+        {
+          ...attempts[3],
+          diagnosis,
+          target_ids: mode === "multiple" ? [12, 13] : [12],
+        },
+      ],
+    });
+    api.candidate.mockResolvedValue({
+      candidate_id: 14,
+      task_id: 5,
+      delta: changes[0],
+      cumulative_diff: [changes[0]],
+      validation: { baseline: { report_evaluation_id: 8 } },
+    });
+    if (mode === "unavailable")
+      api.reportAnswers.mockRejectedValue(new Error("unavailable"));
+    else
+      api.reportAnswers.mockResolvedValue(
+        new Map([[13, { question: "unrelated", answer: "wrong" }]])
+      );
+    mount(<TaskView id={5} />);
+    await screen.findByText("before");
+    if (mode === "missing" || mode === "unavailable")
+      await waitFor(() => expect(api.reportAnswers).toHaveBeenCalledTimes(1));
+    else expect(api.reportAnswers).not.toHaveBeenCalled();
+    expect(await screen.findByText(diagnosis)).toBeVisible();
+    expect(screen.queryByText("unrelated")).toBeNull();
+    expect(screen.queryByText("artifacts")).toBeNull();
+    fireEvent.click(button("goReview"));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+  }
+);

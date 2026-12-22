@@ -15,7 +15,9 @@ import {
   Typography,
 } from "antd";
 import Link from "next/link";
-import { MessageSquare, GitCompare } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { readable } from "@/lib/diagnosis";
+import { MessageSquare } from "lucide-react";
 import {
   inProgress,
   useEvolutionAccess,
@@ -26,14 +28,8 @@ import {
   useEvolutionMutation,
 } from "@/hooks/evolution/useEvolution";
 import { evolutionService } from "@/services/evolutionService";
-import {
-  artifactKey,
-  changeKey,
-  candidateStep,
-  reviewRejected,
-} from "@/lib/evolution";
+import { changeKey, candidateStep, reviewRejected } from "@/lib/evolution";
 import type {
-  Change,
   EvolutionAttempt,
   EvolutionTask,
   TaskAction,
@@ -204,35 +200,44 @@ function HistoryDelta({ id, task }: { id: number; task: EvolutionTask }) {
 
 function OriginalDiagnosis({
   text,
-  before,
+  report,
+  targets,
 }: {
   text: string;
-  before?: Change["before"];
+  report?: number;
+  targets?: number[];
 }) {
   const e = useEvolutionText();
-  const { locale } = useEvolutionAccess();
-  if (locale !== "zh" || !/[a-z]{3}/i.test(text) || /[一-龥]/.test(text))
+  const { scope, locale, evaluation } = useEvolutionAccess();
+  const target = targets?.length === 1 ? targets[0] : undefined;
+  const legacy =
+    locale === "zh" && /[a-z]{3}/i.test(text) && !/[一-龥]/.test(text);
+  const enabled = legacy && evaluation && !!report && !!target;
+  const result = useQuery({
+    queryKey: ["originalAnswer", ...scope, report, target],
+    enabled,
+    queryFn: ({ signal }) =>
+      evolutionService.reportAnswers(report!, signal, target),
+    retry: false,
+    gcTime: 0,
+  });
+  if (enabled && result.isLoading) return <Spin size="small" />;
+  const row = enabled && !result.isError && result.data?.get(target!);
+  if (!row || !row.question || row.answer == null)
     return <div className="whitespace-pre-wrap break-words">{text}</div>;
   return (
-    <>
-      {typeof before === "string" && /[一-龥]/.test(before) && (
-        <div>
-          <strong>{e("previousRule")}</strong>
-          <Typography.Paragraph
-            className="!mb-0 whitespace-pre-wrap break-words"
-            ellipsis={{ rows: 4, expandable: true, symbol: e("expandRule") }}
-          >
-            {before}
-          </Typography.Paragraph>
-        </div>
+    <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 whitespace-pre-wrap break-words">
+      <dt className="font-medium">{e("diagnosis.question")}</dt>
+      <dd className="m-0">{readable(row.question)}</dd>
+      <dt className="font-medium">{e("diagnosis.actual")}</dt>
+      <dd className="m-0">{readable(row.answer) || "—"}</dd>
+      {row.expected != null && (
+        <>
+          <dt className="font-medium">{e("diagnosis.expected")}</dt>
+          <dd className="m-0">{readable(row.expected) || "—"}</dd>
+        </>
       )}
-      <details>
-        <summary className="cursor-pointer text-[var(--color-brand)]">
-          {e("viewOriginalExplanation")}
-        </summary>
-        <p>{text}</p>
-      </details>
-    </>
+    </dl>
   );
 }
 
@@ -248,11 +253,8 @@ function TaskDetail({
   const preferred = t.display_candidate_id ?? undefined;
   const step = preferred && candidateStep(t);
   const current = useCandidate(preferred, t);
-  const [open, setOpen] = useState<(Resume & { key?: string }) | undefined>(
-    () =>
-      resume?.candidateId && preferred === resume.candidateId
-        ? resume
-        : undefined
+  const [open, setOpen] = useState<Resume | undefined>(() =>
+    resume?.candidateId && preferred === resume.candidateId ? resume : undefined
   );
   const [start, setStart] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -342,15 +344,6 @@ function TaskDetail({
                 {e(rebuild ? "rebuildBaseline" : "new")}
               </Button>
             )}
-          {preferred && !step && (
-            <Button
-              type="primary"
-              icon={<GitCompare size={16} />}
-              onClick={() => setOpen({})}
-            >
-              {e("artifacts")}
-            </Button>
-          )}
         </Space>
       </Flex>
       {t.review_reason && (
@@ -396,12 +389,8 @@ function TaskDetail({
             {diagnosis && (
               <OriginalDiagnosis
                 text={diagnosis}
-                before={
-                  c?.delta?.component !== "skill_script" &&
-                  !c?.delta?.restricted
-                    ? c?.delta?.before
-                    : undefined
-                }
+                report={validation?.baseline?.report_evaluation_id}
+                targets={a?.target_ids}
               />
             )}
             {continuation && (
@@ -458,7 +447,18 @@ function TaskDetail({
         </Card>
       )}
       {!t.stop_reason && <DiagnosticGaps gaps={a?.gaps} />}
-      <Card title={e("changes")} size="small" loading={current.isLoading}>
+      <Card
+        title={e("changes")}
+        size="small"
+        loading={current.isLoading}
+        extra={
+          preferred && !step ? (
+            <Button type="link" size="small" onClick={() => setOpen({})}>
+              {e("artifacts")}
+            </Button>
+          ) : null
+        }
+      >
         {c?.cumulative_diff.length ? (
           <Collapse
             key={c.candidate_id}
@@ -483,21 +483,11 @@ function TaskDetail({
                 </Space>
               ),
               children: (
-                <Flex vertical gap={8}>
-                  <ChangeComparison
-                    change={d}
-                    left={e("before")}
-                    right={e("after")}
-                  />
-                  <Button
-                    className="self-end"
-                    type="link"
-                    size="small"
-                    onClick={() => setOpen({ key: artifactKey(d) })}
-                  >
-                    {e("viewArtifact")}
-                  </Button>
-                </Flex>
+                <ChangeComparison
+                  change={d}
+                  left={e("before")}
+                  right={e("after")}
+                />
               ),
             }))}
           />
@@ -699,11 +689,6 @@ function TaskDetail({
                   <div className="px-4 py-3">{label}</div>
                 )}
               </div>
-              {currentStep && (
-                <Button type="link" size="small" onClick={() => setOpen({})}>
-                  {e("viewArtifact")}
-                </Button>
-              )}
               {showReport && <Report id={reportId} />}
             </li>
           );
@@ -712,7 +697,6 @@ function TaskDetail({
       {open && (
         <Artifacts
           id={t.task_id}
-          initialKey={open.key}
           candidateId={open.candidateId}
           resumeSet={open.setId}
           onClose={() => setOpen(undefined)}

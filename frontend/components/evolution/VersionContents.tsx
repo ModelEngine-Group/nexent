@@ -186,7 +186,7 @@ export function VersionContents({
           setShow(true);
         }}
       >
-        {e("versionContent", { version })}
+        {detail ? e("versionContent", { version }) : e("liveContent")}
       </Button>
       {detail?.evolution_source && (
         <SourceLink source={detail.evolution_source} />

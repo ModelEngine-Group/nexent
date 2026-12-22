@@ -30,7 +30,6 @@ interface ArtifactProps {
   id: number;
   candidateId?: number;
   resumeSet?: number;
-  initialKey?: string;
   onClose: () => void;
 }
 
@@ -186,11 +185,7 @@ export function Artifacts(props: ArtifactProps) {
           />
           <Collapse
             key={id}
-            defaultActiveKey={
-              props.initialKey && groups.has(props.initialKey)
-                ? [props.initialKey]
-                : Array.from(groups.keys())
-            }
+            defaultActiveKey={Array.from(groups.keys())}
             items={Array.from(groups, ([key, changes]) => ({
               key,
               label: [

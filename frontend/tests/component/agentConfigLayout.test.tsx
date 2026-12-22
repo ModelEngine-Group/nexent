@@ -1,9 +1,10 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { App } from "antd";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
-  render,
+  render as renderTree,
   screen,
   waitFor,
   within,
@@ -169,10 +170,20 @@ const orderedCards = [
   ["advanced", "run-strategy-content"],
 ] as const;
 
-function agentConfigTree() {
+function render(tree: React.ReactElement) {
+  const client = new QueryClient();
+  return renderTree(tree, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
+
+function agentConfigTree(currentVersionNo?: number) {
   return (
     <App>
       <AgentConfig
+        currentVersionNo={currentVersionNo}
         canManualUnlock
         onManualUnlock={mocks.onManualUnlock}
         onToggleDebug={mocks.onToggleDebug}
@@ -204,8 +215,9 @@ describe("configuration resource grouping and preserved workflow gates", () => {
       );
       try {
         const scrollRegion = screen.getByTestId("agent-config-scroll-region");
-        const layout = scrollRegion.parentElement!;
-        expect(parseFloat(layout.style.columnGap) + scrollbarWidth).toBe(24);
+        expect(
+          parseFloat(scrollRegion.style.marginRight) + scrollbarWidth
+        ).toBe(24);
       } finally {
         view.unmount();
         offsetWidth.mockRestore();
@@ -225,6 +237,18 @@ describe("configuration resource grouping and preserved workflow gates", () => {
     vi.mocked(searchAgentInfo).mockClear();
     mocks.save.mockReset().mockResolvedValue(true);
     vi.mocked(window.HTMLElement.prototype.scrollIntoView).mockClear();
+  });
+
+  it("keeps a single version entry per editable section", () => {
+    render(agentConfigTree(3));
+    for (const [section, label] of [
+      ["skills", "skill"],
+      ["tools", "tool"],
+    ]) {
+      const card = within(screen.getByTestId("agent-config-card-" + section));
+      expect(card.getByRole("button", { name: label })).toBeVisible();
+      expect(card.queryByText(/versionContent|liveContent/)).toBeNull();
+    }
   });
 
   it("groups only the four resources while preserving section order and initial expansion", () => {

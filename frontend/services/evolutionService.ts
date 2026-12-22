@@ -65,18 +65,20 @@ export const evolutionService = {
     }
     throw new Error("case_unavailable");
   },
-  async reportAnswers(run: number, signal: AbortSignal) {
+  async reportAnswers(run: number, signal: AbortSignal, target?: number) {
     const answers = new Map<
       number,
       { question: string; expected?: string; answer?: string }
     >();
     for await (const rows of reportPages(run, signal)) {
       for (const row of rows) {
+        if (target != null && row.evaluation_set_case_id !== target) continue;
         answers.set(row.evaluation_set_case_id, {
           question: row.inputs.query,
           expected: row.label?.answer,
           answer: row.predict?.answer,
         });
+        if (target != null) return answers;
       }
     }
     return answers;
