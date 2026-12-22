@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from jinja2 import Environment, StrictUndefined
 
-from ....memory.length import AGENT_MEMORY_TARGET_CHARS
 from ...prompts import load_prompt, render_prompt_text
 from ..context.models import ContextItemInput, ContextItemType
 from .bundle import AgentPromptBundle, _thaw
@@ -127,6 +126,8 @@ class AgentPromptComposer:
 
     @staticmethod
     def memory_tool_policy_item(language: str) -> ContextItemInput:
+        from ....memory.length import AGENT_MEMORY_TARGET_CHARS
+
         policy = load_prompt(language, "agent/memory_tool_policy")["policy"]
         return ContextItemInput(
             id="system:memory_tool_policy", type=ContextItemType.SYSTEM,

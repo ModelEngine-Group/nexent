@@ -396,6 +396,7 @@ def test_closed_normal_turn_retains_authorized_memory_time_for_background_work(d
 
     with database.sessions() as session:
         assert _read_memory_context(session, REFERENCE.run_id, 42, 61, "actor", "tenant", 7, "CHAT") == {
-            "memory_agent_id": 7, "memory_turn_time": turn_time, "source_user_message_source": "CHAT",
+            "memory_agent_id": 7, "memory_turn_time": turn_time,
+            "source_user_message_id": 23, "source_user_message_source": "CHAT",
         }
         assert _read_memory_context(session, REFERENCE.run_id, 42, 61, "actor", "tenant", 8, "CHAT") == {}
