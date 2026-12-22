@@ -54,7 +54,7 @@ def storage(monkeypatch):
                 MemoryDreamingAudit, MemoryDreamingDecision, MemoryDreamingSchedule, MemoryLongTermVersion,
             ):
                 model.__table__.create(connection)
-            migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_005_memory_drafts.sql"
+            migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_004_memory_checkpoint_and_drafts.sql"
             connection.exec_driver_sql(migration.read_text())
         monkeypatch.setattr(db_client, "session_maker", factory)
         yield factory

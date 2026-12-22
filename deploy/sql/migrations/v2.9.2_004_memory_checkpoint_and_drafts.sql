@@ -1,6 +1,18 @@
 -- Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 ALTER TABLE nexent.memory_dreaming_audit_t
+    ADD COLUMN IF NOT EXISTS evidence_through timestamp without time zone;
+
+COMMENT ON COLUMN nexent.memory_dreaming_audit_t.evidence_through IS
+    'Exclusive input boundary of a completed Dreaming run. Pending evidence is recorded in its decisions.';
+
+ALTER TABLE nexent.memory_records_t
+    ADD COLUMN IF NOT EXISTS source_turn_time varchar(64);
+
+COMMENT ON COLUMN nexent.memory_records_t.source_turn_time IS
+    'Original conversation turn timestamp in ISO 8601 with its local UTC offset, independent of memory content and insertion time.';
+
+ALTER TABLE nexent.memory_dreaming_audit_t
     ADD COLUMN IF NOT EXISTS available_at timestamp,
     ADD COLUMN IF NOT EXISTS retry_count integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS draft jsonb;
