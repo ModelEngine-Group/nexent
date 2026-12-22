@@ -188,12 +188,12 @@ describe("member table column resizing", () => {
   it("dragging a handle updates that column and compensates its neighbor", async () => {
     const { container } = renderPanel();
     await screen.findAllByText("alice@test");
-    // Defaults before measurement: display_name 160 / username 280 / role 160 /
+    // Defaults before measurement: display_name 180 / username 240 / role 140 /
     // groups 200 / actions 72.
     expect(columnWidths(container)).toEqual([
-      "160px",
-      "280px",
-      "160px",
+      "180px",
+      "240px",
+      "140px",
       "200px",
       "72px",
     ]);
@@ -207,9 +207,9 @@ describe("member table column resizing", () => {
 
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "160px",
-        "280px",
-        "220px",
+        "180px",
+        "240px",
+        "200px",
         "140px",
         "72px",
       ])
@@ -229,10 +229,10 @@ describe("member table column resizing", () => {
 
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "160px",
-        "280px",
+        "180px",
+        "240px",
         "80px",
-        "280px",
+        "260px",
         "72px",
       ])
     );
@@ -251,9 +251,9 @@ describe("member table column resizing", () => {
 
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "160px",
-        "280px",
-        "144px",
+        "180px",
+        "240px",
+        "124px",
         "216px",
         "72px",
       ])
@@ -293,9 +293,9 @@ describe("member table column resizing", () => {
     pointer(handle, "pointerup", 160);
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "160px",
-        "280px",
-        "220px",
+        "180px",
+        "240px",
+        "200px",
         "140px",
         "72px",
       ])
@@ -320,10 +320,10 @@ describe("member table column resizing", () => {
     );
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "160px",
-        "280px",
+        "180px",
+        "240px",
         "120px",
-        "220px",
+        "200px",
         "140px",
         "72px",
       ])
@@ -348,10 +348,10 @@ describe("member table column resizing", () => {
     );
     await screen.findAllByText("dave@test");
     expect(columnWidths(container)).toEqual([
-      "160px",
-      "280px",
+      "180px",
+      "240px",
       "120px",
-      "220px",
+      "200px",
       "140px",
       "72px",
     ]);

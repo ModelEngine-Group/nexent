@@ -625,34 +625,17 @@ export default function GroupMembersPanel({
     (canManage ? ACTIONS_COLUMN_WIDTH : 0) +
     (canManage && selectMode ? SELECTION_COLUMN_WIDTH : 0);
   const memberAvailableWidth = Math.max(0, memberTableWidth - memberFixedWidth);
-  // The email column is the permanent absorber: it takes whatever the other
-  // columns leave, so toggling batch mode or resizing the window never opens
-  // a horizontal scrollbar on its own. Before the container is measured (and
-  // in jsdom, where clientWidth is 0) the defaults keep the table readable.
+  // Every column keeps its share of the container (email included), so no
+  // column dwarfs its neighbours. Before the container is measured (and in
+  // jsdom, where clientWidth is 0) the defaults keep the table readable.
   const memberWidths = useMemo(() => {
-    const base =
+    return (
       memberColumnWidths ??
       (memberAvailableWidth > 0
         ? deriveMemberColumnWidths(memberAvailableWidth, showCasName)
-        : DEFAULT_MEMBER_COLUMN_WIDTHS);
-    if (memberAvailableWidth <= 0) return base;
-    const othersTotal = visibleMemberColumnKeys.reduce(
-      (sum, key) => (key === "username" ? sum : sum + base[key]),
-      0
+        : DEFAULT_MEMBER_COLUMN_WIDTHS)
     );
-    return {
-      ...base,
-      username: Math.max(
-        MIN_MEMBER_COLUMN_WIDTHS.username,
-        memberAvailableWidth - othersTotal
-      ),
-    };
-  }, [
-    memberColumnWidths,
-    memberAvailableWidth,
-    showCasName,
-    visibleMemberColumnKeys,
-  ]);
+  }, [memberColumnWidths, memberAvailableWidth, showCasName]);
   const memberScrollX =
     visibleMemberColumnKeys.reduce((sum, key) => sum + memberWidths[key], 0) +
     memberFixedWidth;

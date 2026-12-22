@@ -13,12 +13,7 @@ import type {
 } from "@/services/roleService";
 
 import styles from "./role.module.css";
-import {
-  pointAction,
-  pointResource,
-  tabIdForResource,
-  type CatalogIndex,
-} from "./roleUtils";
+import { tabIdForResource, type CatalogIndex } from "./roleUtils";
 
 interface SelectorRow {
   key: string;
@@ -75,13 +70,6 @@ export default function PermissionSelector({
 }: PermissionSelectorProps) {
   const { t, i18n } = useTranslation();
   const isEnglish = i18n.language === "en";
-  const actionNames = useMemo(() => {
-    const names = new Map<string, string>();
-    actions.forEach((action) =>
-      names.set(action.code, isEnglish ? action.name_en : action.name_zh)
-    );
-    return names;
-  }, [actions, isEnglish]);
 
   const pages = useMemo<SelectorPage[]>(() => {
     return catalog.map((pageDef) => {
@@ -110,31 +98,6 @@ export default function PermissionSelector({
     });
   }, [catalog, isEnglish]);
 
-  // dependency code -> selected points that require it.
-  const lockedByMap = useMemo(() => {
-    const map = new Map<string, string[]>();
-    permissions.forEach((code) => {
-      (index.pointByCode.get(code)?.requires ?? []).forEach((dependency) => {
-        if (!index.pointByCode.has(dependency)) return;
-        const list = map.get(dependency) ?? [];
-        list.push(code);
-        map.set(dependency, list);
-      });
-    });
-    return map;
-  }, [permissions, index]);
-
-  const pointLabel = (code: string) => {
-    const resource = index.pageByResourceKey.get(pointResource(code));
-    const name = resource
-      ? isEnglish
-        ? resource.name_en
-        : resource.name_zh
-      : pointResource(code);
-    const action = actionNames.get(pointAction(code)) ?? pointAction(code);
-    return `${name} · ${action}`;
-  };
-
   const renderPoint = (
     row: SelectorRow,
     action: PermissionAction,
@@ -146,30 +109,25 @@ export default function PermissionSelector({
     if (!point) return null;
     const label = isEnglish ? action.name_en : action.name_zh;
     const checked = permissions.has(point.code);
-    // A point required by another selected point is locked on: it cannot be
-    // unchecked while its dependents stay selected.
-    const lockedBy = lockedByMap.get(point.code) ?? [];
-    const required = lockedBy.length > 0;
     const disabledByHide = locked || rowLocked;
+    // Every point stays clickable: unchecking a prerequisite cascades to its
+    // dependents in the draft, so a row never ends up half-locked. Only a
+    // hidden menu or tab disables the controls.
     const tooltip = disabledByHide
       ? t(
           locked
             ? "tenantResources.roles.hiddenMenuLocked"
             : "tenantResources.roles.hiddenTabLocked"
         )
-      : required
-        ? t("tenantResources.roles.lockedDependency", {
-            dependents: lockedBy.map(pointLabel).join("、"),
-          })
-        : isEnglish
-          ? point.description_en
-          : point.description_zh;
+      : isEnglish
+        ? point.description_en
+        : point.description_zh;
     return (
       <Tooltip title={tooltip} styles={{ root: { pointerEvents: "none" } }}>
         <Checkbox
           aria-label={`${rowName} · ${label}`}
-          checked={checked || required}
-          disabled={!editable || disabledByHide || required}
+          checked={checked}
+          disabled={!editable || disabledByHide}
           onChange={(event) => onToggle(point.code, event.target.checked)}
         />
       </Tooltip>

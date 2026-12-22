@@ -48,6 +48,8 @@ export interface PermissionPage {
 export interface RoleUser {
   user_id: string;
   email?: string;
+  display_name?: string;
+  cas_username?: string | null;
   tenant_id?: string;
   roles: string[];
   group_ids: number[];

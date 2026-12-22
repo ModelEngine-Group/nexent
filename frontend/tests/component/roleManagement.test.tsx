@@ -69,6 +69,10 @@ vi.mock("@/services/roleService", () => ({
   unbindRoleUser: vi.fn(),
 }));
 vi.mock("@/services/userService", () => ({ listUsers: vi.fn() }));
+vi.mock("@/hooks/auth/useUserDisplayName", () => ({
+  useUserDisplayName: () => (_cas: string | null | undefined, fallback: string) =>
+    fallback,
+}));
 vi.mock("@/hooks/group/useGroupTree", () => ({
   useGroupTree: () => ({
     flat: [
@@ -235,6 +239,7 @@ const DETAILS: Record<string, RoleDetail> = {
 const MEMBER = {
   user_id: "u1",
   email: "a@x.test",
+  display_name: "审计一号",
   roles: ["R1001", "ADMIN"],
   group_ids: [7],
   role_names: { R1001: "审计员" },
@@ -322,7 +327,7 @@ describe("role draft rules", () => {
     expect([...draft.menus]).toEqual(["/resource-manage"]);
   });
 
-  it("refuses to remove a dependency its dependent still needs", () => {
+  it("unchecking a prerequisite cascades to the points that need it", () => {
     const first = toggleDraftPermission(
       createEmptyDraft(),
       "user:create",
@@ -330,20 +335,15 @@ describe("role draft rules", () => {
       index
     ).draft;
     const second = toggleDraftPermission(first, "user:view", false, index);
-    expect([...second.draft.permissions].sort()).toEqual([
-      "user:create",
-      "user:view",
-    ]);
+    // The dependent cannot work without its prerequisite, so it goes too.
+    expect([...second.draft.permissions]).toEqual([]);
     expect(second.added).toEqual([]);
+    expect(second.removed).toEqual(["user:create"]);
     expect(missingDependencies(second.draft.permissions, index)).toEqual([]);
-    expect([...second.draft.menus]).toEqual(["/resource-manage"]);
-    // Removing the dependent first frees the dependency.
-    const third = toggleDraftPermission(
-      second.draft,
-      "user:create",
-      false,
-      index
-    );
+    expect([...second.draft.menus]).toEqual([]);
+    // Removing the dependent first leaves the prerequisite removable alone.
+    const third = toggleDraftPermission(first, "user:create", false, index);
+    expect(third.removed).toEqual([]);
     const fourth = toggleDraftPermission(
       third.draft,
       "user:view",
@@ -644,18 +644,17 @@ describe("PermissionSelector", () => {
     expect(onBulk).toHaveBeenCalledWith(["model:view", "model:use"], true);
   });
 
-  it("locks a required dependency while its dependent stays selected", async () => {
-    renderSelector({
+  it("keeps a required dependency clickable; unchecking cascades", () => {
+    const { onToggle } = renderSelector({
       permissions: new Set(["user:create", "user:view"]),
     });
     const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
     expect(view).toBeChecked();
-    expect(view).toBeDisabled();
-    fireEvent.mouseEnter(view);
-    expect(
-      await screen.findByText("tenantResources.roles.lockedDependency")
-    ).toHaveAttribute("role", "tooltip");
-    // The dependent itself stays editable.
+    // No half-locked row: the prerequisite stays clickable and the draft
+    // cascades the removal to its dependents.
+    expect(view).not.toBeDisabled();
+    fireEvent.click(view);
+    expect(onToggle).toHaveBeenCalledWith("user:view", false);
     expect(
       screen.getByRole("checkbox", { name: "用户管理 · 新建" })
     ).not.toBeDisabled();
@@ -903,6 +902,10 @@ describe("RoleList", () => {
     await screen.findByText("审计员");
     fireEvent.click(screen.getByRole("button", { name: "3" }));
     expect(await screen.findByText("a@x.test")).toBeVisible();
+    // The member list shows the username next to the email, like the user
+    // and group member tables.
+    expect(screen.getByText("审计一号")).toBeVisible();
+    expect(screen.getByText("common.username")).toBeVisible();
     expect(roleService.getRoleUsers).toHaveBeenCalledWith(
       "R1001",
       "tenant-1",
@@ -1042,27 +1045,31 @@ describe("RoleList", () => {
     expect(roleService.createRole).not.toHaveBeenCalled();
   });
 
-  it("keeps the dependency checked when the user tries to uncheck it", async () => {
+  it("unchecking the prerequisite in the drawer clears its dependent too", async () => {
     renderRoleList();
     fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
     fireEvent.change(
       await screen.findByLabelText(/tenantResources\.roles\.name/),
-      { target: { value: "锁依赖" } }
+      { target: { value: "级联清除" } }
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "用户管理 · 新建" }));
     const view = screen.getByRole("checkbox", { name: "用户管理 · 查看" });
     expect(view).toBeChecked();
-    expect(view).toBeDisabled();
+    expect(view).not.toBeDisabled();
     fireEvent.click(view);
-    expect(view).toBeChecked();
+    // Both the prerequisite and the point that needed it are gone.
+    expect(view).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "用户管理 · 新建" })
+    ).not.toBeChecked();
     fireEvent.click(
       screen.getByRole("button", { name: "tenantResources.roles.createSubmit" })
     );
     await waitFor(() =>
       expect(roleService.createRole).toHaveBeenCalledWith(
         expect.objectContaining({
-          role_name: "锁依赖",
-          permissions: expect.arrayContaining(["user:create", "user:view"]),
+          role_name: "级联清除",
+          permissions: [],
         })
       )
     );

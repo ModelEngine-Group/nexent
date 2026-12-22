@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text
 
 from contracts.roles import CUSTOM_ROLE_PATTERN
 from management.db.identity.models import Role, RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount
+from management.services.permission.identity.display import enrich_cas_usernames
 
 
 # Roles that may appear in the role list and role options. Super admin and
@@ -168,10 +169,23 @@ def get_role_users(
             query = memberships.where(TenantGroupUser.user_id.in_(list(groups))).order_by(TenantGroupUser.group_id)
             for user_id, group_id in session.execute(query).all():
                 groups[user_id].append(group_id)
+        # Member rows carry the same identity fields as the user list so the
+        # drawer can show a username column next to the email.
+        display_names = dict(
+            session.execute(
+                select(UserTenant.user_id, UserTenant.display_name).where(
+                    UserTenant.tenant_id == tenant_id,
+                    UserTenant.delete_flag == "N",
+                    UserTenant.user_id.in_([account.user_id for account in accounts]),
+                )
+            ).all()
+        ) if accounts else {}
         data = [
             {
                 "user_id": account.user_id,
                 "email": account.user_email,
+                **({"display_name": display_names[account.user_id]}
+                   if display_names.get(account.user_id) else {}),
                 "group_ids": groups[account.user_id],
                 "tenant_id": tenant_id,
                 "roles": list(account.user_roles or []),
@@ -179,6 +193,7 @@ def get_role_users(
             }
             for account in accounts
         ]
+        enrich_cas_usernames(data, {"cas_username": "user_id"})
         return {"users": data, "total": total}
 
 

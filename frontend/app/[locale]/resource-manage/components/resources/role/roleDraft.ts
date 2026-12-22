@@ -158,23 +158,18 @@ export function toggleDraftPermission(
   }
   const before = draft.permissions;
   if (!checked) {
-    // A point still required by another selected point cannot be removed.
-    const dependents = [...before].filter((other) =>
-      (index.pointByCode.get(other)?.requires ?? []).includes(code)
-    );
-    if (dependents.length > 0) {
-      return { draft, added: [] };
-    }
-    const next = new Set(before);
-    next.delete(code);
-    // Only the page of the unchecked point can lose its menu here; menus the
-    // administrator enabled explicitly stay until that page is touched.
-    const menus = new Set(draft.menus);
-    const pageDef = pageOf(code, index);
-    if (pageDef && !pageDef.fixed && !pageHasMenuPoint(pageDef, next)) {
-      menus.delete(pageDef.route);
-    }
-    return { draft: { ...draft, permissions: next, menus }, added: [] };
+    // Unchecking a prerequisite also clears the points that need it: a
+    // permission whose requirement is gone cannot work, and locking the
+    // prerequisite instead would leave the row half-clickable. The cascade
+    // matches the rule hiding a menu follows.
+    const gone = pointsAndDependents([code], before, index);
+    const next = new Set([...before].filter((item) => !gone.has(item)));
+    const menus = pruneMenus(draft.menus, next, [...gone], index);
+    return {
+      draft: { ...draft, permissions: next, menus },
+      added: [],
+      removed: [...gone].filter((item) => item !== code && before.has(item)),
+    };
   }
   const next = withDependencies([...before, code], index.pointByCode);
   // A prerequisite behind a hidden menu cannot be granted, so the point that
@@ -203,12 +198,19 @@ export function setDraftPermissions(
 ): RoleDraftResult {
   const before = draft.permissions;
   if (!checked) {
-    const next = new Set(before);
-    codes.forEach((code) => next.delete(code));
-    // Only the pages of the cleared points can lose their menus here; menus
-    // the administrator enabled explicitly stay until their page is touched.
-    const menus = pruneMenus(draft.menus, next, codes, index);
-    return { draft: { ...draft, permissions: next, menus }, added: [] };
+    // Clearing a batch cascades to whatever needs the cleared points, the
+    // same rule a single uncheck follows.
+    const gone = pointsAndDependents(codes, before, index);
+    const next = new Set([...before].filter((item) => !gone.has(item)));
+    const menus = pruneMenus(draft.menus, next, [...gone], index);
+    const requested = new Set(codes);
+    return {
+      draft: { ...draft, permissions: next, menus },
+      added: [],
+      removed: [...gone].filter(
+        (item) => !requested.has(item) && before.has(item)
+      ),
+    };
   }
   const next = withDependencies([...before, ...codes], index.pointByCode);
   const blocked = blockedDependencies(next, before, draft, index);

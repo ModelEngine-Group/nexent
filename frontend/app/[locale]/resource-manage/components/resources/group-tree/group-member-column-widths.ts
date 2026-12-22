@@ -23,10 +23,10 @@ export type MemberColumnWidths = Record<MemberColumnKey, number>;
 
 /** Fallback widths used until the table container has been measured. */
 export const DEFAULT_MEMBER_COLUMN_WIDTHS: MemberColumnWidths = {
-  display_name: 160,
-  username: 280,
+  display_name: 180,
+  username: 240,
   cas_username: 120,
-  role: 160,
+  role: 140,
   groups: 200,
 };
 
@@ -45,41 +45,36 @@ export const ACTIONS_COLUMN_WIDTH = 72;
 export const SELECTION_COLUMN_WIDTH = 32;
 
 /**
- * Shares of the measured available width. The email column has no share: it
- * absorbs whatever the others leave, so the long email values get the most
- * room while the tag columns stay compact on wide screens.
+ * Shares of the measured available width, mirroring the user table's
+ * proportions: the email gets a share like every other column instead of
+ * absorbing all the leftover space, so it never dwarfs its neighbours.
+ * Shares sum to 1; the CAS share is folded in only while it is visible.
  */
-const COLUMN_SHARES: Record<Exclude<MemberColumnKey, "username">, number> = {
-  display_name: 0.18,
+const COLUMN_SHARES: Record<MemberColumnKey, number> = {
+  display_name: 0.24,
+  username: 0.32,
   cas_username: 0.1,
-  role: 0.16,
-  groups: 0.2,
+  role: 0.18,
+  groups: 0.26,
 };
 
 /**
  * Initial widths for a measured container. The CAS share is computed even
- * while the column is hidden so a sensible value is ready when it appears.
+ * while the column is hidden so a sensible value is ready when it appears;
+ * without it the visible shares are renormalised to fill the container.
  */
 export function deriveMemberColumnWidths(
   availableWidth: number,
   showCasName: boolean
 ): MemberColumnWidths {
   const widths = { ...DEFAULT_MEMBER_COLUMN_WIDTHS };
-  for (const key of ["display_name", "cas_username", "role", "groups"] as const) {
+  const visibleShare = showCasName ? 1 : 1 - COLUMN_SHARES.cas_username;
+  for (const key of MEMBER_COLUMN_KEYS) {
     widths[key] = Math.max(
       MIN_MEMBER_COLUMN_WIDTHS[key],
-      Math.round(availableWidth * COLUMN_SHARES[key])
+      Math.round((availableWidth * COLUMN_SHARES[key]) / visibleShare)
     );
   }
-  const others =
-    widths.display_name +
-    (showCasName ? widths.cas_username : 0) +
-    widths.role +
-    widths.groups;
-  widths.username = Math.max(
-    MIN_MEMBER_COLUMN_WIDTHS.username,
-    availableWidth - others
-  );
   return widths;
 }
 

@@ -244,6 +244,16 @@ export function useRoleEditor(
     setBindOpen(true);
   };
 
+  const warnCleared = (removed?: string[]) => {
+    if (removed?.length) {
+      message.warning(
+        t("tenantResources.roles.dependentsCleared", {
+          count: removed.length,
+        })
+      );
+    }
+  };
+
   const togglePermission = (code: string, checked: boolean) => {
     const result = toggleDraftPermission(draft, code, checked, index);
     setDraft(result.draft);
@@ -252,6 +262,7 @@ export function useRoleEditor(
         dependencies: result.blocked.join("、"),
       }));
     }
+    warnCleared(result.removed);
   };
 
   const bulkPermissions = (codes: string[], checked: boolean) => {
@@ -262,6 +273,7 @@ export function useRoleEditor(
         dependencies: result.blocked.join("、"),
       }));
     }
+    warnCleared(result.removed);
   };
 
   const copyRole = async (role: RoleSummary) => {

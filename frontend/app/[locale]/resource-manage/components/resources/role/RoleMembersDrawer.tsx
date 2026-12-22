@@ -12,6 +12,7 @@ import type { ColumnsType } from "antd/es/table";
 import { UserMinus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import {
   getRoleUsers,
   unbindRoleUser,
@@ -60,6 +61,7 @@ export default function RoleMembersDrawer({
 }: RoleMembersDrawerProps) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const displayName = useUserDisplayName();
   const queryClient = useQueryClient();
   const [unbindingUserId, setUnbindingUserId] = useState<string | null>(null);
   const groupColumn = useGroupColumn(tenantId, open && !!role, query.groupIds);
@@ -116,6 +118,16 @@ export default function RoleMembersDrawer({
   };
 
   const columns: ColumnsType<RoleUser> = [
+    {
+      title: t("common.username"),
+      key: "display_name",
+      render: (_: unknown, row: RoleUser) => (
+        <span className="font-medium break-all">
+          {row.display_name?.trim() ||
+            displayName(row.cas_username, "-")}
+        </span>
+      ),
+    },
     {
       title: t("tenantResources.users.email"),
       key: "email",
