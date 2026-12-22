@@ -97,14 +97,3 @@ export function getEffectiveRoutePath(pathname: string): string {
   }
   return "/" + (segments.join("/") || "");
 }
-
-/**
- * Roles whose users can manage the tenant's model catalog (add/edit/delete
- * model records, fix bare-capacity rows). Used by W11 V1.5 bare-capacity
- * surfaces (per-row badge in Manage Models, agent-edit selector warning,
- * dashboard widget) to gate the "open repair" affordance per spec L167-178.
- *
- * USER is intentionally excluded: regular agent authors see a non-actionable
- * notice telling them to ask an administrator, not a link they cannot follow.
- * ASSET_OWNER manages assets (knowledge/agents) but not model records.
- */
