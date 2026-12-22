@@ -20,11 +20,11 @@ on:
         type: boolean
         default: false
       pytest_single_job:
-        description: 'Run all tests in a single job for diagnosis or benchmarking'
+        description: 'Run the whole-suite diagnostic without module receipts'
         type: boolean
         default: false
       pytest_retry_probe:
-        description: 'Fail the Gateway job before pytest on the first manual attempt to verify failed-job retry'
+        description: 'Fail the UT runner job before pytest on the first manual attempt to verify retry'
         type: boolean
         default: false
       codecov_os:
@@ -43,7 +43,6 @@ jobs:
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
       modules: ${{ steps.scope.outputs.modules }}
-      artifact_name: ${{ steps.scope.outputs.artifact_name }}
       baseline_run: ${{ steps.baseline.outputs.run }}
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +68,7 @@ jobs:
             done
           fi
 
-      - name: Generate and validate the UT matrix
+      - name: Generate and validate the UT scope
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -88,13 +87,9 @@ jobs:
           python3 test/run_all_test.py "${args[@]}" >> "$GITHUB_OUTPUT"
 
   test-modules:
-    name: UT / ${{ matrix.module }}
+    name: Run Python UT
     needs: plan
     if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected'
-    strategy:
-      fail-fast: false
-      matrix:
-        module: ${{ fromJSON(needs.plan.outputs.modules) }}
     runs-on: ut
     env:
       UV_PYTHON: "3.11.15"
@@ -197,36 +192,49 @@ jobs:
           uv sync --managed-python --extra management-cleanse --extra runtime-images --extra runtime-knowledge --extra test --index pytorch-cpu --upgrade-package torch --upgrade-package torchvision
           cd ..
 
-      - name: Exercise failed module retry
-        if: inputs.pytest_retry_probe && !inputs.pytest_single_job && matrix.module == 'gateway' && github.run_attempt == 1
+      - name: Exercise failed runner retry
+        if: inputs.pytest_retry_probe && !inputs.pytest_single_job && github.run_attempt == 1
         run: |
-          echo "::error::Intentional one-shot failure for the module retry drill"
+          echo "::error::Intentional one-shot failure for the UT runner retry drill"
           exit 1
 
       - name: Run tests and collect coverage
         id: unit-tests
         env:
-          NEXENT_PYTEST_TMPDIR: ${{ runner.temp }}/nexent-pytest-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.module }}
           NEXENT_PYTEST_BATCHES: ${{ inputs.pytest_isolate_files && '0' || '1' }}
           NEXENT_PYTEST_FILE_TIMEOUT: ${{ github.event.inputs.pytest_file_timeout || '600' }}
-          UT_MODULE: ${{ matrix.module }}
+          SELECTED_MODULES: ${{ needs.plan.outputs.modules }}
+          UT_OUTPUT: ${{ runner.temp }}/ut-results-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           source backend/.venv/bin/activate
-          output="$RUNNER_TEMP/ut-module-$UT_MODULE"
+          tmp_root="$RUNNER_TEMP/nexent-pytest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           if [[ "$SINGLE_JOB" == true ]]; then
-            python test/run_all_test.py
+            NEXENT_PYTEST_TMPDIR="$tmp_root-all" python test/run_all_test.py
             test -s test/coverage.xml
-            mkdir -p "$output"
-            cp test/coverage.xml "$output/"
-          else
-            python test/run_all_test.py --module "$UT_MODULE" --module-output "$output"
+            mkdir -p "$UT_OUTPUT"
+            cp test/coverage.xml "$UT_OUTPUT/"
+            exit 0
+          fi
+          modules=$(python -c 'import json, os; print("\n".join(json.loads(os.environ["SELECTED_MODULES"])))')
+          failed=()
+          while IFS= read -r module; do
+            echo "::group::UT / $module"
+            if ! NEXENT_PYTEST_TMPDIR="$tmp_root-$module" python test/run_all_test.py \
+                --module "$module" --module-output "$UT_OUTPUT/ut-module-$module"; then
+              failed+=("$module")
+            fi
+            echo "::endgroup::"
+          done <<< "$modules"
+          if (( ${#failed[@]} )); then
+            echo "::error::UT modules failed: ${failed[*]}"
+            exit 1
           fi
 
       - name: Upload module results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ut-module-${{ matrix.module }}
-          path: ${{ runner.temp }}/ut-module-${{ matrix.module }}
+          name: ut-modules
+          path: ${{ runner.temp }}/ut-results-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: error
           overwrite: true
           compression-level: 1
@@ -249,7 +257,7 @@ jobs:
             echo "This pull request does not change UT-sensitive files."
           elif [[ "$PLAN_RESULT" != success || "$MODULE_RESULT" != success ]] ||
                [[ "$UT_MODE" != full && "$UT_MODE" != selected ]]; then
-            echo "::error::UT plan finished with status $PLAN_RESULT (mode=$UT_MODE) and module jobs with status $MODULE_RESULT"
+            echo "::error::UT plan finished with status $PLAN_RESULT (mode=$UT_MODE) and the runner job with status $MODULE_RESULT"
             exit 1
           fi
 
@@ -263,10 +271,8 @@ jobs:
         if: needs.plan.outputs.mode != 'skip'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ${{ needs.plan.outputs.artifact_name }}
-          pattern: ${{ !needs.plan.outputs.artifact_name && 'ut-module-*' || '' }}
-          path: ${{ runner.temp }}/ut-modules/${{ needs.plan.outputs.artifact_name }}
-          merge-multiple: false
+          name: ut-modules
+          path: ${{ runner.temp }}/ut-modules
 
       - name: Download unchanged module coverage from the tested base
         if: needs.plan.outputs.mode == 'selected'
@@ -274,7 +280,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ needs.plan.outputs.baseline_run }}
-          pattern: ut-module-*
+          pattern: ut-module*
           path: ${{ runner.temp }}/ut-baseline-modules
           merge-multiple: false
 
@@ -293,11 +299,16 @@ jobs:
           ISOLATE_FILES: ${{ inputs.pytest_isolate_files }}
         run: |
           if [[ "$SINGLE_JOB" == true ]]; then
-            cp "$RUNNER_TEMP/ut-modules/ut-module-all/coverage.xml" test/coverage.xml
+            cp "$RUNNER_TEMP/ut-modules/coverage.xml" test/coverage.xml
           else
             args=()
             if [[ "$UT_MODE" == selected ]]; then
-              args+=(--selected-modules "$SELECTED_MODULES" --baseline-artifacts "$RUNNER_TEMP/ut-baseline-modules")
+              baseline="$RUNNER_TEMP/ut-baseline-modules"
+              # Older baselines store one artifact per module. New baselines store a bundle.
+              if [[ -d "$baseline/ut-modules" ]]; then
+                baseline="$baseline/ut-modules"
+              fi
+              args+=(--selected-modules "$SELECTED_MODULES" --baseline-artifacts "$baseline")
             fi
             coverage_version=$(python3 test/run_all_test.py --coverage-version "$RUNNER_TEMP/ut-modules" "${args[@]}")
             if [[ "$EVENT_NAME" == pull_request ]]; then
