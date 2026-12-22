@@ -357,16 +357,6 @@ export default function UserList({
   const columns: ColumnsType<User> = useMemo(
     () => [
       {
-        title: t("tenantResources.users.email"),
-        key: "email",
-        width: `calc((${dataColumnSpace}) * 0.31)`,
-        render: (_, record) => (
-          <span className="[overflow-wrap:anywhere]">
-            {record.email || record.username || "-"}
-          </span>
-        ),
-      },
-      {
         title: t("common.username"),
         dataIndex: "display_name",
         key: "display_name",
@@ -374,6 +364,16 @@ export default function UserList({
         render: (name: string | undefined, record: User) => (
           <span className="font-medium [overflow-wrap:anywhere]">
             {name?.trim() || displayName(record.cas_username, "-")}
+          </span>
+        ),
+      },
+      {
+        title: t("tenantResources.users.email"),
+        key: "email",
+        width: `calc((${dataColumnSpace}) * 0.31)`,
+        render: (_, record) => (
+          <span className="[overflow-wrap:anywhere]">
+            {record.email || record.username || "-"}
           </span>
         ),
       },
@@ -386,19 +386,18 @@ export default function UserList({
           const visible = roles.slice(0, 2);
           const hidden = roles.slice(2);
           return (
-            <div className={styles.roleTags}>
+            <div className="flex flex-wrap gap-1">
               {visible.map((value) => (
                 <Tag
                   key={value}
                   color={roleLabelKey(value) ? getRoleColor(value) : "blue"}
-                  className={styles.roleTag}
                 >
                   {roleLabel(value)}
                 </Tag>
               ))}
               {hidden.length > 0 && (
                 <Tooltip title={hidden.map(roleLabel).join("、")}>
-                  <Tag bordered className={styles.roleTag}>+{hidden.length}</Tag>
+                  <Tag bordered>+{hidden.length}</Tag>
                 </Tooltip>
               )}
             </div>

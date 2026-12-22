@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   fireEvent,
   render,
@@ -10,7 +12,6 @@ import {
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { AvatarDropdown } from "@/components/auth/avatarDropdown";
-import { APP_VERSION } from "@/const/constants";
 
 const state = vi.hoisted(() => ({
   user: {
@@ -185,12 +186,17 @@ test.each(["zh", "en"])(
   }
 );
 
-test("closed about settings hide links while retaining version fallback and language", async () => {
+test("guest menu shows the build version when the deployment version is unavailable", async () => {
+  state.user = null;
   state.about = "closed";
   state.version = "";
   render(<AvatarDropdown rail />);
   await openMenu();
-  expect(screen.getByText(APP_VERSION)).toBeVisible();
+  const buildVersion = readFileSync(
+    resolve(__dirname, "../../../VERSION"),
+    "utf8"
+  ).trim();
+  expect(screen.getByText(buildVersion)).toBeVisible();
   expect(screen.getByText("accountMenu.language")).toBeVisible();
   expect(screen.queryByRole("link", { name: "ModelEngine" })).toBeNull();
   expect(screen.queryByRole("link", { name: "accountMenu.github" })).toBeNull();
