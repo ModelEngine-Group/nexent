@@ -303,7 +303,10 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     query = prepend_current_time(
         format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language,
     )
-    resolved_input = build_evaluation_input(query, request.minio_files, input_history, user, tenant)
+    try:
+        resolved_input = build_evaluation_input(query, request.minio_files, input_history, user, tenant)
+    except PermissionError as exc:
+        raise HTTPException(403, detail={"code": "AGENTOS_ATTACHMENT_FORBIDDEN"}) from exc
     if query != request.query:
         resolved_input = resolved_input.model_copy(update={"user_query": request.query})
     options = {
@@ -323,6 +326,18 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         snapshot = compile_workbench_snapshot(
             workbench, scope, resolved_input, actor, plan=plan, deny_unavailable_knowledge=False, **options,
         )
+    if resolved_input.attachment_refs:
+        from runtime.agentos import shell_files, shell_session
+
+        if shell_session.grant_for(snapshot, actor):
+            from infrastructure.object_storage.client import minio_client
+
+            try:
+                shell_files.plan_inputs(
+                    snapshot, actor, minio_client, creating=request.conversation_id is None, preflight=True,
+                )
+            except PermissionError as exc:
+                raise HTTPException(403, detail={"code": "AGENTOS_ATTACHMENT_FORBIDDEN"}) from exc
     catalog = prepare_runtime_monitoring_catalog(tenant)
     if catalog is not None:
         snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})

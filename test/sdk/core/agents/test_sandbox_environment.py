@@ -582,3 +582,43 @@ def test_missing_verified_workspace_never_publishes_kernel(docker_owner, mocker)
         sandbox.build_python_executor(replace(config, scope=sandbox.SandboxScope.SESSION), LOGGER)
     new_kernel.assert_not_called()
     owner.cleanup.assert_not_called()
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_verified_session_confines_kernel_before_use(docker_owner, mocker, tmp_path, denied):
+    from pathlib import PurePosixPath
+
+    pool, original, owner, start, _ = docker_owner
+    mapping = sandbox.SandboxWorkspace(tmp_path, PurePosixPath("/mnt/nexent/workdir/user/run"))
+    verify = Mock(return_value=mapping)
+    config = replace(original, scope=sandbox.SandboxScope.SESSION, task_state=Mock(), task_verifier=verify)
+    owner._nexent_sandbox_config = config
+    holder = sandbox.SandboxSession()
+    group = sandbox._SessionDockerContainerGroup(owner)
+    kernel = SimpleNamespace(
+        _nexent_session_container_group=group, cleanup=Mock(side_effect=group.release),
+        _confine_task=Mock(side_effect=PermissionError("guard rejected") if denied else None),
+    )
+
+    def start_kernel(*args, **kwargs):
+        group.acquire()
+        return kernel
+
+    start.side_effect = start_kernel
+    mocker.patch.object(pool, "_build_docker_executor", return_value=group)
+    mocker.patch.object(sandbox.SandboxPoolManager, "get_instance", return_value=pool)
+    with pool.acquire_environment(config, LOGGER, session=holder):
+        if denied:
+            with pytest.raises(PermissionError, match="guard rejected"):
+                sandbox.build_python_executor(config, LOGGER, session=holder)
+        else:
+            assert sandbox.build_python_executor(config, LOGGER, session=holder) is kernel
+            assert kernel._task_state is config.task_state
+            verify.side_effect = PermissionError("grant revoked")
+            with pytest.raises(PermissionError, match="grant revoked"):
+                kernel._validate_task()
+            sandbox.release_python_executor(kernel, LOGGER)
+        kernel._confine_task.assert_called_once_with(mapping)
+        kernel.cleanup.assert_called_once()
+        owner.cleanup.assert_not_called()
+    owner.cleanup.assert_called_once()

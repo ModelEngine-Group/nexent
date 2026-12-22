@@ -529,6 +529,7 @@ _NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW = os.getenv('NEXENT_SANDBOX_HOST_TOOL_TIME
 NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S = float(_NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW) if _NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW and float(_NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW) > 0 else None
 # Optional Runtime host-tool bridge timeout. Empty or non-positive disables it.
 NEXENT_SANDBOX_NETWORK_DISABLED = os.getenv('NEXENT_SANDBOX_NETWORK', 'disabled').lower() == 'disabled'
+NEXENT_SANDBOX_SHELL_GRANTS = os.getenv('NEXENT_SANDBOX_SHELL_GRANTS', '').strip()
 NEXENT_SANDBOX_SHELL_POLICY = os.getenv('NEXENT_SANDBOX_SHELL_POLICY', 'disabled').lower()
 # Shell execution policy: disabled / restricted / boxed.
 #    'disabled' is recommended — blocks subprocess/os shell calls at AST-parse time.

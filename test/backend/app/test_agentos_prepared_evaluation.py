@@ -87,6 +87,32 @@ def test_runtime_rejects_native_generation_outside_a_native_root(mocker, target)
     load.assert_not_called()
 
 
+def test_sandbox_command_binding_carries_no_execution_authority(mocker):
+    from runtime.agentos.prepared_evaluation import prepare_run_snapshot
+
+    from infrastructure.agent_tool_config import build_sandbox_command_tool_config
+
+    mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=model_record())
+    raw = evaluation_payload()
+    raw["resource"]["tools"] = [{"tool_id": "run_sandbox_command", "version": "1"}]
+    info = prepare_run_snapshot(PreparedEvaluationRun.model_validate(raw), ServicePrincipal("user-a", "tenant-a"))
+    assert info.agent_config.tools == [build_sandbox_command_tool_config()]
+    assert info._sandbox_commands is None
+
+
+@pytest.mark.parametrize("change", [
+    {"parameters": {"env": {"A": "B"}}}, {"credential_ref": "ref"}, {"version": "2"}, {},
+])
+def test_rejects_noncanonical_sandbox_command_binding(change, mocker):
+    mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=model_record())
+    raw = evaluation_payload()
+    binding = {"tool_id": "run_sandbox_command", "version": "1", **change}
+    raw["resource"]["tools"] = [binding] if change else [binding, binding]
+    with pytest.raises(HTTPException) as error:
+        prepare_evaluation_run(PreparedEvaluationRun.model_validate(raw), ServicePrincipal("user-a", "tenant-a"))
+    assert error.value.status_code == 422
+
+
 def test_runtime_materializes_authorized_model_and_local_objects(mocker):
     load_record = mocker.patch(
         "runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=model_record(),
@@ -173,10 +199,14 @@ async def test_cancellation_keeps_run_registered_until_worker_exits(mocker):
 
 
 def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_clients(mocker):
-    from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
+    from management.services.agent.preparation.evaluation_snapshot import (
+        export_snapshot,
+    )
     from nexent.core.agents.context import ContextManagerConfig
+    from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
+
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from infrastructure.agent_tool_config import build_sandbox_command_tool_config
 
     record = model_record(model_id=11)
     model = create_model_config_from_record(record)
@@ -187,7 +217,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
             class_name="DownloadFromS3Tool", name="download_from_s3", source="builtin", usage="builtin",
             params={"workspace_path": "/management/workspace"},
             metadata={"minio_client": object(), "validate_url_access": lambda _: None, "user_id": "other"},
-        )],
+        ), build_sandbox_command_tool_config()],
         context_manager_config=ContextManagerConfig(token_threshold=1234),
     )
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
@@ -201,6 +231,8 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
     assert "/management/workspace" not in payload.model_dump_json()
     info = prepare_evaluation_run(payload, ServicePrincipal("user-a", "tenant-a"))
     tool = info.agent_config.tools[0]
+    assert info.agent_config.tools[1] == build_sandbox_command_tool_config()
+    assert payload.resource.tools[1].parameters == {} and payload.resource.tools[1].credential_ref is None
     assert tool.class_name == "DownloadFromS3Tool"
     assert tool.metadata["user_id"] == "user-a"
     assert tool.metadata["tenant_id"] == "tenant-a"

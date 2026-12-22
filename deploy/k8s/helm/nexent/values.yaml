@@ -11,6 +11,8 @@ global:
   sandboxSingleNodeDevelopment: false
   # Confirm only after the target cluster passes the network-policy negative probe.
   sandboxNetworkPolicyVerified: true
+  # Optional published-agent grants on an existing offline Kubernetes sandbox.
+  sandboxShellGrants: []
   # Deployment scripts keep business Pods stopped until bootstrap succeeds.
   businessPaused: false
   bootstrapRunId: ""

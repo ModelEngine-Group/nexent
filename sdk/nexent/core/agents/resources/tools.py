@@ -279,6 +279,13 @@ class ToolResources:
         class_name = tool_config.class_name
         params = tool_config.params or {}
 
+        if class_name == "RunSandboxCommandTool":
+            from nexent.core.agents.sandbox.tool_policy import mutations_enabled
+            from nexent.core.tools.run_sandbox_command_tool import RunSandboxCommandTool, RunWritableSandboxCommandTool
+
+            info = getattr(self, "core_run_info", None)
+            tool_type = RunWritableSandboxCommandTool if mutations_enabled(info) else RunSandboxCommandTool
+            return tool_type(info, tool_config)
         if class_name == "RunSkillScriptTool":
             from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
             metadata = tool_config.metadata or {}

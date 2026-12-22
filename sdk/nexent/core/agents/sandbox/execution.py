@@ -4317,6 +4317,12 @@ def build_python_executor(
                         strict_config, logger_, host_tools_exist, cancellation_scope, environment=environment,
                     )
                 try:
+                    if session is not None and config.task_state is not None:
+                        # A SESSION container can still bind the shared workspace tree.
+                        executor._task_network_enabled = config.network_disabled is False
+                        executor._confine_task(environment.task_workspace)
+                        executor._task_state = config.task_state
+                        executor._validate_task = environment._validate
                     environment.connection  # Confirm generation and policy before handing out the kernel.
                 except BaseException:
                     pool.release_immediate(executor, logger_)

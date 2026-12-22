@@ -128,6 +128,19 @@ Set `global.sandboxProvider: kubernetes` in this chart's `values.yaml` and deplo
 
 Set `global.sandboxNetworkPolicyVerified: true` after verifying that the cluster's CNI enforces the sandbox NetworkPolicy. Use shared RWX workspace storage, or set `global.sandboxSingleNodeDevelopment: true` for a single-node development cluster. The sandbox image configured for Nexent must be available to Kubernetes when the first Agent run needs it.
 
+To enable workspace commands for a dedicated published agent, verify offline egress and use an image with the matching launcher and task guard. Add the exact identity under the existing `global` key.
+
+```yaml
+global:
+  sandboxShellGrants:
+    - tenant_id: "team"
+      agent_id: 7
+      version_no: 2
+      access: read
+```
+
+The default list is empty. A nonempty list selects restricted commands only on the existing Kubernetes SYSTEM sandbox. Use `read` for queries, `write` to permit changes in outputs and tmp, or `python` to also allow the existing kernel. An explicit agent policy must permit these operations. No additional workload, volume or role is required. To withdraw access, drain active runs and upgrade with `global.sandboxShellGrants=[]`. Keep unresolved runs and their execution references intact.
+
 ### Deploying During an Idle Window
 
 Use `bash deploy.sh k8s` (or `--release-scope nexent`) during an idle window with no in-flight work. The script acquires a PostgreSQL session lock, stops and waits for the old business Pods, runs system bootstrap, and starts the configured replica counts. System bootstrap applies pending SQL migrations and initializes the system Agents. The deployment finishes after the enabled workloads are ready.

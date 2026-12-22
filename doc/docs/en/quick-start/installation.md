@@ -342,6 +342,17 @@ Common settings are defined in `deploy/env/.env`:
 | `NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS` | `true` | Whether output files are automatically synchronized to MinIO |
 | `AGENT_WORKSPACE_ROOT` | `/mnt/nexent/workdir` | Temporary file workspace for each run |
 
+#### Optional workspace commands
+
+Use a dedicated published agent without delegation or unrelated tools. Leave the grant list empty to keep commands off. Both sandbox images must include the matching launcher and task guard. Verify offline networking and the run workspace before enabling access. For Docker SYSTEM or SESSION set `NEXENT_SANDBOX_WORKSPACE_MODE=bind`, `NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT=/mnt/nexent/workdir`, `NEXENT_SANDBOX_FAILURE_POLICY=error` and `NEXENT_SANDBOX_NETWORK=disabled`. Set `NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE` to the Docker host path backing Runtime's workdir. Keep control records outside this path. Check outbound restrictions on the target host, including SESSION when the Jupyter control channel uses a bridge.
+
+```dotenv
+NEXENT_SANDBOX_SHELL_POLICY=restricted
+NEXENT_SANDBOX_SHELL_GRANTS=[{"tenant_id":"team","agent_id":7,"version_no":2,"access":"read"}]
+```
+
+Replace the example with the exact publication. `read` allows bounded queries, `write` adds controlled changes in `outputs` and `tmp`, and `python` also permits the existing sandbox kernel. An explicit agent policy must allow restricted commands and set `shell_write_enabled` to true for writes. Inputs are read-only copies of authorized files. Only completed runs publish outputs. For rollback, drain active runs, clear the list, disable the policy and restart Runtime. Preserve unresolved runs for recovery.
+
 Do not change the isolation level to `local` in production. Redeploy the Runtime service after changing resource, network, or shell policies.
 
 ### Monitoring Configuration

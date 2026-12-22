@@ -10,6 +10,8 @@ import {
 } from "@/lib/citationDisplay";
 
 import { memo } from "react";
+import { useTranslation } from "react-i18next";
+import type { SandboxExecution } from "@/lib/sandboxExecution";
 import { useSourcesPanelActions } from "./sources-panel-context";
 import type { PanelSourceItem } from "./sources-panel";
 import {
@@ -292,6 +294,72 @@ function ToolFallbackSearchContent({
   );
 }
 
+export function SandboxDetails({ receipt }: { receipt: SandboxExecution }) {
+  const { t } = useTranslation();
+  const label = (key: string) => t("chat.sandbox." + key);
+  const rows = [
+    [
+      label("status"),
+      label(
+        receipt.phase === "not_dispatched"
+          ? "not_dispatched"
+          : receipt.phase === "unconfirmed"
+            ? "unconfirmed"
+            : receipt.status
+      ),
+    ],
+    ...(receipt.phase === "not_dispatched"
+      ? [[label("reason"), label(receipt.status)]]
+      : []),
+    ...(receipt.instance
+      ? [
+          [
+            label("target"),
+            [
+              receipt.level === "docker" ? "Docker" : "Kubernetes",
+              receipt.scope?.toUpperCase(),
+              receipt.instance,
+            ].join(" · "),
+          ],
+        ]
+      : []),
+    ...(receipt.command
+      ? [
+          [
+            label("method"),
+            [
+              label(
+                receipt.method === "native"
+                  ? "native"
+                  : receipt.command === "ls"
+                    ? "listing"
+                    : "file"
+              ),
+              receipt.command,
+            ].join(" · "),
+          ],
+        ]
+      : []),
+    ...(receipt.elapsed_ms != null
+      ? [[label("duration"), receipt.elapsed_ms + " ms"]]
+      : []),
+    ...(receipt.exit_code != null
+      ? [[label("exit"), String(receipt.exit_code)]]
+      : []),
+    ...(receipt.mutation ? [[label("mutation"), label(receipt.mutation)]] : []),
+  ];
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-4 py-2 text-sm">
+      {rows.map(([key, value]) => (
+        <div key={key} className="contents">
+          <dt className="text-muted-foreground">{key}</dt>
+          <dd className="min-w-0 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 const ToolFallbackImpl = ({
   toolName,
   argsText,
@@ -299,7 +367,9 @@ const ToolFallbackImpl = ({
   status,
   isError,
   searchContent,
+  sandboxExecution,
 }: ToolCallMessagePartProps & {
+  sandboxExecution?: SandboxExecution;
   searchContent?: ToolSearchSource[];
 }) => {
   const resolveToolName = useToolDisplayNames();
@@ -331,9 +401,10 @@ const ToolFallbackImpl = ({
   return (
     <ToolFallbackRoot>
       <ToolFallbackTrigger toolName={displayToolName} status={displayStatus} />
-      {!isCancelled && (
+      {(!isCancelled || sandboxExecution) && (
         <ToolFallbackContent>
-          <ToolFallbackArgs argsText={argsText} />
+          {sandboxExecution && <SandboxDetails receipt={sandboxExecution} />}
+          {toolName !== "run_sandbox_command" && <ToolFallbackArgs argsText={argsText} />}
           {!resultRepeatsError && <ToolFallbackResult result={result} />}
           <ToolFallbackSearchContent searchContent={searchContent} />
           <ToolFallbackError status={displayStatus} />
