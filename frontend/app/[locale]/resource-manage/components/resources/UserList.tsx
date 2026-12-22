@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
-import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
 import { hasRole, roleLabelKey } from "@/lib/roles";
 import { ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID } from "@/const/auth";
@@ -344,13 +343,9 @@ export default function UserList({
         dataIndex: "role",
         key: "role",
         render: (role: string, record: User) => (
-          <div className={styles.roleTags}>
+          <div className="flex flex-wrap gap-1">
             {(record.roles ?? [role]).map((value) => (
-              <Tag
-                key={value}
-                color={getRoleColor(value)}
-                className={styles.roleTag}
-              >
+              <Tag key={value} color="geekblue">
                 {t(roleLabelKey(value))}
               </Tag>
             ))}
