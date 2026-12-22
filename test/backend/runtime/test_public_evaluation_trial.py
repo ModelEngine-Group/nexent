@@ -25,7 +25,7 @@ from contracts.errors.exceptions import (
 )
 from agentos.errors import RuntimeServiceUnavailableError
 from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
@@ -386,3 +386,39 @@ def test_workbench_snapshot_rejects_an_unavailable_knowledge_selection(mocker):
         config.knowledge_scope, 7, 2, tenant_id=ACTOR.tenant_id, user_id=ACTOR.user_id, request_tool_params=None,
     )
     compile_snapshot.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_trial_run_rejects_missing_session_identity_before_permission_check(mocker):
+    mocker.patch.object(evaluation_trial, "trusted_identity", return_value=None)
+    permission = mocker.patch.object(evaluation_trial, "_can_use_model")
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, query="question", judge_model_id=9, evaluator_ids=[5])
+
+    with pytest.raises(HTTPException) as exc:
+        await evaluation_trial.trial_run(trial, object())
+
+    assert exc.value.status_code == 401
+    permission.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_trial_run_without_model_use_permission_is_forbidden(mocker):
+    mocker.patch.object(evaluation_trial, "trusted_identity", return_value={
+        "kind": "session", "roles": ["USER"], "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id,
+    })
+
+    async def offload(_task, fn, *args, lane, owner):
+        assert (lane, owner) == ("evaluation", "runtime")
+        return fn(*args)
+
+    mocker.patch.object(evaluation_trial, "run_blocking", side_effect=offload)
+    mocker.patch.object(evaluation_trial, "_can_use_model", return_value=False)
+    execute = mocker.patch.object(evaluation_trial, "_execute_trial")
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, query="question", judge_model_id=9, evaluator_ids=[5])
+
+    with pytest.raises(HTTPException) as exc:
+        await evaluation_trial.trial_run(trial, object())
+
+    assert exc.value.status_code == 403
+    assert "model:use" in exc.value.detail
+    execute.assert_not_awaited()
