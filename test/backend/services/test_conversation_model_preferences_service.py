@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.errors.exceptions import ModelOutletValidationError
-from contracts.conversation import ConversationModelPreferencePatch
+from contracts.conversation.messages import ConversationModelPreferencePatch
 from management.services.conversation import model_preferences as service
 from management.services.model.profiles import build_outlet_draft
 
@@ -41,10 +41,10 @@ def persistence(monkeypatch, profile):
     store = ModuleType("management.db.conversation.model_preferences")
     store.model_preferences = Mock(return_value={"version": 4,
         "model_parameter_preferences": {"42": {"temperature": 0.2}, "43": {"max_output_tokens": 10}}})
-    outlet = ModuleType("management.db.model.outlets")
+    outlet = ModuleType("infrastructure.rdb.outlets")
     outlet.get_resolved_model_record = Mock(return_value=profile)
     monkeypatch.setitem(sys.modules, "management.db.conversation.model_preferences", store)
-    monkeypatch.setitem(sys.modules, "management.db.model.outlets", outlet)
+    monkeypatch.setitem(sys.modules, "infrastructure.rdb.outlets", outlet)
     return store.model_preferences, outlet.get_resolved_model_record
 
 
@@ -112,7 +112,7 @@ def test_conversation_cannot_store_locked_value_even_when_identical_to_outlet(pr
 
 @pytest.mark.parametrize("values", [{"temperature": 0, "top_p": 1}, {"enable_thinking": False}])
 def test_su_ac_02_first_turn_uses_same_profile_validation(persistence, profile, monkeypatch, values):
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     monkeypatch.setattr(run_controls, "validate_selected_model", Mock())
     service.validate_model_preferences({"42": values}, "tenant", allowed_model_ids=[42])
     assert profile.parameter_values["enable_thinking"] is True
@@ -120,7 +120,7 @@ def test_su_ac_02_first_turn_uses_same_profile_validation(persistence, profile, 
 
 @pytest.mark.parametrize("key", ["0", "-1", "1.5", "042", "true"])
 def test_su_ac_05_invalid_outlet_identity_rejected_before_lookup(persistence, monkeypatch, key):
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     lookup = Mock()
     monkeypatch.setattr(run_controls, "validate_selected_model", lookup)
     with pytest.raises(ModelOutletValidationError):
@@ -130,7 +130,7 @@ def test_su_ac_05_invalid_outlet_identity_rejected_before_lookup(persistence, mo
 
 def test_su_ac_05_draft_cannot_bypass_agent_scope(persistence, monkeypatch):
     from contracts.errors.exceptions import ForbiddenError
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     lookup = Mock()
     monkeypatch.setattr(run_controls, "validate_selected_model", lookup)
     with pytest.raises(ForbiddenError):
@@ -139,7 +139,7 @@ def test_su_ac_05_draft_cannot_bypass_agent_scope(persistence, monkeypatch):
 
 
 def test_su_ac_05_draft_rejects_dependency_conflicts(persistence, monkeypatch):
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     monkeypatch.setattr(run_controls, "validate_selected_model", Mock())
     with pytest.raises(ModelOutletValidationError):
         service.validate_model_preferences({"42": {"enable_thinking": False, "reasoning_budget_tokens": 64}}, "tenant")

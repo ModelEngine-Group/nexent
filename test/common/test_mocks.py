@@ -89,9 +89,9 @@ def bootstrap_test_env() -> Dict[str, Any]:
     _create_module("nexent.core")
     _create_module("nexent.core.models", OpenAIVLModel=MagicMock(), OpenAILongContextModel=MagicMock())
 
-    mock_model_management_db = types.ModuleType("management.db.model.repository")
+    mock_model_management_db = types.ModuleType("infrastructure.rdb.model_records")
     mock_model_management_db.get_model_by_model_id = MagicMock(return_value=None)
-    sys.modules["management.db.model.repository"] = mock_model_management_db
+    sys.modules["infrastructure.rdb.model_records"] = mock_model_management_db
 
     return {
         "mock_const": mock_const,
@@ -181,7 +181,7 @@ def setup_common_mocks():
 
     sys.modules['database'] = db_mock
     sys.modules['management.db.models'] = db_models_mock
-    sys.modules['management.db.model.repository'] = db_model_management_mock
+    sys.modules['infrastructure.rdb.model_records'] = db_model_management_mock
     sys.modules['management.db.configuration.tenant'] = db_tenant_config_mock
     sys.modules['management.db.models'] = db_models_mock
 

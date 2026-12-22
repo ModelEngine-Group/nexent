@@ -10,8 +10,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from contracts.errors.exceptions import AgentRelationConflict
-from management.api.agent import agent
-from management.services.agent import service, versions
+from management.api.agent import configuration as agent
+from management.services.agent import configuration as service, versions
 
 pytestmark = [pytest.mark.case_id("AGENT-COLLABORATOR-VERSIONS-D2-001"), pytest.mark.stage("D2")]
 

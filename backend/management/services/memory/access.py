@@ -8,9 +8,12 @@ from contracts.constants.constants import (
     MEMORY_SWITCH_KEY,
 )
 from contracts.errors.exceptions import AgentNotFoundError
-from management.db.agent.repository import search_agent_info_by_agent_id
-from management.db.agent.version import query_current_version_no
-from management.db.configuration.tenant import get_single_config_info
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
+from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.rbac import has_permission
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from management.db.configuration.tenant import get_single_config_info, upsert_single_tenant_setting
 from management.services.configuration.user.memory import get_user_configs
 
 TENANT_MEMORY_SWITCH_KEY = "TENANT_MEMORY_SWITCH"
@@ -56,4 +59,33 @@ def can_write_automatic_memory(
         memory_allowed_for_config(get_user_configs(user_id), agent_id)
         and tenant_memory_enabled(tenant_id)
         and source_agent_allows_memory(tenant_id, agent_id, version_no)
+    )
+
+
+def can_manage_tenant_memory(user_id: str) -> bool:
+    roles = roles_from_record(get_user_tenant_by_user_id(user_id) or {})
+    return has_any_role(roles, {"ADMIN"})
+
+
+def tenant_memory_settings(user_id: str, tenant_id: str) -> dict[str, bool]:
+    return {"enabled": tenant_memory_enabled(tenant_id), "can_edit": can_manage_tenant_memory(user_id)}
+
+
+def update_tenant_memory(user_id: str, tenant_id: str, roles, enabled: bool) -> bool:
+    if not has_any_role(roles, {"ADMIN"}):
+        return False
+    upsert_single_tenant_setting(tenant_id, TENANT_MEMORY_SWITCH_KEY, "Y" if enabled else "N", user_id)
+    return True
+
+
+def holds_tenant_memory_point(user_id: str, action: str) -> bool:
+    """Whether the caller's roles hold the mem.tenant action grant."""
+    roles = roles_from_record(get_user_tenant_by_user_id(user_id) or {})
+    return has_permission(roles, f"mem.tenant:{action}")
+
+
+def set_tenant_memory_switch(tenant_id: str, enabled: bool, user_id: str) -> None:
+    """Persist the tenant memory switch; callers authorize beforehand."""
+    upsert_single_tenant_setting(
+        tenant_id, TENANT_MEMORY_SWITCH_KEY, "Y" if enabled else "N", user_id,
     )

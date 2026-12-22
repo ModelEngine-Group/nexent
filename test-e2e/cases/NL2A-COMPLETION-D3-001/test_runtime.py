@@ -17,7 +17,7 @@ from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
 from infrastructure.redis import nl2agent_retrieval_progress
 from infrastructure.redis import nl2agent_state as nl2agent_state_service
-from services.nl2agent_prompt_service import PromptScope
+from infrastructure.redis.nl2agent_prompt_state import PromptScope
 
 pytestmark = [pytest.mark.case_id("NL2A-COMPLETION-D3-001"), pytest.mark.stage("D3")]
 
@@ -39,10 +39,10 @@ def owned_runtime(monkeypatch, *, native=False):
         monkeypatch.setattr(nl2agent_retrieval_progress, "get_redis_client", lambda: redis)
         try:
             with runtime_fixture(monkeypatch, creator_only=True) as runtime:
-                from management.db.model.models import ModelRecord
+                from infrastructure.rdb.model_record import ModelRecord
 
                 if native:
-                    from runtime.agentos import agent_creator_config
+                    from runtime.agentos.creator import config as agent_creator_config
 
                     monkeypatch.setattr(agent_creator_config, "NEXENT_AGENT_CORE", "jiuwen")
                 with runtime.storage["sessions"]() as session:

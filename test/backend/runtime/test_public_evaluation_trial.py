@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, call
 from uuid import UUID
 
 import pytest
-from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import (
+from contracts.agent.requests import WorkbenchSessionConfig
+from agentos.protocol import (
     EvaluationAgentResult,
     ManagementOperation,
     PreparedConversationScope,
@@ -19,31 +19,32 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AgentNotFoundError,
     AppException,
-    RuntimeServiceUnavailableError,
     SnapshotCompilationError,
     ValidationError,
     WorkbenchError,
 )
-from contracts.evaluation import AgentEvaluationTrialRunRequest
+from agentos.errors import RuntimeServiceUnavailableError
+from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from management.api.agent import evaluation_trial_ingress
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from management.api.agent.ingress import evaluation_trial as evaluation_trial_ingress
 from management.services.evaluation import runs
 from nexent.authz import table as authz_table
 from nexent.core.concurrency import LanePolicy, ThreadManager, run_blocking
-from runtime.agentos import evaluation_trial_preparation as preparation
-from runtime.agentos import evaluation_trial_scoring as scoring
-from runtime.agentos import persisted_agent_preparation as persisted
-from runtime.api import evaluation_trial
+from runtime.agentos.evaluation import trial_preparation as preparation
+from runtime.agentos.evaluation import trial_scoring as scoring
+from runtime.agentos.prepared import persisted_agent as persisted
+from runtime.api.agent import evaluation as evaluation_trial
 from sqlalchemy import create_engine
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import trial_evaluators
-from infrastructure.workbench_plan import create_workbench_plan
+from permission.authorization.workbench_plan import create_workbench_plan
 
 PATH = "/api/agent-evaluations/trial-run"
 ACTOR = ServicePrincipal("actor", "tenant")

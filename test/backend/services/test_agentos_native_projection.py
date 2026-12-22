@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Native AgentOS presentation must reuse the established stateful client mapper."""
 
+from web.server.agentos_events import present_legacy_journal
 import json
 from copy import deepcopy
 from unittest.mock import AsyncMock
@@ -8,8 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume
-from management.services.agent import agentos_events as public
+from agentos.protocol import AgentResume
+from management.services.agent.runtime import events as public
 
 RUN = "a" * 32
 REQUEST = AgentResume(conversation_id=42, run_id=RUN)
@@ -153,7 +154,7 @@ async def test_other_public_native_seams_use_the_existing_mapper(entry):
         result = public.present_ephemeral_stream(response(*frames), "owner", RUN)
     else:
         frames = [observer(index, value) for index, value in enumerate(values, 1)] + [terminal(6)]
-        result = public.present_legacy_journal(response(*frames), RUN, 0, 5)
+        result = present_legacy_journal(response(*frames), RUN, 0, 5)
     _, rows = await collect(result)
     assert not any(value.get("runtime_mode") for _, value in rows)
     assert any(value.get("type") == "execution_logs" for _, value in rows)

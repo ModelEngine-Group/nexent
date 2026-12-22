@@ -12,17 +12,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from infrastructure.trace.trajectory_io import (
+from nexent.monitor.trajectory.io import (
     Directory,
     TrajectoryConflict,
     TrajectoryCorrupt,
     write_all,
 )
-from infrastructure.trace.trajectory_store import component
+from nexent.monitor.trajectory.store import component
 
 from .archive import storage_error
 from .exchange import CHUNK, ExchangeLimits, import_archive
-from permissions.roles import is_operations_or_super_admin
+from permission.authorization.roles import is_operations_or_super_admin
 from .primitives import Budget, QueryError
 
 

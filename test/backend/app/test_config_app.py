@@ -12,7 +12,6 @@ dependencies.
 """
 import asyncio
 import atexit
-import asyncio
 import importlib.util
 from unittest.mock import AsyncMock, patch, Mock, MagicMock
 import os
@@ -41,21 +40,21 @@ class TestConfigAppIntegration:
 
     def test_config_app_can_import_app_factory(self):
         """Test that we can import create_app from app_factory."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         app = create_app()
         assert isinstance(app, FastAPI)
         assert app.root_path == "/api"
 
     def test_config_app_title(self):
         """Test that create_app works with config app title."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         app = create_app(title="Nexent Config API", description="Configuration APIs")
         assert app.title == "Nexent Config API"
         assert app.description == "Configuration APIs"
 
     def test_config_app_default_cors_config(self):
         """Test that config app has correct CORS configuration."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         app = create_app()
 
         cors_middleware = None
@@ -95,11 +94,11 @@ class TestConfigAppRouterConfiguration:
 
                 return register
 
-        app_factory_module = types.ModuleType("backend.http.server.app_factory")
+        app_factory_module = types.ModuleType("web.server.app_factory")
         app_factory_module.create_app = (
             lambda **kwargs: RecordingApp(kwargs.get("lifespan"))
         )
-        monkeypatch.setitem(sys.modules, "backend.http.server.app_factory", app_factory_module)
+        monkeypatch.setitem(sys.modules, "web.server.app_factory", app_factory_module)
 
         api_key_router = APIRouter(prefix="/api-keys")
 
@@ -113,25 +112,25 @@ class TestConfigAppRouterConfiguration:
 
         router_modules = {
             "management.api.identity.gateway_identity": {"router": APIRouter()},
-            "management.api.northbound": {"router": APIRouter(), "a2a_router": APIRouter()},
-            "management.api.agent.agent": {"agent_config_router": APIRouter()},
+            "management.api.northbound.routes": {"router": APIRouter(), "a2a_router": APIRouter()},
+            "management.api.agent.configuration": {"agent_config_router": APIRouter()},
             "management.api.agent.conversation_run": {"router": APIRouter()},
-            "management.api.agent.conversation_ingress": {"router": APIRouter()},
-            "management.api.agent.northbound_ingress": {"router": APIRouter()},
-            "management.api.agent.a2a_ingress": {"router": APIRouter()},
-            "management.api.agent.automation_ingress": {"router": APIRouter()},
-            "management.api.agent.creator_ingress": {"router": APIRouter()},
-            "management.api.agent.evaluation_trial_ingress": {"router": APIRouter()},
-            "management.api.agent.creator": {"router": APIRouter()},
-            "management.api.agent.creator_stop_callback": {"router": APIRouter()},
+            "management.api.agent.ingress.conversation": {"router": APIRouter()},
+            "management.api.agent.ingress.northbound": {"router": APIRouter()},
+            "management.api.agent.ingress.a2a": {"router": APIRouter()},
+            "management.api.agent.ingress.automation": {"router": APIRouter()},
+            "management.api.agent.creator.ingress": {"router": APIRouter()},
+            "management.api.agent.ingress.evaluation_trial": {"router": APIRouter()},
+            "management.api.agent.creator.routes": {"router": APIRouter()},
+            "management.api.agent.creator.stop_callback": {"router": APIRouter()},
             "management.api.skill.creation": {"skill_creator_router": APIRouter()},
-            "management.api.agent.nl2agent_callback": {"router": APIRouter()},
+            "management.api.agent.creator.tools_callback": {"router": APIRouter()},
             "management.api.agent.workbench_callback": {"router": APIRouter()},
             "management.api.automation.agentos_callback": {"router": APIRouter()},
             "management.api.memory.agentos_callback": {"router": APIRouter()},
             "management.api.automation.agent_automation": {"router": APIRouter(), "conversation_automation_router": APIRouter()},
-            "management.api.agent.agent_repository": {"agent_repository_router": APIRouter()},
-            "management.api.skill.skill_repository": {"skill_repository_router": APIRouter()},
+            "management.api.agent.repository": {"agent_repository_router": APIRouter()},
+            "management.api.skill.repository": {"skill_repository_router": APIRouter()},
             "management.api.repository.reviews": {"router": APIRouter()},
             "management.api.configuration.config_sync": {"router": APIRouter()},
             "management.api.configuration.web_branding": {"router": APIRouter()},
@@ -140,49 +139,52 @@ class TestConfigAppRouterConfiguration:
             "management.api.knowledge_base.dify": {"router": APIRouter()},
             "management.api.knowledge_base.idata": {"router": APIRouter()},
             "management.api.knowledge_base.ragflow": {"router": APIRouter()},
-            "management.api.file.file_management": {"file_management_config_router": APIRouter()},
+            "management.api.file.management": {"file_management_config_router": APIRouter()},
+            "management.api.file.knowledge_content": {"router": APIRouter()},
+            "management.api.file.agentos_cleanse": {"create_file_cleanse_router": lambda: APIRouter()},
+            "management.api.knowledge_base.agentos_authorization": {"create_knowledge_authorization_router": lambda: APIRouter()},
             "management.api.file.image": {"router": APIRouter()},
             "management.api.file.storage": {"router": APIRouter()},
-            "management.api.conversation.conversation_management": {"router": APIRouter()},
-            "management.api.conversation.conversation_share": {"router": APIRouter()},
+            "management.api.conversation.management": {"router": APIRouter()},
+            "management.api.conversation.share": {"router": APIRouter()},
             "management.api.conversation.workbench_pins": {"router": APIRouter()},
             "management.api.knowledge_base.knowledge_summary": {"router": APIRouter()},
-            "management.api.permission.ops_access": {"router": APIRouter()},
-            "management.api.model.model_managment": {"router": APIRouter()},
+            "permission.operations.routes": {"router": APIRouter()},
+            "management.api.model.management": {"router": APIRouter()},
             "management.api.identity.oauth": {"router": APIRouter()},
             "management.api.prompt.prompt": {"router": APIRouter()},
-            "management.api.mcp.mcp_management": {"router": APIRouter()},
+            "management.api.mcp.management": {"router": APIRouter()},
             "management.api.mcp.remote_mcp": {"router": APIRouter()},
             "management.api.skill.skill": {"router": APIRouter()},
             "management.api.configuration.tenant_config": {"router": APIRouter()},
-            "management.api.tool.tool_config": {"router": APIRouter()},
+            "management.api.tool.configuration": {"router": APIRouter()},
             "management.api.identity.user_management": {"router": APIRouter()},
             "management.api.identity.tenant": {"router": APIRouter()},
             "management.api.identity.group": {"router": APIRouter()},
             "management.api.identity.role": {"router": APIRouter()},
             "management.api.permission.catalog": {"router": APIRouter()},
             "management.api.identity.user": {"router": APIRouter()},
-            "management.api.northbound": {"router": APIRouter(), "a2a_router": APIRouter()},
+            "management.api.northbound.routes": {"router": APIRouter(), "a2a_router": APIRouter()},
             "management.api.identity.api_key": {"router": api_key_router},
             "management.api.identity.invitation": {"router": APIRouter()},
             "management.api.notification.notification": {"router": APIRouter()},
-            "management.api.a2a.a2a_client": {"router": APIRouter()},
+            "management.api.a2a.client": {"router": APIRouter()},
             "management.api.monitoring.monitoring": {"router": APIRouter()},
-            "management.api.a2a.a2a_server": {"router": APIRouter()},
+            "management.api.a2a.server": {"router": APIRouter()},
             "management.api.knowledge_base.haotian": {"router": APIRouter()},
             "management.api.knowledge_base.ind_aidp": {"router": APIRouter()},
-            "management.api.evaluation.evaluation_set": {"router": APIRouter()},
+            "management.api.evaluation.set": {"router": APIRouter()},
             "management.api.evaluation.agent_evaluation": {"router": APIRouter()},
             "management.api.evaluation.evaluator": {"router": APIRouter()},
-            "management.api.evaluation.evaluation_annotation": {"router": APIRouter()},
+            "management.api.evaluation.annotation": {"router": APIRouter()},
             "management.api.identity.cas": {"router": APIRouter()},
             "management.api.identity.gateway_identity": {"router": APIRouter()},
-            "management.api.memory.memory_config": {"router": APIRouter()},
-            "management.api.memory.memory_record": {"router": APIRouter()},
-            "management.api.memory.memory_long_term": {"router": APIRouter()},
-            "management.api.memory.memory_dreaming": {"router": APIRouter()},
-            "management.api.memory.memory_provider": {"router": APIRouter()},
-            "management.api.tag.tag_management": {"router": APIRouter()},
+            "management.api.memory.config": {"router": APIRouter()},
+            "management.api.memory.record": {"router": APIRouter()},
+            "management.api.memory.long_term": {"router": APIRouter()},
+            "management.api.memory.dreaming": {"router": APIRouter()},
+            "management.api.memory.provider": {"router": APIRouter()},
+            "management.api.tag.management": {"router": APIRouter()},
             "management.api.knowledge_base.quota": {
                 "tenant_quota_router": APIRouter(),
                 "platform_quota_router": APIRouter(),
@@ -203,19 +205,19 @@ class TestConfigAppRouterConfiguration:
         # The northbound capability gates import real conversation/automation
         # services; stub the gate package so the stubbed application module
         # does not pull the database layer.
-        gates_pkg = types.ModuleType("management.api.northbound_gates")
+        gates_pkg = types.ModuleType("management.api.northbound.gates")
         gates_pkg.__path__ = []
         gates_pkg.nb_capability_routers = lambda: ()
-        monkeypatch.setitem(sys.modules, "management.api.northbound_gates", gates_pkg)
+        monkeypatch.setitem(sys.modules, "management.api.northbound.gates", gates_pkg)
 
-        component = types.ModuleType("management.api.northbound_application")
+        component = types.ModuleType("management.api.northbound.application")
 
         @asynccontextmanager
         async def _northbound_lifespan(_app):
             yield
 
         component.northbound_lifespan = _northbound_lifespan
-        monkeypatch.setitem(sys.modules, "management.api.northbound_application", component)
+        monkeypatch.setitem(sys.modules, "management.api.northbound.application", component)
 
         const_module = types.ModuleType("contracts.constants.environment")
         const_module.AIDP_API_KEY = ""
@@ -253,11 +255,14 @@ class TestConfigAppRouterConfiguration:
         concurrency_module.ManagedTaskSpec = ManagedTaskSpec
         concurrency_module.ManagerState = manager_state
 
-        async def invoke_blocking(_name, operation, *args, **kwargs):
+        async def invoke_blocking(_name, operation, *args, lane=None, owner=None, **kwargs):
             return operation(*args, **kwargs)
 
         concurrency_module.run_blocking = AsyncMock(side_effect=invoke_blocking)
-        migration = types.ModuleType("management.services.model.outlet_migration")
+        repository = types.ModuleType("infrastructure.rdb.model_records")
+        repository.fail_detecting_models_on_startup = MagicMock()
+        monkeypatch.setitem(sys.modules, repository.__name__, repository)
+        migration = types.ModuleType("management.services.model.outlet.migration")
         migration.migrate_legacy_outlets = MagicMock(return_value={"migrated": 2, "failed": 1})
         monkeypatch.setitem(sys.modules, migration.__name__, migration)
         concurrency_module.set_default_thread_manager = MagicMock()
@@ -285,17 +290,19 @@ class TestConfigAppRouterConfiguration:
         monkeypatch.setitem(sys.modules, "infrastructure.redis.run_state",
                             types.SimpleNamespace(runtime_state_service=runtime_state,
                                                   creator_runtime_state_service=MagicMock()))
-        component_path = Path(backend_dir) / "management/api/northbound_application.py"
-        component_spec = importlib.util.spec_from_file_location("management.api.northbound_application", component_path)
+        component_path = Path(backend_dir) / "management/api/northbound/application.py"
+        component_spec = importlib.util.spec_from_file_location("management.api.northbound.application", component_path)
         component = importlib.util.module_from_spec(component_spec)
         component_spec.loader.exec_module(component)
-        monkeypatch.setitem(sys.modules, "management.api.northbound_application", component)
+        monkeypatch.setitem(sys.modules, "management.api.northbound.application", component)
 
         recover_config_tasks = MagicMock()
         schedule_upload_cleanup = AsyncMock()
-        startup_recovery_module = types.ModuleType(
-            "management.recovery"
+        recovery_spec = importlib.util.spec_from_file_location(
+            "management.services.system.recovery", Path(backend_dir) / "management/services/system/recovery.py"
         )
+        startup_recovery_module = importlib.util.module_from_spec(recovery_spec)
+        recovery_spec.loader.exec_module(startup_recovery_module)
         startup_recovery_module.recover_config_tasks = recover_config_tasks
         startup_recovery_module.recover_northbound_tasks = MagicMock()
         startup_recovery_module.schedule_interrupted_upload_cleanup = (
@@ -303,7 +310,7 @@ class TestConfigAppRouterConfiguration:
         )
         monkeypatch.setitem(
             sys.modules,
-            "management.recovery",
+            "management.services.system.recovery",
             startup_recovery_module,
         )
 
@@ -339,15 +346,52 @@ class TestConfigAppRouterConfiguration:
         ))
 
         shutdown_creators = AsyncMock()
-        monkeypatch.setitem(sys.modules, "management.services.conversation.creator_runtime", types.SimpleNamespace(
+        monkeypatch.setitem(sys.modules, "management.services.conversation.creator.runtime", types.SimpleNamespace(
             shutdown_creator_streams=shutdown_creators,
         ))
         renew_leases = MagicMock()
         monkeypatch.setitem(sys.modules, "infrastructure.rdb.agent_execution", types.SimpleNamespace(
-            renew_execution_leases=renew_leases,
+            renew_execution_leases=renew_leases, recover_management_creators=MagicMock(),
         ))
 
-        module_path = Path(backend_dir) / 'management' / 'api' / 'application.py'
+        ingestion_events = []
+
+        @asynccontextmanager
+        async def cleansing_lifespan(app):
+            ingestion_events.append("cleanse-start")
+            try:
+                yield
+            finally:
+                ingestion_events.append("cleanse-stop")
+
+        @asynccontextmanager
+        async def ingestion_lifespan(app):
+            ingestion_events.append("ingestion-start")
+            try:
+                yield
+            finally:
+                ingestion_events.append("ingestion-stop")
+
+        monkeypatch.setitem(sys.modules, "management.services.file.cleanse.lifespan", types.SimpleNamespace(
+            cleanse_lifespan=cleansing_lifespan,
+        ))
+        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.ingestion.dispatch", types.SimpleNamespace(
+            ingestion_lifespan=ingestion_lifespan,
+        ))
+
+        @asynccontextmanager
+        async def summary_lifespan(app):
+            ingestion_events.append("summary-start")
+            try:
+                yield
+            finally:
+                ingestion_events.append("summary-stop")
+
+        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.summary.dispatch", types.SimpleNamespace(
+            summary_lifespan=summary_lifespan,
+        ))
+
+        module_path = Path(backend_dir) / 'management' / 'api' / 'system' / 'application.py'
         spec = importlib.util.spec_from_file_location("isolated_config_app", module_path)
         config_app = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(config_app)
@@ -361,7 +405,7 @@ class TestConfigAppRouterConfiguration:
         for module in ("management.api.identity.role", "management.api.permission.catalog"):
             assert router_modules[module]["router"] in config_app.app.included_routers
         assert router_modules["management.api.file.storage"]["router"] in config_app.app.included_routers
-        for router in router_modules["management.api.northbound"].values():
+        for router in router_modules["management.api.northbound.routes"].values():
             assert router in config_app.app.included_routers
         assert {route.path for route in api_key_router.routes} == {
             "/api-keys",
@@ -396,8 +440,13 @@ class TestConfigAppRouterConfiguration:
 
         shutdown_creators.assert_awaited_once_with(timeout=1)
         assert config_app.app.lifespan is config_app.config_lifespan
+        assert ingestion_events == ["cleanse-start", "ingestion-start", "summary-start", "summary-stop", "ingestion-stop", "cleanse-stop"]
         migration.migrate_legacy_outlets.assert_called_once_with()
-        concurrency_module.run_blocking.assert_awaited_once_with(
+        if recovery_mode == "startup":
+            repository.fail_detecting_models_on_startup.assert_called_once()
+        else:
+            repository.fail_detecting_models_on_startup.assert_not_called()
+        concurrency_module.run_blocking.assert_awaited_with(
             "model-outlet-upgrade", migration.migrate_legacy_outlets
         )
         recover_config_tasks.assert_called_once_with()
@@ -437,7 +486,7 @@ class TestConfigAppRouterConfiguration:
 
     def test_create_app_with_multiple_routers(self):
         """Test that create_app can include multiple routers."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         from fastapi import APIRouter
 
         app = create_app()
@@ -461,7 +510,7 @@ class TestConfigAppRouterConfiguration:
 
     def test_router_path_prefixes(self):
         """Test router path prefix patterns."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         from fastapi import APIRouter
 
         app = create_app()
@@ -482,7 +531,7 @@ class TestConfigAppExceptionHandling:
 
     def test_http_exception_handler_config(self):
         """Test HTTPException handler configuration."""
-        from backend.http.server.app_factory import create_app, register_exception_handlers
+        from web.server.app_factory import create_app, register_exception_handlers
         from fastapi import HTTPException
 
         app = create_app()
@@ -500,7 +549,7 @@ class TestConfigAppExceptionHandling:
 
     def test_exception_handlers_registered(self):
         """Test that exception handlers are properly registered."""
-        from backend.http.server.app_factory import create_app, register_exception_handlers
+        from web.server.app_factory import create_app, register_exception_handlers
         from fastapi import HTTPException
 
         app = create_app()
@@ -517,26 +566,26 @@ class TestConfigAppMonitoring:
 
     def test_monitoring_can_be_enabled(self):
         """Test that monitoring can be enabled for config app."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
 
         app = create_app(enable_monitoring=True)
         assert isinstance(app, FastAPI)
 
     def test_monitoring_can_be_disabled(self):
         """Test that monitoring can be disabled for config app."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
 
         app = create_app(enable_monitoring=False)
         assert isinstance(app, FastAPI)
 
     def test_monitoring_import_failure_handled(self):
         """Test that monitoring import failure is handled gracefully."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         from unittest.mock import patch
 
         # Test with monitoring enabled but module not available
-        with patch.dict('sys.modules', {'infrastructure.trace.bootstrap': None}):
-            with patch('backend.http.server.app_factory.logger') as mock_logger:
+        with patch.dict('sys.modules', {'web.server.monitoring.bootstrap': None}):
+            with patch('web.server.app_factory.logger') as mock_logger:
                 app = create_app(enable_monitoring=True)
                 assert app is not None
 
@@ -568,7 +617,7 @@ class TestConfigAppMiddlewareStack:
 
     def test_middleware_stack_exists(self):
         """Test that middleware stack exists."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
 
         app = create_app()
         assert hasattr(app, 'user_middleware')
@@ -576,7 +625,7 @@ class TestConfigAppMiddlewareStack:
 
     def test_cors_middleware_present(self):
         """Test that CORS middleware is present."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
 
         app = create_app()
 
@@ -590,7 +639,7 @@ class TestConfigAppMiddlewareStack:
 
     def test_middleware_order(self):
         """Test middleware order is preserved."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
 
         app = create_app()
         middleware_count = len(app.user_middleware)
@@ -604,7 +653,7 @@ class TestConfigAppRoutes:
 
     def test_route_with_path_parameters(self):
         """Test routes with path parameters."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         from fastapi import APIRouter
 
         app = create_app()
@@ -622,7 +671,7 @@ class TestConfigAppRoutes:
 
     def test_route_with_query_parameters(self):
         """Test routes with query parameters."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         from fastapi import APIRouter
 
         app = create_app()
@@ -641,7 +690,7 @@ class TestConfigAppRoutes:
 
     def test_route_with_post_body(self):
         """Test routes with POST body."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         from fastapi import APIRouter
         from pydantic import BaseModel
 
@@ -669,7 +718,7 @@ class TestConfigAppErrorResponses:
 
     def test_404_error_format(self):
         """Test 404 error response format."""
-        from backend.http.server.app_factory import create_app, register_exception_handlers
+        from web.server.app_factory import create_app, register_exception_handlers
 
         app = create_app()
         register_exception_handlers(app)
@@ -681,7 +730,7 @@ class TestConfigAppErrorResponses:
 
     def test_500_error_format(self):
         """Test 500 error response format."""
-        from backend.http.server.app_factory import create_app, register_exception_handlers
+        from web.server.app_factory import create_app, register_exception_handlers
 
         app = create_app()
         register_exception_handlers(app)
@@ -702,7 +751,7 @@ class TestConfigAppVersioning:
 
     def test_root_path_configuration(self):
         """Test root path configuration."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
 
         app = create_app(root_path="/api")
         assert app.root_path == "/api"
@@ -712,7 +761,7 @@ class TestConfigAppVersioning:
 
     def test_custom_root_path_with_routes(self):
         """Test custom root path with routes."""
-        from backend.http.server.app_factory import create_app
+        from web.server.app_factory import create_app
         from fastapi import APIRouter
 
         app = create_app(root_path="/api")

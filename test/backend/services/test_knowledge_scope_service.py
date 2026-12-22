@@ -5,23 +5,25 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.tool import ToolParamsRequest
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
+from agentos.settings import ToolParamsRequest
 from contracts.errors.exceptions import ValidationError
 from management.services.knowledge_base.scope import (
     ResolvedKnowledgeScope,
-    STATIC_SCOPE_PATTERN,
-    _merge_tool_params,
-    _parse_list,
-    _resolve_aidp_override,
     _resolve_local_override,
-    _tool_default,
     _walk_agent_tree,
-    build_runtime_knowledge_resources,
     get_agent_knowledge_capabilities,
     resolve_root_version,
     resolve_knowledge_scope,
     resolve_executable_knowledge_scope,
+)
+from permission.authorization.knowledge_scope import (
+    STATIC_SCOPE_PATTERN,
+    _merge_tool_params,
+    _parse_list,
+    _resolve_aidp_override,
+    _tool_default,
+    build_runtime_knowledge_resources,
 )
 
 
@@ -489,7 +491,7 @@ def test_runtime_resources_only_describe_effective_source():
 
 @pytest.mark.parametrize("legacy", [None, {}, {"top_k": 0}, {"top_k": 99}, {"api_key": "unused"}])
 def test_retired_retrieval_config_is_not_part_of_knowledge_scope(legacy):
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     raw = {"local": {"mode": "override", "knowledge_ids": ["12"]},
            "aidp": {"mode": "disabled"}, "retrieval_config": legacy}
@@ -504,7 +506,7 @@ def test_retired_retrieval_config_is_not_part_of_knowledge_scope(legacy):
 
 
 def test_runtime_local_scope_rejects_ambiguous_index_names(mocker):
-    from infrastructure import agent_knowledge_scope as runtime_scope
+    from permission.authorization import knowledge_scope as runtime_scope
 
     read = mocker.patch.object(runtime_scope, "read_knowledge_search_records", return_value=[
         {"index_name": "duplicate", "tenant_id": "tenant"},
@@ -521,7 +523,7 @@ def test_runtime_local_scope_rejects_ambiguous_index_names(mocker):
 
 
 def test_runtime_scope_clears_aidp_list_when_catalog_is_unavailable(mocker):
-    from infrastructure import agent_knowledge_scope as runtime_scope
+    from permission.authorization import knowledge_scope as runtime_scope
 
     unavailable = mocker.Mock(side_effect=OSError("catalog unavailable"))
     scope = ConversationKnowledgeScopeRequest.model_validate({
@@ -540,3 +542,43 @@ def test_runtime_scope_clears_aidp_list_when_catalog_is_unavailable(mocker):
         "KNOWLEDGE_SCOPE_SOURCE_UNAVAILABLE", "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE",
     }
     assert tree[0]["tools"][0]["params"][0]["default"] == ["configured"]
+
+
+def test_scope_passes_metadata_after_acl_without_remote_precheck(mocker):
+    mocker.patch("management.services.knowledge_base.scope._walk_agent_tree", return_value=_agent_tree())
+    catalog = SimpleNamespace(
+        accessible_id_set={"a", "b", "c"},
+        accessible_rows=[
+            {"kb_id": kb, "bind_lib_type": "ontology", "bind_lib_id": domain}
+            for kb, domain in [("a", 1), ("b", 1), ("c", 2)]
+        ],
+        name_to_id={},
+    )
+    mocker.patch("management.services.knowledge_base.scope._resolve_aidp_access_snapshot", return_value=catalog)
+    fields = mocker.patch(
+        "ext_components.aidp.services.aidp_ontology_metadata_service.list_ontology_metadata_fields_impl"
+    )
+    detail = mocker.patch("ext_components.aidp.services.aidp_access_service.get_cached_aidp_kb_detail")
+    catalog.accessible_rows[2] = {"kb_id": "c"}
+    condition = {"field_name": "area", "field_type": "string", "operator": "is", "value": "west"}
+    scope = ConversationKnowledgeScopeRequest.model_validate({
+        "local": {"mode": "disabled"},
+        "aidp": {
+            "mode": "override", "kds_ids": ["a", "b", "c", "denied"],
+            "metadata_filter": {"enabled": True, "conditions": [condition]},
+        },
+    })
+
+    def resolve():
+        return resolve_knowledge_scope(
+            scope=scope, agent_id=7, tenant_id="tenant", user_id="user", version_no=3, is_debug=False,
+        )
+
+    resolved = resolve()
+    assert resolved.aidp_kds_ids == ["a", "b", "c"]
+    expected = scope.aidp.metadata_filter.model_dump()
+    assert resolved.aidp_metadata_filter == expected
+    tool = resolved.tool_params.agents["root-agent"].tools["aidp_search"]
+    assert tool["metadata_filter"] == expected
+    fields.assert_not_called()
+    detail.assert_not_called()

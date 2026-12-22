@@ -5,19 +5,19 @@ Database operations for group management
 
 from typing import Any, Dict, List, Optional, Set, Union
 
-from contracts.identity import normalize_group_name
+from contracts.access.identity import normalize_group_name
 from infrastructure.rdb import account_access
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
 from management.db.models import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
-from management.services.permission.identity.group_tree import (
+from management.utils.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,
     path_ids,
     path_level,
     subtree_max_depth,
 )
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from sqlalchemy import and_, case, func, or_, text
@@ -814,14 +814,9 @@ def query_group_ids_by_user(user_id: str) -> List[int]:
     Returns:
         List[int]: List of group IDs
     """
-    with get_db_session() as session:
-        result = (
-            session.query(TenantGroupUser.group_id)
-            .filter(TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N")
-            .all()
-        )
+    from infrastructure.rdb.account_access import query_group_ids_by_user as _query
 
-        return [record[0] for record in result]
+    return _query(user_id)
 
 
 def query_groups_by_user(user_id: str) -> List[Dict[str, Any]]:

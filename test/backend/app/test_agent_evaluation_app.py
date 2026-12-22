@@ -93,22 +93,21 @@ for _name in (
     "services",
     "management.services.evaluation.runs",
     "management.services.evaluation.reporting.report",
-    "management.services.agent.runtime_client",
+    "management.services.agent.runtime.client",
     "database",
     "management.db.evaluation.runs",
     "utils",
-    "management.services.permission.identity.session",
+    "permission.authentication.session",
 ):
     _register_package(_name)
 sys.modules["management.services.evaluation.runs"] = MagicMock(name="agent_eval_svc")
 sys.modules["management.services.evaluation.reporting.report"] = MagicMock(name="report_svc")
-sys.modules["management.services.agent.runtime_client"] = MagicMock(name="runtime_proxy_svc")
+sys.modules["management.services.agent.runtime.client"] = MagicMock(name="runtime_proxy_svc")
 sys.modules["management.db.evaluation.runs"] = MagicMock(name="agent_eval_db")
 # The module is stubbed wholesale, so name the helper ``_safe_extract_language``
 # imports lazily; an unset attribute would make monkeypatch.setattr fail.
 _auth_utils_mock = MagicMock(name="auth_utils")
-_auth_utils_mock.parse_language_from_request = MagicMock(return_value="zh")
-sys.modules["management.services.permission.identity.session"] = _auth_utils_mock
+sys.modules["permission.authentication.session"] = _auth_utils_mock
 
 # Load the target module via spec so its ``from X import Y`` lookups hit the
 # stubs above.
@@ -161,8 +160,8 @@ def client():
     app = FastAPI()
     app.add_middleware(ExceptionHandlerMiddleware)
     app.include_router(agent_evaluation_app.router)
-    from permissions.depends import authenticate
-    from permissions.models import CurrentUser
+    from permission.authorization.dependencies import authenticate
+    from permission.authorization.models import CurrentUser
     app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "DEV")
     from fastapi.testclient import TestClient
 
@@ -197,7 +196,7 @@ def _mock_impls(**overrides):
         "generate_agent_evaluation_report_impl": MagicMock(
             return_value=(b"%PDF-1.4 fake", 0)
         ),
-        "update_annotation_schema_ids": MagicMock(return_value=1),
+        "set_enabled_annotation_schemas": MagicMock(side_effect=lambda run, tenant, ids: ids),
     }
     defaults.update(overrides)
     for name, mock in defaults.items():
@@ -212,8 +211,8 @@ def _mock_impls(**overrides):
 
 class TestCreateEvaluation:
     def test_create_requires_model_use(self, client):
-        from permissions.depends import authenticate
-        from permissions.models import CurrentUser
+        from permission.authorization.dependencies import authenticate
+        from permission.authorization.models import CurrentUser
 
         app = _mock_impls()
         client.app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "OPS")
@@ -235,6 +234,15 @@ class TestCreateEvaluation:
             app.create_agent_evaluation_run_impl.call_args.kwargs["evaluation_set_id"]
             == 3
         )
+
+    def test_creates_run_no_set(self, client):
+        app = _mock_impls()
+        response = client.post(
+            "/agent-evaluations",
+            json={"agent_id": 1, "judge_model_id": 2, "query_count": 5},
+        )
+        assert response.status_code == 200
+        assert app.create_agent_evaluation_run_impl.call_args.kwargs["query_count"] == 5
 
     def test_401_on_unauthorized(self, client):
         from contracts.errors.exceptions import UnauthorizedError
@@ -288,6 +296,18 @@ class TestListEvaluations:
             "limit": 10,
             "offset": 0,
         }
+
+    def test_filters_by_json_agent_id_list_and_deduplicates(self, client):
+        app = _mock_impls()
+        response = client.get("/agent-evaluations?agent_ids=%5B7%2C9%2C7%5D")
+        assert response.status_code == 200
+        assert app.list_agent_evaluations_by_agent_impl.call_args.kwargs["agent_ids"] == [7, 9]
+
+    def test_filters_by_single_agent_id_list(self, client):
+        app = _mock_impls()
+        response = client.get("/agent-evaluations?agent_ids=%5B9%5D")
+        assert response.status_code == 200
+        assert app.list_agent_evaluations_by_agent_impl.call_args.kwargs["agent_ids"] == [9]
 
     def test_rejects_non_integer_json_agent_id_list(self, client):
         app = _mock_impls()
@@ -529,10 +549,10 @@ class TestUpdateAnnotationSchemas:
         )
         assert response.status_code == 200
         assert response.json()["data"] == [1, 2]
-        app.update_annotation_schema_ids.assert_called_once_with(1, "t1", [1, 2])
+        app.set_enabled_annotation_schemas.assert_called_once_with(1, "t1", [1, 2])
 
     def test_500_on_exception(self, client):
-        _mock_impls(update_annotation_schema_ids=MagicMock(side_effect=RuntimeError("x")))
+        _mock_impls(set_enabled_annotation_schemas=MagicMock(side_effect=RuntimeError("x")))
         response = client.put(
             "/agent-evaluations/1/annotation-schemas",
             json={"schema_ids": [1]},
@@ -551,7 +571,7 @@ class TestUpdateAnnotationSchemas:
 
     def test_app_exception_propagates(self, client):
         _mock_impls(
-            update_annotation_schema_ids=MagicMock(
+            set_enabled_annotation_schemas=MagicMock(
                 side_effect=_exc(_code("COMMON_RESOURCE_NOT_FOUND"), "missing")
             )
         )
@@ -656,7 +676,7 @@ class TestTrialRun:
         assert response.status_code == 404
 
     def test_runtime_upstream_error_is_forwarded(self, client):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         _mock_impls(
             run_evaluation_trial_in_worker=MagicMock(
@@ -697,14 +717,26 @@ class TestSafeExtractors:
         )
         assert agent_evaluation_app._safe_extract_user("token") == "<unknown>"
 
+    def test_extract_tenant_with_value(self, monkeypatch):
+        monkeypatch.setattr(
+            agent_evaluation_app,
+            "get_current_user_id",
+            MagicMock(return_value=("u1", "t1")),
+        )
+        assert agent_evaluation_app._safe_extract_tenant("token") == "t1"
+
     def test_language_default_when_no_request(self):
         assert agent_evaluation_app._safe_extract_language(None) == "zh"
+
+    def test_language_from_request(self):
+        request = MagicMock(cookies={"NEXT_LOCALE": "en"})
+        assert agent_evaluation_app._safe_extract_language(request) == "en"
 
     def test_language_fallback_on_error(self, monkeypatch):
         request = MagicMock()
         monkeypatch.setattr(
-            sys.modules["management.services.permission.identity.session"],
-            "parse_language_from_request",
+            agent_evaluation_app,
+            "get_user_language",
             MagicMock(side_effect=RuntimeError("boom")),
         )
         assert agent_evaluation_app._safe_extract_language(request) == "zh"

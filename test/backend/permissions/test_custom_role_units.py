@@ -9,7 +9,7 @@ import pytest
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException, ValidationError
 from management.db.identity.models import Role
-from management.services.permission.identity import custom_roles
+from management.services.identity import custom_roles
 
 
 def test_split_permission_accepts_catalog_points_and_ignores_unknown(caplog):
@@ -319,7 +319,7 @@ def test_role_update_preserves_omitted_hidden_tabs_and_can_clear_them(transactio
 
 
 def test_tab_visibility_combines_only_matching_routes_and_permissions():
-    from permissions.catalog.tab_visibility import effective_hidden_tabs
+    from permission.authorization.catalog.tab_visibility import effective_hidden_tabs
 
     def row(role, kind, value):
         return {"user_role": role, "permission_category": "VISIBILITY" if kind.isupper() else "RESOURCE",

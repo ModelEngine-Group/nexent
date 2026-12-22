@@ -3,7 +3,7 @@
 """Apply the existing MCP list's public, owner and group edit rules to writes."""
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 
 
 def can_edit_mcp_record(record: dict, user_id: str, role, group_ids: list) -> bool:

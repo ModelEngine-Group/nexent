@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Unit tests for RBAC cache loading, invalidation and union semantics."""
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 import pytest
 
 
@@ -37,7 +37,8 @@ def test_records_without_a_role_are_skipped(mocker):
 
     rbac.init_rbac()
 
-    assert rbac.get_role_permissions("USER") == {"kb:create"}
+    assert rbac.has_permission("USER", "kb:create")
+    assert not rbac.has_permission("USER", "kb:read")
 
 
 @pytest.mark.parametrize(
@@ -52,7 +53,9 @@ def test_incomplete_resource_grants_are_skipped(mocker, record):
 
     rbac.init_rbac()
 
-    assert rbac.get_role_permissions("USER") == set()
+    assert not rbac.has_permission("USER", "kb:read")
+    assert not rbac.has_permission("USER", ":create")
+    assert not rbac.has_permission("USER", "kb:")
 
 
 def test_role_names_are_uppercased_and_deduplicated(mocker):
@@ -153,7 +156,6 @@ def test_invalid_roles_return_no_grants(mocker, role):
     rbac.init_rbac()
 
     assert rbac.has_permission(role, "kb:create") is False
-    assert rbac.get_role_permissions(role) == set()
 
 
 @pytest.mark.parametrize("permission", ["", None])
@@ -173,7 +175,6 @@ def test_role_without_cached_grants_is_denied(mocker):
     rbac.init_rbac()
 
     assert rbac.has_permission("OPS", "kb:create") is False
-    assert rbac.get_role_permissions("OPS") == set()
 
 
 def test_non_resource_categories_are_not_cached(mocker):
@@ -186,4 +187,5 @@ def test_non_resource_categories_are_not_cached(mocker):
 
     rbac.init_rbac()
 
-    assert rbac.get_role_permissions("USER") == {"kb:create"}
+    assert rbac.has_permission("USER", "kb:create")
+    assert not rbac.has_permission("USER", "left_nav_menu:/knowledges")

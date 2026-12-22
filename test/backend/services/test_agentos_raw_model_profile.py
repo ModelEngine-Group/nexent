@@ -1,18 +1,18 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Round-trip session parameters without changing a child Agent's model defaults."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import Mock, AsyncMock
 
 import pytest
 
-from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
-from infrastructure.agent_model_config import create_model_config_from_record
-from management.services.agent import authorization, tool_identity
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
+from tools.snapshot.model_bindings import create_model_config_from_record
+from permission.authorization import agent_debug as authorization
 from management.services.agent.preparation import evaluation_snapshot, run
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from ..app.test_agentos_prepared_evaluation import model_record
 from .model_profile_helpers import stub_resolved_model_catalog
 from .test_agentos_raw_preparation import ACTOR
@@ -27,19 +27,18 @@ async def test_prepared_profile_round_trip_keeps_child_model_defaults(mocker, se
     base = create_model_config_from_record(record)
     child = AgentConfig(agent_id=8, version_no=1, name="child", description="", model_name=base.cite_name, tools=[])
 
-    async def models(tenant, *, versions):
+    def models(tenant, *, versions):
         assert tenant == ACTOR.tenant_id
         versions[base.cite_name] = (11, "revision-1")
         return [base.model_copy(deep=True)]
 
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
-    mocker.patch.object(run, "create_model_config_list", new=AsyncMock(side_effect=models))
+    mocker.patch.object(run, "load_agent_model_catalog", new=Mock(side_effect=models))
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={"model_params_override": {}})
     mocker.patch.object(run, "create_agent_config", new=AsyncMock(return_value=AgentConfig(
         agent_id=7, version_no=0, name="root", description="", model_name=base.cite_name, tools=[], worker_agents=[child],
     )))
     stub_resolved_model_catalog(mocker, record)
-    mocker.patch.object(tool_identity, "resolve_tool_user_context", return_value={})
     lookup = mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
 
     preferences = {"11": settings} if settings else {}

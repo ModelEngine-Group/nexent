@@ -10,9 +10,9 @@ import pytest
 from elasticsearch import NotFoundError
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
 
-from ops.monitoring import search
-from ops.monitoring.model import MODEL_MONITORING
-from ops.monitoring import query
+from ops.db.monitoring import index as search
+from ops.services.monitoring.model import MODEL_MONITORING
+from ops.services.monitoring import query
 
 
 def missing():

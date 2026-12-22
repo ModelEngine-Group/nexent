@@ -29,12 +29,12 @@ def main():
     import uvicorn
     from contracts.constants.constants import CONFIG_SERVICE_NAME
     import contracts.constants.environment as env_constants
-    import management.api.application as config_app
-    import management.api.northbound_application as northbound_app
-    import management.recovery as recovery
-    import management.services.agent.prepared_turn as prepared_turn
+    import management.api.system.application as config_app
+    import management.api.northbound.application as northbound_app
+    import management.services.system.recovery as recovery
+    import management.services.agent.prepared.turn as prepared_turn
     import management.services.automation.scheduler as automation_scheduler
-    import management.services.conversation.creator_runtime as creator_runtime
+    import management.services.conversation.creator.runtime as creator_runtime
     import management.services.evaluation.maintenance as maintenance
     import management.services.memory.dreaming.scheduler as memory
     from nexent.core.concurrency.context import get_default_thread_manager
@@ -89,7 +89,7 @@ def main():
         return None
 
     # Application binds recover_config_tasks directly; northbound recovery and
-    # upload cleanup resolve through management.recovery at call time.
+    # upload cleanup resolve through management.services.system.recovery at call time.
     config_app.recover_config_tasks = recover
     recovery.recover_northbound_tasks = recover_northbound
     recovery.schedule_interrupted_upload_cleanup = upload_cleanup

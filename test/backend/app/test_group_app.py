@@ -33,8 +33,9 @@ patch('infrastructure.object_storage.client.MinioClient', return_value=minio_moc
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 # Import exception classes and models
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, ValidationError, UnauthorizedError
-from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest
+from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError, UnauthorizedError
+from contracts.access.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest
+from contracts.errors.exceptions import ForbiddenError
 
 # Import the modules we need
 from fastapi.testclient import TestClient
@@ -44,8 +45,8 @@ from fastapi import FastAPI
 # Create a test client with a fresh FastAPI app
 from management.api.identity.group import router
 
-from management.services.permission.identity.session import authenticate
-from permissions.models import CurrentUser
+from permission.authentication.session import authenticate
+from permission.authorization.models import CurrentUser
 
 app = FastAPI()
 app.include_router(router)

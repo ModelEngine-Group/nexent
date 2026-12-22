@@ -264,7 +264,7 @@ class MemoryRetrievalService:
 
         search_options = {}
         if deadline is not None:
-            from infrastructure.memory_io import remaining_time
+            from plugins.memory.io import remaining_time
             remaining = remaining_time(deadline)
             if remaining <= 0:
                 return []

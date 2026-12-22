@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError
-from contracts.skill import SkillInstanceInfoRequest
+from contracts.agent.skill import SkillInstanceInfoRequest
 from management.api.skill import skill as api
 from management.services.skill import shared_tool
 

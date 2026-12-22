@@ -4,12 +4,13 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from contracts.errors.exceptions import SnapshotCompilationError
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from contracts.agentos import PreparedEvaluationRun
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos.prepared_evaluation import prepare_evaluation_run
+from agentos.protocol import PreparedEvaluationRun
+from agentos.identity import ServicePrincipal
+from runtime.agentos.prepared.evaluation import prepare_evaluation_run
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
@@ -60,8 +61,8 @@ def model_record(**changes):
 
 @pytest.mark.parametrize("target", ["evaluation", "subagent", "workbench"])
 def test_runtime_rejects_native_generation_outside_a_native_root(mocker, target):
-    from contracts.agentos import PreparedAgentRun
-    from runtime.agentos.prepared_evaluation import prepare_run_snapshot
+    from agentos.protocol import PreparedAgentRun
+    from runtime.agentos.prepared.evaluation import prepare_run_snapshot
 
     raw = evaluation_payload()
     models = raw["models"]
@@ -78,7 +79,7 @@ def test_runtime_rejects_native_generation_outside_a_native_root(mocker, target)
             models["llm"]["root_generation"] = {"temperature": 0.3}
         raw.update(conversation_id=42, run_id="a" * 32)
         payload = PreparedAgentRun.model_validate(raw)
-    load = mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id")
+    load = mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id")
 
     with pytest.raises(HTTPException) as error:
         prepare_run_snapshot(payload, ServicePrincipal("user-a", "tenant-a"))
@@ -89,7 +90,7 @@ def test_runtime_rejects_native_generation_outside_a_native_root(mocker, target)
 
 def test_runtime_materializes_authorized_model_and_local_objects(mocker):
     load_record = mocker.patch(
-        "runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=model_record(),
+        "runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=model_record(),
     )
     actor = ServicePrincipal("user-a", "tenant-a")
     info = prepare_evaluation_run(PreparedEvaluationRun.model_validate(evaluation_payload()), actor)
@@ -110,8 +111,8 @@ def test_runtime_materializes_authorized_model_and_local_objects(mocker):
 def test_runtime_rejects_unavailable_model_before_constructing_sdk_objects(mocker, change, status):
     from fastapi import HTTPException
 
-    mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=model_record(**change))
-    build = mocker.patch("runtime.agentos.prepared_evaluation.materialize_run", new=MagicMock())
+    mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=model_record(**change))
+    build = mocker.patch("runtime.agentos.prepared.evaluation.materialize_run", new=MagicMock())
 
     with pytest.raises(HTTPException) as error:
         prepare_evaluation_run(
@@ -130,7 +131,7 @@ def test_runtime_rejects_unavailable_model_before_constructing_sdk_objects(mocke
 def test_runtime_rejects_unsupported_resources_before_model_lookup(mocker, change):
     from fastapi import HTTPException
 
-    lookup = mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id")
+    lookup = mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id")
     payload = evaluation_payload()
     payload["resource"].update(change)
 
@@ -147,8 +148,8 @@ async def test_cancellation_keeps_run_registered_until_worker_exits(mocker):
     import asyncio
     from concurrent.futures import Future
 
-    from runtime.agentos import prepared_evaluation
-    from runtime.executions import LocalExecutionRegistry
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
+    from tools.local.registry import LocalExecutionRegistry
 
     actor = ServicePrincipal("user-a", "tenant-a")
     payload = PreparedEvaluationRun.model_validate(evaluation_payload())
@@ -175,8 +176,8 @@ async def test_cancellation_keeps_run_registered_until_worker_exits(mocker):
 def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_clients(mocker):
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.context import ContextManagerConfig
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from tools.snapshot.model_bindings import create_model_config_from_record
+    from tools.snapshot.compiler import compile_snapshot
 
     record = model_record(model_id=11)
     model = create_model_config_from_record(record)
@@ -190,11 +191,11 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
         )],
         context_manager_config=ContextManagerConfig(token_threshold=1234),
     )
-    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
-    mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
+    mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=record)
 
-    payload = export_snapshot(agent, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    payload = compile_snapshot(agent, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
 
     assert payload is not None
     assert "runtime-only" not in payload.model_dump_json()
@@ -210,15 +211,16 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
     with pytest.raises(PermissionError):
         tool.metadata["validate_url_access"](["s3://bucket/attachments/user-b/denied.txt"])
 
-    assert export_snapshot(
-        agent, [model.model_copy(update={"api_key": "management-only"})], "hello", None,
-        tenant_id="tenant-a", conversation_id=-42, language="en",
-    ) is None
+    with pytest.raises(SnapshotCompilationError):
+        compile_snapshot(
+                agent, [model.model_copy(update={"api_key": "management-only"})], "hello", None,
+                tenant_id="tenant-a", conversation_id=-42, language="en",
+            )
 
 
 def test_exported_child_with_separate_model_and_explicit_overrides_round_trips(mocker):
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from tools.snapshot.model_bindings import create_model_config_from_record
+    from tools.snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     records = {
@@ -236,9 +238,9 @@ def test_exported_child_with_separate_model_and_explicit_overrides_round_trips(m
         worker_agents=[child],
     )
     stub_resolved_model_catalog(mocker, *records.values())
-    lookup = mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id",
+    lookup = mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id",
                           side_effect=lambda model_id, tenant: records[model_id])
-    snapshot = export_snapshot(root, models, "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    snapshot = compile_snapshot(root, models, "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert snapshot is not None
     encoded = snapshot.model_dump_json()
     assert "child-secret" not in encoded and "runtime-only" not in encoded and "base_url" not in encoded
@@ -263,11 +265,19 @@ def test_snapshot_rejects_unapproved_overrides(invalid):
         PreparedEvaluationRun.model_validate(payload)
 
 
+def test_model_override_keeps_explicit_clear_and_false_through_json():
+    payload = evaluation_payload()
+    payload["models"]["llm"]["overrides"] = {"enable_thinking": False, "reasoning_effort": None}
+    encoded = PreparedEvaluationRun.model_validate(payload).model_dump_json()
+    restored = PreparedEvaluationRun.model_validate_json(encoded)
+    assert restored.models.llm.overrides.model_dump() == {"enable_thinking": False, "reasoning_effort": None}
+
+
 @pytest.mark.parametrize("invalid", ["duplicate", "missing", "wrong_root", "unused"])
 def test_runtime_rejects_inconsistent_tree_model_bindings(mocker, invalid):
     from fastapi import HTTPException
 
-    lookup = mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id")
+    lookup = mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id")
     payload = evaluation_payload()
     child = payload["resource"].copy()
     child.update(agent_id=8, model_alias="child_llm")
@@ -285,6 +295,30 @@ def test_runtime_rejects_inconsistent_tree_model_bindings(mocker, invalid):
     lookup.assert_not_called()
 
 
+@pytest.mark.parametrize(("record_change", "status"), [
+    ({"tenant_id": "tenant-b"}, 404),
+    ({"update_time": "changed-child-revision"}, 409),
+])
+def test_runtime_rejects_child_model_scope_or_revision_before_worker_creation(mocker, record_change, status):
+    from fastapi import HTTPException
+
+    payload = evaluation_payload()
+    payload["resource"]["subagents"] = [payload["resource"].copy() | {"agent_id": 8, "model_alias": "child_llm"}]
+    payload["models"]["additional_llms"] = [{"model_id": 12, "alias": "child_llm", "revision": "revision-1"}]
+    lookup = mocker.patch(
+        "runtime.agentos.prepared.evaluation.get_model_by_model_id",
+        side_effect=[model_record(), model_record(**record_change)],
+    )
+    build = mocker.patch("runtime.agentos.prepared.evaluation.materialize_run")
+
+    with pytest.raises(HTTPException) as error:
+        prepare_evaluation_run(PreparedEvaluationRun.model_validate(payload), ServicePrincipal("user-a", "tenant-a"))
+
+    assert error.value.status_code == status
+    assert [call.args for call in lookup.call_args_list] == [(11, "tenant-a"), (12, "tenant-a")]
+    build.assert_not_called()
+
+
 @pytest.mark.parametrize(("change", "expected"), [
     ("none", None), ("unlinked", 404), ("tenant", 404),
     ("credentials", 409), ("endpoint", 409), ("duplicate", 422),
@@ -292,9 +326,9 @@ def test_runtime_rejects_inconsistent_tree_model_bindings(mocker, invalid):
 def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, expected):
     from fastapi import HTTPException
 
-    from infrastructure.a2a_execution import build_external_agent_config
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from tools.snapshot.a2a import build_external_agent_config
+    from tools.snapshot.model_bindings import create_model_config_from_record
+    from tools.snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-agentos-a2a-key")
@@ -317,15 +351,15 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
         agent_id=8, version_no=1, name="root", description="", tools=[], model_name=model.cite_name,
         worker_agents=[child],
     )
-    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
-    snapshot = export_snapshot(root, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    snapshot = compile_snapshot(root, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert snapshot is not None
     encoded = snapshot.model_dump_json()
     for sensitive in (row["agent_url"], "credential-stays-in-runtime", "raw_card", "security_credentials", "custom_headers"):
         assert sensitive not in encoded
     restored = PreparedEvaluationRun.model_validate_json(encoded)
-    model_lookup = mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=model_row)
+    model_lookup = mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=model_row)
     tenant = "tenant-b" if change == "tenant" else "tenant-a"
     rows = {19: row}
     if change in {"unlinked", "tenant"}:
@@ -336,7 +370,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
         rows = {19: row | {"agent_url": "https://replacement.example"}}
     elif change == "duplicate":
         restored.resource.subagents[0].external_a2a *= 2
-    reader = mocker.patch("runtime.agentos.prepared_evaluation.read_external_agent_bindings", return_value=rows)
+    reader = mocker.patch("runtime.agentos.prepared.evaluation.read_external_agent_bindings", return_value=rows)
 
     if expected is None:
         info = prepare_evaluation_run(restored, ServicePrincipal("user-a", tenant))
@@ -364,10 +398,10 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mocker, change, status):
     from fastapi import HTTPException
 
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from infrastructure.mcp_execution import build_mcp_tool
+    from tools.snapshot.model_bindings import create_model_config_from_record
+    from tools.snapshot.mcp import build_mcp_tool
     from management.services.agent.preparation import tools
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from tools.snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-agentos-mcp-key")
@@ -411,18 +445,23 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         agent_id=7, version_no=2, name="agent", description="", model_name=model.cite_name,
         tools=compiled,
     )
-    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
-    mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[tool_row])
-    mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server])
-    mocker.patch("infrastructure.tool_caller_identity._read_tenant_name", return_value="Tenant A")
-    mocker.patch("infrastructure.tool_caller_identity._read_user_email", return_value="user@example.invalid")
-    mocker.patch("infrastructure.tool_caller_identity._read_group_names", return_value=["Support"])
-    snapshot = export_snapshot(config, [model], "hello", None, tenant_id="tenant-a",
-                               user_id="user-a", conversation_id=-42, language="en")
+    mocker.patch("tools.snapshot.compiler.read_bound_mcp_tools", return_value=[tool_row])
+    mocker.patch("tools.snapshot.compiler.read_mcp_execution_servers", return_value=[server])
+    mocker.patch("permission.identity.tool_caller._read_tenant_name", return_value="Tenant A")
+    mocker.patch("permission.identity.tool_caller._read_user_email", return_value="user@example.invalid")
+    mocker.patch("permission.identity.tool_caller._read_group_names", return_value=["Support"])
+    def compile_input():
+        return compile_snapshot(config, [model], "hello", None, tenant_id="tenant-a",
+                                   user_id="user-a", conversation_id=-42, language="en")
+
     if change.startswith("unknown_override"):
-        assert snapshot is None
+        with pytest.raises(SnapshotCompilationError) as error:
+            compile_input()
+        assert error.value.stage == "resource"
         return
+    snapshot = compile_input()
     assert snapshot is not None
     encoded = snapshot.model_dump_json()
     for value in (server["mcp_server"], "remote-token", "remote-key", "stored-tool-param", "runtime-internal-token"):
@@ -448,10 +487,10 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
         # Disabling verification after snapshot export must not change the
         # pinned revision; the flag takes effect without re-binding.
         server["ssl_verify"] = False
-    reader = mocker.patch("runtime.agentos.prepared_mcp.read_bound_mcp_tools",
+    reader = mocker.patch("runtime.agentos.prepared.mcp.read_bound_mcp_tools",
                           return_value=[] if change == "revoked" else [tool_row])
-    mocker.patch("runtime.agentos.prepared_mcp.read_mcp_execution_servers", return_value=[server])
-    model_reader = mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=model_row)
+    mocker.patch("runtime.agentos.prepared.mcp.read_mcp_execution_servers", return_value=[server])
+    model_reader = mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=model_row)
     actor = ServicePrincipal("user-a", "tenant-a")
     if status:
         with pytest.raises(HTTPException) as error:
@@ -502,8 +541,8 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
     mocker, tmp_path, level, scope, workspace_mode, has_deployment_source, storage
 ):
     from contracts.constants import environment
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from tools.snapshot.model_bindings import create_model_config_from_record
+    from tools.snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 
@@ -516,10 +555,10 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
             "metadata": {"authority": "platform", "layout_order": 32},
         }],
     )
-    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
-    mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
-    mocker.patch("runtime.agentos.prepared_evaluation.AGENT_WORKSPACE_ROOT", str(tmp_path))
+    mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=record)
+    mocker.patch("runtime.agentos.prepared.evaluation.AGENT_WORKSPACE_ROOT", str(tmp_path))
     mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", level)
     mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_SCOPE", scope)
     mocker.patch.object(environment, "NEXENT_SANDBOX_WORKSPACE_MODE", workspace_mode)
@@ -530,7 +569,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
     mocker.patch.object(environment, "NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS", True)
     client = mocker.patch("runtime.adapters.nexent.factory.get_sandbox_minio_client")
 
-    prepared = export_snapshot(agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    prepared = compile_snapshot(agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert prepared is not None
     assert prepared.resource.evaluation_options.render_executor_context
     assert "management-only" not in prepared.model_dump_json()
@@ -560,9 +599,23 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
         assert hint.id == "system:restricted_python_execution"
 
 
+def test_invalid_runtime_sandbox_settings_fail_before_execution(mocker):
+    from fastapi import HTTPException
+    from contracts.constants import environment
+
+    mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "invalid")
+    reader = mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id")
+    with pytest.raises(HTTPException) as error:
+        prepare_evaluation_run(
+            PreparedEvaluationRun.model_validate(evaluation_payload()), ServicePrincipal("user-a", "tenant-a"),
+        )
+    assert error.value.status_code == 422
+    reader.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_management_prepares_evaluation_with_nonlocal_deployment_setting(mocker):
-    from contracts.agentos import EvaluationAgentRun
+    from agentos.protocol import EvaluationAgentRun
     from contracts.constants import environment
     from management.services.agent.preparation import evaluation_snapshot
 
@@ -581,8 +634,8 @@ async def test_management_prepares_evaluation_with_nonlocal_deployment_setting(m
 def test_runtime_rejects_invalid_prepared_planning_before_model_lookup(mocker, scope):
     from fastapi import HTTPException
 
-    from contracts.agentos import PreparedAgentRun, PreparedEphemeralRun
-    from runtime.agentos import prepared_evaluation
+    from agentos.protocol import PreparedAgentRun, PreparedEphemeralRun
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
 
     payload = evaluation_payload()
     create = {"tool_id": "create_plan", "version": "1"}
@@ -619,11 +672,69 @@ def test_runtime_rejects_invalid_prepared_planning_before_model_lookup(mocker, s
     read.assert_not_called()
 
 
+def test_monitoring_catalog_projects_prepared_payload_onto_used_urls(monkeypatch):
+    """Runtime keeps only the prepared catalog entries whose URLs this run materialized."""
+    from types import SimpleNamespace
+
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
+
+    monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
+    payload = SimpleNamespace(monitoring_mcp_servers=[
+        {"url": "https://a.example/mcp", "mcp_server_id": 1},
+        {"url": "https://b.example/mcp", "mcp_server_id": 2},
+        {"url": "https://c.example/mcp", "mcp_server_id": 3},
+    ])
+
+    catalog = prepared_evaluation._build_run_monitoring_catalog(
+        payload, SimpleNamespace(used_urls=["https://c.example/mcp", "https://b.example/mcp"]), debug=False,
+    )
+
+    assert catalog == [
+        {"url": "https://b.example/mcp", "mcp_server_id": 2},
+        {"url": "https://c.example/mcp", "mcp_server_id": 3},
+    ]
+    # A payload catalog with no URL intersection stays omitted.
+    assert prepared_evaluation._build_run_monitoring_catalog(
+        payload, SimpleNamespace(used_urls=["https://other.example/mcp"]), debug=False,
+    ) is None
+
+
+def test_monitoring_catalog_omitted_without_used_urls(monkeypatch):
+    """Runs without MCP URLs skip catalog projection entirely."""
+    from types import SimpleNamespace
+
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
+
+    monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
+    payload = SimpleNamespace(monitoring_mcp_servers=[{"url": "https://a.example/mcp", "mcp_server_id": 1}])
+
+    result = prepared_evaluation._build_run_monitoring_catalog(
+        payload, SimpleNamespace(used_urls=[]), debug=False,
+    )
+
+    assert result is None
+
+
+def test_monitoring_catalog_omitted_without_prepared_catalog(monkeypatch):
+    """Payloads without a prepared catalog stay omitted; run preparation is unaffected."""
+    from types import SimpleNamespace
+
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
+
+    monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
+
+    result = prepared_evaluation._build_run_monitoring_catalog(
+        SimpleNamespace(), SimpleNamespace(used_urls=["https://mcp.example/mcp"]), debug=False,
+    )
+
+    assert result is None
+
+
 def test_monitoring_catalog_skips_debug_and_disabled_runs(monkeypatch):
     """Debug runs and monitoring-disabled deployments never carry a catalog."""
     from types import SimpleNamespace
 
-    from runtime.agentos import prepared_evaluation
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
 
     monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
     payload = SimpleNamespace(monitoring_mcp_servers=[{"url": "https://a.example/mcp", "mcp_server_id": 1}])
@@ -639,7 +750,7 @@ def test_prepared_mcp_accessors_stay_empty_before_materialization():
     """PreparedMCP server/url accessors are safe to read before and after materialization."""
     from types import SimpleNamespace
 
-    from runtime.agentos.prepared_mcp import PreparedMCP
+    from runtime.agentos.prepared.mcp import PreparedMCP
 
     prepared = PreparedMCP(SimpleNamespace(tenant_id="tenant-1"))
     assert prepared.servers == []

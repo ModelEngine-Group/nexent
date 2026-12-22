@@ -3,14 +3,14 @@
 
 from typing import Any, Dict, List, Optional
 
-from infrastructure.rdb.account_record import UserTenant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from sqlalchemy import func, select, text
 
-from contracts.roles import CUSTOM_ROLE_PATTERN
-from management.db.identity.models import Role, RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount
-from management.services.permission.identity.display import enrich_cas_usernames
+from contracts.access.roles import CUSTOM_ROLE_PATTERN
+from management.db.identity.models import Role
+from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
+from management.services.identity.display import enrich_cas_usernames
 
 
 # Roles that may appear in the role list and role options. Super admin and

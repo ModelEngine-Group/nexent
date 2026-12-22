@@ -9,13 +9,13 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from starlette.responses import JSONResponse
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException, ValidationError
-from contracts.identity import (
+from contracts.access.identity import (
     RoleCreateRequest,
     RoleListRequest,
     RoleUpdateRequest,
     RoleUserBindingRequest,
 )
-from management.services.permission.identity.custom_roles import (
+from management.services.identity.custom_roles import (
     bind_role_users,
     create_role,
     delete_role,
@@ -26,7 +26,7 @@ from management.services.permission.identity.custom_roles import (
     unbind_role_user,
     update_role,
 )
-from management.services.permission.identity.session import get_current_user_context
+from permission.authentication.session import get_current_user_context
 
 
 logger = logging.getLogger(__name__)

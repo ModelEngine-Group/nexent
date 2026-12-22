@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from fastapi import FastAPI
 from http import HTTPStatus
 
-from contracts.errors.exceptions import ModelProviderError, RuntimeUpstreamError, TokenExpiredError
+from contracts.errors.exceptions import ModelProviderError, TokenExpiredError
 
 # Add project root to sys.path so that the top-level `backend` package is importable
 PROJECT_ROOT = os.path.join(os.path.dirname(__file__), "../../..")
@@ -52,14 +52,14 @@ def client(mocker):
         _sys.modules["management.services.knowledge_base.service"] = services_vdb_mod
 
     # Import after mocking (only backend path is required by app imports)
-    from management.api.model.model_managment import router
-    from management.services.permission.identity.session import authenticate
-    from permissions.models import CurrentUser
+    from management.api.model.management import router
+    from permission.authentication.session import authenticate
+    from permission.authorization.models import CurrentUser
 
     # Grant all model permissions so existing business-logic tests pass
     # without touching the RBAC database; RBAC behavior is covered by
     # test_model_rbac.py.
-    mocker.patch('permissions.depends.has_permission', return_value=True)
+    mocker.patch('permission.authorization.dependencies.has_permission', return_value=True)
 
     # Create test client
     app = FastAPI()
@@ -98,11 +98,11 @@ def sample_model_data():
 @pytest.mark.asyncio
 async def test_suggest_capacity_success(client, auth_header, user_credentials, mocker):
     """Test standalone capacity suggestion endpoint."""
-    from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestionFields, ModelCapacitySuggestionResponse
+    from contracts.model.requests import CapacitySuggestionRequestFields as CapacitySuggestionFields, ModelCapacitySuggestionResponse
 
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     mock_suggest = mocker.patch(
-        'management.api.model.model_managment._suggest_capacity_for_request',
+        'management.api.model.management._suggest_capacity_for_request',
         return_value=ModelCapacitySuggestionResponse(
             suggestions=CapacitySuggestionFields(
                 context_window_tokens=128000,
@@ -145,15 +145,15 @@ async def test_suggest_capacity_success(client, auth_header, user_credentials, m
 
 def test_suggest_capacity_includes_reasoning_capability(mocker):
     """The shared model/base-URL lookup is returned to custom-access callers."""
-    from management.api.model.model_managment import _suggest_capacity_for_request
-    from contracts.model import ModelCapacitySuggestionRequest
+    from management.api.model.management import _suggest_capacity_for_request
+    from contracts.model.requests import ModelCapacitySuggestionRequest
     from management.services.model.capacity import (
         CapacitySuggestionMatchKind,
         CapacitySuggestionResult,
     )
 
     mocker.patch(
-        "management.api.model.model_managment.suggest_capacity",
+        "management.api.model.management.suggest_capacity",
         return_value=CapacitySuggestionResult(
             suggestions=None,
             match_kind=CapacitySuggestionMatchKind.NONE,
@@ -162,7 +162,7 @@ def test_suggest_capacity_includes_reasoning_capability(mocker):
         ),
     )
     mocker.patch(
-        "management.api.model.model_managment.get_model_reasoning_capability",
+        "management.api.model.management.get_model_reasoning_capability",
         return_value={
             "status": "supported",
             "control": "effort",
@@ -194,7 +194,7 @@ async def test_suggest_capacity_real_serialization_uses_envelope(client, auth_he
     every existing unit test because nothing exercised the real
     backend-to-wire format.
     """
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     response = client.post(
         "/model/suggest-capacity",
@@ -236,9 +236,9 @@ async def test_capacity_coverage_real_serialization_uses_envelope(client, auth_h
     service layer but lets the route serialize a real dict through
     JSONResponse so the envelope contract is enforced at the wire boundary.
     """
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     mocker.patch(
-        'management.api.model.model_managment.get_capacity_coverage',
+        'management.api.model.management.get_capacity_coverage',
         return_value={
             "total_llm_vlm": 3,
             "bare_count": 1,
@@ -273,9 +273,9 @@ async def test_capacity_coverage_real_serialization_uses_envelope(client, auth_h
 @pytest.mark.asyncio
 async def test_suggest_capacity_bad_request(client, auth_header, user_credentials, mocker):
     """Test standalone capacity suggestion endpoint maps invalid input to 400."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     mocker.patch(
-        'management.api.model.model_managment._suggest_capacity_for_request',
+        'management.api.model.management._suggest_capacity_for_request',
         side_effect=ValueError("model_name is required"),
     )
 
@@ -289,16 +289,51 @@ async def test_suggest_capacity_bad_request(client, auth_header, user_credential
     assert "model_name is required" in response.json()["detail"]
 
 
+@pytest.mark.asyncio
+async def test_capacity_coverage_success(client, auth_header, user_credentials, mocker):
+    """Test capacity coverage endpoint uses current tenant."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+    mock_coverage = mocker.patch(
+        'management.api.model.management.get_capacity_coverage',
+        return_value={
+            "total_llm_vlm": 2,
+            "bare_count": 1,
+            "bare_models": [
+                {
+                    "model_id": 11,
+                    "model_name": "gpt-4o",
+                    "model_factory": "openai",
+                    "model_type": "llm",
+                    "max_tokens": 16384,
+                    "suggestion_available": True,
+                }
+            ],
+        },
+    )
+
+    response = client.get("/model/capacity-coverage", headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    body = response.json()
+    assert body["message"] == "Successfully retrieved model capacity coverage"
+    data = body["data"]
+    assert data["total_llm_vlm"] == 2
+    assert data["bare_count"] == 1
+    assert data["bare_models"][0]["max_tokens"] == 16384
+    assert data["bare_models"][0]["suggestion_available"] is True
+    mock_coverage.assert_called_once_with(user_credentials[1])
+
+
 # Tests for /model/create endpoint
 @pytest.mark.asyncio
 async def test_create_model_success(client, auth_header, user_credentials, sample_model_data, mocker):
     """Test successful model creation."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     async def _create(*args, **kwargs):
         return {"auto_configured_defaults": []}
     
-    mock_create = mocker.patch('management.api.model.model_managment.create_model_for_tenant', side_effect=_create)
+    mock_create = mocker.patch('management.api.model.management.create_model_for_tenant', side_effect=_create)
     
     response = client.post(
         "/model/create", json=sample_model_data, headers=auth_header)
@@ -316,13 +351,13 @@ async def test_create_model_records_accept_signal_when_present(client, auth_head
     fields before the DB write, and (2) call the metric recorder so
     model_capacity_suggestion_accept_total increments. Spec L709-710.
     """
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _create(*args, **kwargs):
         return {"auto_configured_defaults": []}
 
-    mock_create = mocker.patch('management.api.model.model_managment.create_model_for_tenant', side_effect=_create)
-    mock_record = mocker.patch('management.api.model.model_managment._record_capacity_suggestion_accept')
+    mock_create = mocker.patch('management.api.model.management.create_model_for_tenant', side_effect=_create)
+    mock_record = mocker.patch('management.api.model.management._record_capacity_suggestion_accept')
 
     payload = {
         **sample_model_data,
@@ -351,12 +386,32 @@ async def test_create_model_records_accept_signal_when_present(client, auth_head
 
 
 @pytest.mark.asyncio
+async def test_create_model_skips_accept_recorder_without_match_kind(client, auth_header, user_credentials, sample_model_data, mocker):
+    """Ordinary saves (no Use-suggestion click) must NOT fire the recorder.
+    Otherwise accept_total inflates and the SLO ratio against
+    dispatch_profile_hit_total becomes meaningless.
+    """
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+
+    async def _create(*args, **kwargs):
+        return {"auto_configured_defaults": []}
+
+    mocker.patch('management.api.model.management.create_model_for_tenant', side_effect=_create)
+    mock_record = mocker.patch('management.api.model.management._record_capacity_suggestion_accept')
+
+    response = client.post("/model/create", json=sample_model_data, headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    mock_record.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_create_model_conflict(client, auth_header, user_credentials, sample_model_data, mocker):
     """Test model creation with name conflict."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mock_create = mocker.patch(
-        'management.api.model.model_managment.create_model_for_tenant',
+        'management.api.model.management.create_model_for_tenant',
         side_effect=ValueError("Name 'Test Model' is already in use, please choose another display name")
     )
     
@@ -373,10 +428,10 @@ async def test_create_model_conflict(client, auth_header, user_credentials, samp
 @pytest.mark.asyncio
 async def test_create_model_exception(client, auth_header, user_credentials, sample_model_data, mocker):
     """Test model creation with internal error."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mock_create = mocker.patch(
-        'management.api.model.model_managment.create_model_for_tenant',
+        'management.api.model.management.create_model_for_tenant',
         side_effect=Exception("DB failure")
     )
     
@@ -394,10 +449,10 @@ async def test_create_model_exception(client, auth_header, user_credentials, sam
 @pytest.mark.asyncio
 async def test_create_provider_model_success(client, auth_header, user_credentials, mocker):
     """Test successful provider model creation."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mock_get = mocker.patch(
-        'management.api.model.model_managment.create_provider_models_for_tenant',
+        'management.api.model.management.create_provider_models_for_tenant',
         return_value=[
             {"id": "A1", "api_key": "provider-secret"},
             {"id": "a0"},
@@ -423,10 +478,10 @@ async def test_create_provider_model_success(client, auth_header, user_credentia
 @pytest.mark.asyncio
 async def test_create_provider_model_exception(client, auth_header, user_credentials, mocker):
     """Test provider model creation with exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mock_get = mocker.patch(
-        'management.api.model.model_managment.create_provider_models_for_tenant',
+        'management.api.model.management.create_provider_models_for_tenant',
         side_effect=Exception("Provider API error")
     )
     
@@ -453,10 +508,10 @@ async def test_create_provider_model_preserves_http_exception(client, auth_heade
     """
     from fastapi import HTTPException as FastAPIHTTPException
 
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     mock_get = mocker.patch(
-        'management.api.model.model_managment.create_provider_models_for_tenant',
+        'management.api.model.management.create_provider_models_for_tenant',
         side_effect=FastAPIHTTPException(
             status_code=HTTPStatus.BAD_GATEWAY,
             detail="connection_failed: Failed to connect to OpenAI-compatible",
@@ -475,9 +530,9 @@ async def test_create_provider_model_preserves_http_exception(client, auth_heade
 @pytest.mark.asyncio
 async def test_create_provider_model_rejects_blank_provider(client, auth_header, user_credentials, mocker):
     """A blank provider is rejected at the boundary with 422, not a 500."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     mock_get = mocker.patch(
-        'management.api.model.model_managment.create_provider_models_for_tenant')
+        'management.api.model.management.create_provider_models_for_tenant')
 
     request_data = {"provider": "", "model_type": "llm", "api_key": "", "base_url": "not-a-url"}
     response = client.post(
@@ -489,12 +544,37 @@ async def test_create_provider_model_rejects_blank_provider(client, auth_header,
 
 # Tests for /model/provider/batch_create endpoint
 @pytest.mark.asyncio
+async def test_provider_batch_create_success(client, auth_header, user_credentials, mocker):
+    """Test successful batch model creation."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+    
+    async def _batch(*args, **kwargs):
+        return {"auto_configured_defaults": []}
+    
+    mock_batch = mocker.patch('management.api.model.management.batch_create_models_for_tenant', side_effect=_batch)
+    
+    payload = {
+        "models": [{"id": "prov/modelA"}],
+        "provider": "prov",
+        "type": "llm",
+        "api_key": "k",
+    }
+    response = client.post(
+        "/model/provider/batch_create", json=payload, headers=auth_header)
+    
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert "Batch create models successfully" in data.get("message", "")
+    mock_batch.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_provider_batch_create_exception(client, auth_header, user_credentials, mocker):
     """Test batch model creation with exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mock_batch = mocker.patch(
-        'management.api.model.model_managment.batch_create_models_for_tenant',
+        'management.api.model.management.batch_create_models_for_tenant',
         side_effect=Exception("boom")
     )
     
@@ -524,7 +604,7 @@ async def test_provider_batch_create_strips_accept_signal_and_records(
     counter fires once per accepted row after the persist call succeeds.
     """
     mocker.patch(
-        'management.api.model.model_managment.get_current_user_id',
+        'management.api.model.management.get_current_user_id',
         return_value=user_credentials,
     )
 
@@ -532,11 +612,11 @@ async def test_provider_batch_create_strips_accept_signal_and_records(
         return {"auto_configured_defaults": []}
 
     mock_batch = mocker.patch(
-        'management.api.model.model_managment.batch_create_models_for_tenant',
+        'management.api.model.management.batch_create_models_for_tenant',
         side_effect=_batch,
     )
     mock_record = mocker.patch(
-        'management.api.model.model_managment._record_capacity_suggestion_accept'
+        'management.api.model.management._record_capacity_suggestion_accept'
     )
 
     payload = {
@@ -567,12 +647,12 @@ async def test_provider_batch_create_strips_accept_signal_and_records(
 @pytest.mark.asyncio
 async def test_delete_model_success(client, auth_header, user_credentials, mocker):
     """Test successful model deletion."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     async def _delete(*args, **kwargs):
         return "Test Model"
     
-    mock_del = mocker.patch('management.api.model.model_managment.delete_model_for_tenant', side_effect=_delete)
+    mock_del = mocker.patch('management.api.model.management.delete_model_for_tenant', side_effect=_delete)
     
     response = client.post(
         "/model/delete", params={"display_name": "Test Model"}, headers=auth_header)
@@ -587,10 +667,10 @@ async def test_delete_model_success(client, auth_header, user_credentials, mocke
 @pytest.mark.asyncio
 async def test_delete_model_not_found(client, auth_header, user_credentials, mocker):
     """Test model deletion when model not found."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mock_del = mocker.patch(
-        'management.api.model.model_managment.delete_model_for_tenant',
+        'management.api.model.management.delete_model_for_tenant',
         side_effect=LookupError("Model not found: Missing")
     )
     
@@ -608,7 +688,7 @@ async def test_delete_model_not_found(client, auth_header, user_credentials, moc
 @pytest.mark.asyncio
 async def test_get_model_list_success(client, auth_header, user_credentials, mocker):
     """Test successful model list retrieval."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     async def mock_list_models(*args, **kwargs):
         return [
@@ -629,7 +709,7 @@ async def test_get_model_list_success(client, auth_header, user_credentials, moc
             }
         ]
     
-    mock_list = mocker.patch('management.api.model.model_managment.list_models_for_tenant', side_effect=mock_list_models)
+    mock_list = mocker.patch('management.api.model.management.list_models_for_tenant', side_effect=mock_list_models)
     
     response = client.get("/model/list", headers=auth_header)
     
@@ -648,7 +728,7 @@ async def test_get_model_list_success(client, auth_header, user_credentials, moc
 @pytest.mark.asyncio
 async def test_get_llm_model_list_success(client, auth_header, user_credentials, mocker):
     """Test successful LLM model list retrieval."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     async def mock_list_llm_models(*args, **kwargs):
         return [
@@ -667,7 +747,7 @@ async def test_get_llm_model_list_success(client, auth_header, user_credentials,
             }
         ]
     
-    mock_list = mocker.patch('management.api.model.model_managment.list_llm_models_for_tenant', side_effect=mock_list_llm_models)
+    mock_list = mocker.patch('management.api.model.management.list_llm_models_for_tenant', side_effect=mock_list_llm_models)
     
     response = client.get("/model/llm_list", headers=auth_header)
     
@@ -686,12 +766,12 @@ async def test_get_llm_model_list_success(client, auth_header, user_credentials,
 @pytest.mark.asyncio
 async def test_get_llm_model_list_exception(client, auth_header, user_credentials, mocker):
     """Test LLM model list retrieval with exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     async def mock_list_llm_models(*args, **kwargs):
         raise Exception("Database connection error")
     
-    mocker.patch('management.api.model.model_managment.list_llm_models_for_tenant', side_effect=mock_list_llm_models)
+    mocker.patch('management.api.model.management.list_llm_models_for_tenant', side_effect=mock_list_llm_models)
     
     response = client.get("/model/llm_list", headers=auth_header)
     
@@ -701,14 +781,33 @@ async def test_get_llm_model_list_exception(client, auth_header, user_credential
     assert "Database connection error" in data.get("detail", "")
 
 
+@pytest.mark.asyncio
+async def test_get_llm_model_list_empty(client, auth_header, user_credentials, mocker):
+    """Test LLM model list retrieval with empty result."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+    
+    async def mock_list_llm_models(*args, **kwargs):
+        return []
+    
+    mock_list = mocker.patch('management.api.model.management.list_llm_models_for_tenant', side_effect=mock_list_llm_models)
+    
+    response = client.get("/model/llm_list", headers=auth_header)
+    
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert "Successfully retrieved LLM list" in data["message"]
+    assert len(data["data"]) == 0
+    mock_list.assert_called_once_with(user_credentials[1])
+
+
 # Tests for /model/healthcheck endpoint
 @pytest.mark.asyncio
 async def test_check_model_health_success(client, auth_header, user_credentials, mocker):
     """Test successful model health check."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mock_check = mocker.patch(
-        'management.api.model.model_managment.check_model_connectivity',
+        'management.api.model.management.check_model_connectivity',
         return_value={"connectivity": True, "connect_status": "available"}
     )
     
@@ -728,10 +827,10 @@ async def test_check_model_health_success(client, auth_header, user_credentials,
 @pytest.mark.asyncio
 async def test_check_model_health_lookup_error(client, auth_header, user_credentials, mocker):
     """Test model health check with lookup error."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mocker.patch(
-        'management.api.model.model_managment.check_model_connectivity',
+        'management.api.model.management.check_model_connectivity',
         side_effect=LookupError("missing")
     )
     
@@ -747,13 +846,13 @@ async def test_check_model_health_lookup_error(client, auth_header, user_credent
 @pytest.mark.asyncio
 async def test_verify_model_config_success(client, auth_header, sample_model_data, mocker):
     """Test successful model config verification."""
-    mocker.patch("management.api.model.model_managment.get_current_user_id", return_value=("test_user", "test_tenant"))
+    mocker.patch("management.api.model.management.get_current_user_id", return_value=("test_user", "test_tenant"))
     mock_verify = mocker.patch(
-        'management.api.model.model_managment.verify_model_config_connectivity',
+        'management.api.model.management.verify_model_config_connectivity',
         return_value={"connectivity": True, "model_name": "gpt-4"}
     )
     mock_suggest = mocker.patch(
-        'management.api.model.model_managment._capacity_suggestion_for_model_request',
+        'management.api.model.management._capacity_suggestion_for_model_request',
         return_value={
             "suggestions": {"context_window_tokens": 128000},
             "match_kind": "catalog_exact",
@@ -777,16 +876,16 @@ async def test_verify_model_config_success(client, auth_header, sample_model_dat
 @pytest.mark.asyncio
 async def test_verify_model_config_failure_with_error(client, auth_header, sample_model_data, mocker):
     """Test model config verification failure with detailed error message."""
-    mocker.patch("management.api.model.model_managment.get_current_user_id", return_value=("test_user", "test_tenant"))
+    mocker.patch("management.api.model.management.get_current_user_id", return_value=("test_user", "test_tenant"))
     mock_verify = mocker.patch(
-        'management.api.model.model_managment.verify_model_config_connectivity',
+        'management.api.model.management.verify_model_config_connectivity',
         return_value={
             "connectivity": False, 
             "model_name": "gpt-4",
             "error": "Failed to connect to model 'gpt-4' at https://api.openai.com. Please verify the URL, API key, and network connection."
         }
     )
-    mock_suggest = mocker.patch('management.api.model.model_managment._capacity_suggestion_for_model_request')
+    mock_suggest = mocker.patch('management.api.model.management._capacity_suggestion_for_model_request')
     
     response = client.post(
         "/model/temporary_healthcheck", json=sample_model_data, headers=auth_header)
@@ -808,8 +907,8 @@ async def test_verify_model_config_failure_with_error(client, auth_header, sampl
 async def test_temporary_healthcheck_maps_invalid_runtime_configuration(client, auth_header, sample_model_data, mocker):
     """A rejected probe configuration is a client error at the public endpoint."""
     command = mocker.patch(
-        "management.services.model.commands.AgentOSClient.model_command",
-        side_effect=RuntimeUpstreamError(400, b'{"code": "MODEL_INVALID_CONFIGURATION"}', {}),
+        "management.services.model.commands.health.verify_model_config_connectivity",
+        side_effect=ValueError("invalid provider configuration"),
     )
     response = client.post(
         "/model/temporary_healthcheck",
@@ -825,9 +924,9 @@ async def test_temporary_healthcheck_maps_invalid_runtime_configuration(client, 
 @pytest.mark.asyncio
 async def test_verify_model_config_exception(client, auth_header, sample_model_data, mocker):
     """Test model config verification with exception."""
-    mocker.patch("management.api.model.model_managment.get_current_user_id", return_value=("test_user", "test_tenant"))
+    mocker.patch("management.api.model.management.get_current_user_id", return_value=("test_user", "test_tenant"))
     mocker.patch(
-        'management.api.model.model_managment.verify_model_config_connectivity',
+        'management.api.model.management.verify_model_config_connectivity',
         side_effect=Exception("err")
     )
 
@@ -836,16 +935,34 @@ async def test_verify_model_config_exception(client, auth_header, sample_model_d
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
 
 
+@pytest.mark.asyncio
+async def test_temporary_healthcheck_passes_probe_reference(client, auth_header, user_credentials, mocker):
+    mocker.patch("management.api.model.management.get_current_user_id", return_value=user_credentials)
+    probe = mocker.patch(
+        "management.api.model.management.verify_model_config_connectivity",
+        return_value={"connectivity": False, "model_name": "m"},
+    )
+    response = client.post(
+        "/model/temporary_healthcheck", headers=auth_header,
+        json={"model_name": "m", "model_type": "llm", "probe_model_id": 7},
+    )
+    assert response.status_code == HTTPStatus.OK
+    probe.assert_awaited_once()
+    assert probe.await_args.args[0]["probe_model_id"] == 7
+    assert probe.await_args.args[0]["api_key"] == ""
+    assert probe.await_args.kwargs == {"user_id": user_credentials[0], "tenant_id": user_credentials[1]}
+
+
 # Tests for /model/update endpoint
 @pytest.mark.asyncio
 async def test_update_single_model_success(client, auth_header, user_credentials, mocker):
     """Test successful single model update."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     async def mock_update_single(*args, **kwargs):
         return None
     
-    mock_update = mocker.patch('management.api.model.model_managment.update_single_model_for_tenant', side_effect=mock_update_single)
+    mock_update = mocker.patch('management.api.model.management.update_single_model_for_tenant', side_effect=mock_update_single)
     
     update_data = {
         "model_id": "test_model_id",
@@ -877,10 +994,10 @@ async def test_update_single_model_success(client, auth_header, user_credentials
 @pytest.mark.asyncio
 async def test_update_single_model_conflict(client, auth_header, user_credentials, mocker):
     """Test single model update with name conflict."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     mock_update = mocker.patch(
-        'management.api.model.model_managment.update_single_model_for_tenant',
+        'management.api.model.management.update_single_model_for_tenant',
         side_effect=ValueError("Name 'Conflicting Name' is already in use, please choose another display name"),
     )
     
@@ -916,12 +1033,12 @@ async def test_update_single_model_conflict(client, auth_header, user_credential
 @pytest.mark.asyncio
 async def test_batch_update_models_success(client, auth_header, user_credentials, mocker):
     """Test successful batch model update."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     async def mock_batch_update(*args, **kwargs):
         return None
     
-    mock_batch_update = mocker.patch('management.api.model.model_managment.batch_update_models_for_tenant', side_effect=mock_batch_update)
+    mock_batch_update = mocker.patch('management.api.model.management.batch_update_models_for_tenant', side_effect=mock_batch_update)
     
     models = [
         {"model_id": "id1", "api_key": "k1", "max_tokens": 100},
@@ -939,12 +1056,12 @@ async def test_batch_update_models_success(client, auth_header, user_credentials
 @pytest.mark.asyncio
 async def test_batch_update_models_exception(client, auth_header, user_credentials, mocker):
     """Test batch model update with exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
     
     async def mock_batch_update(*args, **kwargs):
         raise Exception("Update failed")
     
-    mock_batch_update = mocker.patch('management.api.model.model_managment.batch_update_models_for_tenant', side_effect=mock_batch_update)
+    mock_batch_update = mocker.patch('management.api.model.management.batch_update_models_for_tenant', side_effect=mock_batch_update)
     
     models = [{"model_id": "id1", "api_key": "k1"}]
     response = client.post(
@@ -959,9 +1076,67 @@ async def test_batch_update_models_exception(client, auth_header, user_credentia
 
 # Tests for /model/manage/list endpoint
 @pytest.mark.asyncio
+async def test_get_manage_model_list_success(client, auth_header, user_credentials, mocker):
+    """Test successful manage model list retrieval for a specified tenant."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+
+    async def mock_list_models_for_admin(*args, **kwargs):
+        return {
+            "tenant_id": "target_tenant",
+            "tenant_name": "Target Tenant",
+            "models": [
+                {
+                    "model_id": "model1",
+                    "model_name": "huggingface/llama",
+                    "display_name": "LLaMA Model",
+                    "model_type": "llm",
+                    "api_key": "stored-secret",
+                    "connect_status": "operational"
+                },
+                {
+                    "model_id": "model2",
+                    "model_name": "openai/clip",
+                    "display_name": "CLIP Model",
+                    "model_type": "embedding",
+                    "connect_status": "not_detected"
+                }
+            ],
+            "total": 2,
+            "page": 1,
+            "page_size": 20,
+            "total_pages": 1
+        }
+
+    mock_list = mocker.patch('management.api.model.management.list_models_for_admin', side_effect=mock_list_models_for_admin)
+
+    request_data = {
+        "tenant_id": "target_tenant",
+        "model_type": None,
+        "page": 1,
+        "page_size": 20
+    }
+    response = client.post("/model/manage/list", json=request_data, headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert "Successfully retrieved model list" in data["message"]
+    assert data["data"]["tenant_id"] == "target_tenant"
+    assert data["data"]["tenant_name"] == "Target Tenant"
+    assert data["data"]["total"] == 2
+    assert data["data"]["page"] == 1
+    assert data["data"]["page_size"] == 20
+    assert data["data"]["total_pages"] == 1
+    assert len(data["data"]["models"]) == 2
+    assert data["data"]["models"][0]["model_name"] == "huggingface/llama"
+    assert data["data"]["models"][1]["model_name"] == "openai/clip"
+    assert "api_key" not in data["data"]["models"][0]
+    mock_list.assert_called_once_with("target_tenant", None, 1, 20)
+
+
+@pytest.mark.asyncio
 async def test_get_manage_model_list_with_pagination(client, auth_header, user_credentials, mocker):
     """Test manage model list retrieval with pagination parameters."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def mock_list_models_for_admin(*args, **kwargs):
         return {
@@ -982,7 +1157,7 @@ async def test_get_manage_model_list_with_pagination(client, auth_header, user_c
             "total_pages": 3
         }
 
-    mock_list = mocker.patch('management.api.model.model_managment.list_models_for_admin', side_effect=mock_list_models_for_admin)
+    mock_list = mocker.patch('management.api.model.management.list_models_for_admin', side_effect=mock_list_models_for_admin)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1005,12 +1180,12 @@ async def test_get_manage_model_list_with_pagination(client, auth_header, user_c
 @pytest.mark.asyncio
 async def test_get_manage_model_list_exception(client, auth_header, user_credentials, mocker):
     """Test manage model list retrieval with exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def mock_list_models_for_admin(*args, **kwargs):
         raise Exception("Database connection error")
 
-    mocker.patch('management.api.model.model_managment.list_models_for_admin', side_effect=mock_list_models_for_admin)
+    mocker.patch('management.api.model.management.list_models_for_admin', side_effect=mock_list_models_for_admin)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1025,16 +1200,50 @@ async def test_get_manage_model_list_exception(client, auth_header, user_credent
     assert "Database connection error" in data.get("detail", "")
 
 
+@pytest.mark.asyncio
+async def test_get_manage_model_list_empty(client, auth_header, user_credentials, mocker):
+    """Test manage model list retrieval with empty result."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+
+    async def mock_list_models_for_admin(*args, **kwargs):
+        return {
+            "tenant_id": "empty_tenant",
+            "tenant_name": "Empty Tenant",
+            "models": [],
+            "total": 0,
+            "page": 1,
+            "page_size": 20,
+            "total_pages": 0
+        }
+
+    mock_list = mocker.patch('management.api.model.management.list_models_for_admin', side_effect=mock_list_models_for_admin)
+
+    request_data = {
+        "tenant_id": "empty_tenant",
+        "model_type": None,
+        "page": 1,
+        "page_size": 20
+    }
+    response = client.post("/model/manage/list", json=request_data, headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert "Successfully retrieved model list" in data["message"]
+    assert data["data"]["total"] == 0
+    assert len(data["data"]["models"]) == 0
+    mock_list.assert_called_once_with("empty_tenant", None, 1, 20)
+
+
 # Tests for /model/manage/create endpoint
 @pytest.mark.asyncio
 async def test_manage_create_model_success(client, auth_header, user_credentials, mocker):
     """Test successful model creation for a specified tenant."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _create(*args, **kwargs):
         return {"auto_configured_defaults": []}
 
-    mock_create = mocker.patch('management.api.model.model_managment.create_model_for_tenant', side_effect=_create)
+    mock_create = mocker.patch('management.api.model.management.create_model_for_tenant', side_effect=_create)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1073,7 +1282,7 @@ async def test_manage_create_model_records_accept_signal_when_present(
     every accept that landed via the SU surface.
     """
     mocker.patch(
-        'management.api.model.model_managment.get_current_user_id',
+        'management.api.model.management.get_current_user_id',
         return_value=user_credentials,
     )
 
@@ -1081,11 +1290,11 @@ async def test_manage_create_model_records_accept_signal_when_present(
         return {"auto_configured_defaults": []}
 
     mock_create = mocker.patch(
-        'management.api.model.model_managment.create_model_for_tenant',
+        'management.api.model.management.create_model_for_tenant',
         side_effect=_create,
     )
     mock_record = mocker.patch(
-        'management.api.model.model_managment._record_capacity_suggestion_accept'
+        'management.api.model.management._record_capacity_suggestion_accept'
     )
 
     request_data = {
@@ -1114,12 +1323,12 @@ async def test_manage_create_model_records_accept_signal_when_present(
 @pytest.mark.asyncio
 async def test_manage_create_model_conflict(client, auth_header, user_credentials, mocker):
     """Test model creation with conflict error."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _create(*args, **kwargs):
         raise ValueError("Model name already exists")
 
-    mocker.patch('management.api.model.model_managment.create_model_for_tenant', side_effect=_create)
+    mocker.patch('management.api.model.management.create_model_for_tenant', side_effect=_create)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1137,12 +1346,12 @@ async def test_manage_create_model_conflict(client, auth_header, user_credential
 @pytest.mark.asyncio
 async def test_manage_create_model_exception(client, auth_header, user_credentials, mocker):
     """Test model creation with unexpected exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _create(*args, **kwargs):
         raise Exception("Database error")
 
-    mocker.patch('management.api.model.model_managment.create_model_for_tenant', side_effect=_create)
+    mocker.patch('management.api.model.management.create_model_for_tenant', side_effect=_create)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1160,12 +1369,12 @@ async def test_manage_create_model_exception(client, auth_header, user_credentia
 @pytest.mark.asyncio
 async def test_manage_update_model_success(client, auth_header, user_credentials, mocker):
     """Test successful model update for a specified tenant."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _update(*args, **kwargs):
         return None
 
-    mock_update = mocker.patch('management.api.model.model_managment.update_single_model_for_tenant', side_effect=_update)
+    mock_update = mocker.patch('management.api.model.management.update_single_model_for_tenant', side_effect=_update)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1201,7 +1410,7 @@ async def test_manage_update_model_records_accept_signal_when_present(
     DB update.
     """
     mocker.patch(
-        'management.api.model.model_managment.get_current_user_id',
+        'management.api.model.management.get_current_user_id',
         return_value=user_credentials,
     )
 
@@ -1209,11 +1418,11 @@ async def test_manage_update_model_records_accept_signal_when_present(
         return None
 
     mock_update = mocker.patch(
-        'management.api.model.model_managment.update_single_model_for_tenant',
+        'management.api.model.management.update_single_model_for_tenant',
         side_effect=_update,
     )
     mock_record = mocker.patch(
-        'management.api.model.model_managment._record_capacity_suggestion_accept'
+        'management.api.model.management._record_capacity_suggestion_accept'
     )
 
     request_data = {
@@ -1241,12 +1450,12 @@ async def test_manage_update_model_records_accept_signal_when_present(
 @pytest.mark.asyncio
 async def test_manage_update_model_not_found(client, auth_header, user_credentials, mocker):
     """Test model update with not found error."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _update(*args, **kwargs):
         raise LookupError("Model not found")
 
-    mocker.patch('management.api.model.model_managment.update_single_model_for_tenant', side_effect=_update)
+    mocker.patch('management.api.model.management.update_single_model_for_tenant', side_effect=_update)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1261,12 +1470,12 @@ async def test_manage_update_model_not_found(client, auth_header, user_credentia
 @pytest.mark.asyncio
 async def test_manage_update_model_conflict(client, auth_header, user_credentials, mocker):
     """Test model update with conflict error."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _update(*args, **kwargs):
         raise ValueError("Display name already exists")
 
-    mocker.patch('management.api.model.model_managment.update_single_model_for_tenant', side_effect=_update)
+    mocker.patch('management.api.model.management.update_single_model_for_tenant', side_effect=_update)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1282,12 +1491,12 @@ async def test_manage_update_model_conflict(client, auth_header, user_credential
 @pytest.mark.asyncio
 async def test_manage_delete_model_success(client, auth_header, user_credentials, mocker):
     """Test successful model deletion for a specified tenant."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _delete(*args, **kwargs):
         return "test-model"
 
-    mock_delete = mocker.patch('management.api.model.model_managment.delete_model_for_tenant', side_effect=_delete)
+    mock_delete = mocker.patch('management.api.model.management.delete_model_for_tenant', side_effect=_delete)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1306,12 +1515,12 @@ async def test_manage_delete_model_success(client, auth_header, user_credentials
 @pytest.mark.asyncio
 async def test_manage_delete_model_not_found(client, auth_header, user_credentials, mocker):
     """Test model deletion with not found error."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _delete(*args, **kwargs):
         raise LookupError("Model not found")
 
-    mocker.patch('management.api.model.model_managment.delete_model_for_tenant', side_effect=_delete)
+    mocker.patch('management.api.model.management.delete_model_for_tenant', side_effect=_delete)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1325,12 +1534,12 @@ async def test_manage_delete_model_not_found(client, auth_header, user_credentia
 @pytest.mark.asyncio
 async def test_manage_delete_model_exception(client, auth_header, user_credentials, mocker):
     """Test model deletion with unexpected exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _delete(*args, **kwargs):
         raise Exception("Database error")
 
-    mocker.patch('management.api.model.model_managment.delete_model_for_tenant', side_effect=_delete)
+    mocker.patch('management.api.model.management.delete_model_for_tenant', side_effect=_delete)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1345,12 +1554,12 @@ async def test_manage_delete_model_exception(client, auth_header, user_credentia
 @pytest.mark.asyncio
 async def test_manage_batch_create_models_success(client, auth_header, user_credentials, mocker):
     """Test successful batch model creation for a specified tenant."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _batch_create(*args, **kwargs):
         return {"auto_configured_defaults": []}
 
-    mock_batch_create = mocker.patch('management.api.model.model_managment.batch_create_models_for_tenant', side_effect=_batch_create)
+    mock_batch_create = mocker.patch('management.api.model.management.batch_create_models_for_tenant', side_effect=_batch_create)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1412,14 +1621,40 @@ async def test_manage_batch_create_models_success(client, auth_header, user_cred
 
 
 @pytest.mark.asyncio
+async def test_manage_batch_create_models_empty_list(client, auth_header, user_credentials, mocker):
+    """Test batch model creation with empty models list."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+
+    async def _batch_create(*args, **kwargs):
+        return {"auto_configured_defaults": []}
+
+    mock_batch_create = mocker.patch('management.api.model.management.batch_create_models_for_tenant', side_effect=_batch_create)
+
+    request_data = {
+        "tenant_id": "target_tenant",
+        "provider": "modelengine",
+        "type": "embedding",
+        "api_key": "",
+        "models": []
+    }
+    response = client.post("/model/manage/batch_create", json=request_data, headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert "Batch create models successfully" in data["message"]
+    assert data["data"]["models_count"] == 0
+    mock_batch_create.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_manage_batch_create_models_exception(client, auth_header, user_credentials, mocker):
     """Test batch model creation with exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def _batch_create(*args, **kwargs):
         raise Exception("Database connection error")
 
-    mocker.patch('management.api.model.model_managment.batch_create_models_for_tenant', side_effect=_batch_create)
+    mocker.patch('management.api.model.management.batch_create_models_for_tenant', side_effect=_batch_create)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1437,14 +1672,38 @@ async def test_manage_batch_create_models_exception(client, auth_header, user_cr
 
 # Tests for /model/manage/healthcheck endpoint
 @pytest.mark.asyncio
+async def test_manage_healthcheck_success(client, auth_header, user_credentials, mocker):
+    """Test successful model connectivity check for a specified tenant."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+
+    mock_check = mocker.patch(
+        'management.api.model.management.check_model_connectivity',
+        return_value={"connectivity": True, "connect_status": "available"}
+    )
+
+    request_data = {
+        "tenant_id": "target_tenant",
+        "display_name": "test-model",
+        "model_type": "llm"
+    }
+    response = client.post("/model/manage/healthcheck", json=request_data, headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert "Successfully checked model connectivity" in data["message"]
+    assert data["data"]["connectivity"] is True
+    mock_check.assert_called_once_with("test-model", "target_tenant", "llm", user_id=user_credentials[0])
+
+
+@pytest.mark.asyncio
 async def test_manage_healthcheck_without_model_type_is_backward_compatible(
     client, auth_header, user_credentials, mocker
 ):
     """Test model connectivity check still accepts requests without model_type."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     mock_check = mocker.patch(
-        'management.api.model.model_managment.check_model_connectivity',
+        'management.api.model.management.check_model_connectivity',
         return_value={"connectivity": True, "connect_status": "available"}
     )
 
@@ -1461,10 +1720,10 @@ async def test_manage_healthcheck_without_model_type_is_backward_compatible(
 @pytest.mark.asyncio
 async def test_manage_healthcheck_model_not_found(client, auth_header, user_credentials, mocker):
     """Test model connectivity check when model is not found."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     mocker.patch(
-        'management.api.model.model_managment.check_model_connectivity',
+        'management.api.model.management.check_model_connectivity',
         side_effect=LookupError("Model configuration not found for test-model")
     )
 
@@ -1481,10 +1740,10 @@ async def test_manage_healthcheck_model_not_found(client, auth_header, user_cred
 @pytest.mark.asyncio
 async def test_manage_healthcheck_invalid_config(client, auth_header, user_credentials, mocker):
     """Test model connectivity check with invalid model configuration."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     mocker.patch(
-        'management.api.model.model_managment.check_model_connectivity',
+        'management.api.model.management.check_model_connectivity',
         side_effect=ValueError("Invalid model configuration")
     )
 
@@ -1501,10 +1760,10 @@ async def test_manage_healthcheck_invalid_config(client, auth_header, user_crede
 @pytest.mark.asyncio
 async def test_manage_healthcheck_exception(client, auth_header, user_credentials, mocker):
     """Test model connectivity check with unexpected exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     mocker.patch(
-        'management.api.model.model_managment.check_model_connectivity',
+        'management.api.model.management.check_model_connectivity',
         side_effect=Exception("Database connection error")
     )
 
@@ -1521,7 +1780,7 @@ async def test_manage_healthcheck_exception(client, auth_header, user_credential
 @pytest.mark.asyncio
 async def test_manage_provider_list_success(client, auth_header, user_credentials, mocker):
     """Test successful provider model list retrieval for a specified tenant."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def mock_list_provider_models(*args, **kwargs):
         return [
@@ -1545,7 +1804,7 @@ async def test_manage_provider_list_success(client, auth_header, user_credential
             }
         ]
 
-    mock_list = mocker.patch('management.api.model.model_managment.list_provider_models_for_tenant', side_effect=mock_list_provider_models)
+    mock_list = mocker.patch('management.api.model.management.list_provider_models_for_tenant', side_effect=mock_list_provider_models)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1564,12 +1823,12 @@ async def test_manage_provider_list_success(client, auth_header, user_credential
 @pytest.mark.asyncio
 async def test_manage_provider_list_exception(client, auth_header, user_credentials, mocker):
     """Test provider model list retrieval with exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def mock_list_provider_models(*args, **kwargs):
         raise Exception("Provider API error")
 
-    mocker.patch('management.api.model.model_managment.list_provider_models_for_tenant', side_effect=mock_list_provider_models)
+    mocker.patch('management.api.model.management.list_provider_models_for_tenant', side_effect=mock_list_provider_models)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1581,7 +1840,74 @@ async def test_manage_provider_list_exception(client, auth_header, user_credenti
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
 
 
+@pytest.mark.asyncio
+async def test_manage_provider_list_empty(client, auth_header, user_credentials, mocker):
+    """Test provider model list retrieval with empty result."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+
+    async def mock_list_provider_models(*args, **kwargs):
+        return []
+
+    mock_list = mocker.patch('management.api.model.management.list_provider_models_for_tenant', side_effect=mock_list_provider_models)
+
+    request_data = {
+        "tenant_id": "empty_tenant",
+        "provider": "silicon",
+        "model_type": "embedding"
+    }
+    response = client.post("/model/manage/provider/list", json=request_data, headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert len(data["data"]) == 0
+
+
 # Tests for /model/manage/provider/create endpoint
+@pytest.mark.asyncio
+async def test_manage_provider_create_success(client, auth_header, user_credentials, mocker):
+    """Test successful provider model creation for a specified tenant."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+
+    async def mock_create_provider_models(*args, **kwargs):
+        return [
+            {
+                "id": "silicon/llama-3-8b",
+                "object": "model",
+                "created": 1699999999,
+                "owned_by": "silicon",
+                "max_tokens": 8192
+            },
+            {
+                "id": "silicon/llama-3-70b",
+                "object": "model",
+                "created": 1699999999,
+                "owned_by": "silicon",
+                "max_tokens": 8192
+            }
+        ]
+
+    mock_create = mocker.patch('management.api.model.management.create_provider_models_for_tenant', side_effect=mock_create_provider_models)
+
+    request_data = {
+        "tenant_id": "target_tenant",
+        "provider": "silicon",
+        "model_type": "llm",
+        "api_key": "test_api_key",
+        "base_url": ""
+    }
+    response = client.post("/model/manage/provider/create", json=request_data, headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert "Successfully created provider models" in data["message"]
+    assert len(data["data"]) == 2
+    mock_create.assert_called_once_with(
+        "target_tenant",
+        {"provider": "silicon", "model_type": "llm", "api_key": "test_api_key", "base_url": "", "ssl_verify": True, "timeout_seconds": 120, "http_headers": {}},
+        user_id=user_credentials[0]
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transport", [
     {},
@@ -1589,7 +1915,7 @@ async def test_manage_provider_list_exception(client, auth_header, user_credenti
 ])
 async def test_manage_provider_create_with_base_url(client, auth_header, user_credentials, mocker, transport):
     """Test provider model creation with base URL for modelengine provider."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def mock_create_provider_models(*args, **kwargs):
         return [
@@ -1602,7 +1928,7 @@ async def test_manage_provider_create_with_base_url(client, auth_header, user_cr
             }
         ]
 
-    mock_create = mocker.patch('management.api.model.model_managment.create_provider_models_for_tenant', side_effect=mock_create_provider_models)
+    mock_create = mocker.patch('management.api.model.management.create_provider_models_for_tenant', side_effect=mock_create_provider_models)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1625,12 +1951,12 @@ async def test_manage_provider_create_with_base_url(client, auth_header, user_cr
 @pytest.mark.asyncio
 async def test_manage_provider_create_exception(client, auth_header, user_credentials, mocker):
     """Test provider model creation with exception."""
-    mocker.patch('management.api.model.model_managment.get_current_user_id', return_value=user_credentials)
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
 
     async def mock_create_provider_models(*args, **kwargs):
         raise Exception("Provider API error")
 
-    mocker.patch('management.api.model.model_managment.create_provider_models_for_tenant', side_effect=mock_create_provider_models)
+    mocker.patch('management.api.model.management.create_provider_models_for_tenant', side_effect=mock_create_provider_models)
 
     request_data = {
         "tenant_id": "target_tenant",
@@ -1642,6 +1968,30 @@ async def test_manage_provider_create_exception(client, auth_header, user_creden
     response = client.post("/model/manage/provider/create", json=request_data, headers=auth_header)
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+
+
+@pytest.mark.asyncio
+async def test_manage_provider_create_empty(client, auth_header, user_credentials, mocker):
+    """Test provider model creation with empty result."""
+    mocker.patch('management.api.model.management.get_current_user_id', return_value=user_credentials)
+
+    async def mock_create_provider_models(*args, **kwargs):
+        return []
+
+    mock_create = mocker.patch('management.api.model.management.create_provider_models_for_tenant', side_effect=mock_create_provider_models)
+
+    request_data = {
+        "tenant_id": "target_tenant",
+        "provider": "silicon",
+        "model_type": "embedding",
+        "api_key": "test_api_key",
+        "base_url": ""
+    }
+    response = client.post("/model/manage/provider/create", json=request_data, headers=auth_header)
+
+    assert response.status_code == HTTPStatus.OK
+    data = response.json()
+    assert len(data["data"]) == 0
 
 
 if __name__ == "__main__":
@@ -1676,15 +2026,104 @@ MODEL_TOKEN_EXPIRED_ENDPOINTS = [
 ]
 
 
+@pytest.mark.parametrize("method,url,kwargs", MODEL_TOKEN_EXPIRED_ENDPOINTS)
+def test_model_endpoints_return_401_on_token_expired(client, auth_header, mocker, method, url, kwargs):
+    """Expired token maps to 401 on every authenticated model endpoint.
+
+    In production the global TokenExpiredError handler (app_factory) maps the
+    exception raised inside ``authenticate`` to 401; the bare test app has no
+    such handler, so emulate the same mapping here.
+    """
+    from fastapi import HTTPException as FastAPIHTTPException
+    from permission.authentication.session import authenticate
+
+    def _expired_user():
+        raise FastAPIHTTPException(
+            status_code=HTTPStatus.UNAUTHORIZED, detail="expired")
+
+    client.app.dependency_overrides[authenticate] = _expired_user
+    try:
+        response = getattr(client, method)(url, headers=auth_header, **kwargs)
+    finally:
+        # Restore the default override for other tests using this client.
+        from permission.authorization.models import CurrentUser
+        client.app.dependency_overrides[authenticate] = lambda: CurrentUser(
+            user_id="test_user", tenant_id="test_tenant", role="SU")
+
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
+    assert "expired" in response.json()["detail"]
+
+
 class TestModelAuditEntries:
     """Security audit entries emitted by model configuration endpoints."""
+
+    def test_model_create_emits_audit_entry_without_credentials(self, client, caplog):
+        import logging
+        from unittest.mock import AsyncMock, patch
+
+        with patch("management.api.model.management.create_model_for_tenant",
+                   new_callable=AsyncMock) as mock_create:
+            mock_create.return_value = {"auto_configured_defaults": []}
+
+            with caplog.at_level(logging.INFO, logger="audit.security"):
+                response = client.post(
+                    "/model/create",
+                    json={"model_name": "gpt-x", "model_type": "llm",
+                          "base_url": "https://api.example.com/v1",
+                          "api_key": "sk-secret", "display_name": "GPT X"},
+                )
+
+        assert response.status_code == HTTPStatus.OK
+        messages = [record.getMessage() for record in caplog.records
+                    if record.name == "audit.security"]
+        assert len(messages) == 1
+        assert "event=model_create" in messages[0]
+        assert "result=success" in messages[0]
+        assert "user_id=test_user" in messages[0]
+        assert "tenant_id=test_tenant" in messages[0]
+        assert '"model_name":"gpt-x"' in messages[0]
+        assert '"base_url":"https://api.example.com/v1"' in messages[0]
+        assert "sk-secret" not in messages[0]
+
+    def test_manage_batch_import_emits_audit_entry(self, client, caplog):
+        import logging
+        from unittest.mock import AsyncMock, patch
+
+        with patch("management.api.model.management.batch_create_models_for_tenant",
+                   new_callable=AsyncMock) as mock_batch:
+            mock_batch.return_value = {"auto_configured_defaults": []}
+
+            with caplog.at_level(logging.INFO, logger="audit.security"):
+                response = client.post(
+                    "/model/manage/batch_create",
+                    json={"tenant_id": "tenant-9", "provider": "silicon", "type": "llm",
+                          "api_key": "sk-batch",
+                          "models": [
+                              {"model_name": "Qwen/Qwen2.5-7B", "model_repo": "Qwen",
+                               "display_name": "qwen-7b"},
+                              {"model_name": "Qwen/Qwen2.5-14B", "model_repo": "Qwen"},
+                          ]},
+                )
+
+        assert response.status_code == HTTPStatus.OK
+        messages = [record.getMessage() for record in caplog.records
+                    if record.name == "audit.security"]
+        assert len(messages) == 1
+        assert "event=tenant_model_batch_import" in messages[0]
+        assert "result=success" in messages[0]
+        assert "user_id=test_user" in messages[0]
+        assert '"target_tenant_id":"tenant-9"' in messages[0]
+        assert '"provider":"silicon"' in messages[0]
+        assert '"models_count":2' in messages[0]
+        assert '"model_repo":"Qwen"' in messages[0]
+        assert "sk-batch" not in messages[0]
 
     def test_backfill_defaults_emits_audit_entry(self, client, caplog):
         import logging
         from unittest.mock import patch
 
-        with patch("management.api.model.model_managment._ids_for_created_models") as mock_ids, \
-                patch("management.api.model.model_managment._backfill_default_model_slots") as mock_backfill:
+        with patch("management.api.model.management._ids_for_created_models") as mock_ids, \
+                patch("management.api.model.management._backfill_default_model_slots") as mock_backfill:
             mock_ids.return_value = [11, 12]
             mock_backfill.return_value = ["llm"]
 
@@ -1726,7 +2165,7 @@ def test_provider_discovery_distinguishes_provider_and_session_errors(
     client, auth_header, mocker, endpoint, error, expected_status, expected_body
 ):
     discover = mocker.patch(
-        "management.api.model.model_managment.create_provider_models_for_tenant",
+        "management.api.model.management.create_provider_models_for_tenant",
         side_effect=error,
     )
     payload = {"provider": "silicon", "model_type": "llm", "api_key": "fixture"}

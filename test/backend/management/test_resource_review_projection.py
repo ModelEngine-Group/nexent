@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.review import ReviewListQuery
+from contracts.system.review import ReviewListQuery
 from management.services.repository import reviews
 
 from test.backend.management.test_resource_review_submissions import application

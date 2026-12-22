@@ -55,7 +55,7 @@ import {
   getDescendantIds,
 } from "@/hooks/group/groupDisplay";
 import { getRoleColor } from "@/lib/auth";
-import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import { localizedRoleLabel, roleLabelKey } from "@/lib/roles";
 import {
   addUserToGroups,
@@ -1105,7 +1105,7 @@ export default function GroupMembersPanel({
             current: currentMemberPage,
             pageSize: memberPageSize,
             size: "small",
-            showSizeChanger: true,
+            showSizeChanger: PAGE_SIZE_SELECT_PROPS,
             pageSizeOptions: PAGE_SIZE_OPTIONS,
             showTotal: (total) =>
               t("tenantResources.groups.memberTableTotal", { count: total }),
@@ -1189,7 +1189,7 @@ export default function GroupMembersPanel({
           pagination={{
             current: userPage,
             pageSize: pickerPageSize,
-            showSizeChanger: true,
+            showSizeChanger: PAGE_SIZE_SELECT_PROPS,
             pageSizeOptions: PAGE_SIZE_OPTIONS,
             onChange: (page, nextPageSize) => {
               if (nextPageSize !== pickerPageSize) {

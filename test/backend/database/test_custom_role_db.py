@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from contracts.errors.exceptions import NotFoundException
 from management.db.identity import custom_role as dao
-from management.services.permission.identity import custom_roles as service
+from management.services.identity import custom_roles as service
 from permissions import store
 
 

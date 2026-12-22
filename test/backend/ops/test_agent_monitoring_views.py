@@ -12,12 +12,12 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy.dialects import postgresql
 
-from management.services.permission.identity.session import authenticate
-from ops.api import monitoring
-from ops.monitoring.agent_tokens import AgentTokenUsage
-from ops.monitoring import query
-from permissions import rbac
-from permissions.models import CurrentUser
+from permission.authentication.session import authenticate
+from ops.api.monitoring import routes as monitoring
+from ops.services.monitoring.agent_tokens import AgentTokenUsage
+from ops.services.monitoring import query
+from permission.authorization import rbac
+from permission.authorization.models import CurrentUser
 
 
 DAY = date(2026, 11, 19)

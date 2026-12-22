@@ -18,7 +18,7 @@ class _CasAuthenticationError(Exception):
     pass
 
 
-_MODULES_TO_RESTORE = ["management.services.permission.identity.cas"]
+_MODULES_TO_RESTORE = ["management.services.identity.cas"]
 _ORIGINAL_MODULES = {name: sys.modules.get(name) for name in _MODULES_TO_RESTORE}
 
 cas_service_mock = MagicMock()
@@ -56,7 +56,7 @@ cas_service_mock.renew_with_ticket = AsyncMock(
 cas_service_mock.revoke_from_logout_request = MagicMock(
     return_value={"revoked": 1, "cas_user_id": "cas-user-1", "session_index": "ST-1"}
 )
-sys.modules["management.services.permission.identity.cas"] = cas_service_mock
+sys.modules["management.services.identity.cas"] = cas_service_mock
 
 from management.api.identity.cas import router
 

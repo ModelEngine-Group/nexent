@@ -2,7 +2,9 @@
 
 """Shared business logic for tenant API user and API key management."""
 
+from management.db.identity.user_tenant import get_user_role_by_tenant
 import uuid
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from contracts.errors.exceptions import (
@@ -10,13 +12,13 @@ from contracts.errors.exceptions import (
     NotFoundException,
     ValidationError,
 )
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import create_account
 from management.db.identity.group import add_user_to_group, query_groups
-from permissions.rbac import has_permission
-from permissions.roles import is_super_admin, is_tenant_admin
-from contracts.roles import CUSTOM_ROLE_PATTERN
+from permission.authorization.rbac import has_permission
+from permission.authorization.roles import is_super_admin, is_tenant_admin
+from contracts.access.roles import CUSTOM_ROLE_PATTERN
 from management.db.identity.custom_role import custom_roles_available, role_names_for
 from management.db.identity.token import (
     create_token,
@@ -29,8 +31,8 @@ from management.db.identity.user_tenant import (
     get_user_tenant_in_tenant,
     insert_user_tenant,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
-from management.services.permission.identity.groups import get_tenant_default_group_id
+from management.services.identity.display import enrich_cas_usernames
+from management.services.identity.groups import get_tenant_default_group_id
 
 
 def _require_tenant_admin(actor_tenant_id: str, actor_role: str | tuple[str, ...],
@@ -131,6 +133,31 @@ def create_api_users_batch(
     return created
 
 
+@dataclass(frozen=True)
+class ApiKeyChange:
+    """Keep the issued credential out of diagnostics and audit metadata."""
+
+    user_id: str
+    email: Optional[str]
+    revoked_count: int
+    api_key: Optional[str] = field(repr=False)
+
+    def audit_details(self) -> Dict[str, Any]:
+        return {
+            "target_user_id": self.user_id,
+            "target_email": self.email,
+            "revoked_count": self.revoked_count,
+        }
+
+    def response_data(self) -> Dict[str, Any]:
+        return {
+            "user_id": self.user_id,
+            "email": self.email,
+            "api_key": self.api_key,
+            "revoked_count": self.revoked_count,
+        }
+
+
 def refresh_user_api_key(
     *,
     actor_user_id: str,
@@ -138,7 +165,7 @@ def refresh_user_api_key(
     actor_role: str | tuple[str, ...],
     user_id: Optional[str] = None,
     email: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> ApiKeyChange:
     """Revoke all target keys and return one newly-created key."""
     _require_tenant_admin(actor_tenant_id, actor_role, "api_key:create")
     target = _resolve_target(actor_tenant_id, user_id, email)
@@ -154,12 +181,12 @@ def refresh_user_api_key(
             db_session=session,
         )
 
-    return {
-        "user_id": target["user_id"],
-        "email": target.get("user_email"),
-        "api_key": token["access_key"],
-        "revoked_count": revoked_count,
-    }
+    return ApiKeyChange(
+        user_id=target["user_id"],
+        email=target.get("user_email"),
+        revoked_count=revoked_count,
+        api_key=token["access_key"],
+    )
 
 
 def revoke_user_api_keys(
@@ -169,19 +196,19 @@ def revoke_user_api_keys(
     actor_role: str | tuple[str, ...],
     user_id: Optional[str] = None,
     email: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> ApiKeyChange:
     """Soft-delete every active API key for a tenant user."""
     _require_tenant_admin(actor_tenant_id, actor_role, "api_key:create")
     target = _resolve_target(actor_tenant_id, user_id, email)
     revoked_count = soft_delete_tokens_by_user(target["user_id"], actor_user_id)
     if revoked_count == 0:
         raise NotFoundException("The target user has no active API key")
-    return {
-        "user_id": target["user_id"],
-        "email": target.get("user_email"),
-        "api_key": None,
-        "revoked_count": revoked_count,
-    }
+    return ApiKeyChange(
+        user_id=target["user_id"],
+        email=target.get("user_email"),
+        revoked_count=revoked_count,
+        api_key=None,
+    )
 
 
 def list_tenant_api_keys(
@@ -221,3 +248,12 @@ def list_tenant_api_keys(
         for item in result.get("items", []):
             item.pop("access_key", None)
     return result
+
+
+def api_key_actor(user_id: str, tenant_id: str) -> dict:
+    """Bind the complete tenant role set to the authenticated API-key actor."""
+    return {
+        "actor_user_id": user_id,
+        "actor_tenant_id": tenant_id,
+        "actor_role": get_user_role_by_tenant(user_id, tenant_id),
+    }

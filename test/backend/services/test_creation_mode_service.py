@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from contracts.errors.exceptions import ConversationNotFoundError, ValidationError
 from management.services.conversation import creation_mode as service
 

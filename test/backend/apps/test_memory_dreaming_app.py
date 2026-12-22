@@ -6,13 +6,14 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from management.api.memory import memory_dreaming as memory_dreaming_app
-from contracts import memory as memory_dreaming_app_management_memory_memory_dreaming
+from management.services.memory.dreaming import preferences
+from management.api.memory import dreaming as memory_dreaming_app
+from contracts.conversation import memory as memory_dreaming_app_management_memory_memory_dreaming
 
 
 @pytest.fixture(autouse=True)
 def allow_test_dreaming(monkeypatch):
-    monkeypatch.setattr(memory_dreaming_app, "dreaming_allowed", lambda *_: True)
+    monkeypatch.setattr(preferences, "dreaming_allowed", lambda *_: True)
 
 
 def test_ac009_user_scope_does_not_require_agent_id():
@@ -25,16 +26,16 @@ def test_ac011_parameters_show_effective_read_only_configuration(monkeypatch):
         "get_current_user_id",
         lambda _authorization: ("user-1", "tenant-1"),
     )
-    monkeypatch.setattr(memory_dreaming_app.memory_dreaming_db, "get_thresholds", lambda *_args: {})
+    monkeypatch.setattr(preferences.memory_dreaming_db, "get_thresholds", lambda *_args: {})
 
     result = memory_dreaming_app.get_dreaming_parameters("Bearer token")
 
     assert result == {
-        "source_limit": memory_dreaming_app.DREAMING_SOURCE_LIMIT,
-        "long_term_max_chars": memory_dreaming_app.DREAMING_LONG_TERM_MAX_CHARS,
+        "source_limit": preferences.DREAMING_SOURCE_LIMIT,
+        "long_term_max_chars": preferences.DREAMING_LONG_TERM_MAX_CHARS,
         "long_term_length_tolerance_percent": 5,
         "summarization_max_attempts": (
-            memory_dreaming_app.DREAMING_SUMMARIZATION_MAX_ATTEMPTS
+            preferences.DREAMING_SUMMARIZATION_MAX_ATTEMPTS
         ),
     }
 
@@ -44,7 +45,7 @@ def test_ac078_parameters_apply_persisted_overrides(monkeypatch):
         memory_dreaming_app, "get_current_user_id", lambda _authorization: ("u", "t")
     )
     monkeypatch.setattr(
-        memory_dreaming_app.memory_dreaming_db,
+        preferences.memory_dreaming_db,
         "get_thresholds",
         lambda *_args: {
             "source_limit": 42,
@@ -79,17 +80,17 @@ def test_ac078_target_user_requires_permission_and_same_tenant(monkeypatch):
         memory_dreaming_app, "get_current_user_id", lambda _authorization: ("caller", "t")
     )
     monkeypatch.setattr(
-        memory_dreaming_app, "get_user_tenant_by_user_id",
+        preferences, "get_user_tenant_by_user_id",
         lambda user_id: {"user_role": "USER"} if user_id == "caller" else {"tenant_id": "t"},
     )
-    monkeypatch.setattr(memory_dreaming_app, "has_permission", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(preferences, "has_permission", lambda *_args, **_kwargs: False)
     with pytest.raises(HTTPException) as denied:
         memory_dreaming_app._resolve_target_user(None, "target", tenant_capability="VIEW_TENANT")
     assert denied.value.status_code == 404
 
-    monkeypatch.setattr(memory_dreaming_app, "has_permission", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(preferences, "has_permission", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
-        memory_dreaming_app, "get_user_tenant_by_user_id",
+        preferences, "get_user_tenant_by_user_id",
         lambda user_id: {"user_role": "ADMIN"} if user_id == "caller" else {"tenant_id": "other"},
     )
     with pytest.raises(HTTPException) as cross_tenant:
@@ -97,7 +98,7 @@ def test_ac078_target_user_requires_permission_and_same_tenant(monkeypatch):
     assert cross_tenant.value.status_code == 404
 
     monkeypatch.setattr(
-        memory_dreaming_app, "get_user_tenant_by_user_id",
+        preferences, "get_user_tenant_by_user_id",
         lambda user_id: {"user_role": "ADMIN"} if user_id == "caller" else {"tenant_id": "t"},
     )
     assert memory_dreaming_app._resolve_target_user(
@@ -108,7 +109,7 @@ def test_ac078_target_user_requires_permission_and_same_tenant(monkeypatch):
 def test_ac009_run_uses_authenticated_scope(monkeypatch):
     create_audit = MagicMock(return_value=1)
     monkeypatch.setattr(
-        memory_dreaming_app.memory_dreaming_db, "create_audit", create_audit
+        preferences.memory_dreaming_db, "create_audit", create_audit
     )
     monkeypatch.setattr(
         memory_dreaming_app,
@@ -154,7 +155,7 @@ def test_ac009_audit_uses_authenticated_scope(monkeypatch):
 
 def test_ac008_service_failure_maps_to_500(monkeypatch):
     monkeypatch.setattr(
-        memory_dreaming_app.memory_dreaming_db,
+        preferences.memory_dreaming_db,
         "create_audit",
         MagicMock(side_effect=memory_dreaming_app.DreamingRunError("failed")),
     )
@@ -185,11 +186,11 @@ def test_ac033_schedule_defaults_disabled(monkeypatch):
         lambda _authorization: ("user-1", "tenant-1"),
     )
     monkeypatch.setattr(
-        memory_dreaming_app.memory_dreaming_db, "get_schedule", lambda *_args: None
+        preferences.memory_dreaming_db, "get_schedule", lambda *_args: None
     )
 
     monkeypatch.setattr(
-        memory_dreaming_app.memory_dreaming_db, "get_thresholds",
+        preferences.memory_dreaming_db, "get_thresholds",
         lambda *_args: {"long_term_length_tolerance_percent": 0},
     )
     result = memory_dreaming_app.get_dreaming_schedule(
@@ -214,7 +215,7 @@ def test_ac033_schedule_is_validated_and_saved(monkeypatch, length_settings):
     )
     saved = MagicMock(return_value={"enabled": True, "next_fire_at": "future"})
     monkeypatch.setattr(
-        memory_dreaming_app.memory_dreaming_db, "upsert_schedule", saved
+        preferences.memory_dreaming_db, "upsert_schedule", saved
     )
     payload = memory_dreaming_app_management_memory_memory_dreaming.DreamingScheduleRequest(
         agent_id="agent-1",
@@ -261,9 +262,9 @@ def test_ac034_invalid_schedule_is_rejected(values):
 
 def test_disabled_automatic_memory_rejects_manual_dreaming_before_queue(monkeypatch):
     monkeypatch.setattr(memory_dreaming_app, "get_current_user_id", lambda *_: ("u", "t"))
-    monkeypatch.setattr(memory_dreaming_app, "dreaming_allowed", lambda *_: False)
+    monkeypatch.setattr(preferences, "dreaming_allowed", lambda *_: False)
     create = MagicMock()
-    monkeypatch.setattr(memory_dreaming_app.memory_dreaming_db, "create_audit", create)
+    monkeypatch.setattr(preferences.memory_dreaming_db, "create_audit", create)
     with pytest.raises(HTTPException) as error:
         memory_dreaming_app.run_dreaming(memory_dreaming_app.DreamingRunRequest(), "Bearer test")
     assert error.value.status_code == 409

@@ -3,9 +3,9 @@
 
 from contracts.constants import environment as config
 from infrastructure.rdb.trajectory.repository import ExecutionRepository
-from infrastructure.trace.trajectory_notifications import PublicationSubscriber
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
+from infrastructure.redis.trajectory_notifications import PublicationSubscriber
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 from nexent.core.concurrency import ManagedTaskSpec, ManagedThreadSpec
 from ops.services.trajectory.cleanup_schedule import read_policies
 from ops.services.trajectory.statistics import StatisticsWorker, SummaryWorker

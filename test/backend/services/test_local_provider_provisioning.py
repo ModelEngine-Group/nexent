@@ -10,7 +10,7 @@ import pytest
 
 from contracts.errors.exceptions import AccountConflictError, OAuthLinkError, OAuthProviderError, TenantResourceLimitError, UnauthorizedError
 from management.utils.account_passwords import verify_password
-from management.services.permission.identity import cas, oauth, registration
+from management.services.identity import cas, oauth, registration
 
 
 @pytest.fixture

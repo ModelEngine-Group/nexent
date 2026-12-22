@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.http.server.agentos_lifecycle import run_until_disconnect
+from web.server.agentos_lifecycle import run_until_disconnect
 
 
 async def test_disconnect_waits_for_worker_cleanup_before_returning():

@@ -6,7 +6,7 @@ from typing import List
 from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserTenant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
-from contracts.roles import roles_from_record
+from contracts.access.roles import roles_from_record
 
 
 def query_group_ids_by_user_in_tenant(user_id: str, tenant_id: str, *, session_factory=get_db_session) -> List[int]:
@@ -80,3 +80,16 @@ def get_user_role_by_tenant(user_id: str, tenant_id: str, *, session_factory=get
         # closes on context-manager exit and lazy-loaded attributes are not
         # reachable after that (would raise DetachedInstanceError).
         return roles_from_record(as_dict(result)) if result is not None else ()
+
+
+def query_group_ids_by_user(user_id: str) -> List[int]:
+    """Return every group ID the user belongs to, across tenants."""
+    if not user_id:
+        return []
+    with get_db_session() as session:
+        result = (
+            session.query(TenantGroupUser.group_id)
+            .filter(TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N")
+            .all()
+        )
+        return [record[0] for record in result]

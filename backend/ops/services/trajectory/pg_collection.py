@@ -4,7 +4,7 @@
 import json
 from datetime import UTC, datetime
 
-from permissions.roles import is_super_admin
+from permission.authorization.roles import is_super_admin
 from .access import authorize
 from .primitives import QueryError, fingerprint
 from .versions import apply_builtin_versions

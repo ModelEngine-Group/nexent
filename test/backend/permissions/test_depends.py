@@ -2,15 +2,15 @@
 
 """Tests for FastAPI authentication and permission dependencies."""
 
-import management.services.permission.identity.session as depends_dependencies
+import permission.authentication.session as depends_dependencies
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
-import permissions.depends as depends
+import permission.authorization.dependencies as depends
 
 
 def test_personal_knowledge_capacity_is_retained_for_administrators():
-    from permissions.rbac import get_role_permissions
+    from permission.authorization.rbac import get_role_permissions
 
     from contracts.constants.constants import PERSONAL_KB_CAPACITY_PERMISSION
 
@@ -21,7 +21,7 @@ def test_personal_knowledge_capacity_is_retained_for_administrators():
 
 def test_authenticate_uses_authorization_header(mocker, monkeypatch):
     mocker.patch(
-        "management.services.permission.identity.session.get_current_user_context",
+        "permission.authentication.session.get_current_user_context",
         return_value=("user-1", "tenant-1", "USER"),
     )
 
@@ -34,7 +34,7 @@ def test_authenticate_uses_authorization_header(mocker, monkeypatch):
 
 def test_authenticate_uses_bearer_credentials_when_header_is_missing(mocker, monkeypatch):
     get_context = mocker.patch(
-        "management.services.permission.identity.session.get_current_user_context",
+        "permission.authentication.session.get_current_user_context",
         return_value=("user-1", "tenant-1", "DEV"),
     )
     credentials = HTTPAuthorizationCredentials(
@@ -55,8 +55,16 @@ def test_authenticate_rejects_missing_token_outside_speed_mode(monkeypatch):
     assert raised.value.status_code == 401
 
 
+def test_authenticate_does_not_restore_retired_anonymous_identity(mocker):
+    get_context = mocker.patch("permission.authentication.session.get_current_user_context")
+    with pytest.raises(HTTPException) as error:
+        depends_dependencies.authenticate(None, None)
+    assert error.value.status_code == 401
+    get_context.assert_not_called()
+
+
 def test_require_returns_user_when_permission_exists(mocker, monkeypatch):
-    check = mocker.patch("permissions.depends.has_permission", return_value=True)
+    check = mocker.patch("permission.authorization.dependencies.has_permission", return_value=True)
     current_user = depends.CurrentUser("user-1", "tenant-1", "ADMIN")
 
     result = depends.require("kb.capacity:read")(current_user)
@@ -66,7 +74,7 @@ def test_require_returns_user_when_permission_exists(mocker, monkeypatch):
 
 
 def test_require_rejects_missing_permission(mocker, monkeypatch):
-    mocker.patch("permissions.depends.has_permission", return_value=False)
+    mocker.patch("permission.authorization.dependencies.has_permission", return_value=False)
     current_user = depends.CurrentUser("user-1", "tenant-1", "USER")
 
     with pytest.raises(HTTPException) as raised:
@@ -77,7 +85,7 @@ def test_require_rejects_missing_permission(mocker, monkeypatch):
 
 
 def test_retired_role_has_no_permission_bypass(mocker):
-    check = mocker.patch("permissions.depends.has_permission", return_value=False)
+    check = mocker.patch("permission.authorization.dependencies.has_permission", return_value=False)
     with pytest.raises(HTTPException) as error:
         depends.require("kb.capacity:read")(depends.CurrentUser("retired", "tenant-1", "SPEED"))
     assert error.value.status_code == 403

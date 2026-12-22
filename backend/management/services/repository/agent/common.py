@@ -13,11 +13,11 @@ from contracts.constants.constants import (
     SYSTEM_TENANT_ID,
 )
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import roles_from_record
-from permissions.rbac import has_permission
+from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.rbac import has_permission
 from management.db.agent.catalog import reset_agent_repository_status
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.permission.identity.display import repository_identity_fields
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from management.services.identity.display import repository_identity_fields
 
 logger = logging.getLogger("agent_repository_service")
 

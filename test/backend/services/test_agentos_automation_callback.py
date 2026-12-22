@@ -1,16 +1,18 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import conversation_admission_state
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agentos import AgentOperation, AgentRunLookup, AgentRunReference, ManagementOperation, ToolBinding
-from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
-from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call, verify_call
+from agentos.protocol import AgentOperation, AgentRunLookup, AgentRunReference, ManagementOperation, ToolBinding
+from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
+from agentos.identity import AgentOSIdentityError, ServicePrincipal
+from permission.identity.agentos import sign_call, verify_call
 from management.services.automation import agentos_callback
-from runtime.agentos import prepared_automation
-from runtime.agentos.prepared_automation import materialize_automation_tool
+from runtime.agentos.prepared import automation as prepared_automation
+from runtime.agentos.prepared.automation import materialize_automation_tool
 
 
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -47,7 +49,7 @@ async def test_callback_confirms_owned_turn_and_uses_its_stored_message(mocker, 
         return fn(*args)
 
     mocker.patch.object(agentos_callback, "run_blocking", side_effect=inline)
-    mocker.patch.object(agentos_callback.store, "automation_turn", return_value=turn)
+    mocker.patch.object(conversation_admission_state, "automation_turn", return_value=turn)
     confirm = mocker.patch.object(agentos_callback.store, "confirm_turn", return_value=turn)
     mocker.patch.object(agentos_callback, "_read_context", return_value=context)
     runtime = SimpleNamespace(inspect_run=AsyncMock(return_value=SimpleNamespace(
@@ -73,7 +75,7 @@ async def test_callback_confirms_owned_turn_and_uses_its_stored_message(mocker, 
 
 def test_callback_uses_the_admitted_turns_message_boundary_for_confirmation(mocker):
     turn = SimpleNamespace(reference=REFERENCE, message_index=9, tenant_id="tenant", user_id="actor")
-    mocker.patch.object(agentos_callback.store, "automation_source", return_value={
+    mocker.patch.object(conversation_admission_state, "automation_source", return_value={
         "agent_id": 7, "user_message": "好", "source_message_id": 91, "confirm_from_chat": True,
         "confirmation_action": "confirm", "confirmation_proposal_id": 17,
     })

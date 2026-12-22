@@ -45,8 +45,8 @@ def _conversation_agent_entry(conversation_id, outlet_id, user_id, tenant_id):
             or conversation.get("target") is not None or not conversation.get("agent_id")):
         return {}
     from types import SimpleNamespace
-    from management.db.agent.repository import search_agent_info_by_agent_id
-    from management.services.model.run_controls import _agent_record_for_run
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+    from management.services.model.run.controls import _agent_record_for_run
 
     request = SimpleNamespace(agent_id=conversation["agent_id"], version_no=None, is_debug=False)
     agent = _agent_record_for_run(request, tenant_id, search_agent_info_by_agent_id)
@@ -56,7 +56,7 @@ def _conversation_agent_entry(conversation_id, outlet_id, user_id, tenant_id):
 
 
 def _merge_conversation_preferences(profile, entry, values):
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
 
     try:
         return (merge_runtime_model_parameters(profile, entry, values) if entry
@@ -67,7 +67,7 @@ def _merge_conversation_preferences(profile, entry, values):
 
 def patch_model_preferences(conversation_id, outlet_id, request, user_id, tenant_id):
     from management.db.conversation.model_preferences import model_preferences
-    from management.db.model.outlets import get_resolved_model_record
+    from infrastructure.rdb.outlets import get_resolved_model_record
     from nexent.core.model_service.registry import model_service_references
 
     # Check conversation access before reading an outlet or validating its fields.
@@ -98,7 +98,7 @@ def patch_model_preferences(conversation_id, outlet_id, request, user_id, tenant
 
 
 def read_model_preference_view(conversation_id, outlet_id, user_id, tenant_id):
-    from management.db.model.outlets import get_resolved_model_record
+    from infrastructure.rdb.outlets import get_resolved_model_record
     from nexent.core.model_service.registry import model_service_references
 
     saved = read_model_preferences(conversation_id, user_id)
@@ -114,7 +114,7 @@ def read_model_preference_view(conversation_id, outlet_id, user_id, tenant_id):
     defaults = profile.parameter_values
     try:
         if entry:
-            from management.services.agent.model_parameters import merge_agent_model_parameters
+            from management.services.agent.preparation.model_parameters import merge_agent_model_parameters
 
             defaults = merge_agent_model_parameters(profile, entry).parameter_values
         _merge_conversation_preferences(profile, entry, values)
@@ -130,8 +130,8 @@ def read_model_preference_view(conversation_id, outlet_id, user_id, tenant_id):
 def validate_model_preferences(preferences, tenant_id, *, allowed_model_ids=None, agent_overrides=None):
     """Validate first-turn drafts with the same frozen rules as preference PATCH."""
     from contracts.errors.exceptions import ForbiddenError
-    from management.db.model.outlets import get_resolved_model_record
-    from management.services.model.run_controls import validate_selected_model
+    from infrastructure.rdb.outlets import get_resolved_model_record
+    from management.services.model.run.controls import validate_selected_model
     from nexent.core.model_service.registry import model_service_references
 
     if not isinstance(preferences, dict):
@@ -153,7 +153,7 @@ def validate_model_preferences(preferences, tenant_id, *, allowed_model_ids=None
             raise ModelOutletValidationError("FIXED_PARAMETER", "/" + sorted(forbidden)[0])
         entry = (agent_overrides or {}).get(key)
         if entry:
-            from management.services.agent.model_parameters import merge_runtime_model_parameters
+            from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
 
             merge_runtime_model_parameters(profile, entry, values)
         else:
@@ -164,10 +164,10 @@ def patch_model_selection(conversation_id, request, user_id, tenant_id):
     """Both Agent chat modes save selection through the same ownership and row-lock path."""
     from types import SimpleNamespace
     from contracts.errors.exceptions import ConversationNotFoundError
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
     from management.db.conversation.model_preferences import model_preferences
     from management.services.conversation.service import get_conversation_service
-    from management.services.model.run_controls import validate_agent_model_selection
+    from management.services.model.run.controls import validate_agent_model_selection
 
     conversation = get_conversation_service(conversation_id, user_id, tenant_id)
     if conversation is None:

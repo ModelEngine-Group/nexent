@@ -7,11 +7,11 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func, outerjoin
 
-from contracts.roles import invitation_roles
+from contracts.access.roles import invitation_roles
 from infrastructure.rdb.client import get_db_session
 from management.db.models import TenantInvitationCode, TenantInvitationRecord
 from infrastructure.rdb.orm import as_dict
-from management.utils.serialization import convert_list_to_string
+from infrastructure.rdb.serialization import convert_list_to_string
 
 
 def query_invitation_by_code(invitation_code: str) -> Optional[Dict[str, Any]]:

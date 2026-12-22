@@ -3,10 +3,10 @@
 
 import pytest
 
-from contracts.roles import normalize_roles
+from contracts.access.roles import normalize_roles
 from nexent.authz import Access, PermissionResult, access, roles, table
-from permissions import rbac
-from permissions.catalog import (
+from permission.authorization import rbac
+from permission.authorization.catalog import (
     ACTIONS,
     MENUS,
     PERMISSION_POINTS,

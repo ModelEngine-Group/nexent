@@ -8,7 +8,7 @@ import pytest
 
 from management.db.knowledge_base.repository import get_knowledge_record
 from management.db.knowledge_base.file_lifecycle import create_file_record, delete_file_record, get_file_record
-from management.db.model.repository import get_model_records
+from infrastructure.rdb.model_records import get_model_records
 from shared.http import MODEL_TIMEOUT, assert_status, client, response_message
 from shared.factories.ownership import register_owned_http
 

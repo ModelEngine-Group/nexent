@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for ``management.api.evaluation.evaluation_set``."""
+"""Unit tests for ``management.api.evaluation.set``."""
 
 import io
 import json
@@ -136,13 +136,13 @@ def client():
     from fastapi import FastAPI
     from runtime.api.exception_handler import ExceptionHandlerMiddleware
 
-    from management.api.evaluation.evaluation_set import router
+    from management.api.evaluation.set import router
 
     app = FastAPI()
     app.add_middleware(ExceptionHandlerMiddleware)
     app.include_router(router)
-    from permissions.depends import authenticate
-    from permissions.models import CurrentUser
+    from permission.authorization.dependencies import authenticate
+    from permission.authorization.models import CurrentUser
     app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "DEV")
     from fastapi.testclient import TestClient
 
@@ -156,7 +156,7 @@ def _mock_service_impl(service_module, **impl_overrides):
         create_evaluation_set_from_cases, ...,
     )``, so the names live on the app module itself.
     """
-    from management.api.evaluation import evaluation_set as evaluation_set_app
+    from management.api.evaluation import set as evaluation_set_app
 
     # Default mocks for each public service function.
     defaults = {
@@ -255,7 +255,7 @@ class TestCreateEvaluationSet:
 
 @pytest.fixture(autouse=True)
 def _default_system_configuration(mocker):
-    from management.api.evaluation import evaluation_set
+    from management.api.evaluation import set as evaluation_set
     from test.backend.configuration.helpers import system_config_snapshot
 
     mocker.patch.object(
@@ -562,7 +562,7 @@ class TestUploadErrorPaths:
 
         from contracts.errors.exceptions import AppException
 
-        from management.api.evaluation.evaluation_set import upload_evaluation_set_api
+        from management.api.evaluation.set import upload_evaluation_set_api
 
         evaluation_set_app = _mock_service_impl(None)
         _mock_auth(evaluation_set_app)
@@ -877,7 +877,7 @@ class TestAppExceptionPropagation:
 
 
 def _app_mod():
-    from management.api.evaluation import evaluation_set as evaluation_set_app
+    from management.api.evaluation import set as evaluation_set_app
 
     return evaluation_set_app
 

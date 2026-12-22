@@ -133,6 +133,19 @@ class TestExceptionHandlerMiddleware:
     """Test class for ExceptionHandlerMiddleware."""
 
     @pytest.mark.asyncio
+    async def test_quota_error_preserves_counts_without_internal_message(self):
+        from contracts.errors.exceptions import QuotaExceededError
+
+        middleware = ExceptionHandlerMiddleware(app=MagicMock())
+        request = MagicMock(spec=Request)
+        request.state = MagicMock()
+        error = QuotaExceededError("private storage details", 1024, 512, 512)
+        response = await middleware.dispatch(request, AsyncMock(side_effect=error))
+        assert response.status_code == 413
+        assert b"private storage details" not in response.body
+        assert b'"usage_bytes":1024' in response.body
+
+    @pytest.mark.asyncio
     async def test_dispatch_app_exception(self):
         """Test handling of AppException."""
         middleware = ExceptionHandlerMiddleware(app=MagicMock())

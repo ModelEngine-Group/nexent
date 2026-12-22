@@ -3,7 +3,7 @@
 
 from dataclasses import dataclass
 
-from permissions.roles import is_operations_or_super_admin
+from permission.authorization.roles import is_operations_or_super_admin
 
 from .primitives import QueryError
 

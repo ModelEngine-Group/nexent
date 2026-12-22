@@ -14,15 +14,10 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture
 def cli(monkeypatch):
-    from management.api.memory import memory_long_term as app_module
+    from management.api.memory import long_term as app_module
 
     monkeypatch.setattr(
         app_module, "get_current_user_id", lambda auth: ("u1", "t1")
-    )
-    monkeypatch.setattr(
-        app_module,
-        "get_user_tenant_by_user_id",
-        lambda user_id: {"user_role": "USER"},
     )
     service = MagicMock()
     service.get_active.return_value = None
@@ -38,7 +33,7 @@ def cli(monkeypatch):
 
 def test_tenant_read_requires_view(cli, monkeypatch):
     client, app_module, service = cli
-    monkeypatch.setattr(app_module, "has_permission", lambda *a, **k: False)
+    monkeypatch.setattr(app_module, "holds_tenant_memory_point", lambda *a, **k: False)
     response = client.get(
         "/memory/long-term/tenant", headers={"Authorization": "Bearer test"}
     )
@@ -48,7 +43,7 @@ def test_tenant_read_requires_view(cli, monkeypatch):
 
 def test_tenant_read_allowed_with_view(cli, monkeypatch):
     client, app_module, service = cli
-    monkeypatch.setattr(app_module, "has_permission", lambda *a, **k: True)
+    monkeypatch.setattr(app_module, "holds_tenant_memory_point", lambda *a, **k: True)
     response = client.get(
         "/memory/long-term/tenant", headers={"Authorization": "Bearer test"}
     )
@@ -59,7 +54,7 @@ def test_tenant_read_allowed_with_view(cli, monkeypatch):
 def test_user_read_stays_personal(cli, monkeypatch):
     client, app_module, service = cli
     # Even without any grant the owner reads their own user-scope memory.
-    monkeypatch.setattr(app_module, "has_permission", lambda *a, **k: False)
+    monkeypatch.setattr(app_module, "holds_tenant_memory_point", lambda *a, **k: False)
     response = client.get(
         "/memory/long-term/user", headers={"Authorization": "Bearer test"}
     )

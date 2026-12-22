@@ -34,7 +34,7 @@ import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
-import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import { getTenantDefaultGroupId } from "@/services/groupService";
 import {
   createInvitation,
@@ -588,7 +588,7 @@ export default function InvitationList({
             current: currentPage,
             pageSize: pageSize,
             total: data?.total ?? 0,
-            showSizeChanger: true,
+            showSizeChanger: PAGE_SIZE_SELECT_PROPS,
             pageSizeOptions: PAGE_SIZE_OPTIONS,
             showTotal: (total) => t("common.pagination.total", { total }),
             onChange: (page, size) => {
@@ -630,7 +630,7 @@ export default function InvitationList({
                   pagination={{
                     current: tenantPages[tenantId] ?? 1,
                     pageSize: multiPageSize,
-                    showSizeChanger: true,
+                    showSizeChanger: PAGE_SIZE_SELECT_PROPS,
                     pageSizeOptions: PAGE_SIZE_OPTIONS,
                     onChange: (nextPage, nextPageSize) => {
                       // A new page size restarts every panel from page 1.

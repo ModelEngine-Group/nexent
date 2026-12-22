@@ -93,6 +93,18 @@ const baseProps = () => ({
 });
 
 describe("local knowledge catalog", () => {
+  it("shows a usable card before the statistics arrive", () => {
+    const props = baseProps();
+    const row = { ...knowledge(1), statisticsState: "pending" as const };
+    const { rerender } = render(<KnowledgeBaseList {...props} knowledgeBases={[row]} />);
+    expect(screen.getByText("Knowledge 1")).toBeVisible();
+    expect(screen.getByText("knowledgeBase.tag.statisticsPending")).toBeVisible();
+    expect(screen.queryByText("knowledgeBase.tag.documents:0")).toBeNull();
+
+    rerender(<KnowledgeBaseList {...props} knowledgeBases={[knowledge(1)]} />);
+    expect(screen.getByText("knowledgeBase.tag.documents:2")).toBeVisible();
+  });
+
   it("shows each saved summary and uses the default for an empty one", () => {
     const knowledgeBases = [
       { ...knowledge(1), description: "Approval workflow" },

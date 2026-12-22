@@ -3,7 +3,7 @@
 
 import pytest
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from nexent.authz import table
 
 

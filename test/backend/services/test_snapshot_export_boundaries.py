@@ -2,19 +2,19 @@
 
 """Validate which compiled settings can cross the signed snapshot boundary."""
 
-from infrastructure import agent_snapshot
+from tools.snapshot import compiler as agent_snapshot
 
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 
-from contracts.agent import AgentRequest
-from contracts.agentos import EvaluationAnalysisTool, EvaluationFileTool, EvaluationSkillTool, PreparedMemorySearch
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import EvaluationAnalysisTool, EvaluationFileTool, EvaluationSkillTool, PreparedMemorySearch
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ValidationError
-from contracts.knowledge import ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
+from contracts.knowledge.scope import ResolvedKnowledgeScope
+from agentos.settings import ToolParamsRequest
 from management.services.agent.preparation import evaluation_snapshot as snapshot
 from management.services.agent.preparation import run as preparation
 from management.services.knowledge_base import scope
@@ -94,7 +94,7 @@ def test_file_binding_exports_description_but_never_request_local_state(params, 
 def test_analysis_binding_never_accepts_a_different_source():
     tool = ToolConfig(name="analyze", class_name=EvaluationAnalysisTool.IMAGE.class_name, source="mcp")
     with pytest.raises(ValueError, match="Unsupported analysis tool configuration"):
-        agent_snapshot._export_analysis_binding(tool)
+        agent_snapshot.export_analysis_binding(tool)
 
 
 @pytest.mark.parametrize("case", ["wrong-revision", "unknown", "default", "default-foreign", "unsupported"])
@@ -103,11 +103,11 @@ def test_legacy_model_export_does_not_rebind_a_frozen_or_foreign_outlet(mocker, 
     model = ModelConfig(cite_name=alias, model_name="chat", url="https://model.example/v1")
     record = {"model_id": 11, "tenant_id": "tenant", "model_type": "llm", "delete_flag": "N"}
     rows = [record] if case in {"wrong-revision", "unsupported"} else []
-    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=rows)
-    mocker.patch("infrastructure.agent_snapshot_models.model_record_revision", return_value="current")
-    mocker.patch("infrastructure.agent_snapshot_models.normalize_model_revision", side_effect=lambda value: value)
-    read_default = mocker.patch("infrastructure.agent_snapshot_models.get_bound_model", return_value=record)
-    create_default = mocker.patch("infrastructure.agent_snapshot_models.create_tenant_default_model_config", return_value=model)
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=rows)
+    mocker.patch("tools.snapshot.models.model_record_revision", return_value="current")
+    mocker.patch("tools.snapshot.models.normalize_model_revision", side_effect=lambda value: value)
+    read_default = mocker.patch("tools.snapshot.models.get_bound_model", return_value=record)
+    create_default = mocker.patch("tools.snapshot.models.create_tenant_default_model_config", return_value=model)
     if case == "default-foreign":
         record["tenant_id"] = "another-tenant"
     fixture = dict(alias=alias, models=[model], tenant_id="tenant", resource=SimpleNamespace(agent_id=7, version_no=3),
@@ -129,7 +129,7 @@ def test_legacy_model_export_does_not_rebind_a_frozen_or_foreign_outlet(mocker, 
         create_default.assert_not_called()
     elif case == "unsupported":
         configured = model.model_copy(update={"url": "https://another.example"})
-        mocker.patch("infrastructure.agent_snapshot_models.create_model_config_from_record", return_value=configured)
+        mocker.patch("tools.snapshot.models.create_model_config_from_record", return_value=configured)
         with pytest.raises(ValueError, match="Unsupported evaluation model override"):
             snapshot._export_model(**fixture)
     else:
@@ -208,8 +208,8 @@ def test_snapshot_rejects_incomplete_or_ambiguous_skill_bindings(mocker, case):
         tools.pop()
     row = {"name": "reports", "config": {}, "instance_id": 11}
     rows = [row, {**row, "instance_id": 12}] if case == "duplicate-config" else [row]
-    read = mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=rows)
-    mocker.patch("infrastructure.agent_snapshot.validate_skill_context")
+    read = mocker.patch("tools.snapshot.compiler.read_bound_skills", return_value=rows)
+    mocker.patch("tools.snapshot.compiler.validate_skill_context")
     agent = AgentConfig(
         agent_id=7, version_no=3, name="Agent", description="", model_name="llm", tools=tools,
     )
@@ -274,9 +274,9 @@ def test_snapshot_accepts_builtin_authorized_skill_configuration(mocker):
         "read_bound_skills",
         return_value=[{"name": "reports", "config": {}, "instance_id": 11}],
     )
-    mocker.patch("infrastructure.agent_snapshot.validate_skill_context")
-    mocker.patch("infrastructure.agent_snapshot.capture_skill_files", return_value={})
-    mocker.patch("infrastructure.agent_snapshot.skill_execution_revision", return_value="0" * 64)
+    mocker.patch("tools.snapshot.compiler.validate_skill_context")
+    mocker.patch("tools.snapshot.compiler.capture_skill_files", return_value={})
+    mocker.patch("tools.snapshot.compiler.skill_execution_revision", return_value="0" * 64)
     agent = AgentConfig(
         agent_id=7, version_no=3, name="Agent", description="", model_name="llm", tools=tools,
     )

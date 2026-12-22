@@ -1051,19 +1051,29 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--color-border-separator)] px-4 py-3 text-xs leading-5 text-[var(--color-text-secondary)]">
+                    {kb.statisticsState ? (
                       <span className="whitespace-nowrap">
-                        {t("knowledgeBase.tag.documents", {
-                          count: kb.documentCount || 0,
-                        })}
+                        {t(kb.statisticsState === "pending"
+                          ? "knowledgeBase.tag.statisticsPending"
+                          : "knowledgeBase.tag.statisticsUnavailable")}
                       </span>
-                      <span aria-hidden="true" className="text-gray-300">
-                        |
-                      </span>
-                      <span className="whitespace-nowrap">
-                        {t("knowledgeBase.tag.chunks", {
-                          count: kb.chunkCount || 0,
-                        })}
-                      </span>
+                    ) : (
+                      <>
+                        <span className="whitespace-nowrap">
+                          {t("knowledgeBase.tag.documents", {
+                            count: kb.documentCount || 0,
+                          })}
+                        </span>
+                        <span aria-hidden="true" className="text-gray-300">
+                          |
+                        </span>
+                        <span className="whitespace-nowrap">
+                          {t("knowledgeBase.tag.chunks", {
+                            count: kb.chunkCount || 0,
+                          })}
+                        </span>
+                      </>
+                    )}
                       <span
                         className="ml-auto inline-flex min-w-0 items-center gap-1"
                         title={updatedDate}

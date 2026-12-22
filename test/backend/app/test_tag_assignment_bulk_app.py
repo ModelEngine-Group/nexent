@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
-from management.api.tag import tag_management as tag_management_app
-from contracts.tag import TagAssignmentBulkReplaceRequest
+from management.api.tag import management as tag_management_app
+from contracts.system.tag import TagAssignmentBulkReplaceRequest
 
 
 @pytest.mark.asyncio

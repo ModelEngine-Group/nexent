@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import HTTPException, Request
 from pydantic import AfterValidator, Field, StringConstraints
 
-import management.services.permission.identity.session as auth_utils_module
+import permission.authentication.session as auth_utils_module
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.errors.exceptions import UnauthorizedError
 from ext_components.aidp.services.aidp_client import set_aidp_accept_language

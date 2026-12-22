@@ -2,11 +2,30 @@
 
 export type KnowledgeScopeMode = "inherit" | "override" | "disabled";
 export type AidpMetadataFilterOperator =
-  "contains" | "is" | "starts_with" | "ends_with";
+  | "contains"
+  | "is"
+  | "starts_with"
+  | "ends_with"
+  | "not_contains"
+  | "is_not"
+  | "in"
+  | "not_in"
+  | "="
+  | "!="
+  | ">"
+  | "<"
+  | ">="
+  | "<="
+  | "before"
+  | "after"
+  | "empty"
+  | "not_empty";
 
-export interface AidpFileNameCondition {
+export interface AidpFilterCondition {
+  field_name?: string;
+  field_type?: "string" | "number" | "date";
   operator: AidpMetadataFilterOperator;
-  value: string;
+  value?: string | string[] | null;
 }
 
 export type AidpMetadataFilterMatch = "all" | "any";
@@ -14,7 +33,7 @@ export type AidpMetadataFilterMatch = "all" | "any";
 export interface AidpMetadataFilter {
   enabled: boolean;
   match: AidpMetadataFilterMatch;
-  conditions: AidpFileNameCondition[];
+  conditions: AidpFilterCondition[];
 }
 
 export interface ConversationKnowledgeScope {
@@ -43,19 +62,25 @@ export function normalizeAidpMetadataFilter(
     return EMPTY_AIDP_METADATA_FILTER;
   }
   const seen = new Set<string>();
-  const conditions: AidpFileNameCondition[] = [];
+  const conditions: AidpFilterCondition[] = [];
   filter.conditions.forEach((condition) => {
-    const value = condition.value.trim();
-    if (!value) return;
-    const key = `${condition.operator}\u0000${value}`;
+    const value = Array.isArray(condition.value)
+      ? condition.value.map((item) => item.trim())
+      : condition.value?.trim();
+    const key = JSON.stringify([
+      condition.field_name,
+      condition.field_type,
+      condition.operator,
+      value,
+    ]);
     if (seen.has(key)) return;
     seen.add(key);
-    conditions.push({ operator: condition.operator, value });
+    conditions.push({ ...condition, value });
   });
   return {
     enabled: true,
     match: filter.match,
-    conditions: conditions.slice(0, 20),
+    conditions,
   };
 }
 

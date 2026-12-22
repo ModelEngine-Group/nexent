@@ -13,28 +13,26 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 from nexent.core.agents.contracts.config import AgentConfig
 
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.workbench_plan import (
-    PublishedRootDescriptor as PublishedRootDescriptor,
-    ResolvedAgentPlan as ResolvedAgentPlan,
-    ResolvedSkillMount as ResolvedSkillMount,
-    RootRuntimeOverlay as RootRuntimeOverlay,
-    RuntimeAgentIdentity as RuntimeAgentIdentity,
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
+from agentos.identity import ServicePrincipal
+from permission.authorization.workbench_plan import (
+    ResolvedAgentPlan,
+    ResolvedSkillMount,
+    RootRuntimeOverlay,
+    RuntimeAgentIdentity,
     bind_workbench_skill_tools,
     create_workbench_plan,
     read_shared_workbench_records,
     resolve_runtime_workbench_plan,
     resolve_workbench_agent_mounts,
-    runtime_skill_snapshot as runtime_skill_snapshot,
 )
-from infrastructure.resource_denylist import load_tool_denylist
-from infrastructure.skill_execution import model_readable_skill_files
+from permission.authorization.tool_access import load_tool_denylist
+from tools.skill.execution import model_readable_skill_files
 from infrastructure.workbench_credentials import (
     conversation_mount_scope, open_workbench_config, prepare_workbench_config_input, public_workbench_config,
 )
 from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE
-from infrastructure.workbench_skill_execution import (
+from permission.authorization.workbench_skills import (
     resolve_skill_config, select_workbench_skill_ids, workbench_email_mount, workbench_shared_tool,
 )
 from contracts.constants.constants import (
@@ -47,14 +45,15 @@ from contracts.errors.exceptions import (
     WorkbenchConfigVersionConflict,
     WorkbenchError,
 )
-from contracts.knowledge import ConversationKnowledgeScopeRequest
-from permissions.rbac import has_permission
-from management.services.agent.runtime_config import clone_runtime_config
-from management.db.agent.repository import search_agent_info_by_agent_id
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
+from contracts.access.roles import has_any_role
+from management.services.agent.preparation.config_clone import clone_runtime_config
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from permission.authorization.rbac import has_permission
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids
-from management.services.agent.system import (
+from management.services.agent.system.provider import (
     system_agent_provider,
 )
 from management.services.knowledge_base.scope import (
@@ -63,11 +62,8 @@ from management.services.knowledge_base.scope import (
     resolve_executable_knowledge_scope,
     resolve_root_version,
 )
-from management.services.skill.permission import (
-    _get_user_role,
-    _to_group_id_set,
-    can_view_skill,
-)
+from management.services.skill.permission import _get_user_role
+from permission.authorization.workbench_skills import _to_group_id_set, can_view_skill
 from management.services.skill.service import SkillService
 
 
@@ -468,7 +464,7 @@ def assert_workbench_version(
 def prepare_portable_workbench(
     request: AgentRequest, conversation: Mapping[str, Any] | None, user_id: str, tenant_id: str,
 ) -> PreparedWorkbench | None:
-    from management.services.model.run_controls import validate_agent_model_selection
+    from management.services.model.run.controls import validate_agent_model_selection
 
     if not ENABLE_AGENT_WORKBENCH:
         raise WorkbenchError("WORKBENCH_DISABLED", status_code=404)
@@ -516,3 +512,14 @@ def resolve_workbench_knowledge(
         request_tool_params=request.tool_params, runtime_agent_tree=tree,
     )
     return knowledge, tools
+
+
+def resolve_skill_mounts(lookup, actor):
+    """Debug grants and published agent versions have separate sources of authority."""
+    from agentos.protocol import WorkbenchDebugSkillLookup
+    from infrastructure.rdb.workbench_mounts import read_workbench_skill_mounts
+    from infrastructure.redis.workbench_debug_grant import read_workbench_debug_grant
+
+    if isinstance(lookup, WorkbenchDebugSkillLookup):
+        return read_workbench_debug_grant(lookup, actor)
+    return read_workbench_skill_mounts(lookup, actor.user_id, actor.tenant_id)

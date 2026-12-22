@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, SYSTEM_USER_ID
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
-from management.db.repository_transactions import current_repository_session, lock_repository_source
+from management.db.repository.transactions import current_repository_session, lock_repository_source
 from management.db.models import AgentInfo, SkillInfo, SkillInstance, SkillRepository
 
 _UPDATE_ALLOWED_FIELDS = frozenset(

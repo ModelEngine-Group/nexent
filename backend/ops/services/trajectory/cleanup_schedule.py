@@ -3,10 +3,10 @@
 
 import logging
 
-from permissions.roles import is_super_admin
+from permission.authorization.roles import is_super_admin
 from contracts.constants import environment as config
-from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
-from contracts.trajectory import CleanupPolicy
+from nexent.monitor.trajectory.policy import MAX_TRAJECTORY_CLEANUP_DAYS
+from nexent.monitor.trajectory.policy import CleanupPolicy
 from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.db.trajectory.cleanup_schedule import CleanupScheduleRepository
 

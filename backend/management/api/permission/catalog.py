@@ -3,9 +3,9 @@
 
 from fastapi import APIRouter, Depends
 
-from management.services.permission.identity.session import authenticate
-from permissions.catalog import permission_catalog_payload
-from permissions.models import CurrentUser
+from permission.authentication.session import authenticate
+from permission.authorization.catalog import permission_catalog_payload
+from permission.authorization.models import CurrentUser
 
 
 router = APIRouter(prefix="/permission", tags=["permission catalog"])

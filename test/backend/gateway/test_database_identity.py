@@ -15,9 +15,9 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings, load_settings
+from gateway.utils.configuration import GatewaySettings, load_settings
 from gateway.security.database_provider import DatabaseIdentityProvider
-from gateway.identity.protocol import IdentityError
+from permission.identity.protocol import IdentityError
 from gateway.security.management_client import IdentityUnavailable
 from infrastructure.rdb.identity import IdentityRejected, IdentityRepository, IdentityStoreUnavailable
 
