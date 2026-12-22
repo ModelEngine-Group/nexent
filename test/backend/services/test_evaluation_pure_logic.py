@@ -5,6 +5,7 @@
 import inspect
 import sys
 import time
+from unittest.mock import MagicMock
 
 import pytest
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
@@ -12,7 +13,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from management.services.evaluation.rules import _is_all_pass, validate_code_evaluator
 from nexent.core.agents.evaluation import evaluation_sandbox_runner
-from nexent.core.agents.evaluation.scoring import _run_code_evaluators, _run_evaluator_sandbox
+from nexent.core.agents.evaluation.scoring import _run_code_evaluators, _run_evaluator_sandbox, _score_with_evaluators
 
 
 class TestIsAllPass:
@@ -285,6 +286,84 @@ class TestCodeEvaluatorSandboxIsolation:
         assert outcome["stage"] == "evaluate"
         assert outcome["error_type"] == "MemoryError"
 
+    def test_sandbox_stop_check_kills_child_early(self):
+        start = time.monotonic()
+        outcome = _run_evaluator_sandbox(
+            {
+                "mode": "evaluate",
+                "code": _CODE_INFINITE_EVALUATE_LOOP,
+                "query": "q",
+                "expected": "e",
+                "actual": "a",
+                "runtime_events": [],
+            },
+            10.0,
+            stop_check=lambda: True,
+        )
+        elapsed = time.monotonic() - start
+        assert outcome["ok"] is False
+        assert outcome["stage"] == "stopped"
+        # Killed at the first poll instead of waiting out the timeout.
+        assert elapsed < 6
+
+    def test_sandbox_stop_check_never_true_falls_back_to_timeout(self):
+        outcome = _run_evaluator_sandbox(
+            {
+                "mode": "evaluate",
+                "code": _CODE_INFINITE_EVALUATE_LOOP,
+                "query": "q",
+                "expected": "e",
+                "actual": "a",
+                "runtime_events": [],
+            },
+            1.0,
+            stop_check=lambda: False,
+        )
+        assert outcome["ok"] is False
+        assert outcome["stage"] == "timeout"
+
+    def test_scoring_skips_code_evaluators_when_stopped(self):
+        scores, reasons = _run_code_evaluators(
+            {
+                1: {"name": "a", "code": _CODE_STRICT_EQUALITY},
+                2: {"name": "b", "code": _CODE_STRICT_EQUALITY},
+            },
+            "q",
+            "e",
+            "a",
+            [],
+            timeout=5.0,
+            stop_check=lambda: True,
+        )
+        assert scores == {"a": 0.0, "b": 0.0}
+        assert set(reasons.values()) == {
+            "Code evaluator skipped: evaluation was cancelled"
+        }
+
+    def test_scoring_stops_before_judge_submission_when_stopped(self):
+        submit_judge = MagicMock()
+        scores, reasons = _score_with_evaluators(
+            {
+                1: {"name": "code-eval", "evaluator_type": "code",
+                    "code": _CODE_STRICT_EQUALITY},
+                2: {"name": "llm-eval", "evaluator_type": "llm", "prompt": "p"},
+            },
+            "sys",
+            "t1",
+            "q",
+            "e",
+            "a",
+            9,
+            user_id="u1",
+            submit_judge=submit_judge,
+            call_judge=MagicMock(),
+            stop_check=lambda: True,
+        )
+        submit_judge.assert_not_called()
+        assert scores == {"code-eval": 0.0}
+        assert "skipped" in reasons["code-eval"]
+        assert "llm-eval" not in scores
+
     def test_scoring_success_roundtrip_preserves_inputs(self):
         scores, reasons = _run_code_evaluators(
             {2: {"name": "eq", "code": _CODE_STRICT_EQUALITY}},
@@ -504,19 +583,33 @@ class TestSandboxDriverEnvelopes:
 
         holder = {}
 
-        def fake_run(args, **kwargs):
-            holder["last_kwargs"] = kwargs
-            if holder.get("raise") is not None:
-                raise holder["raise"]
-            return SimpleNamespace(
-                returncode=holder.get("returncode", 0),
-                stdout=holder.get("stdout", "{}"),
-                stderr=holder.get("stderr", ""),
-            )
+        class _FakePopen:
+            def __init__(self, args, **kwargs):
+                holder["last_kwargs"] = kwargs
+                failure = holder.get("raise")
+                if isinstance(failure, OSError):
+                    # Spawn failures raise from the constructor.
+                    raise failure
+                self.returncode = holder.get("returncode", 0)
+                self._stdout = holder.get("stdout", "{}")
+                self._stderr = holder.get("stderr", "")
+
+            def communicate(self, input=None, timeout=None):
+                failure = holder.get("raise")
+                if failure is not None:
+                    raise failure
+                return self._stdout, self._stderr
+
+            def kill(self):
+                holder["killed"] = True
 
         monkeypatch.setattr(
             scoring, "subprocess",
-            SimpleNamespace(run=fake_run, TimeoutExpired=real_subprocess.TimeoutExpired),
+            SimpleNamespace(
+                Popen=_FakePopen,
+                PIPE=real_subprocess.PIPE,
+                TimeoutExpired=real_subprocess.TimeoutExpired,
+            ),
         )
         return holder
 
@@ -529,12 +622,22 @@ class TestSandboxDriverEnvelopes:
             "ok": False, "stage": "timeout", "error_type": "TimeoutExpired",
             "message": "sandbox execution exceeded the configured timeout",
         }
+        assert fake_subprocess.get("killed") is True
 
     def test_driver_envelope(self, scoring, fake_subprocess):
         fake_subprocess["raise"] = OSError("spawn failed")
         outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
         assert outcome["ok"] is False and outcome["stage"] == "driver"
         assert outcome["error_type"] == "OSError"
+
+    def test_driver_envelope_on_unserializable_payload(self, scoring, fake_subprocess):
+        # Payload serialisation sits inside the driver's "never raises"
+        # contract: a non-JSON payload degrades to the driver envelope and
+        # never spawns a child.
+        outcome = scoring._run_evaluator_sandbox({"bad": object()}, 5)
+        assert outcome["ok"] is False and outcome["stage"] == "driver"
+        assert outcome["error_type"] == "TypeError"
+        assert "last_kwargs" not in fake_subprocess
 
     def test_crash_envelope_on_nonzero_exit(self, scoring, fake_subprocess):
         fake_subprocess["returncode"] = 1

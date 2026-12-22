@@ -1271,6 +1271,42 @@ def _make_exec_case(case_id, query="q", expected="a"):
     }
 
 
+def test_execute_run_passes_deletion_stop_check_to_cases(service_module):
+    """The run loop hands case execution a deletion stop-check closure.
+
+    The per-case boundary check alone cannot stop scoring mid-case; the
+    closure lets the scoring layer kill the sandbox child and skip the
+    remaining evaluators once the run row disappears.
+    """
+    cases = [_make_exec_case(1)]
+    _wire_executor_dependencies(service_module, cases)
+
+    exists_calls = {"count": 0}
+
+    def _exists(**_kwargs):
+        exists_calls["count"] += 1
+        # 1st call is the loop's boundary check (run alive); the 2nd call
+        # flips to deleted; the 3rd is alive again.
+        return exists_calls["count"] != 2
+
+    bind_import_attribute(service_module, "agent_evaluation_exists", _exists)
+
+    captured = {}
+
+    def _fake_execute_single_case(**kwargs):
+        captured.update(kwargs)
+        return 0.0, "answer", [], False, "pass"
+
+    bind_import_attribute(service_module, "_execute_single_case", _fake_execute_single_case)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    stop_check = captured["stop_check"]
+    assert callable(stop_check)
+    assert stop_check() is True
+    assert stop_check() is False
+
+
 def test_execute_agent_evaluation_run_case_exception_marks_failed(service_module):
     """A single case exception must not abort the whole run; others keep going."""
     cases = [_make_exec_case(1), _make_exec_case(2)]
@@ -2297,6 +2333,29 @@ class TestEvaluateQuery:
         from management.services.evaluation.execution import _EMPTY_ANSWER_REASON
         assert set(reason.values()) == {_EMPTY_ANSWER_REASON}
         score_mock.assert_not_called()
+
+    def test_forwards_stop_check_to_scoring(self, service_module, monkeypatch):
+        import asyncio
+
+        run_agent = AsyncMock(return_value=("answer", []))
+        score_mock = MagicMock(return_value=({"n1": 1.0}, {"n1": "ok"}))
+        set_import_attribute(monkeypatch, service_module, "_run_agent_to_final_answer", run_agent)
+        set_import_attribute(monkeypatch, service_module, "_score_with_evaluators", score_mock)
+
+        def sentinel() -> bool:
+            return False
+
+        asyncio.run(
+            service_module._evaluate_query(
+                tenant_id="t1", user_id="u1", agent_id=1, agent_version_no=1,
+                query="q", judge_model_id=99,
+                evaluators={1: {"name": "n1"}}, judge_system_prompt="sys",
+                stop_check=sentinel,
+            )
+        )
+        # The deletion signal must reach the scoring layer unchanged so the
+        # sandbox layer can kill children of a deleted run.
+        assert score_mock.call_args.kwargs["stop_check"] is sentinel
 
 
 class TestExtractTerminalAgentError:

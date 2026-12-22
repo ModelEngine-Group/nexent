@@ -7,11 +7,12 @@ import logging
 import re
 import subprocess
 import sys
+import time
 from concurrent.futures import as_completed
 from contextlib import suppress
 from math import isfinite
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from nexent.core.agents.prompt.evaluation import (
     compose_evaluator_run_prompt,
@@ -45,6 +46,10 @@ _SANDBOX_RUNNER_PATH = Path(__file__).with_name("evaluation_sandbox_runner.py")
 # ceilings are fixed.
 _SANDBOX_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
 
+# Poll cadence for the stop-aware sandbox wait: balances early-kill latency
+# against stop_check cost (Management's check is a DB point query).
+_SANDBOX_STOP_POLL_SECONDS = 1.0
+
 
 def _sandbox_limit_preexec(cpu_seconds: int):
     """Build the POSIX preexec hook capping the sandbox child's resources.
@@ -69,34 +74,56 @@ def _sandbox_limit_preexec(cpu_seconds: int):
     return _apply_sandbox_limits
 
 
-def _run_evaluator_sandbox(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+def _kill_and_reap(process: subprocess.Popen) -> None:
+    """Kill the sandbox child and reap it so no zombie is left behind."""
+    process.kill()
+    with suppress(Exception):
+        process.communicate(timeout=5)
+
+
+def _run_evaluator_sandbox(
+    payload: dict[str, Any],
+    timeout: float,
+    stop_check: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
     """Execute one evaluator payload in the sandbox child process.
 
     Returns the child's result envelope, or a synthesised ``{"ok": False}``
-    envelope for timeout/crash/driver failures — never raises.  ``timeout``
-    bounds the whole child lifetime (startup included); on expiry the child
-    is killed, which is the only way to stop non-terminating user code.  On
-    POSIX the child additionally runs under ``RLIMIT_AS``/``RLIMIT_CPU``
-    ceilings (see ``_sandbox_limit_preexec``) so runaway allocations or CPU
-    spin are bounded by the kernel, not just by the wall-clock kill.
+    envelope for timeout/stop/crash/driver failures — never raises (payload
+    serialisation included).  ``timeout`` bounds the whole child lifetime
+    (startup included); on expiry the child is killed, which is the only way
+    to stop non-terminating user code.  On POSIX the child additionally runs
+    under ``RLIMIT_AS``/``RLIMIT_CPU`` ceilings (see
+    ``_sandbox_limit_preexec``) so runaway allocations or CPU spin are
+    bounded by the kernel, not just by the wall-clock kill.
+
+    ``stop_check`` is polled while the child runs (every
+    ``_SANDBOX_STOP_POLL_SECONDS``): a truthy result kills the child
+    immediately and returns a ``"stopped"`` envelope, so a cancelled
+    evaluation does not wait out the timeout.  Without ``stop_check`` the
+    wait is a single blocking call, exactly like ``subprocess.run``.
     """
     try:
-        completed = subprocess.run(
-            [sys.executable, "-I", str(_SANDBOX_RUNNER_PATH)],
-            input=json.dumps(payload),
-            capture_output=True,
-            encoding="utf-8",
-            check=False,
-            timeout=timeout,
-            preexec_fn=_sandbox_limit_preexec(max(1, int(timeout) + 1)),
-        )
-    except subprocess.TimeoutExpired:
+        payload_str = json.dumps(payload)
+    except (TypeError, ValueError) as exc:
+        # Serialisation is part of the driver contract: a non-JSON payload
+        # degrades to the driver error envelope instead of raising through
+        # the "never raises" boundary.
         return {
             "ok": False,
-            "stage": "timeout",
-            "error_type": "TimeoutExpired",
-            "message": "sandbox execution exceeded the configured timeout",
+            "stage": "driver",
+            "error_type": type(exc).__name__,
+            "message": str(exc),
         }
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-I", str(_SANDBOX_RUNNER_PATH)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            preexec_fn=_sandbox_limit_preexec(max(1, int(timeout) + 1)),
+        )
     except OSError as exc:
         return {
             "ok": False,
@@ -104,14 +131,57 @@ def _run_evaluator_sandbox(payload: dict[str, Any], timeout: float) -> dict[str,
             "error_type": type(exc).__name__,
             "message": str(exc),
         }
-    stdout = (completed.stdout or "").strip()
-    if completed.returncode != 0 or not stdout:
-        stderr_tail = (completed.stderr or "").strip()[-500:]
+
+    deadline = time.monotonic() + timeout
+    pending_input: str | None = payload_str
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _kill_and_reap(process)
+            return {
+                "ok": False,
+                "stage": "timeout",
+                "error_type": "TimeoutExpired",
+                "message": "sandbox execution exceeded the configured timeout",
+            }
+        wait = (
+            min(remaining, _SANDBOX_STOP_POLL_SECONDS)
+            if stop_check is not None
+            else remaining
+        )
+        try:
+            # Retrying communicate() after TimeoutExpired is documented-safe
+            # and loses no output; stdin is written only on the first call.
+            stdout, stderr = process.communicate(pending_input, timeout=wait)
+            break
+        except subprocess.TimeoutExpired:
+            pending_input = None
+            if stop_check is None:
+                # The wait covered the whole remaining budget: this is the
+                # wall-clock timeout.
+                _kill_and_reap(process)
+                return {
+                    "ok": False,
+                    "stage": "timeout",
+                    "error_type": "TimeoutExpired",
+                    "message": "sandbox execution exceeded the configured timeout",
+                }
+            if stop_check():
+                _kill_and_reap(process)
+                return {
+                    "ok": False,
+                    "stage": "stopped",
+                    "error_type": "Stopped",
+                    "message": "sandbox execution was stopped by the caller",
+                }
+    stdout = (stdout or "").strip()
+    if process.returncode != 0 or not stdout:
+        stderr_tail = (stderr or "").strip()[-500:]
         return {
             "ok": False,
             "stage": "crash",
             "error_type": "SandboxCrash",
-            "message": f"sandbox exited with code {completed.returncode}: {stderr_tail}",
+            "message": f"sandbox exited with code {process.returncode}: {stderr_tail}",
         }
     try:
         outcome = json.loads(stdout)
@@ -636,6 +706,7 @@ def _run_code_evaluators(
     actual: str,
     runtime_events: list[dict] | None,
     timeout: float | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> tuple[dict, dict]:
     """Run code-type evaluators serially (pure Python, no I/O).
 
@@ -647,12 +718,20 @@ def _run_code_evaluators(
     (seconds, per evaluator) defaults to ``_DEFAULT_CODE_TIMEOUT_SECONDS``;
     Management passes its deployment configuration through
     ``_score_with_evaluators(code_timeout_seconds=...)``.
+
+    ``stop_check`` lets the caller cancel a deleted evaluation mid-case:
+    remaining evaluators are recorded as skipped instead of executed, and
+    the sandbox child of the evaluator currently running is killed.
     """
     effective_timeout = _effective_timeout(timeout, _DEFAULT_CODE_TIMEOUT_SECONDS)
     scores: dict[str, float] = {}
     reasons: dict[str, str] = {}
     for eid, ev in code_evals.items():
         name = ev["name"]
+        if stop_check is not None and stop_check():
+            scores[name] = 0.0
+            reasons[name] = "Code evaluator skipped: evaluation was cancelled"
+            continue
         outcome = _run_evaluator_sandbox(
             {
                 "mode": "evaluate",
@@ -663,6 +742,7 @@ def _run_code_evaluators(
                 "runtime_events": runtime_events or [],
             },
             effective_timeout,
+            stop_check=stop_check,
         )
         if outcome.get("ok"):
             result = outcome.get("result") or {}
@@ -686,6 +766,8 @@ def _run_code_evaluators(
                     eid,
                     effective_timeout,
                 )
+            elif outcome.get("stage") == "stopped":
+                reasons[name] = "Code evaluator stopped: evaluation was cancelled"
             else:
                 reasons[name] = (
                     f"Code evaluator error: {outcome.get('message') or outcome.get('stage')}"
@@ -732,6 +814,7 @@ def _score_with_evaluators(
     submit_judge,
     call_judge,
     code_timeout_seconds: float | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> tuple:
     """Score one case and submit LLM judges separately from the scoring worker."""
     code_evals = {
@@ -742,8 +825,14 @@ def _score_with_evaluators(
     }
 
     scores, reasons = _run_code_evaluators(
-        code_evals, query, expected, actual, runtime_events, timeout=code_timeout_seconds
+        code_evals, query, expected, actual, runtime_events,
+        timeout=code_timeout_seconds, stop_check=stop_check,
     )
+
+    if stop_check is not None and stop_check():
+        # Cancelled evaluation: skip judge submission. Already-running judges
+        # finish on their own model timeouts; no new work starts.
+        return scores, reasons
 
     if not llm_evals:
         return scores, reasons

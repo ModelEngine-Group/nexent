@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from typing import Any
+from typing import Any, Callable
 
 from agentos.protocol import EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
@@ -316,8 +316,13 @@ def _execute_single_case(
     judge_system_prompt: str,
     context_window: int = 4096,
     history: list[dict[str, Any]] | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> tuple[float, str, list[dict] | None, str]:
     """Run a single evaluation case end-to-end and persist the result.
+
+    ``stop_check`` is polled by the scoring layer (sandbox children and
+    remaining evaluators) so a run deleted mid-case stops scoring early
+    instead of burning the per-evaluator timeouts.
 
     Pipeline
     --------
@@ -389,6 +394,7 @@ def _execute_single_case(
                 conversation_id=_evaluation_conversation_id(
                     run["agent_evaluation_id"], case_id
                 ),
+                stop_check=stop_check,
             )
         )
         if not str(answer_text or "").strip():
@@ -793,6 +799,14 @@ def execute_agent_evaluation_run(
         all_cases = _load_all_evaluation_cases(agent_evaluation_id, tenant_id)
         sessions = _group_cases_by_session(all_cases)
 
+        # Mid-case deletion signal: the per-case boundary check alone leaves
+        # the current sandbox child and the remaining evaluators running for
+        # a deleted evaluation; the scoring layer polls this and stops early.
+        def _evaluation_was_deleted() -> bool:
+            return not agent_evaluation_exists(
+                agent_evaluation_id=agent_evaluation_id, tenant_id=tenant_id
+            )
+
         scores: list[float] = []
         pass_count = 0
         fail_count = 0
@@ -846,6 +860,7 @@ def execute_agent_evaluation_run(
                         judge_system_prompt=judge_system_prompt,
                         context_window=context_window,
                         history=history if history else None,
+                        stop_check=_evaluation_was_deleted,
                     )
                         scores.append(case_score)
                         if case_failed:
@@ -926,8 +941,13 @@ async def _evaluate_query(
     expected: str = "",
     conversation_id: int | None = None,
     agent_result: EvaluationAgentResult | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> tuple[str, list[dict] | None, dict, dict]:
-    """Run agent + score with evaluators. Returns (answer, events, scores, reasons)."""
+    """Run agent + score with evaluators. Returns (answer, events, scores, reasons).
+
+    ``stop_check`` is forwarded to the scoring layer so a deleted evaluation
+    aborts sandbox evaluators early (see ``_execute_single_case``).
+    """
     if not evaluators:
         raise AppException(
             ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED,
@@ -973,6 +993,7 @@ async def _evaluate_query(
         context_window=context_window,
         conversation_history=history,
         user_id=user_id,
+        stop_check=stop_check,
     )
     return answer_text, events, score, reason
 
