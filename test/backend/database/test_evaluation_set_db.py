@@ -301,6 +301,34 @@ class TestCountEvaluationSets:
         n = evaluation_set_db.count_evaluation_sets(tenant_id="t1")
         assert n == 7
 
+    def test_uses_visibility_criteria_shared_with_list(self, session_factory, monkeypatch):
+        """Count must exclude hidden no-set virtual sets exactly like list."""
+        from management.db.evaluation import sets as evaluation_set_db
+
+        session, _ = session_factory
+        q = _wire_chain(session, count=7, all_rows=[])
+        monkeypatch.setattr(evaluation_set_db, "as_dict", lambda r: {})
+
+        evaluation_set_db.list_evaluation_sets(tenant_id="t1")
+        evaluation_set_db.count_evaluation_sets(tenant_id="t1")
+
+        assert q.filter.call_count == 2
+        list_args = q.filter.call_args_list[0].args
+        count_args = q.filter.call_args_list[1].args
+
+        def _render(args):
+            return [
+                str(a.compile(compile_kwargs={"literal_binds": True})) for a in args
+            ]
+
+        # tenant criterion + the same 3 hidden-set visibility criteria as list
+        assert len(count_args) == 4
+        assert _render(count_args) == _render(list_args)
+        criteria_sql = " ".join(_render(count_args))
+        assert "__no_set_virtual__" in criteria_sql
+        assert "[No-Set]" in criteria_sql
+        assert "运行时评测" in criteria_sql
+
 
 # ---------------------------------------------------------------------------
 # list / count cases with query filter

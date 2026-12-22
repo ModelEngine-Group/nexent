@@ -47,22 +47,32 @@ def update_evaluation_set_case_count(evaluation_set_id: int, case_count: int, up
         )
 
 
+def _visible_set_filters() -> tuple:
+    """Visibility criteria shared by the set list and the tenant quota count.
+
+    Hidden no-set virtual sets must stay out of both so the quota and the list
+    the user sees always agree:
+    - New virtual sets have source_filename='__no_set_virtual__'
+    - Old virtual sets (before the marker was added) have NULL source_filename
+      but their names start with '运行时评测' or '[No-Set]'
+    """
+    return (
+        or_(
+            EvaluationSet.source_filename != "__no_set_virtual__",
+            EvaluationSet.source_filename.is_(None),
+        ),
+        ~EvaluationSet.name.startswith("运行时评测"),
+        ~EvaluationSet.name.startswith("[No-Set]"),
+    )
+
+
 def list_evaluation_sets(tenant_id: str, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     with get_db_session() as session:
         q = (
             session.query(EvaluationSet)
             .filter(
                 EvaluationSet.tenant_id == tenant_id,
-                # Hide virtual sets created by no-set evaluation mode.
-                # - New virtual sets have source_filename='__no_set_virtual__'
-                # - Old virtual sets (before the marker was added) have NULL source_filename
-                #   but their names start with '运行时评测' or '[No-Set]'
-                or_(
-                    EvaluationSet.source_filename != "__no_set_virtual__",
-                    EvaluationSet.source_filename.is_(None),
-                ),
-                ~EvaluationSet.name.startswith("运行时评测"),
-                ~EvaluationSet.name.startswith("[No-Set]"),
+                *_visible_set_filters(),
             )
             .order_by(EvaluationSet.update_time.desc())
             .offset(offset)
@@ -87,11 +97,17 @@ def get_evaluation_set(evaluation_set_id: int, tenant_id: str) -> dict[str, Any]
 
 
 def count_evaluation_sets(tenant_id: str) -> int:
+    """Count user-visible evaluation sets used by the tenant quota check.
+
+    Applies the same visibility criteria as ``list_evaluation_sets`` so hidden
+    no-set virtual sets never consume the ``MAX_EVALUATION_SETS`` quota.
+    """
     with get_db_session() as session:
         return (
             session.query(EvaluationSet)
             .filter(
                 EvaluationSet.tenant_id == tenant_id,
+                *_visible_set_filters(),
             )
             .count()
         )

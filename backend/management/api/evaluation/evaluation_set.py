@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from contracts.evaluation import BatchDeleteRequest, GenerateCasesRequest, UpdateCaseRequest
-from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, MAX_EVALUATION_SETS, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
+from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
 from contracts.errors.exceptions import AppException, UnauthorizedError
 import io
 import logging
@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
-from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, MAX_EVALUATION_SETS, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
+from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
 from contracts.errors.exceptions import AppException, UnauthorizedError
 from management.services.evaluation.sets import (
     _generate_cases_async,
@@ -23,7 +23,6 @@ from management.services.evaluation.sets import (
     add_evaluation_set_case_impl,
     batch_delete_evaluation_set_cases_impl,
     count_active_runs_using_set,
-    count_evaluation_sets_impl,
     create_empty_evaluation_set,
     create_evaluation_set_from_cases,
     delete_evaluation_set_case_impl,
@@ -106,7 +105,8 @@ async def create_evaluation_set_api(
     """Create an empty evaluation set.
 
     Cases are added later via the upload endpoint, the generate-cases-async
-    endpoint, or the per-case add/update endpoints.
+    endpoint, or the per-case add/update endpoints.  The tenant-level set
+    quota is enforced inside the service layer.
     """
     try:
         if not name or len(name.strip()) < SET_NAME_MIN_LEN or len(name.strip()) > SET_NAME_MAX_LEN:
@@ -115,12 +115,6 @@ async def create_evaluation_set_api(
                 f"Evaluation set name must be {SET_NAME_MIN_LEN}-{SET_NAME_MAX_LEN} characters",
             )
         user_id, tenant_id = get_current_user_id(authorization)
-        existing = count_evaluation_sets_impl(tenant_id=tenant_id)
-        if existing >= MAX_EVALUATION_SETS:
-            raise AppException(
-                ErrorCode.COMMON_RATE_LIMIT_EXCEEDED,
-                f"Evaluation set limit reached: {MAX_EVALUATION_SETS}",
-            )
         meta = create_empty_evaluation_set(
             tenant_id=tenant_id,
             name=name.strip(),
@@ -424,6 +418,9 @@ def _resolve_target_set(
     Returns ``(set_id, is_new)``.
     """
     if payload.target_set_id:
+        # Ownership gate: reject IDs that belong to another tenant before any
+        # generation work is scheduled against them.
+        get_evaluation_set_impl(payload.target_set_id, tenant_id)
         set_id = payload.target_set_id
         n = count_active_runs_using_set(set_id, tenant_id)
         if n > 0:
