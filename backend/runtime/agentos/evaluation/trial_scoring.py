@@ -5,6 +5,7 @@ import asyncio
 from functools import partial
 
 from agentos.protocol import ChatOptions, EvaluationAgentResult
+from contracts.constants.environment import EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
@@ -65,6 +66,10 @@ def _score_trial(
             actor.tenant_id, trial.query, "", result.answer, trial.judge_model_id,
             runtime_events=result.events, user_id=actor.user_id, submit_judge=_submit_judge,
             call_judge=partial(_call_one_llm_evaluator, invoke_chat_prompt=_invoke_judge),
+            # Keep the trial's sandbox timeout in sync with the deployment
+            # configuration instead of the SDK default — formal runs already
+            # pass this through Management's scoring shim.
+            code_timeout_seconds=EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS,
         )
     else:
         names = [evaluator["name"] for evaluator in evaluators.values() if evaluator.get("name")]
