@@ -7,8 +7,8 @@ from unittest.mock import Mock
 import pytest
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal
-from runtime.sandbox_owner import SandboxOwnerFacts, SandboxOwnerObserver
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal
+from runtime.sandbox.owner import SandboxOwnerFacts, SandboxOwnerObserver
 
 
 @pytest.fixture
@@ -75,7 +75,7 @@ def test_epoch_change_alone_does_not_prove_process_death(facts, mocker, ticks, s
     store, owner, process = facts
     api = Mock()
     observer = SandboxOwnerObserver(lambda: nullcontext(api), replace(owner, epoch='epoch-new'), process)
-    lookup = mocker.patch('runtime.sandbox_owner.process_start_ticks')
+    lookup = mocker.patch('runtime.sandbox.owner.process_start_ticks')
     if isinstance(ticks, Exception):
         lookup.side_effect = ticks
     else:
@@ -221,7 +221,7 @@ def test_missing_owner_fact_cannot_authorize_mutation_and_mismatch_cannot_be_rea
 
 @pytest.mark.parametrize('condition', ['recorded_stopped', 'boot_changed', 'unreadable_proc'])
 def test_process_observation_requires_direct_evidence_or_retains_unknown(facts, monkeypatch, condition):
-    import runtime.sandbox_owner as module
+    import runtime.sandbox.owner as module
     store, owner, process = facts
     current = dict(process)
     if condition == 'recorded_stopped':
@@ -235,7 +235,7 @@ def test_process_observation_requires_direct_evidence_or_retains_unknown(facts, 
 
 
 def test_proc_identity_handles_parentheses_and_rejects_invalid_pid(monkeypatch):
-    import runtime.sandbox_owner as module
+    import runtime.sandbox.owner as module
     path = Mock()
     path.read_text.side_effect = ['123 (runtime (worker)) ' + ' '.join(['S'] + ['0'] * 18 + ['42']), 'boot\n']
     monkeypatch.setattr(module, 'Path', Mock(return_value=path))

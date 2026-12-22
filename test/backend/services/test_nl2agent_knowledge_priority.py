@@ -2,16 +2,17 @@
 
 """Knowledge resource recommendations use scores and the authorized resource catalog."""
 
+from tools.nl2agent.resources.ranking import _score_resource_requirement
 from unittest.mock import AsyncMock
 
 import pytest
-from infrastructure import nl2agent_resource_ranking as ranking
+from tools.nl2agent.resources import ranking
 
-from contracts.nl2agent_resources import VerificationCheck
-from management.services.agent import nl2agent as legacy
-from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from contracts.nl2agent.resources import VerificationCheck
+from management.services.agent.nl2agent import drafts as legacy
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 def tool(ref, name, description="opaque"):
@@ -64,7 +65,7 @@ def test_equal_scores_use_stable_reference_order(setup_policy):
 
 
 def test_native_bonus_is_small_and_uses_resource_identity(setup_policy, monkeypatch):
-    from management.services.agent.nl2agent_tools import ResourceRequirement
+    from contracts.nl2agent.resource_tools import ResourceRequirement
 
     requirement = ResourceRequirement(requirement_id="r", query="retrieve documents")
     monkeypatch.setattr(ranking, "_resource_similarity",
@@ -72,11 +73,11 @@ def test_native_bonus_is_small_and_uses_resource_identity(setup_policy, monkeypa
     monkeypatch.setattr(ranking, "_resource_name_similarity", lambda query, value: .2)
     native = tool("tool:2", "knowledge_base_search", "retrieve documents")
     alternative = {**native, "name": "other", "names": ["other"]}
-    native_score = legacy._score_resource_requirement(requirement, native)
-    other_score = legacy._score_resource_requirement(requirement, alternative)
+    native_score = _score_resource_requirement(requirement, native)
+    other_score = _score_resource_requirement(requirement, alternative)
     assert native_score - other_score == pytest.approx(.02)
     native["descriptions"] = ["opaque"]
-    assert legacy._score_resource_requirement(requirement, native) < other_score
+    assert _score_resource_requirement(requirement, native) < other_score
 
 
 @pytest.mark.asyncio

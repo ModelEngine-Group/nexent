@@ -12,21 +12,21 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
-from contracts.review import ReviewListItem, ReviewListResponse, ReviewPagination
-from contracts.roles import has_any_role, roles_from_record
+from contracts.system.review import ReviewListItem, ReviewListResponse, ReviewPagination
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
-from management.db.agent.models import AgentInfo
-from management.db.identity.models import UserTenant
-from management.db.identity.role_permission import check_role_permission
-from management.db.mcp.models import McpRecord
-from management.db.repository_reviews import REVIEW_MODELS, get_review, list_reviews
-from management.db.repository_transactions import (
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.account_record import UserTenant
+from infrastructure.rdb.role_permissions import check_role_permission
+from infrastructure.rdb.mcp_execution_records import McpRecord
+from management.db.repository.reviews import REVIEW_MODELS, get_review, list_reviews
+from management.db.repository.transactions import (
     lock_repository_source,
     repository_unit_of_work,
 )
-from management.db.resource_review_model import ResourceReview
+from infrastructure.rdb.resource_review_model import ResourceReview
 from management.db.skill.catalog import retire_inactive_skill_listings
-from management.db.skill.models import SkillInfo
+from infrastructure.rdb.skill_execution_records import SkillInfo
 from management.services.repository.review_notifications import (
     create_repository_pending_review_notification,
     create_repository_review_notification,
@@ -352,9 +352,9 @@ async def submit_repository_review(user_id, tenant_id, role, request):
         raise ValueError("Only Agent submissions require version_no")
     source_id = int(request.source_resource_id)
     fields["content"] = request.submit_description
-    from contracts.agent import AgentRepositoryListingCreateRequest
-    from contracts.skill import SkillRepositoryListingCreateRequest
-    from contracts.tool import CommunityPublishRequest
+    from contracts.agent.requests import AgentRepositoryListingCreateRequest
+    from contracts.agent.skill import SkillRepositoryListingCreateRequest
+    from contracts.agent.tool import CommunityPublishRequest
 
     if request.resource_type == "agent":
         fields = AgentRepositoryListingCreateRequest.model_validate(fields).model_dump(
@@ -379,7 +379,7 @@ async def submit_repository_review(user_id, tenant_id, role, request):
             source_id, tenant_id, user_id, request.version_no, card_fields=fields
         )
     if request.resource_type == "skill":
-        from management.services.skill.skill_repository import (
+        from management.services.skill.repository import (
             create_skill_repository_listing_impl,
         )
 
@@ -593,7 +593,7 @@ def get_legacy_repository_review(
     resource_type, repository_id, user_id, tenant_id, role
 ):
     """Resolve only a unique visible application for an old repository identity."""
-    from management.db.repository_reviews import scope_conditions
+    from management.db.repository.reviews import scope_conditions
 
     require_repository_access(role)
     with get_db_session() as session:
@@ -612,8 +612,8 @@ def get_legacy_repository_review(
 
 def attach_latest_reviews(items, resource_type, source_key, user_id, tenant_id):
     """Batch project application status separately from current repository state."""
-    from management.db.identity.user_tenant import get_user_tenant_by_user_id
-    from management.db.repository_reviews import scope_conditions
+    from infrastructure.rdb.membership import get_user_tenant_by_user_id
+    from management.db.repository.reviews import scope_conditions
 
     source_ids = [
         int(item[source_key]) for item in items if item.get(source_key) is not None

@@ -8,10 +8,10 @@ from typing import Any
 from sqlalchemy import case, func, select, text, update
 
 from contracts.errors.exceptions import ConversationNotFoundError
-from contracts.conversation import conversation_time_as_utc
+from contracts.conversation.messages import conversation_time_as_utc
 from infrastructure.rdb.client import get_db_session
 from management.db.models import ConversationRecord
-from management.db.conversation.classification import is_standalone_nl2agent_history, is_workbench_history
+from infrastructure.rdb.conversation_classification import is_standalone_nl2agent_history, is_workbench_history
 
 
 def _owned_conversations(user_id: str):

@@ -75,7 +75,7 @@ def _run(script_args=()):
 
 
 def _gate_rows(document):
-    return [r for r in document["routes"] if "northbound_gates" in r.get("source", "")]
+    return [r for r in document["routes"] if r.get("source", "").startswith(("management.api.northbound.gates.", "ops.api.northbound_gates."))]
 
 
 def test_committed_snapshot_matches_declarations():
@@ -128,9 +128,45 @@ def test_legacy_northbound_rows_preserved():
     legacy = [
         r
         for r in document["routes"]
-        if r["path"].startswith("/nb/") and "northbound_gates" not in r.get("source", "")
+        if r["path"].startswith("/nb/") and not r.get("source", "").startswith(("management.api.northbound.gates.", "ops.api.northbound_gates."))
     ]
     assert len(legacy) >= 30, f"legacy northbound rows were lost: {len(legacy)}"
+
+
+def test_snapshot_loads_in_gateway_registry():
+    """The generated snapshot must pass the Gateway's fail-fast loader."""
+    sys.path.insert(0, str(REPO_ROOT / "backend"))
+    sys.path.insert(0, str(REPO_ROOT))
+    from gateway.exposure.registry import ExposureRegistry
+
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    registry = ExposureRegistry(document)
+    match = registry.match("DELETE", "/nb/v1/conversations/123")
+    assert match is not None and match.target == "management"
+    dark = registry.match("POST", "/nb/v1/automations/7/pause")
+    assert dark is None, "dark capability must not match"
+    multi_segment = registry.match("GET", "/nb/v1/file/download/reports/2026/x.pdf")
+    assert multi_segment is not None, "multi-segment object names must route"
+
+
+def test_emergency_exclusion_removes_capability(monkeypatch):
+    """GATEWAY_NB_EXCLUDED_CAPABILITIES drops rows at load time."""
+    sys.path.insert(0, str(REPO_ROOT / "backend"))
+    sys.path.insert(0, str(REPO_ROOT))
+    import gateway.utils.configuration as configuration
+    import gateway.exposure.registry as registry_module
+
+    settings = configuration.load_settings(
+        {**dict(GATEWAY_AUTH_ENABLED="true"), "GATEWAY_NB_EXCLUDED_CAPABILITIES": "conversations.delete"}
+    )
+    monkeypatch.setattr(configuration, "load_settings", lambda: settings)
+    registry_module.default_registry.cache_clear()
+    try:
+        registry = registry_module.default_registry()
+        assert registry.match("DELETE", "/nb/v1/conversations/123") is None
+        assert registry.match("POST", "/nb/v1/conversations/batch-delete") is not None
+    finally:
+        registry_module.default_registry.cache_clear()
 
 
 def test_emergency_exclusion_warns_on_unknown_id(monkeypatch, caplog):
@@ -139,7 +175,7 @@ def test_emergency_exclusion_warns_on_unknown_id(monkeypatch, caplog):
     sys.path.insert(0, str(REPO_ROOT))
     import logging
 
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
     import gateway.exposure.registry as registry_module
 
     settings = configuration.load_settings(
@@ -156,6 +192,34 @@ def test_emergency_exclusion_warns_on_unknown_id(monkeypatch, caplog):
         registry_module.default_registry.cache_clear()
 
 
+def test_emergency_exclusion_by_raw_path_does_not_warn_unknown(monkeypatch, caplog):
+    """Regression: gate rows may be excluded by raw path without a false warning.
+
+    The known-identifier set must include raw paths as well as capability ids,
+    otherwise a successful path-based exclusion is reported as unknown.
+    """
+    sys.path.insert(0, str(REPO_ROOT / "backend"))
+    sys.path.insert(0, str(REPO_ROOT))
+    import logging
+
+    import gateway.utils.configuration as configuration
+    import gateway.exposure.registry as registry_module
+
+    settings = configuration.load_settings(
+        {**dict(GATEWAY_AUTH_ENABLED="true"),
+         "GATEWAY_NB_EXCLUDED_CAPABILITIES": "/nb/v1/conversations/{conversation_id}"}
+    )
+    monkeypatch.setattr(configuration, "load_settings", lambda: settings)
+    registry_module.default_registry.cache_clear()
+    try:
+        with caplog.at_level(logging.WARNING):
+            registry = registry_module.default_registry()
+        assert registry.match("DELETE", "/nb/v1/conversations/123") is None
+        assert not any("matched nothing" in record.message for record in caplog.records)
+    finally:
+        registry_module.default_registry.cache_clear()
+
+
 @pytest.mark.asyncio
 async def test_gateway_app_honors_injected_exclusion_settings():
     """create_gateway_app must apply the injected settings, not only process env."""
@@ -164,7 +228,7 @@ async def test_gateway_app_honors_injected_exclusion_settings():
     import httpx
 
     from gateway.application import create_gateway_app
-    from gateway.configuration import GatewaySettings
+    from gateway.utils.configuration import GatewaySettings
 
     seen = []
 

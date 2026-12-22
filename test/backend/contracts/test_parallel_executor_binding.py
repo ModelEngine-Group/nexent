@@ -4,7 +4,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.agentos import ParallelExecutorBinding
+from agentos.protocol import ParallelExecutorBinding
 
 
 @pytest.mark.parametrize("value", [1, 120, 120.0, 0.125, 37.5])

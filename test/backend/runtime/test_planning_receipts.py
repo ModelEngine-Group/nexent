@@ -9,7 +9,7 @@ import pytest
 
 from infrastructure.planning_tool_context import PLAN_RECEIPT_KEY, bind_planning_context
 from runtime.agentos.planning import PlanningRun
-from tool_collection.mcp.plan_tools import create_plan
+from tools.mcp.nl2agent.plan_tools import create_plan
 
 STEPS = [{"id": "a", "title": "Input", "description": "Verify input"},
          {"id": "b", "title": "Report", "description": "Verify report"}]
@@ -40,7 +40,7 @@ def test_mcp_requires_host_context_and_model_schema_has_no_identity_fields():
 
 @pytest.mark.asyncio
 async def test_mcp_registration_uses_the_same_backend_operations():
-    from tool_collection.mcp.plan_mcp_service import plan_mcp_service
+    from tools.mcp.nl2agent.plan_mcp_service import plan_mcp_service
     registered = await plan_mcp_service.get_tools()
     assert set(registered) == {"create_plan", "update_plan"}
     assert all(tool.meta == {"nexent_internal": True} for tool in registered.values())
@@ -113,7 +113,7 @@ def test_event_failure_invalidates_recovery_and_retires_run(run):
 
 @pytest.mark.asyncio
 async def test_registered_mcp_tool_preserves_metadata_and_exact_operation(run):
-    from tool_collection.mcp.plan_mcp_service import plan_mcp_service
+    from tools.mcp.nl2agent.plan_mcp_service import plan_mcp_service
     context, _, events = run
     registered = await plan_mcp_service.get_tools()
     with bind_planning_context(context):
@@ -178,7 +178,7 @@ def test_pending_review_receipt_blocks_registration_before_delivery(run):
 
 
 def test_pending_revision_receipt_blocks_further_plan_mutation(run):
-    from tool_collection.mcp.plan_tools import update_plan
+    from tools.mcp.nl2agent.plan_tools import update_plan
     context, redis, events = run
     context.invoke("create_plan", title="Run", steps=STEPS, require_confirmation=False)
     before = context.current_plan.model_dump()

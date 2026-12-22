@@ -23,9 +23,9 @@ from nexent.core.agents.orchestration.entry import agent_run
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from management.services.configuration.user.memory import get_memory_switch
-from infrastructure.model_adapter import restore_model_snapshot
+from nexent.core.model_service.adapters.factory import restore_model_snapshot
 from smolagents import Tool
-from management.services.permission.identity.session import generate_session_jwt
+from permission.authentication.session import generate_session_jwt
 
 NATIVE, TEXT, TENANT = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 RESULT = {}

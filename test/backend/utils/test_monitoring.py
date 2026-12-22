@@ -54,7 +54,7 @@ with pytest.MonkeyPatch.context() as platform:
     if os.name == "nt":
         # These tests exercise telemetry configuration without writing trajectory files.
         platform.setitem(sys.modules, "fcntl", types.ModuleType("fcntl"))
-    from infrastructure.trace.bootstrap import monitoring_manager
+    from web.server.monitoring.bootstrap import monitoring_manager
 
 
 class TestMonitoringUtilsModule:
@@ -137,7 +137,7 @@ class TestMonitoringUtilsModule:
 
     def test_module_attributes(self):
         """Test that the module has correct attributes."""
-        from infrastructure.trace import bootstrap as monitoring_module
+        from web.server.monitoring import bootstrap as monitoring_module
 
         assert hasattr(monitoring_module, 'monitoring_manager')
         assert hasattr(monitoring_module, '__all__')
@@ -145,8 +145,8 @@ class TestMonitoringUtilsModule:
 
     def test_singleton_behavior(self):
         """Test that monitoring manager maintains singleton behavior."""
-        from infrastructure.trace.bootstrap import monitoring_manager as manager1
-        from infrastructure.trace.bootstrap import monitoring_manager as manager2
+        from web.server.monitoring.bootstrap import monitoring_manager as manager1
+        from web.server.monitoring.bootstrap import monitoring_manager as manager2
 
         assert manager1 is manager2
 
@@ -178,7 +178,7 @@ class TestMonitoringUtilsModule:
     def test_module_uses_backend_constants_when_top_level_import_is_unavailable(self, monkeypatch):
         """The module should support imports from the backend package namespace."""
         import importlib
-        from infrastructure.trace import bootstrap as monitoring_module
+        from web.server.monitoring import bootstrap as monitoring_module
 
         backend_consts = types.ModuleType("backend.contracts.constants.environment")
         for name, value in {

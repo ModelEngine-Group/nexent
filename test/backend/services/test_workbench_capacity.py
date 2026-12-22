@@ -7,11 +7,11 @@ from concurrent.futures import Future
 
 import pytest
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.local_execution_registry import LocalExecutionRegistry
+from agentos.identity import ServicePrincipal
+from tools.local.registry import LocalExecutionRegistry
 from nexent.core.concurrency import ThreadCapacityExceeded
-from runtime.agentos import prepared_run
-from runtime.executions import AgentRunConcurrencyExceededError
+from runtime.agentos.prepared import run as prepared_run
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from ..app.test_agentos_prepared_run import ACTOR, payload, runtime
 
 

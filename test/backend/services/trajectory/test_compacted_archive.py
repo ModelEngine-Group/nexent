@@ -9,8 +9,8 @@ from datetime import timedelta
 
 import pytest
 
-from infrastructure.trace.trajectory_reader import PREVIEW_BYTES, TrajectoryReadBudgetExceeded
-from infrastructure.trace.trajectory_store import CaptureIdentity
+from nexent.monitor.trajectory.reader import PREVIEW_BYTES, TrajectoryReadBudgetExceeded
+from nexent.monitor.trajectory.store import CaptureIdentity
 from ops.services.trajectory.exchange import export_conversation, import_archive
 from ops.services.trajectory.primitives import QueryError
 from test.backend.services.trajectory.test_exchange import repack
@@ -85,7 +85,7 @@ def test_preview_and_content_restore_compacted_bytes(compacted, slot):
     ],
 )
 def test_missing_compacted_body_rechecks_capture_state(compacted, mocker, change, code, status):
-    from infrastructure.trace.trajectory_bodies import body_strings
+    from nexent.monitor.trajectory.bodies import body_strings
 
     service, run_id, _, block = compacted
     body = _model_body(service, run_id, "input")
@@ -100,7 +100,7 @@ def test_missing_compacted_body_rechecks_capture_state(compacted, mocker, change
                 (store.root / PREFIX).rename(store.root.parent / "removed-conversation")
         return body_strings(*args, **kwargs)
 
-    mocker.patch("ops.services.trajectory.service.body_strings", side_effect=read_after_storage_change)
+    mocker.patch("ops.services.trajectory.inspection.body_strings", side_effect=read_after_storage_change)
     with pytest.raises(QueryError) as error:
         service.content(ACTOR, OWNER.conversation_id, body["content_id"])
     assert (error.value.code, error.value.status) == (code, status)

@@ -8,7 +8,6 @@
 
 ```
 test/backend/
-├── adapters/              # 适配器测试（如 jiuwen_sdk_adapter）
 ├── agents/                # 智能体核心测试
 │   ├── test_agent_run_manager.py
 │   ├── test_create_agent_info.py
@@ -49,7 +48,6 @@ test/backend/
 │   └── ...
 ├── utils/                 # 工具函数测试
 │   ├── test_langchain_utils.py
-│   ├── test_llm_utils.py
 │   └── test_prompt_template_utils.py
 └── test_*.py              # 根级集成类测试（LLM 集成、运行时服务等）
 ```

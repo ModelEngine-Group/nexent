@@ -54,6 +54,42 @@ def mock_requester_context():
         yield
 
 
+class TestGetUsersEndpoint:
+    """Test get_users_endpoint (POST /users/list)"""
+
+    def test_get_users_success_with_pagination(self):
+        """Test successful user list retrieval with pagination"""
+        with patch('management.api.identity.user.get_users_for_requester') as mock_get_users:
+            mock_get_users.return_value = {
+                "users": [
+                    {"id": "user1", "username": "user1@example.com", "role": "USER", "tenant_id": "tenant1"},
+                    {"id": "user2", "username": "user2@example.com", "role": "ADMIN", "tenant_id": "tenant1"}
+                ],
+                "total": 2,
+                "page": 1,
+                "page_size": 20,
+                "total_pages": 1
+            }
+
+            response = client.post(
+                "/users/list",
+                json={"tenant_id": "tenant1", "page": 1, "page_size": 20, "sort_by": "created_at", "sort_order": "desc"}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Users retrieved successfully"
+            assert len(data["data"]) == 2
+            assert data["total"] == 2
+            assert data["pagination"]["total"] == 2
+            assert data["pagination"]["page"] == 1
+            assert data["pagination"]["page_size"] == 20
+            assert data["pagination"]["total_pages"] == 1
+            mock_get_users.assert_called_once_with(
+                "tenant1", 1, 20, "created_at", "desc",
+                requester_tenant_id="tenant1", requester_role="ADMIN",
+            )
+
 
 class TestUserResourceLimit:
     """Test structured quota errors at the user management HTTP boundary."""
@@ -79,6 +115,34 @@ class TestUserResourceLimit:
             assert response.json()["code"] == "120104"
             assert response.json()["details"]["resource"] == "administrators"
 
+    def test_get_users_success_without_pagination(self):
+        """Test successful user list retrieval without pagination (returns all data)"""
+        with patch('management.api.identity.user.get_users_for_requester') as mock_get_users:
+            mock_get_users.return_value = {
+                "users": [
+                    {"id": "user1", "username": "user1@example.com", "role": "USER", "tenant_id": "tenant1"},
+                    {"id": "user2", "username": "user2@example.com", "role": "ADMIN", "tenant_id": "tenant1"},
+                    {"id": "user3", "username": "user3@example.com", "role": "USER", "tenant_id": "tenant1"}
+                ],
+                "total": 3
+            }
+
+            response = client.post(
+                "/users/list",
+                json={"tenant_id": "tenant1"}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Users retrieved successfully"
+            assert len(data["data"]) == 3
+            assert data["total"] == 3
+            assert "pagination" not in data
+            mock_get_users.assert_called_once_with(
+                "tenant1", None, None, "created_at", "desc",
+                requester_tenant_id="tenant1", requester_role="ADMIN",
+            )
+
     def test_get_users_success_with_only_page(self):
         """Test user list retrieval with only page parameter (no pagination info in response)"""
         with patch('management.api.identity.user.get_users_for_requester') as mock_get_users:
@@ -98,6 +162,103 @@ class TestUserResourceLimit:
             data = response.json()
             assert data["message"] == "Users retrieved successfully"
             assert "pagination" not in data
+
+    def test_get_users_success_with_only_page_size(self):
+        """Test user list retrieval with only page_size parameter (no pagination info in response)"""
+        with patch('management.api.identity.user.get_users_for_requester') as mock_get_users:
+            mock_get_users.return_value = {
+                "users": [
+                    {"id": "user1", "username": "user1@example.com", "role": "USER", "tenant_id": "tenant1"}
+                ],
+                "total": 1
+            }
+
+            response = client.post(
+                "/users/list",
+                json={"tenant_id": "tenant1", "page_size": 20}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Users retrieved successfully"
+            assert "pagination" not in data
+
+    def test_get_users_success_with_asc_sort(self):
+        """Test successful user list retrieval with ascending sort order"""
+        with patch('management.api.identity.user.get_users_for_requester') as mock_get_users:
+            mock_get_users.return_value = {
+                "users": [
+                    {"id": "user1", "username": "user1@example.com", "role": "USER", "tenant_id": "tenant1"}
+                ],
+                "total": 1,
+                "page": 1,
+                "page_size": 20,
+                "total_pages": 1
+            }
+
+            response = client.post(
+                "/users/list",
+                json={"tenant_id": "tenant1", "page": 1, "page_size": 20, "sort_by": "created_at", "sort_order": "asc"}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Users retrieved successfully"
+            mock_get_users.assert_called_once_with(
+                "tenant1", 1, 20, "created_at", "asc",
+                requester_tenant_id="tenant1", requester_role="ADMIN",
+            )
+
+    def test_get_users_empty_list(self):
+        """Test user list retrieval with no users"""
+        with patch('management.api.identity.user.get_users_for_requester') as mock_get_users:
+            mock_get_users.return_value = {
+                "users": [],
+                "total": 0,
+                "page": 1,
+                "page_size": 20,
+                "total_pages": 0
+            }
+
+            response = client.post(
+                "/users/list",
+                json={"tenant_id": "tenant1", "page": 1, "page_size": 20}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["message"] == "Users retrieved successfully"
+            assert len(data["data"]) == 0
+            assert data["pagination"]["total"] == 0
+
+    def test_get_users_with_custom_pagination(self):
+        """Test user list retrieval with custom pagination (multiple pages)"""
+        with patch('management.api.identity.user.get_users_for_requester') as mock_get_users:
+            mock_get_users.return_value = {
+                "users": [
+                    {"id": "user1", "username": "user1@example.com", "role": "USER", "tenant_id": "tenant1"}
+                ],
+                "total": 25,
+                "page": 2,
+                "page_size": 10,
+                "total_pages": 3
+            }
+
+            response = client.post(
+                "/users/list",
+                json={"tenant_id": "tenant1", "page": 2, "page_size": 10}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            data = response.json()
+            assert data["pagination"]["page"] == 2
+            assert data["pagination"]["page_size"] == 10
+            assert data["pagination"]["total"] == 25
+            assert data["pagination"]["total_pages"] == 3
+            mock_get_users.assert_called_once_with(
+                "tenant1", 2, 10, "created_at", "desc",
+                requester_tenant_id="tenant1", requester_role="ADMIN",
+            )
 
     def test_get_users_with_missing_total_pages(self):
         """Test user list retrieval when total_pages is missing (should calculate it)"""
@@ -246,14 +407,39 @@ class TestUpdateUserEndpoint:
         assert response.status_code == HTTPStatus.FORBIDDEN
 
 
+    def test_update_user_success_records_audit_entry(self, caplog):
+        """Test successful user update records a security audit entry with the changed fields"""
+        with patch('management.api.identity.user.get_current_user_context') as mock_get_user, \
+             patch('management.api.identity.user.update_user_for_requester') as mock_update_user:
+
+            mock_get_user.return_value = ("admin-1", "tenant-1", "ADMIN")
+            mock_update_user.return_value = {"user_id": "user-9", "role": "ADMIN"}
+
+            with caplog.at_level(logging.INFO, logger="audit.security"):
+                response = client.put(
+                    "/users/user-9",
+                    headers={"Authorization": "Bearer token"},
+                    json={"role": "ADMIN"},
+                )
+
+        assert response.status_code == HTTPStatus.OK
+        messages = [record.getMessage() for record in caplog.records if record.name == "audit.security"]
+        assert len(messages) == 1
+        assert "event=user_update" in messages[0]
+        assert "result=success" in messages[0]
+        assert "user_id=admin-1" in messages[0]
+        assert "tenant_id=tenant-1" in messages[0]
+        assert 'details={"target_user_id":"user-9","changes":{"role":"ADMIN"}}' in messages[0]
+
+
 class TestDeleteUserEndpoint:
     """Test delete_user_endpoint (DELETE /users/{user_id})"""
 
     def test_delete_user_success(self):
         """Test successful user deletion with complete cleanup"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user_id, \
-             patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_tenant, \
-             patch('management.api.identity.user.delete_managed_users') as mock_cleanup:
+             patch('management.services.identity.managed_deletion.get_user_tenant_by_user_id') as mock_get_tenant, \
+             patch('management.services.identity.managed_deletion.delete_managed_users') as mock_cleanup:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
             mock_get_tenant.side_effect = [
@@ -277,7 +463,7 @@ class TestDeleteUserEndpoint:
     def test_delete_user_validation_error(self):
         """Test user deletion with user not found"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user_id, \
-             patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_tenant:
+             patch('management.services.identity.managed_deletion.get_user_tenant_by_user_id') as mock_get_tenant:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
             mock_get_tenant.return_value = None  # User not found
@@ -294,8 +480,8 @@ class TestDeleteUserEndpoint:
     def test_delete_user_unexpected_error(self):
         """Test user deletion with unexpected error"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user_id, \
-             patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_tenant, \
-             patch('management.api.identity.user.delete_managed_users') as mock_cleanup:
+             patch('management.services.identity.managed_deletion.get_user_tenant_by_user_id') as mock_get_tenant, \
+             patch('management.services.identity.managed_deletion.delete_managed_users') as mock_cleanup:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
             mock_get_tenant.side_effect = [
@@ -318,8 +504,8 @@ class TestDeleteUserEndpoint:
     def test_delete_user_success_records_audit_entry(self, caplog):
         """Test successful user deletion records a security audit entry with the target user/tenant"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_user_tenant, \
-             patch('management.api.identity.user.delete_managed_users') as mock_delete:
+             patch('management.services.identity.managed_deletion.get_user_tenant_by_user_id') as mock_get_user_tenant, \
+             patch('management.services.identity.managed_deletion.delete_managed_users') as mock_delete:
 
             mock_get_user.return_value = ("admin-1", "operator-tenant")
             mock_get_user_tenant.side_effect = [
@@ -387,6 +573,34 @@ class TestDataValidation:
 
             # Pydantic validation catches invalid role pattern and returns 422
             assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    def test_update_user_empty_update_data(self):
+        """Test update user with empty update data"""
+        with patch('management.api.identity.user.get_current_user_context') as mock_get_user_id, \
+             patch('management.api.identity.user.update_user_for_requester') as mock_update_user:
+
+            mock_get_user_id.return_value = ("updater123", "tenant1", "ADMIN")
+            mock_update_user.return_value = {
+                "id": "user1",
+                "username": "user1@example.com",
+                "role": "USER"
+            }
+
+            response = client.put(
+                "/users/user1",
+                json={},  # Empty update data
+                headers={"Authorization": "Bearer token123"}
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            mock_update_user.assert_called_once_with(
+                "user1",
+                {},
+                updated_by="updater123",
+                requester_tenant_id="tenant1",
+                requester_role="ADMIN",
+            )
+
 
 class TestUserAppCoverageGaps:
     def test_update_user_unauthorized(self):

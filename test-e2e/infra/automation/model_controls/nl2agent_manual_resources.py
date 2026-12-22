@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Exercise an uncovered requirement against persisted Skill and MCP resources."""
 
+from tools.nl2agent.resources import flow as nl2agent_resource_flow
 import io
 import os
 from contextlib import ExitStack
@@ -16,23 +17,24 @@ from fastmcp import FastMCP
 from redis import Redis
 from sqlalchemy import create_engine, inspect
 
-from contracts.nl2agent_resources import RequirementDiscoveryInput, ResourceCardAction, VerificationCheck
-from infrastructure import nl2agent_semantic_retrieval as semantic
+from contracts.nl2agent.resources import RequirementDiscoveryInput, ResourceCardAction, VerificationCheck
+from tools.nl2agent.resources import semantic_retrieval as semantic
 from infrastructure.redis import nl2agent_retrieval_progress as progress, nl2agent_state as state_service
 from infrastructure.system_configuration import runtime as configuration
-from management.api.agent import creator
+from management.api.agent.creator import routes as creator
 from management.api.mcp import remote_mcp
 from management.api.skill import skill as skill_api
-from management.api.tool import tool_config
-from management.services.agent import nl2agent
-from management.services.configuration import resource_denylist
-from management.services.skill import service as skills, shared_tool
+from management.api.tool import configuration as tool_config
+from management.services.agent.nl2agent import drafts as nl2agent
+from permission.resources import denylist as resource_denylist
+from management.services.skill import service as skills
+from management.services.skill import shared_tool
 from management.services.tool import configuration as tools, discovery as tool_discovery
 from model_controls.database import database_fixture
 from model_controls.runtime import serve_fixture
 from nexent.skills.skill_manager import SkillManager
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent import resource_flow as flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from shared.factories.redis_target import deployed_redis_urls
 from shared.postgres import postgres_url
 
@@ -129,7 +131,7 @@ async def assert_resume(scope, client, kind, monkeypatch, resources):
     assert type(resource_id) is int and resource_id > 0
 
     stored = await state_service.read_resource_state(scope)
-    assert flow.coverage_rows(stored)[0]["coverage_status"] == "uncovered"
+    assert nl2agent_resource_flow.coverage_rows(stored)[0]["coverage_status"] == "uncovered"
     with pytest.raises(ResourceStateError, match="invalid_resource_action"):
         await flow.apply_card_action(scope, gap["subtype"], "refresh_user_confirmed_coverage", card_action(gap))
     with monkeypatch.context() as checks:

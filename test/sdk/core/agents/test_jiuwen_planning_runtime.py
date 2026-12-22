@@ -11,7 +11,7 @@ import pytest
 
 from runtime.agentos.planning import PlanningRun
 from nexent.core.agents.contracts.config import AgentConfig
-from tool_collection.mcp.plan_policy import build_plan, plan_form
+from tools.mcp.nl2agent.plan_policy import build_plan, plan_form
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.jiuwen.clarification import ClarificationRequested, JiuwenClarification
 from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel

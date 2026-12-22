@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 # isort: split
-from contracts.trajectory import CleanupScheduleRequest
+from contracts.system.trajectory import CleanupScheduleRequest
 from ops.services.trajectory import cleanup_schedule as schedule
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.primitives import QueryError

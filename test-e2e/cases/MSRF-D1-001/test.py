@@ -64,7 +64,7 @@ def test_msrf_d1_001():
     for folder in (MANAGEMENT, RUNTIME):
         for path in folder.rglob("*.py"):
             assert len(path.read_text(encoding="utf-8-sig").splitlines()) <= 1500, path
-    assert len((ROOT / "backend/contracts/model.py").read_text(encoding="utf-8").splitlines()) <= 1500
+    assert len((ROOT / "backend/contracts/model/requests.py").read_text(encoding="utf-8").splitlines()) <= 1500
 
     for folder in ("backend", "sdk", "test", "test-e2e"):
         for path in _python_sources(folder):
@@ -120,7 +120,7 @@ def test_msrf_d1_001():
         visit(name, set(), set())
 
     name_modules = {
-        "contracts.model_names": ROOT / "backend/contracts/model_names.py",
+        "contracts.model.names": ROOT / "backend/contracts/model/names.py",
         "nexent.core.model_service.compatibility.model_names":
             ROOT / "sdk/nexent/core/model_service/compatibility/model_names.py",
     }

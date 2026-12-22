@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from infrastructure.rdb import client
-from management import maintenance
+from deploy.sql.tools import recover_runtime_offline as maintenance
 
 
 @pytest.fixture
@@ -203,10 +203,11 @@ def test_maintenance_cli_fails_closed_when_kubernetes_returns_invalid_json(
 
 
 def test_maintenance_module_requires_explicit_namespace_and_release(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "argv", ["maintenance"])
+    monkeypatch.delitem(sys.modules, "deploy.sql.tools.recover_runtime_offline")
+    monkeypatch.setattr(sys, "argv", ["offline_recovery"])
 
     with pytest.raises(SystemExit) as error:
-        runpy.run_path(maintenance.__file__, run_name="__main__")
+        runpy.run_module("deploy.sql.tools.recover_runtime_offline", run_name="__main__")
 
     assert error.value.code == 2
     assert "the following arguments are required: --namespace, --release" in capsys.readouterr().err

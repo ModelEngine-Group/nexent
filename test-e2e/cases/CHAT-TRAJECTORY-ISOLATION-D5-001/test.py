@@ -18,14 +18,14 @@ from sqlalchemy import text
 
 # isort: split
 from contracts.constants import environment
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from management.db.agent.models import AgentInfo
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from infrastructure.rdb.agent_record import AgentInfo
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory, trajectory_directory
+from ops.api.trajectory import routes as trajectory, directory as trajectory_directory
 from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 from shared.factories.scratch_database import isolated_product_database
 from shared.http import assert_status
 
@@ -36,7 +36,7 @@ from infrastructure.rdb.conversation_record import (
     ConversationRecord,
 )
 from infrastructure.rdb.trajectory.capture import CaptureCatalog
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
 
 pytestmark = [
     pytest.mark.case_id("CHAT-TRAJECTORY-ISOLATION-D5-001"),
@@ -309,7 +309,7 @@ def test_pg_cleanup_continuation_rechecks_actor_tenant_and_fixed_cutoff(pg_scope
     _, foreign = add_run(scope, scope.identity_b, age_days=8)
     preserved = {path: path.read_bytes() for path in (newer, foreign)}
     expected_bytes = sum(path.stat().st_size for path in old_paths)
-    caplog.set_level("INFO", logger="infrastructure.trace.trajectory_audit")
+    caplog.set_level("INFO", logger="nexent.monitor.trajectory.audit")
 
     actor = scope.superuser
     cleanup = {"before_days": 7, "tenant_id": scope.identity_a.tenant_id}

@@ -7,8 +7,8 @@ from urllib.parse import urlencode
 import httpx
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from gateway.origin import DEFAULT_PORT, HttpOrigin
-from gateway.routing import filtered_headers
+from gateway.utils.origin import DEFAULT_PORT, HttpOrigin
+from gateway.proxy.routing import filtered_headers
 from gateway.security.browser_session import OAUTH_PENDING, REFRESH, valid_cookie_token
 
 AUTH_PATHS = frozenset("/api/user/" + name for name in (

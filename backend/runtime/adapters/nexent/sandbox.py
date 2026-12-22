@@ -9,7 +9,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from contracts.constants import environment
-from infrastructure.sandbox_deployment import default_sandbox_policy
+from runtime.sandbox.deployment import default_sandbox_policy
 from nexent.core.agents.sandbox.config import SandboxConfig
 
 if TYPE_CHECKING:
@@ -121,7 +121,7 @@ def get_runtime_sandbox_options() -> dict[str, Any]:
         raise ValueError("Kubernetes sandbox requires Kubernetes deployment identity")
 
     from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
-    from runtime.identity import PROCESS_EPOCH
+    from runtime.execution.identity import PROCESS_EPOCH
 
     owner = SandboxOwner(
         settings.NEXENT_RUNTIME_DEPLOYMENT_ID, settings.NEXENT_RUNTIME_POD_NAMESPACE,

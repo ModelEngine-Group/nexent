@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from contracts.conversation import BranchConversationRequest, decode_history_cursor, encode_history_cursor
+from contracts.conversation.messages import BranchConversationRequest, decode_history_cursor, encode_history_cursor
 from contracts.errors.exceptions import AutomationNotFoundError, ConversationNotFoundError, UnauthorizedError
 from management.api.automation import agent_automation as automation_api
-from management.api.conversation import conversation_management as api
+from management.api.conversation import management as api
 from management.db.conversation.repository import _select_branch_turn_rows
 from management.services.automation import service as automation
 from management.services.conversation import service as conversation
@@ -44,8 +44,8 @@ async def test_history_cursor_dispatch_and_legacy_contract(mocker):
 @pytest.mark.parametrize("message_id", [None, 553])
 def test_result_loads_only_the_linked_reply(mocker, message_id):
     run = {"task_id": 5, "conversation_id": 7, "assistant_message_id": message_id}
-    get_run = mocker.patch.object(automation.agent_automation_db, "get_run", return_value=run)
-    mocker.patch.object(automation.agent_automation_db, "get_task", return_value={"conversation_id": 7})
+    get_run = mocker.patch.object(automation.automation_execution, "get_run", return_value=run)
+    mocker.patch.object(automation.automation_execution, "get_task", return_value={"conversation_id": 7})
     message = {"role": "assistant", "message_id": message_id, "message": "Saved answer"}
     read = mocker.patch.object(automation, "get_conversation_history_service", return_value=[{"message": [message]}])
 
@@ -61,10 +61,10 @@ def test_result_loads_only_the_linked_reply(mocker, message_id):
 
 
 def test_result_rejects_a_run_outside_the_bound_conversation(mocker):
-    mocker.patch.object(automation.agent_automation_db, "get_run", return_value={
+    mocker.patch.object(automation.automation_execution, "get_run", return_value={
         "task_id": 5, "conversation_id": 7, "assistant_message_id": 553,
     })
-    mocker.patch.object(automation.agent_automation_db, "get_task", return_value={"conversation_id": 999})
+    mocker.patch.object(automation.automation_execution, "get_task", return_value={"conversation_id": 999})
     read = mocker.patch.object(automation, "get_conversation_history_service")
 
     with pytest.raises(AutomationNotFoundError):
@@ -263,8 +263,8 @@ def test_run_result_route_uses_verified_owner_and_maps_not_found(mocker):
 
 
 def test_run_result_rejects_missing_run_before_looking_up_its_task(mocker):
-    mocker.patch.object(automation.agent_automation_db, "get_run", return_value=None)
-    task = mocker.patch.object(automation.agent_automation_db, "get_task")
+    mocker.patch.object(automation.automation_execution, "get_run", return_value=None)
+    task = mocker.patch.object(automation.automation_execution, "get_task")
 
     with pytest.raises(AutomationNotFoundError):
         automation.agent_automation_facade.get_run_result(9, "tenant", "owner")
@@ -273,10 +273,10 @@ def test_run_result_rejects_missing_run_before_looking_up_its_task(mocker):
 
 @pytest.mark.parametrize("history", [[], [{"message": []}]])
 def test_run_result_is_empty_when_linked_reply_is_unavailable(mocker, history):
-    mocker.patch.object(automation.agent_automation_db, "get_run", return_value={
+    mocker.patch.object(automation.automation_execution, "get_run", return_value={
         "task_id": 5, "conversation_id": 7, "assistant_message_id": 553,
     })
-    mocker.patch.object(automation.agent_automation_db, "get_task", return_value={"conversation_id": 7})
+    mocker.patch.object(automation.automation_execution, "get_task", return_value={"conversation_id": 7})
     read = mocker.patch.object(automation, "get_conversation_history_service", return_value=history)
 
     assert automation.agent_automation_facade.get_run_result(9, "tenant", "owner") is None

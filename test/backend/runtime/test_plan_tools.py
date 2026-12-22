@@ -10,9 +10,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tool_collection.mcp.plan_policy import advance_plan, build_plan, parse_plan_call, plan_form
+from tools.mcp.nl2agent.plan_policy import advance_plan, build_plan, parse_plan_call, plan_form
 from nexent.core.agents.cores.smolagents.output_protocol import RuntimeFinalAnswer
-from tool_collection.mcp.plan_tools import CreatePlanTool, PlanStatus, UpdatePlanTool
+from tools.mcp.nl2agent.plan_tools import CreatePlanTool, PlanStatus, UpdatePlanTool
 
 
 @pytest.fixture

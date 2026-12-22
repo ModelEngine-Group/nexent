@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import automation_proposal_store
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,7 @@ from contracts.errors.exceptions import (
     AutomationNotFoundError,
 )
 from management.services.automation import confirmation
-from management.services.automation.proposal import AutomationToolRuntimeContext
+from tools.automation.proposal_tool import AutomationToolRuntimeContext
 
 
 def _proposal(proposal_id=7, status="PENDING", *, expired=False, task_id=None):
@@ -36,7 +37,7 @@ def owned_confirmation(mocker):
 
     mocker.patch.object(confirmation, "run_blocking", side_effect=run_inline)
     mocker.patch.object(confirmation, "previous_automation_invitation", return_value=7)
-    lookup = mocker.patch.object(confirmation.repository, "list_confirmation_proposals", return_value=[])
+    lookup = mocker.patch.object(automation_proposal_store, "list_confirmation_proposals", return_value=[])
     confirm = mocker.patch.object(confirmation.agent_automation_facade, "confirm_proposal", return_value={"task_id": 71})
     return context, lookup, confirm
 
@@ -230,7 +231,7 @@ async def test_unexpected_automation_error_returns_retryable_feedback(owned_conf
     (None, None, {"model_id": 16}, 16),
 ])
 def test_confirmation_model_selection_respects_tenant_and_model_type(mocker, requested, selected, default, expected):
-    from management.services.automation import intent
+    from management.services.automation.intent import service as intent
     from management.services.configuration.tenant.settings import tenant_config_manager
 
     lookup = mocker.patch.object(intent, "get_model_by_model_id", return_value=selected)

@@ -2,7 +2,7 @@
 """Cancelled executions retain a readable identity and a distinct list status."""
 
 import pytest
-from contracts.trajectory import RecordsQuery
+from contracts.system.trajectory import RecordsQuery
 from ops.db.trajectory.queries import ExecutionCatalog
 from ops.services.trajectory.collection import _run_matches
 from ops.services.trajectory.projection import execution_values

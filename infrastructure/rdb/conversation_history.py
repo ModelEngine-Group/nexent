@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from contracts.constants.constants import HISTORY_SUMMARY_UNIT_TYPE
-from contracts.conversation import (
+from contracts.conversation.messages import (
     HistoryItem,
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     format_annotations_for_llm,

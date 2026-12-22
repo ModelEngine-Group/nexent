@@ -5,7 +5,7 @@
 from unittest.mock import MagicMock, mock_open
 
 import pytest
-from contracts.model import CapacitySuggestionMatchKind
+from contracts.model.requests import CapacitySuggestionMatchKind
 from management.services.model import capacity
 
 

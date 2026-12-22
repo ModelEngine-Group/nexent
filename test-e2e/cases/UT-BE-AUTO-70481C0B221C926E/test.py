@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import pytest
 
-from management.services.configuration.tenant.settings import (
+from infrastructure.rdb.agent_context_policy import (
     CONTEXT_COMPACTION_TRIGGER_RATIO_KEY,
     LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY,
-    TenantConfigManager,
 )
+from management.services.configuration.tenant.settings import TenantConfigManager
 from nexent.core.models.capacity_budget import (
     CapacityReservePolicy,
     InvalidReservePolicy,

@@ -12,8 +12,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings, load_settings
-from gateway.identity.protocol import IDENTITY_HEADER, verify_identity
+from gateway.utils.configuration import GatewaySettings, load_settings
+from permission.identity.protocol import IDENTITY_HEADER, verify_identity
 from gateway.security.browser_session import ACCESS, EXPIRY, OAUTH_PENDING, REFRESH, SCOPE, SIGNED_OUT, BrowserSession
 
 KEY = "browser-gateway-contract-test-key-32-characters"

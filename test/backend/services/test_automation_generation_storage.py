@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.conversation import MessageRequest
+from contracts.conversation.messages import MessageRequest
 from infrastructure.redis import run_state
 from management.services.automation import conversation
 

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from nexent.core.agents.sandbox.execution import SandboxEnvironmentLease
-from runtime.sandbox_journal import (
+from runtime.sandbox.journal import (
     DockerTaskReferences,
     SandboxCoordinationUnknown,
     SandboxRunJournal,
