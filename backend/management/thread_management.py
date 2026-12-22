@@ -67,6 +67,19 @@ config_thread_manager = ThreadManager(
             cancel_grace_seconds=5,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
+        # One update_time heartbeat per concurrent evaluation run (the
+        # "evaluation" lane caps runs at 6), plus slack for slots still
+        # winding down.  Keeping heartbeats off "background-service" means
+        # log-stream/maintenance work and evaluation heartbeats cannot
+        # starve each other.
+        "evaluation-heartbeat": LanePolicy(
+            name="evaluation-heartbeat",
+            max_workers=8,
+            max_queue_size=0,
+            queue_timeout_seconds=0,
+            cancel_grace_seconds=2,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
         "memory-read": LanePolicy(
             name="memory-read", max_workers=16, max_queue_size=0, queue_timeout_seconds=0,
             cancel_grace_seconds=2, shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,

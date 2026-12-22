@@ -3117,6 +3117,7 @@ class TestHeartbeatSeams:
         spec = manager.register_service.call_args.args[0]
         assert spec.task_name == "evaluation-heartbeat-9"
         assert spec.owner == "management.services.evaluation.execution"
+        assert spec.lane == "evaluation-heartbeat"
         assert spec.daemon is True
         assert manager.register_service.call_args.args[1:] == (
             execution_module._heartbeat_loop, 9, "t1",
@@ -3130,3 +3131,28 @@ class TestHeartbeatSeams:
             wait_timeout=5,
             mark_stuck_on_timeout=False,
         )
+
+    def test_start_heartbeat_degrades_when_lane_full(self, service_module, monkeypatch, caplog):
+        import logging
+
+        import management.thread_management as thread_management
+        from nexent.core.concurrency import ThreadCapacityExceeded
+
+        manager = MagicMock()
+        manager.register_service.side_effect = ThreadCapacityExceeded(
+            "evaluation-heartbeat", 8, 0
+        )
+        monkeypatch.setattr(thread_management, "config_thread_manager", manager)
+
+        _bind_real_heartbeat_seams(service_module, monkeypatch)
+
+        # A full heartbeat lane must degrade to "run without heartbeat",
+        # never fail the evaluation run itself.
+        with caplog.at_level(logging.WARNING):
+            assert service_module._start_heartbeat(9, "t1") is None
+        assert "continues without a heartbeat" in caplog.text
+        manager.start_service.assert_not_called()
+
+        # Stopping a never-started heartbeat is a no-op, not an error.
+        service_module._stop_heartbeat(None)
+        manager.cancel.assert_not_called()

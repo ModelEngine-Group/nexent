@@ -663,7 +663,7 @@ def _group_cases_by_session(all_cases: list[dict]) -> dict[str, list[dict]]:
     return sessions
 
 
-def _start_heartbeat(agent_evaluation_id: int, tenant_id: str) -> str:
+def _start_heartbeat(agent_evaluation_id: int, tenant_id: str) -> str | None:
     """Register and start one managed heartbeat service thread for a run.
 
     Thread creation must go through the ThreadManager (the
@@ -672,26 +672,49 @@ def _start_heartbeat(agent_evaluation_id: int, tenant_id: str) -> str:
     ``register_service`` always builds the managed task spec with
     ``pass_cancel_event=True``, so the manager injects its cancel event as
     the loop's first argument; ``cancel()`` sets it, stopping the loop.
+
+    The heartbeat only keeps ``update_time`` fresh so the maintenance reaper
+    does not fail an active run; it is auxiliary, never load-bearing.  When
+    the heartbeat lane is full, degrade to running without it (warning
+    logged) instead of failing the evaluation; a run without heartbeat may
+    then be reaped as stale once a single case outlives ``reap_stale_runs``.
     """
     from management.thread_management import config_thread_manager
-    from nexent.core.concurrency import ManagedThreadSpec
+    from nexent.core.concurrency import ManagedThreadSpec, ThreadCapacityExceeded
 
-    execution = config_thread_manager.register_service(
-        ManagedThreadSpec(
-            task_name=f"evaluation-heartbeat-{agent_evaluation_id}",
-            owner="management.services.evaluation.execution",
-            daemon=True,
-        ),
-        _heartbeat_loop,
-        agent_evaluation_id,
-        tenant_id,
-    )
+    try:
+        execution = config_thread_manager.register_service(
+            ManagedThreadSpec(
+                task_name=f"evaluation-heartbeat-{agent_evaluation_id}",
+                owner="management.services.evaluation.execution",
+                lane="evaluation-heartbeat",
+                daemon=True,
+            ),
+            _heartbeat_loop,
+            agent_evaluation_id,
+            tenant_id,
+        )
+    except ThreadCapacityExceeded as exc:
+        logger.warning(
+            "Evaluation heartbeat lane is full; run %s continues without a "
+            "heartbeat and may be reaped as stale if a single case "
+            "outlives the reaper window: %r",
+            agent_evaluation_id,
+            exc,
+        )
+        return None
     config_thread_manager.start_service(execution.execution_id)
     return execution.execution_id
 
 
-def _stop_heartbeat(execution_id: str) -> None:
-    """Stop one managed heartbeat thread without blocking the executor."""
+def _stop_heartbeat(execution_id: str | None) -> None:
+    """Stop one managed heartbeat thread without blocking the executor.
+
+    ``None`` means the heartbeat never started (its lane was full), so
+    there is nothing to stop.
+    """
+    if execution_id is None:
+        return
     from management.thread_management import config_thread_manager
 
     config_thread_manager.cancel(
