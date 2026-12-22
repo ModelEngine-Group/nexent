@@ -141,21 +141,6 @@
   color: var(--color-error-active);
 }
 
-.roleTags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.roleTags .roleTag {
-  margin-inline-end: 0;
-  padding-inline: 10px;
-  border-radius: var(--radius-lg);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 24px;
-}
-
 .rowActions {
   display: flex;
   flex-wrap: wrap;

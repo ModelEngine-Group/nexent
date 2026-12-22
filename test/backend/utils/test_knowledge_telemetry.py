@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import sys
 import types
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -168,8 +170,15 @@ def test_set_span_attributes_only_updates_recording_span(monkeypatch):
     span.set_attributes.assert_called_once_with({"task.id": "task-1", "file.extension": ".txt"})
 
 
-@pytest.mark.parametrize("limit_unavailable", [False, True], ids=["unlimited", "unreadable"])
-def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch, limit_unavailable):
+@pytest.mark.parametrize(
+    "memory_limit",
+    [
+        pytest.param("max", id="unlimited"),
+        pytest.param("invalid", id="invalid-limit"),
+        pytest.param(None, id="missing-limit-file"),
+    ],
+)
+def test_resource_snapshot_preserves_process_host_and_cgroup_usage_without_a_limit(monkeypatch, memory_limit):
     child = MagicMock()
     child.is_running.return_value = True
     child.memory_info.return_value = types.SimpleNamespace(rss=knowledge_telemetry.BYTES_PER_MB)
@@ -183,24 +192,18 @@ def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch,
         virtual_memory=lambda: types.SimpleNamespace(percent=42.1234, available=3 * knowledge_telemetry.BYTES_PER_MB),
         cpu_percent=lambda interval: 24.5678,
     )
-    real_import = __import__
-
-    def fake_import(name, *args, **kwargs):
-        if name == "psutil":
-            return psutil
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.__import__", fake_import)
-    monkeypatch.setattr("builtins.open", MagicMock(side_effect=[
-        MagicMock(__enter__=lambda self: self, __exit__=lambda *args: None, read=lambda: str(4 * knowledge_telemetry.BYTES_PER_MB)),
-        OSError("memory limit unavailable") if limit_unavailable else
-        MagicMock(__enter__=lambda self: self, __exit__=lambda *args: None, read=lambda: "max"),
-    ]))
+    monkeypatch.setitem(sys.modules, "psutil", psutil)
+    used_memory = StringIO(str(4 * knowledge_telemetry.BYTES_PER_MB))
+    limit_file = StringIO(memory_limit) if memory_limit is not None else FileNotFoundError()
+    monkeypatch.setattr(
+        knowledge_telemetry, "open", MagicMock(side_effect=[used_memory, limit_file]), raising=False,
+    )
 
     snapshot = knowledge_telemetry._resource_snapshot()
 
     assert snapshot["process.rss_memory_mb"] == 2.0
     assert snapshot["process_tree.rss_memory_mb"] == 3.0
+    assert snapshot["host.available_memory_mb"] == 3.0
     assert snapshot["container.used_memory_mb"] == 4.0
     assert "container.memory_limit_mb" not in snapshot
 
