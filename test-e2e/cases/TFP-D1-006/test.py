@@ -11,6 +11,7 @@ import threading
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from shared.tool_fastpath import FinalEnvelopeModel, OrdinaryExecutor
@@ -21,6 +22,7 @@ from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope
 from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
+from nexent.core.agents.sandbox_contracts import SandboxBackendUnavailableError
 from nexent.core.utils.observer import MessageObserver
 
 
@@ -32,27 +34,29 @@ def test_tfp_d1_006(monkeypatch, tmp_path, activate_child):
     import nexent.core.agents.cores.smolagents.agent as factory_module
     import nexent.core.agents.sandbox.execution as sandbox_module
 
-    group = object()
     builds = []
     raw_executors = []
     releases = []
     preparations = []
-    script_runners = []
+    owner = SimpleNamespace(container=SimpleNamespace(id="session"), cleanup=Mock())
+    group = sandbox_module._SessionDockerContainerGroup(owner)
+    lease = SimpleNamespace(connection=owner, close=Mock())
+    pool = Mock()
+    pool.acquire_environment.return_value = lease
+    runner = Mock(execution_backend="docker", return_value="skill result")
+    make_runner = Mock(return_value=runner)
 
     def build(**kwargs):
         builds.append(kwargs)
+        group.acquire()
         raw = OrdinaryExecutor(group=group)
-        raw.container = SimpleNamespace(id=f"container-{len(builds)}")
+        raw.container = owner.container
         raw_executors.append(raw)
         return raw
 
-    class ScriptRunner:
-        def __init__(self, *args, **kwargs):
-            self.cleanup_calls = 0
-            script_runners.append(self)
-
-        def cleanup(self):
-            self.cleanup_calls += 1
+    def release(executor, *args, **kwargs):
+        releases.append(executor)
+        executor._nexent_session_container_group.release()
 
     class FixtureCore:
         def __init__(self, **kwargs):
@@ -61,8 +65,9 @@ def test_tfp_d1_006(monkeypatch, tmp_path, activate_child):
             self.state = {}
 
     monkeypatch.setattr(sandbox_module, "build_python_executor", build)
-    monkeypatch.setattr(sandbox_module, "SandboxSkillScriptRunner", ScriptRunner)
-    monkeypatch.setattr(sandbox_module, "cleanup_executor", lambda ex, *args, **kwargs: releases.append(ex))
+    monkeypatch.setattr(sandbox_module.SandboxPoolManager, "get_instance", lambda: pool)
+    monkeypatch.setattr(sandbox_module, "SandboxSkillScriptRunner", make_runner)
+    monkeypatch.setattr(sandbox_module, "cleanup_executor", release)
     monkeypatch.setattr(factory_module, "CoreAgent", FixtureCore)
     runtime = NexentAgent(
         observer=MessageObserver(), model_config_list=[], stop_event=threading.Event(),
@@ -88,21 +93,21 @@ def test_tfp_d1_006(monkeypatch, tmp_path, activate_child):
     )
     root = runtime.create_single_agent(root_config)
     script_tool = root.tools[0]
-    assert script_tool.execution_backend is None
+    assert callable(script_tool.execution_backend)
     runtime.agent = root
     wrappers = list(runtime._tool_fastpath_executors)
     assert len(wrappers) == 1
     child_definition = root.managed_agents[0]
     assert child_definition._inner.state == {}
     assert builds == []
-    assert script_runners == []
+    make_runner.assert_not_called()
     assert preparations == []
     for wrapper in wrappers:
         wrapper.send_tools({"final_answer": FinalAnswerTool()})
         wrapper("print(1)")
     assert builds == []
     root.python_executor("import math")
-    assert script_tool.execution_backend is script_runners[0]
+    make_runner.assert_not_called()
     invocation = child_definition._invocation_factory() if activate_child else nullcontext(None)
     with invocation as child:
         if activate_child:
@@ -112,28 +117,40 @@ def test_tfp_d1_006(monkeypatch, tmp_path, activate_child):
             child_wrapper.send_tools({"final_answer": FinalAnswerTool()})
             child_wrapper("print(1)")
             assert len(builds) == 1
-            assert len(script_runners) == 1
+            make_runner.assert_not_called()
             child_wrapper("import math")
         count = 2 if activate_child else 1
         assert len(builds) == count
-        assert builds[0]["session_container_group"] is None
+        assert isinstance(builds[0]["session"], sandbox_module.SandboxSession)
         if activate_child:
-            assert builds[1]["session_container_group"] is group
+            assert builds[1]["session"] is builds[0]["session"]
         assert preparations == ["pull", "push", "initialize"] * count
         assert [raw.calls for raw in raw_executors] == [["[0, None]", "import math"]] * count
     assert len(releases) == (1 if activate_child else 0)
-    assert all(runner.cleanup_calls == 0 for runner in script_runners)
+    pool.acquire_environment.assert_not_called()
+    make_runner.assert_not_called()
+    for _ in range(2):
+        assert script_tool.execution_backend(script_path="fixture.py") == "skill result"
+    pool.acquire_environment.assert_called_once()
+    assert pool.acquire_environment.call_args.kwargs["session"] is builds[0]["session"]
+    make_runner.assert_called_once()
+    assert make_runner.call_args.kwargs["environment_lease"] is lease
+    assert runner.call_count == 2
+    owner.cleanup.assert_not_called()
     runtime._close_subagent_invocations()
     runtime._cleanup_sandbox()
     runtime._cleanup_sandbox()
     assert len(builds) == count
     assert len(releases) == count
     assert len({id(raw) for raw in releases}) == count
-    assert all(runner.cleanup_calls == 1 for runner in script_runners)
+    runner.cleanup.assert_called_once()
+    lease.close.assert_called_once()
+    owner.cleanup.assert_called_once()
     assert runtime._sandbox_executors == []
     assert runtime._tool_fastpath_executors == []
 
     runtime.tool_fastpath_enabled = False
+    group = sandbox_module._SessionDockerContainerGroup(owner)
     eager = runtime.create_single_agent(child_config)
     assert eager.executor is raw_executors[-1]
     assert len(builds) == count + 1
@@ -147,7 +164,7 @@ def test_tfp_d1_006(monkeypatch, tmp_path, activate_child):
     (SandboxLevel.LOCAL, "local"), (SandboxLevel.WASM, "wasm"), (SandboxLevel.DOCKER, "local"),
 ])
 def test_tfp_d1_006_backends(monkeypatch, level, backend):
-    """TFP-D1-006: only Docker is deferred and its local fallback stays sticky."""
+    """TFP-D1-006: protected Docker execution rejects a local backend before warm-up."""
     import nexent.core.agents.cores.smolagents.agent as factory_module
     import nexent.core.agents.sandbox.execution as sandbox_module
 
@@ -177,10 +194,17 @@ def test_tfp_d1_006_backends(monkeypatch, level, backend):
     assert isinstance(executor, DeferredToolExecutor) == (level == SandboxLevel.DOCKER)
     assert len(builds) == (0 if level == SandboxLevel.DOCKER else 1)
     executor.send_tools({"final_answer": FinalAnswerTool()})
-    executor("import math")
+    if level == SandboxLevel.DOCKER:
+        with pytest.raises(SandboxBackendUnavailableError, match="configured isolated backend"):
+            executor("import math")
+        assert executor.remote is None
+        assert raw.calls == []
+        assert releases == [raw]
+    else:
+        executor("import math")
+        assert executor._nexent_backend == backend
+        assert executor('final_answer("answer")').is_final_answer
     assert len(builds) == 1
-    assert executor._nexent_backend == backend
-    assert executor('final_answer("answer")').is_final_answer
     runtime._cleanup_sandbox()
     runtime._cleanup_sandbox()
     assert releases == [raw]
@@ -243,6 +267,7 @@ def test_tfp_d1_006_run_defaults(monkeypatch, with_mcp, setting):
         monkeypatch.setattr(runtime, "create_model", lambda _: FinalEnvelopeModel())
 
         def execute(**kwargs):
+            assert isinstance(runtime.agent.python_executor, DeferredToolExecutor) is enabled
             outputs.append(runtime.agent.run("fixture", max_steps=1))
 
         monkeypatch.setattr(runtime, "agent_run_with_observer", execute)
@@ -271,7 +296,7 @@ def test_tfp_d1_006_run_defaults(monkeypatch, with_mcp, setting):
         assert len(runtimes) == 1
         runtime = runtimes[0]
         assert runtime.tool_fastpath_enabled is enabled
-        assert isinstance(runtime.agent.python_executor, DeferredToolExecutor) is enabled
+        assert runtime.agent.python_executor is None
         assert len(outputs) == 1
         assert runtime.agent.memory.steps[-1].is_final_answer is True
         assert str(outputs[0]) == "answer"
