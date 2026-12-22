@@ -46,6 +46,8 @@ case "$*" in
   "compose "*" config --quiet")
     if [ -n "$COMPOSE_CLI" ]; then exec "$COMPOSE_CLI" "$@"; fi ;;
   "compose version") echo "Docker Compose version v2.40.0" ;;
+  "ps -aq "*com.docker.compose.service=nexent-sql-migrate*) echo legacy-sql-id ;;
+  "inspect "*legacy-sql-id) echo exited:0 ;;
   "ps -a --format "*) echo "nexent-config nexent" ;;
   "inspect --format "*State.Status*) echo "running:healthy" ;;
   "inspect --format "*Mounts*) echo "$ROOT_DIR/postgresql/data" ;;
@@ -88,6 +90,10 @@ esac
     )
     trace = log.read_text()
     assert (result.returncode != 0) == bool(fault), result.stdout + result.stderr
+    assert trace.index("rm legacy-sql-id") < trace.index("run --rm --no-deps")
+    assert trace.count("NEXENT_SQL_STARTUP_MODE=migrate") == (0 if fault == "account" else 1)
+    assert trace.count("NEXENT_SQL_SKIP_IF_CURRENT=true") == (0 if fault == "account" else 1)
+    assert "run-sql-migrations.sh --migrate" not in trace
     backup, = archive.glob("upgrade-*/docker-*")
     assert (backup / "data/skills/retained").read_text() == "original"
     assert (backup / "data/postgresql/data/backup_label").read_text() == "physical"

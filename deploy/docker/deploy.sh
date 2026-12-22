@@ -997,32 +997,6 @@ prepare_project_config_dir() {
   echo "   📁 Directory $target_dir has been created and permissions set to 775."
 }
 
-sql_files_checksum() {
-  local payload=""
-  local file rel checksum
-
-  if [ ! -d "$SQL_DIR" ]; then
-    echo "Error: SQL directory not found: $SQL_DIR" >&2
-    return 1
-  fi
-
-  while IFS= read -r file; do
-    [ -n "$file" ] || continue
-    rel="${file#"$SQL_DIR/"}"
-    checksum="$(deployment_sha256_file "$file")"
-    payload="${payload}${rel}:${checksum}"$'\n'
-  done < <(find "$SQL_DIR" -type f -name '*.sql' -print | sort -V)
-
-  deployment_sha256_string "$payload"
-}
-
-update_sql_files_checksum() {
-  NEXENT_SQL_FILES_CHECKSUM="$(sql_files_checksum)"
-  export NEXENT_SQL_FILES_CHECKSUM
-  update_env_var "NEXENT_SQL_FILES_CHECKSUM" "$NEXENT_SQL_FILES_CHECKSUM"
-  echo "   SQL files checksum: $NEXENT_SQL_FILES_CHECKSUM"
-}
-
 prepare_agent_workspace() {
   local workspace="$ROOT_DIR/agent-workspace"
   mkdir -p -- "$workspace" || return 1
@@ -1033,7 +1007,7 @@ prepare_agent_workspace() {
 
 prepare_directory_and_data() {
   # Initialize the sql script permission
-  chmod 644 "$SQL_DIR/init.sql"
+  chmod 644 "$SQL_DIR/init.sql" || return 1
 
   echo "🔧 Creating directory with permission..."
   create_dir_with_permission "$ROOT_DIR/elasticsearch" 775
@@ -1078,6 +1052,30 @@ refresh_official_skills() {
     [ -z "${NEXENT_UPGRADE_DIR:-}" ] || return 1
     echo "   ⚠️ official-skills-zip directory not found, skipping skills copy"
   fi
+}
+
+cleanup_legacy_sql_migrations() {
+  local ids id state
+  # The old Compose service is now an orphan. Never remove unrelated services or volumes.
+  ids="$(docker ps -aq --no-trunc \
+    --filter label=com.docker.compose.project=nexent \
+    --filter label=com.docker.compose.service=nexent-sql-migrate)" || return 1
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    state="$(docker inspect --type container --format '{{.State.Status}}:{{.State.ExitCode}}' "$id")" || return 1
+    case "$state" in
+      exited:0)
+        deployment_run_logged docker rm "$id" || return 1
+        ;;
+      exited:*)
+        deployment_warn "Keeping failed SQL migration container ($state). Check docker logs $id."
+        ;;
+      *)
+        deployment_error "Previous SQL migration container $id is not finished ($state). Check it before retrying."
+        return 1
+        ;;
+    esac
+  done <<< "$ids"
 }
 
 retire_legacy_northbound_container() {
@@ -1192,7 +1190,7 @@ stop_legacy_workbench_writers() {
 }
 
 publish_shared_workbench() {
-  # This one-shot bootstrap applies SQL before either Python command runs.
+  # The bootstrap is the only application SQL writer. A current schema still needs Workbench setup.
   case " $DEPLOYMENT_SELECTED_DOCKER_SERVICES " in
     *" nexent-config "*) ;;
     *) return 0 ;;
@@ -1205,7 +1203,7 @@ publish_shared_workbench() {
     deployment_run_logged ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" \
     run --rm --no-deps --workdir /opt/backend -T \
     --env NEXENT_SQL_STARTUP_MODE=migrate \
-    --env NEXENT_SQL_SKIP_IF_CURRENT=false \
+    --env NEXENT_SQL_SKIP_IF_CURRENT=true \
     --entrypoint /opt/nexent/scripts/start-backend.sh nexent-config \
     sh -c 'python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
     deployment_error "Shared Workbench initialization or publication failed."
@@ -1885,6 +1883,10 @@ main_deploy() {
     exit 1
   }
 
+  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+    cleanup_legacy_sql_migrations || exit 1
+  fi
+
   if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
     compgen -G "$DOCKER_ASSETS_DIR/official-skills-zip/*.zip" >/dev/null || {
       deployment_error "Missing official Skills archives."
@@ -1920,14 +1922,6 @@ main_deploy() {
       echo "❌ 权限设置失败"
     else
       echo "❌ Permission setup failed"
-    fi
-    exit 1
-  }
-  update_sql_files_checksum || {
-    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "ERROR SQL checksum 更新失败"
-    else
-      echo "ERROR SQL checksum update failed"
     fi
     exit 1
   }

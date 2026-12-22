@@ -56,6 +56,8 @@ bash deploy.sh docker
 
 The same command detects fresh installations and upgrades. Fresh installations skip backup. For a healthy existing application, the wrapper reuses saved settings by default and backs up to `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. Pause writes and prepare recovery points as described in the [upgrade guide](./upgrade-guide.md) before upgrading. An unhealthy application, unexpected leftover data or a failed query stops the command.
 
+Use `bash deploy.sh docker` for first installs and upgrades. A temporary Config container migrates the application database, initializes Workbench and publishes it before the script starts or updates the application. The container is removed on exit and its output stays in the deployment log. With `docker compose up` alone, Config and Runtime only check migration status. They cannot initialize an empty database or apply pending migrations.
+
 If your previous deployment is in another directory, run `bash deploy.sh docker --reuse-from /path/to/previous/nexent` from the new checkout. This replaces matching local configuration files with the previous settings.
 
 The installer prints the path to the deployment log when it starts. By default it writes to `logs/deploy/deploy-YYYYMMDD-HHMMSS.log` under the repository or offline package root. If deployment fails, open the file shown in the terminal to find the error from image loading, image pulls, or Compose startup. The installer saves the generated Elasticsearch API key in `deploy/env/.env` as `ELASTICSEARCH_API_KEY`.

@@ -9,7 +9,6 @@
 __pycache__/
 sdk/build
 uploads/
-/sdk/nexent/core/nlp/baidu_stopwords.txt
 
 docker/elasticsearch
 docker/minio

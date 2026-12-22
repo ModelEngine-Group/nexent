@@ -56,6 +56,8 @@ bash deploy.sh docker
 
 同一命令自动识别首次安装和升级。空环境首次安装不备份。已有正常应用时，脚本默认复用已保存的选项，备份到执行命令的机器上的 `~/nexent-backups/`，再进行初始化和替换。可用 `--backup-dir /mnt/backup/nexent` 更改备份位置。升级前请先暂停业务写入并按[升级指南](./upgrade-guide.md)准备恢复点。遇到异常应用、未确认的遗留数据或查询失败时，脚本会中止。
 
+首次安装和升级请使用 `bash deploy.sh docker`。脚本在临时 Config 容器中执行应用数据库迁移、初始化并发布工作台，成功后才启动或更新应用。临时容器退出后自动删除，详细输出保存在部署日志中。直接执行 `docker compose up` 时，Config 和 Runtime 只检查迁移状态，无法初始化空库或应用新迁移。
+
 旧部署在其他目录时，可在新源码根目录执行 `bash deploy.sh docker --reuse-from /path/to/previous/nexent`。这会用旧配置覆盖当前目录的对应文件。
 
 安装开始时，终端会显示本次部署日志的路径。日志默认保存在仓库或离线包根目录的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。如果部署失败，打开终端提示的文件，查看镜像加载、拉取或 Compose 启动阶段的具体报错。安装器生成的 Elasticsearch API Key 保存在 `deploy/env/.env` 的 `ELASTICSEARCH_API_KEY` 中。

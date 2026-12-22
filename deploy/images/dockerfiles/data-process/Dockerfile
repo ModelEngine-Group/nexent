@@ -63,7 +63,8 @@ RUN --mount=type=cache,id=nexent-data-process-uv-${TARGETARCH},target=/root/.cac
         exit 1; \
     fi && \
     uv sync --no-editable --link-mode copy --extra data-process --index "$dependency_index" \
-        $(test -n "$MIRROR" && echo "--default-index $MIRROR")
+        $(test -n "$MIRROR" && echo "--default-index $MIRROR") && \
+    test -s /opt/backend/.venv/lib/python*/site-packages/nexent/core/nlp/baidu_stopwords.txt
 
 FROM data-process-base AS tiktoken-cache
 ARG TIKTOKEN_HF_ENDPOINT=https://huggingface.co

@@ -21,11 +21,11 @@ case:
     action: 分别在空环境、已有配置的空环境、只有历史数据、应用异常、查询失败的环境执行 bash deploy.sh docker 或 bash deploy.sh k8s。正常部署后记录容器 ID、Pod UID、镜像和数据并停写。从源码和离线包分别追加 --reuse-from DIR 指向其他目录的旧部署，核对旧配置及目标配置、挂载和镜像加载记录。再次执行部署命令，分别验证默认路径、自定义 --backup-dir PATH、不可写目录和空间不足。
     expected: 跨目录复用时原配置不变，目标配置补齐新变量，Docker 挂载仍指向原数据，在线入口不自动加载离线镜像。Docker 仅检查 ROOT_DIR 下的数据，忽略旧用户目录。仅空环境首次安装，配置文件不影响判断。异常或遗留数据时不改动部署。已有正常应用自动升级，无需交互确认即备份到 ~/nexent-backups 或自定义目录，原应用仍运行。只计量和备份 PostgreSQL、技能、项目配置及已有的 Docker nginx 目录，保留原路径和自定义 PVC 名，轨迹、监控、工作区、旧 Supabase 和无关 PVC 不复制。物理备份失败不执行迁移。
   - order: 2
-    action: 在各自独立副本中依次模拟账号源不可达、无效 SQL、损坏的必需技能和工作台发布冲突。观察应用实例身份和迁移日志。
-    expected: 必要步骤失败退出非零，无全局停止、缩零或新版替换。临时资源释放，未报告可以恢复写入。
+    action: 在各自独立副本中依次模拟账号源不可达、无效 SQL、损坏的必需技能和工作台发布冲突。观察应用实例身份和迁移日志。Docker 分别准备运行中、失败退出和成功退出的旧迁移容器，核对旧任务处置与临时 Config 容器退出情况。
+    expected: 必要步骤失败退出非零，无全局停止、缩零或新版替换。临时资源释放，未报告可以恢复写入。Docker 仅移除成功退出的旧迁移服务，保留失败容器日志，遇到活动迁移时阻止本次部署。
   - order: 3
     action: 修复后重新升级并重复执行。检查账号导入、应用 SQL、工具和技能、工作台发布顺序及管理员。通过两端的官方智能体脚本安装 Profile，检查挂载并重建 Config，运行沙箱文件工具。验证登录、历史会话、附件及新工具调用。
-    expected: 初始化前原实例持续运行，成功后按需更新，服务就绪，工作台不重复发布，原备份仍在。Docker 在 ROOT_DIR 下独立挂载 official-skills-zip（只读）、official-agents 和 agent-workspace。Kubernetes 的 Profile 保存在工作区 PVC。重建后官方智能体可见，运行文件可读写，两端均不创建或改写旧用户目录。
+    expected: 初始化前原实例持续运行，成功后按需更新，服务就绪，工作台不重复发布，原备份仍在。Docker 每次安装和升级由临时 Config 运行一次应用 SQL 迁移并自动回收，Compose 启动应用时无额外迁移服务。Docker 在 ROOT_DIR 下独立挂载 official-skills-zip（只读）、official-agents 和 agent-workspace。Kubernetes 的 Profile 保存在工作区 PVC。重建后官方智能体可见，运行文件可读写，两端均不创建或改写旧用户目录。
   - order: 4
     action: 在隔离副本中制造新版 Config 未就绪。分别破坏最近恢复点的清单、备份文件、旧版目录或镜像，替换测试卷绑定，尝试 bash deploy.sh --rollback docker 或 k8s。另测无 rollback.json 的旧备份。核对恢复点选择、运行状态和数据。
     expected: 预检失败退出非零，不停止业务或覆盖数据，不跳过失效的最近恢复点。
@@ -39,7 +39,7 @@ case:
     expected_results: [1, 2]
     forbidden_side_effects: [1]
   - id: AC-02
-    description: 迁移及初始化先于服务切换，失败可重试。
+    description: 迁移及初始化先于服务切换，失败可重试。Docker 仅由临时 Config 检查并迁移应用 SQL，重跑时若已达到目标版本则跳过 SQL 并继续工作台初始化。
     steps: [2, 3]
     expected_results: [1, 2]
     forbidden_side_effects: [1]

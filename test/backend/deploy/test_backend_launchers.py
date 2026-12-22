@@ -48,12 +48,13 @@ def test_config_chart_launches_the_package_module(paused):
 
 
 @pytest.mark.parametrize("suffix", [".yml", ".prod.yml"])
-def test_docker_services_wait_for_the_external_migrator(suffix):
+def test_docker_services_only_check_the_migration_state(suffix):
     root = Path(__file__).resolve().parents[3]
     compose = root / f"deploy/docker/compose/docker-compose{suffix}"
     services = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
-    assert services["nexent-sql-migrate"]["environment"]["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
+    assert "nexent-sql-migrate" not in services
     for name in ("nexent-config", "nexent-runtime"):
+        assert services[name]["entrypoint"][0] == "/opt/nexent/scripts/start-backend.sh"
         assert services[name]["environment"]["NEXENT_SQL_STARTUP_MODE"] == "wait"
 
 

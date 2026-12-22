@@ -43,10 +43,51 @@ publish_shared_workbench
 ''')
     assert result.returncode == (1 if failure else 0), result.stderr
     assert "<run>\n<--rm>\n<--no-deps>\n<--workdir>\n</opt/backend>" in result.stdout
-    assert "<--env>\n<NEXENT_SQL_SKIP_IF_CURRENT=false>" in result.stdout
+    assert "<--env>\n<NEXENT_SQL_STARTUP_MODE=migrate>" in result.stdout
+    assert "<--env>\n<NEXENT_SQL_SKIP_IF_CURRENT=true>" in result.stdout
     assert "<--entrypoint>\n</opt/nexent/scripts/start-backend.sh>\n<nexent-config>" in result.stdout
     assert "</deployment with spaces/.env>" in result.stdout
     assert "system_initialize && python -m management.services.agent.system_release" in result.stdout
+
+
+@pytest.mark.parametrize("state,failed,removed", [
+    ("absent", False, False),
+    ("exited:0", False, True),
+    ("exited:9", False, False),
+    ("running:0", True, False),
+    ("created:0", True, False),
+    ("list-error", True, False),
+    ("inspect-error", True, False),
+    ("remove-error", True, True),
+])
+def test_legacy_sql_migration_cleanup(state, failed, removed):
+    result = run_shell(shell_function("docker", "cleanup_legacy_sql_migrations") + r'''
+docker() {
+  case "$1" in
+    ps)
+      [[ "$*" == *"--filter label=com.docker.compose.project=nexent "* ]] || return 2
+      [[ " $* " == *" --filter label=com.docker.compose.service=nexent-sql-migrate "* ]] || return 2
+      [ "$STATE" != list-error ] || return 3
+      [ "$STATE" = absent ] || echo old-id
+      ;;
+    inspect)
+      [ "$STATE" != inspect-error ] || return 4
+      if [ "$STATE" = remove-error ]; then echo exited:0; else echo "$STATE"; fi
+      ;;
+    rm) echo "REMOVE $*"; [ "$STATE" != remove-error ] ;;
+    *) echo "UNEXPECTED $*" >&2; return 5 ;;
+  esac
+}
+cleanup_legacy_sql_migrations
+''', env={**os.environ, "STATE": state})
+    output = result.stdout + result.stderr
+    assert bool(result.returncode) == failed, output
+    assert "UNEXPECTED" not in output
+    assert [line for line in output.splitlines() if line.startswith("REMOVE ")] == (
+        ["REMOVE rm old-id"] if removed else []
+    )
+    if state == "exited:9":
+        assert "docker logs old-id" in output
 
 
 @pytest.mark.parametrize("services", ["nexent-web", "nexent-runtime nexent-mcp", ""])

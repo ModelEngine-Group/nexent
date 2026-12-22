@@ -80,23 +80,7 @@ services:
     networks:
       - nexent
 
-  nexent-sql-migrate:
-    image: ${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:latest}
-    restart: "no"
-    entrypoint: ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
-    volumes:
-      - ../../sql:/opt/nexent/sql:ro
-    environment:
-      NEXENT_SQL_SKIP_IF_CURRENT: "true"
-      NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
-    env_file:
-      - ../../env/.env
-    depends_on:
-      nexent-postgresql:
-        condition: service_started
-    networks:
-      - nexent
-
+  # deploy.sh migrates the application database in a one-off Config container before up.
   nexent-config:
     image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
     container_name: nexent-config
@@ -140,7 +124,7 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
-      nexent-sql-migrate:
+      nexent-postgresql:
         condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
@@ -183,7 +167,7 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
-      nexent-sql-migrate:
+      nexent-postgresql:
         condition: service_started
       nexent-elasticsearch:
         condition: service_healthy

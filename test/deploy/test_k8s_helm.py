@@ -438,20 +438,17 @@ def _documents(rendered: str) -> list[dict]:
 
 
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
-def test_compose_sql_is_migrated_independently_of_management(filename: str) -> None:
+def test_compose_waits_for_sql_applied_by_deployment_bootstrap(filename: str) -> None:
     path = PROJECT_ROOT / "deploy/docker/compose" / filename
     services = yaml.safe_load(path.read_text(encoding="utf-8"))["services"]
-    migrator = services["nexent-sql-migrate"]
-    assert "NEXENT_RUNTIME_IMAGE" in migrator["image"]
-    assert migrator["entrypoint"] == ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
-    assert migrator["restart"] == "no"
-    assert migrator["environment"]["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
-    assert "../../sql:/opt/nexent/sql:ro" in migrator["volumes"]
+    assert "nexent-sql-migrate" not in services
+    assert all("nexent-sql-migrate" not in service.get("depends_on", {}) for service in services.values())
     assert "healthcheck" in services["nexent-config"]
     for name in ("nexent-config", "nexent-runtime"):
         service = services[name]
         assert service["environment"]["NEXENT_SQL_STARTUP_MODE"] == "wait"
-        assert service["depends_on"]["nexent-sql-migrate"]["condition"] == "service_started"
+        assert service["depends_on"]["nexent-postgresql"]["condition"] == "service_started"
+        assert service["depends_on"]["nexent-elasticsearch"]["condition"] == "service_healthy"
         assert "../../sql:/opt/nexent/sql:ro" in service["volumes"]
     assert "nexent-config" not in services["nexent-runtime"]["depends_on"]
     assert "nexent-config" not in services["nexent-gateway"]["depends_on"]

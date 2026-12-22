@@ -66,7 +66,8 @@ RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sh
 # Layer 1: reinstall the sdk with its performance extra (non-editable)
 COPY sdk /opt/sdk
 RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
-    uv pip install --link-mode copy "/opt/sdk[performance]" $(test -n "$MIRROR" && echo "-i $MIRROR")
+    uv pip install --link-mode copy "/opt/sdk[performance]" $(test -n "$MIRROR" && echo "-i $MIRROR") && \
+    test -s /opt/backend/.venv/lib/python*/site-packages/nexent/core/nlp/baidu_stopwords.txt
 
 FROM base AS backend-common
 
@@ -133,7 +134,6 @@ COPY backend/configs /opt/backend/configs
 COPY backend/permissions /opt/backend/permissions
 COPY backend/ext_components /opt/backend/ext_components
 COPY backend/adapters /opt/backend/adapters
-COPY backend/assets/baidu_stopwords.txt /opt/backend/assets/
 COPY backend/memory_provider_plugins /opt/backend/memory_provider_plugins
 COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
 COPY backend/services/__init__.py \
@@ -165,7 +165,7 @@ COPY backend/memory_provider_plugins /opt/backend/memory_provider_plugins
 COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
 COPY backend/contracts /opt/backend/contracts
 COPY backend/configs /opt/backend/configs
-COPY backend/assets/baidu_stopwords.txt backend/assets/test_voice.pcm /opt/backend/assets/
+COPY backend/assets/test_voice.pcm /opt/backend/assets/
 COPY backend/permissions/__init__.py backend/permissions/dac.py backend/permissions/models.py /opt/backend/permissions/
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
