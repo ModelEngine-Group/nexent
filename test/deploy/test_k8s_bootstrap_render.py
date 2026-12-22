@@ -48,7 +48,7 @@ def test_paused_release_creates_isolated_job_with_shared_environment_and_storage
         assert container[key] == original[key]
     env = {item["name"]: item.get("value") for item in container["env"]}
     original_env = {item["name"]: item.get("value") for item in original["env"]}
-    assert env == {**original_env, "NEXENT_SQL_STARTUP_MODE": "migrate", "NEXENT_SQL_SKIP_IF_CURRENT": "false"}
+    assert env == {**original_env, "NEXENT_SQL_STARTUP_MODE": "migrate", "NEXENT_SQL_SKIP_IF_CURRENT": "true"}
     assert original_env["NEXENT_SQL_STARTUP_MODE"] == "wait"
     assert container["image"].endswith(":review-new")
     assert "ports" not in container and "livenessProbe" not in container and "startupProbe" not in container

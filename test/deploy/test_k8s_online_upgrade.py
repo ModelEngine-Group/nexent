@@ -35,7 +35,9 @@ def test_upgrade_keeps_active_release_until_job_completes(isolated_k8s_project, 
     assert (result.returncode != 0) == bool(fault), result.stdout + result.stderr
     if not fault:
         progress, = (root.parent / "nexent-backups").glob("upgrade-k8s-*/progress.log")
-        assert progress.read_text().endswith("result=verified\n")
+        stages = progress.read_text().splitlines()
+        assert stages[-1] == "result=verified"
+        assert [int(line.split()[0]) for line in stages[:-1]] == list(range(1, 7))
         assert commands.index("backup") < commands.index("upgrade --install nexent-infrastructure") < commands.index("migration psql")
     assert "kubectl scale " not in commands and "businessPaused=true" not in commands
     if fault == "SQL_WRITER":

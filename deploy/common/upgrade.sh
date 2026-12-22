@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+# The wrapper reads the platform process's progress log to decide whether
+# activation has started and the original settings may still be restored.
+UPGRADE_ACTIVATION_STAGE=5
+UPGRADE_STAGE_COUNT=6
+
 # Discovery is read-only. Only a successful query with no deployment or
 # residual data permits the first-install path.
 upgrade_check_directory() {
@@ -173,7 +178,7 @@ upgrade_detect() {
 upgrade_stage() {
   local stage="$1" description="$2"
   printf '%s %s\n' "$stage" "$description" >> "$NEXENT_UPGRADE_DIR/progress.log" || return 1
-  deployment_log "[upgrade $stage/7] $description"
+  deployment_log "[upgrade $stage/$UPGRADE_STAGE_COUNT] $description"
 }
 
 # Resolve bind mounts against the original Compose file, including when the
@@ -267,7 +272,7 @@ upgrade_finish() {
     # Restore only the original in-place configuration before activation.
     # Cross-directory upgrades leave the previous deployment configuration untouched.
     if [ "${UPGRADE_CONFIG_SAVED:-}" = true ] && [ -z "$REUSE_FROM" ] &&
-        ! grep -q '^6 ' "$NEXENT_UPGRADE_DIR/progress.log"; then
+        ! grep -q "^$UPGRADE_ACTIVATION_STAGE " "$NEXENT_UPGRADE_DIR/progress.log"; then
       for file in "env/.env" "env/monitoring.env" "$DEPLOYMENT_TARGET/deploy.options"; do
         if [ -f "$NEXENT_UPGRADE_DIR/config/${file##*/}" ]; then
           cp -p "$NEXENT_UPGRADE_DIR/config/${file##*/}" "$SCRIPT_DIR/deploy/$file" ||
@@ -315,16 +320,15 @@ upgrade_backup() {
 
 upgrade_application() {
   local platform="$1" bootstrap="$2" activate="$3"
-  upgrade_stage 4 "Checking and migrating historical accounts." || return 1
+  upgrade_stage 4 "Initializing accounts, applying SQL in version order, preparing Skills and settings, and publishing Workbench." || return 1
   deployment_run_logged deployment_upgrade_local_accounts "$platform" "${NAMESPACE:-nexent}" || return 1
-  upgrade_stage 5 "Preparing official Skills, importing environment settings, migrating SQL, loading system configuration, registering tools, installing missing Skills, initializing and publishing Workbench." || return 1
   "$bootstrap" || return 1
-  upgrade_stage 6 "Updating application services." || return 1
+  upgrade_stage "$UPGRADE_ACTIVATION_STAGE" "Updating application services." || return 1
   "$activate" || return 1
 }
 
 upgrade_verify() {
-  upgrade_stage 7 "Verify login, history, attachments, Workbench and tools before resuming writes." || return 1
+  upgrade_stage "$UPGRADE_STAGE_COUNT" "Verify login, history, attachments, Workbench and tools before resuming writes." || return 1
   if [ -n "${NEXENT_UPGRADE_VERIFY_SCRIPT:-}" ]; then
     "$NEXENT_UPGRADE_VERIFY_SCRIPT" "$1" || return 1
   fi

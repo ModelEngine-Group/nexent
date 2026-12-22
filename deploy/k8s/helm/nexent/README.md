@@ -146,7 +146,7 @@ Pause writes and scheduled jobs, drain requests and verify that skipped storage 
 bash deploy.sh k8s
 ```
 
-The wrapper backs up configuration, image references, a streamed PostgreSQL physical backup and the mounted Skills and project configuration PVCs to a unique directory under `~/nexent-backups/` on the machine running the command. Add `--backup-dir /mnt/backup/nexent` to change the parent directory. After infrastructure checks, it migrates historical accounts and creates a standalone Job with private ConfigMaps and Secrets. The Job synchronizes official Skills, imports environment settings, migrates SQL, prepares tools and Skills and publishes Workbench. Bootstrap and cleanup must succeed before the single application Helm upgrade. There is no preliminary scale-down. Instance replacement can still interrupt service.
+The wrapper backs up configuration, image references, a streamed PostgreSQL physical backup and the mounted Skills and project configuration PVCs to a unique directory under `~/nexent-backups/` on the machine running the command. Add `--backup-dir /mnt/backup/nexent` to change the parent directory. After infrastructure checks, the wrapper prepares the original Supabase source when required. A one-time Management Job then applies the deployment SQL in filename order, importing credentials at the account sections of v2.9.0. The bootstrap Job synchronizes official Skills, imports environment settings, checks the same SQL checksums, applies pending files, prepares tools and Skills and publishes Workbench. Fresh and already migrated instances use the bootstrap Job directly. Bootstrap and cleanup must succeed before the single application Helm upgrade. There is no preliminary scale-down. Instance replacement can still interrupt service.
 
 Use `--release-scope nexent` to reuse the infrastructure release. See the [upgrade guide](../../../../doc/docs/en/quick-start/kubernetes-upgrade-guide.md) for verification and recovery. Leave writes paused until acceptance checks pass.
 
@@ -288,7 +288,7 @@ The root wrapper uses the following sequence for a normal application deployment
 3. On upgrade, copy PVC files to the recovery directory before changing infrastructure.
 4. Install or update `nexent-infrastructure` once, or check the existing release for `--release-scope nexent`.
 5. Wait for Elasticsearch, PostgreSQL, Redis and MinIO, initialize the Elasticsearch API key and prepare application Secrets.
-6. Migrate historical accounts when needed. Run bootstrap to synchronize official Skills, import environment settings, apply SQL migrations, register tools, install missing Skills and publish Workbench.
+6. Prepare the historical account source when needed and import at v2.9.0 in the ordered SQL plan. Bootstrap synchronizes official Skills, imports environment settings, applies pending SQL, registers tools, installs missing Skills and publishes Workbench.
 7. After successful bootstrap, activate application workloads and wait for readiness. Upgrades use an isolated Job and clean it up before updating the application release once.
 8. Initialize the super administrator when needed. For upgrades, run the optional verification script or record that manual verification is pending.
 

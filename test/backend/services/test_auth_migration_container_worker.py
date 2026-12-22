@@ -1,139 +1,140 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Database-only migration worker keeps credentials/transactions inside its container."""
-import json
-from unittest.mock import MagicMock
+"""Exercise the actual Bash worker at the psql process boundary."""
 
-import psycopg2
+import json
+import os
+import subprocess
+from pathlib import Path
+
 import pytest
 
-from deploy.sql.tools.supabase_to_postgres import migrate_docker as migration
+ROOT = Path(__file__).resolve().parents[3]
+TOOLS = ROOT / "deploy/sql/tools/supabase_to_postgres"
 
 
 @pytest.fixture
-def worker(mocker, monkeypatch):
-    monkeypatch.setenv("POSTGRES_HOST", "target.internal")
-    monkeypatch.setenv("POSTGRES_PORT", "5432")
-    monkeypatch.setenv("NEXENT_POSTGRES_PASSWORD", "target-private")
-    monkeypatch.setenv("SUPABASE_POSTGRES_HOST", "source.internal")
-    monkeypatch.setenv("SUPABASE_POSTGRES_PASSWORD", "source-private")
-    target, source = MagicMock(), MagicMock()
-    target.__enter__.return_value = target
-    source.__enter__.return_value = source
-    target.cursor.return_value.__enter__.return_value.fetchone.return_value = ({"complete": False, "legacy": True},)
-    connect = mocker.patch("psycopg2.connect", side_effect=[target, source])
-    mocker.patch.object(migration, "read_source_users", return_value=[{"identity": "original"}])
-    importer = mocker.patch.object(migration, "import_users", return_value={"source": 1})
-    return target, source, connect, importer
+def worker(tmp_path):
+    fake = tmp_path / "psql"
+    fake.write_text(r"""#!/bin/bash
+set -eu
+if [[ "$*" == *"SELECT 1"* ]]; then exit 0; fi
+if [ "$PGPASSWORD" = source-secret ]; then
+    echo '{"email":"private-source-row"}'
+    echo 'sensitive diagnostic' >&2
+    exit "${SOURCE_STATUS:-0}"
+fi
+[ "$PGPASSWORD" = target-secret ]
+while [ "$1" != -f ]; do shift; done
+cp "$2" "$TEST_DIR/plan"
+if grep -q 'nexent-account-bundle' "$2"; then
+    cp "$(sed -n "s/.*'\(.*nexent-account-bundle[^']*\)'.*/\1/p" "$2" | head -1)" "$TEST_DIR/bundle"
+fi
+echo 'psql:bundle.sql:21: ERROR:  private-source-row' >&2
+echo 'CONTEXT: COPY account_snapshot, line 1: source-secret' >&2
+echo 'psql:bundle.sql:22: ERROR:  NEXENT_ACCOUNT_CONFLICT=["historical-user"]' >&2
+echo 'psql:bundle.sql:23: WARNING:  [account-migration][warning] Incomplete account coverage {"user_id":"missing"}' >&2
+if [ -n "${RECEIPT:-}" ]; then printf 'NEXENT_ACCOUNT_RESULT=%s\n' "$RECEIPT"; fi
+exit "${TARGET_STATUS:-0}"
+""", encoding="utf-8")
+    fake.chmod(0o755)
+
+    def run(*args, script="worker.sh", **overrides):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NEXENT_", "POSTGRES_", "SUPABASE_", "PG"))}
+        env.update(
+            PATH=str(tmp_path) + os.pathsep + env["PATH"], TEST_DIR=str(tmp_path),
+            POSTGRES_HOST="target", NEXENT_POSTGRES_PASSWORD="target-secret",
+            SUPABASE_POSTGRES_HOST="source", SUPABASE_POSTGRES_PORT="5432",
+            SUPABASE_POSTGRES_USER="postgres", SUPABASE_POSTGRES_DB="source",
+            SUPABASE_POSTGRES_PASSWORD="source-secret", NEXENT_ACCOUNT_TOOLS=str(TOOLS),
+            NEXENT_ACCOUNT_WAIT_SECONDS="1", RECEIPT='{"committed":true}',
+        )
+        env.update(overrides)
+        result = subprocess.run(
+            ["bash", str(TOOLS / script), *args], cwd=ROOT, env=env, capture_output=True,
+            text=True, check=False, timeout=15,
+        )
+        assert "target-secret" not in result.stdout + result.stderr
+        assert "source-secret" not in result.stdout + result.stderr
+        return result
+
+    return run
 
 
-@pytest.mark.parametrize("apply", [False, True])
-def test_worker_migrates_with_explicit_container_addresses_and_closes_connections(worker, capsys, apply):
-    target, source, connect, importer = worker
-    arguments = ["--container"] + (["--apply"] if apply else [])
-    assert migration.container_main(arguments) == 0
-    assert connect.call_args_list[0].kwargs["host"] == "target.internal"
-    assert connect.call_args_list[1].kwargs["host"] == "source.internal"
-    source.set_session.assert_called_once_with(readonly=True, isolation_level="REPEATABLE READ")
-    importer.assert_called_once_with(target, [{"identity": "original"}], dry_run=not apply)
-    target.close.assert_called_once()
-    source.close.assert_called_once()
-    assert json.loads(capsys.readouterr().out) == {"source": 1, "committed": apply}
+@pytest.mark.parametrize("args", [[], ["--apply"], ["--deploy", "--apply"]])
+def test_worker_limits_output_to_final_receipt_and_safe_warnings(worker, args):
+    receipt = {"committed": "--apply" in args, "dry_run": "--apply" not in args}
+    result = worker(*args, RECEIPT=json.dumps(receipt))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == receipt
+    assert "private-source-row" not in result.stderr
+    assert "historical-user" in result.stderr and "missing" in result.stderr
 
 
-@pytest.mark.parametrize("state", [(True, True), (False, False)])
-def test_worker_rechecks_complete_and_fresh_targets_without_accessing_source(worker, capsys, state):
-    target, source, connect, importer = worker
-    target.cursor.return_value.__enter__.return_value.fetchone.return_value = ({"complete": state[0], "legacy": state[1]},)
-    assert migration.container_main(["--container", "--apply"]) == 0
-    assert json.loads(capsys.readouterr().out)["skipped"]
-    assert connect.call_count == 1
-    importer.assert_not_called()
-    source.close.assert_not_called()
-    target.close.assert_called_once()
+@pytest.mark.parametrize("overrides", [{"TARGET_STATUS": "3"}, {"RECEIPT": ""}])
+def test_worker_failure_never_publishes_a_receipt(worker, overrides):
+    result = worker("--apply", "--deploy", **overrides)
+    assert result.returncode != 0
+    assert not result.stdout and "retained" in result.stderr
+    assert "private-source-row" not in result.stderr
 
 
-@pytest.mark.parametrize("failure", [migration.MigrationConflict('Account migration conflict IDs: ["original-id"]'), RuntimeError("source-private hash-value")])
-def test_worker_failure_exits_and_sanitizes_driver_details(worker, capsys, failure):
-    target, _, _, importer = worker
-    importer.side_effect = failure
-    assert migration.container_main(["--container", "--apply"]) == 1
-    target.__exit__.assert_called_once()
-    assert target.__exit__.call_args.args[:2] == (type(failure), failure)
-    target.rollback.assert_not_called()
-    target.close.assert_called_once()
-    output = capsys.readouterr()
-    assert not output.out
-    assert "source-private" not in output.err and "hash-value" not in output.err
-    if isinstance(failure, migration.MigrationConflict):
-        assert "original-id" in output.err
+@pytest.mark.parametrize("status", ["0", "1"])
+def test_source_completion_marker_requires_a_successful_snapshot(worker, status):
+    result = worker(script="export_accounts.sh", SOURCE_STATUS=status)
+    assert result.returncode == int(status)
+    assert "sensitive diagnostic" not in result.stderr
+    assert result.stdout.startswith('{"email":"private-source-row"}')
+    assert ('{"complete":true}' in result.stdout) == (status == "0")
 
 
-def test_worker_bounds_source_readiness_and_preserves_target(worker, mocker, capsys):
-    target, _, connect, importer = worker
-    connect.side_effect = [target, psycopg2.OperationalError("source-private")]
-    mocker.patch.object(migration.time, "monotonic", side_effect=[0, 301])
-    assert migration.container_main(["--container", "--apply"]) == 1
-    importer.assert_not_called()
-    target.rollback.assert_not_called()
-    assert "source-private" not in capsys.readouterr().err
+@pytest.mark.parametrize("args", [["--deploy"], ["--wait-timeout", "0"], ["--wait-timeout", "301"], ["--other"]])
+def test_worker_rejects_invalid_options_before_psql(worker, args, tmp_path):
+    assert worker(*args).returncode == 2
+    assert not (tmp_path / "plan").exists()
 
 
-def test_worker_rejects_missing_target_secret_before_any_connection(worker, monkeypatch, capsys):
-    _, _, connect, _ = worker
-    monkeypatch.delenv("NEXENT_POSTGRES_PASSWORD")
-    assert migration.container_main(["--container"]) == 1
-    connect.assert_not_called()
-    assert "missing" in capsys.readouterr().err
+@pytest.mark.parametrize("key", ["POSTGRES_HOST", "NEXENT_POSTGRES_PASSWORD"])
+def test_worker_rejects_missing_target_credentials(worker, key):
+    result = worker(**{key: ""})
+    assert result.returncode == 1 and "missing" in result.stderr
 
 
-@pytest.mark.parametrize("timeout", ["0", "301"])
-def test_worker_rejects_unbounded_timeout_before_connecting(worker, timeout):
-    with pytest.raises(SystemExit) as error:
-        migration.container_main(["--container", "--wait-timeout", timeout])
-    assert error.value.code == 2
-    worker[2].assert_not_called()
+@pytest.mark.parametrize("port", ["0", "65536", "bad"])
+def test_invalid_port_is_rejected_by_database_worker(worker, port):
+    assert worker(SUPABASE_POSTGRES_PORT=port).returncode == 2
 
 
-def test_worker_missing_source_configuration_preserves_target(worker, monkeypatch, capsys):
-    monkeypatch.delenv("SUPABASE_POSTGRES_PASSWORD")
-    assert migration.container_main(["--container", "--apply"]) == 1
-    assert worker[2].call_count == 1
-    worker[3].assert_not_called()
-    worker[0].rollback.assert_not_called()
-    assert "missing" in capsys.readouterr().err
+def test_worker_keeps_the_order_and_original_ledger_file(worker, tmp_path):
+    result = worker("--deploy", "--apply")
+    assert result.returncode == 0, result.stderr
+    plan = (tmp_path / "plan").read_text()
+    bundle = (tmp_path / "bundle").read_text()
+    name = "v2.9.0_merged_migrations.sql"
+    assert plan.index("check v2.5.0_merged") < plan.index("check v2.9.0_020") < plan.index("check " + name)
+    assert plan.index("check " + name) < plan.index("check v2.9.1_")
+    assert f"/migrations/{name}'" in plan
+    assert bundle.index("begin_import.sql") < bundle.index("001_local_user_accounts.sql")
+    assert bundle.index("restore_legacy_account_emails") < bundle.index("009_system_configuration.sql")
+    assert bundle.index("SET LOCAL nexent.account_import = off") < bundle.index("010_account_and_ops_roles.sql")
+    assert bundle.index("010_account_and_ops_roles.sql") < bundle.index("import_accounts.sql")
+    assert bundle.index("import_accounts.sql") < bundle.index("011_trajectory.sql")
+    assert bundle.count("import_accounts.sql") == 1
 
 
-def test_worker_retries_source_then_commits_without_printing_connection_error(worker, mocker, capsys):
-    target, source, connect, importer = worker
-    connect.side_effect = [target, psycopg2.OperationalError("source-private"), source]
-    mocker.patch.object(migration.time, "monotonic", side_effect=[0, 1])
-    sleep = mocker.patch.object(migration.time, "sleep")
-    assert migration.container_main(["--container", "--apply"]) == 0
-    sleep.assert_called_once_with(1)
-    importer.assert_called_once()
-    assert "source-private" not in str(capsys.readouterr())
+def test_manual_worker_never_runs_unrelated_migrations(worker, tmp_path):
+    assert worker().returncode == 0
+    plan = (tmp_path / "plan").read_text()
+    assert "account_preview" in plan and "ROLLBACK;" in plan
+    assert "001_local_user_accounts.sql" in plan and "010_account_and_ops_roles.sql" in plan
+    assert "system_configuration.sql" not in plan and "schema_migrations" not in plan
 
 
-def test_worker_failed_source_read_closes_both_connections_and_never_imports(worker, mocker, capsys):
-    mocker.patch.object(migration, "read_source_users", side_effect=RuntimeError("private row"))
-    assert migration.container_main(["--container", "--apply"]) == 1
-    worker[0].close.assert_called_once()
-    worker[1].close.assert_called_once()
-    worker[3].assert_not_called()
-    assert "private row" not in capsys.readouterr().err
-
-
-def test_worker_warns_about_preexisting_incomplete_table_without_source_or_writes(worker, capsys):
-    target, source, connect, importer = worker
-    target.cursor.return_value.__enter__.return_value.fetchone.return_value = ({
-        "complete": False, "legacy": True, "account_table": True,
-        "unresolved_ids": ["historical-user"],
-        "account_warnings": [{"user_id": "historical-user", "user_email": "old@example.com"}],
-    },)
-    assert migration.container_main(["--container", "--apply"]) == 0
-    assert connect.call_count == 1
-    importer.assert_not_called()
-    output = capsys.readouterr()
-    assert json.loads(output.out) == {"skipped": True, "complete": False, "new": False}
-    assert "[warning]" in output.err and "historical-user" in output.err and "old@example.com" in output.err
-    target.rollback.assert_not_called()
+@pytest.mark.parametrize("markers", ["", "001", "010 001", "001 001 010", "001 010 010"])
+def test_missing_duplicate_or_reordered_account_sections_are_rejected_before_sql(worker, tmp_path, markers):
+    names = {"001": "001_local_user_accounts.sql", "010": "010_account_and_ops_roles.sql"}
+    (tmp_path / "v2.9.0_merged_migrations.sql").write_text(
+        "".join(f"-- Source migration: v2.9.0_{names[item]}\n" for item in markers.split()), encoding="utf-8"
+    )
+    result = worker("--deploy", "--apply", NEXENT_SQL_MIGRATION_DIR=str(tmp_path))
+    assert result.returncode != 0 and "section order" in result.stderr
+    assert not (tmp_path / "plan").exists()

@@ -231,7 +231,7 @@ assert_not_contains "$output" "nexent/nexent-ubuntu-terminal:latest" "interactiv
 assert_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" \
   "COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres" \
   "the backend Dockerfile must package the account migration tools"
-[ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/migrate_docker.py" ] || fail "Docker migration entry point is missing"
+[ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/worker.sh" ] || fail "Docker migration entry point is missing"
 [ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/migrate.sh" ] || fail "Host Shell migration entry point is missing"
 [ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/migrate_kubernetes.sh" ] || fail "Kubernetes Shell transport is missing"
 assert_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" 'COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/' "backend image must package the consolidated account SQL bundle"

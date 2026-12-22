@@ -31,10 +31,13 @@ During an upgrade, existing application instances continue running through boots
 1. Check the active installation, record its settings and image references, and prepare the target configuration and images.
 2. Warn about concurrent writes, copy persistent files and check the backup result.
 3. Check or update infrastructure, wait for dependencies, and prepare credentials.
-4. Check for historical accounts and import them into application PostgreSQL if needed, before application SQL.
-5. Synchronize official Skill archives → import environment settings (warning only on failure) → acquire the SQL lock, apply initialization and versioned migrations, and verify their records → load system configuration → register built-in tools → install missing official Skills and validate them → create or reuse Workbench → publish or verify its existing release. A required step failing blocks activation.
-6. Update the application, wait for readiness, and initialize the super administrator if needed.
-7. Run any configured acceptance script and save deployment options. By default, complete the manual checks in section 3 after the command exits, then resume writes yourself.
+4. Initialize the application. If a required step fails, the upgrade stops before activation.
+   - Inspect the application database. If it has only the legacy membership table, locate the original Supabase database and start it if needed. Keep the membership email and role columns intact.
+   - If the old accounts need importing, a temporary Management Job runs the initialization SQL and applies migrations in version-aware filename order. At v2.9.0, it migrates accounts, roles and credentials in one transaction. Only after all SQL succeeds does the wrapper remove the managed Supabase workloads, retaining their storage.
+   - Synchronize official Skill archives and import environment settings (warning only on failure). Acquire the SQL lock, check the initialization and migration records, skip completed SQL with matching checksums, and apply pending migrations.
+   - Load system configuration, register built-in tools, install and validate missing official Skills, create or reuse Workbench, and publish or verify its existing release.
+5. Update the application, wait for readiness, and initialize the super administrator if needed.
+6. Run any configured acceptance script and save deployment options. By default, complete the manual checks in section 3 after the command exits, then resume writes yourself.
 
 **Keep the existing cluster's storage mode and volumes.** When no storage mode is saved or specified, the current script uses `dynamic`. If you omit `--storage-class`, it uses the cluster's default StorageClass. Before upgrading, check `deploy/k8s/deploy.options`, the target namespace, and the existing PVCs. If the previous deployment uses static hostPath storage and has no saved storage mode, add `--persistence-mode local` to the deployment command. If it uses pre-created PVCs, retain the original `existing` setting and claim names.
 

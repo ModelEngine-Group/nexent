@@ -76,7 +76,9 @@ kubectl() {
       esac ;;
     create)
       if [ "$2" = secret ]; then fake_snapshot; fi
-      if [ "$2" = -f ]; then cp "$3" "$FAKE_JOB"; fi ;;
+      if [ "$2" = -f ]; then
+        if [ "$3" = "-" ]; then cat > "$FAKE_JOB.sql"; else cp "$3" "$FAKE_JOB"; fi
+      fi ;;
     logs) printf '%s\n' "$FAKE_RESULT" ;;
   esac
 }

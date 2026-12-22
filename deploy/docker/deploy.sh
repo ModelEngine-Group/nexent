@@ -1177,7 +1177,7 @@ stop_legacy_workbench_writers() {
 }
 
 publish_shared_workbench() {
-  # The bootstrap is the only application SQL writer. A current schema still needs Workbench setup.
+  # A completed legacy import has already applied the ordered SQL plan. Workbench setup still runs.
   case " $DEPLOYMENT_SELECTED_DOCKER_SERVICES " in
     *" nexent-config "*) ;;
     *) return 0 ;;
@@ -2014,7 +2014,7 @@ main_deploy() {
     return 0
   fi
 
-  # Complete historical import before application startup can create its marker table.
+  # Run ordered SQL with historical credentials when upgrading an existing volume.
   if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
     deployment_log "Checking for historical accounts to migrate..."
     deployment_run_logged deployment_upgrade_local_accounts docker || exit 1

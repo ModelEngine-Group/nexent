@@ -1850,7 +1850,7 @@ apply() {
         SSH_PASSWORD="${SSH_PASSWORD:-nexent@2025}"
     fi
 
-    # Complete historical import before replacing source Secrets or starting application SQL.
+    # Run ordered SQL with historical credentials before replacing source Secrets.
     if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
         deployment_log "Checking for historical accounts to migrate..."
         deployment_run_logged deployment_upgrade_local_accounts kubernetes "$NAMESPACE" || exit 1

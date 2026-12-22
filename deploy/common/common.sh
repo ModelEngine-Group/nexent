@@ -617,9 +617,10 @@ deployment_upgrade_local_accounts() {
   local common_dir env_file config="${4:-nexent-config}"
   common_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   env_file="${DEPLOYMENT_ROOT_ENV:-${ROOT_ENV_FILE:-$(deployment_env_dir)/.env}}"
-  NEXENT_IMAGE="$NEXENT_MANAGEMENT_IMAGE" bash "$common_dir/../sql/tools/supabase_to_postgres/migrate.sh" \
-    --deployment "$mode" --namespace "$namespace" --database-target "$database" --config-target "$config" \
-    --env-file "$env_file" --review-preflight --apply --wait-timeout 300
+  NEXENT_ACCOUNT_SQL_VALUES="${GENERATED_RUNTIME_VALUES:-}" NEXENT_IMAGE="$NEXENT_MANAGEMENT_IMAGE" \
+    bash "$common_dir/../sql/tools/supabase_to_postgres/migrate.sh" \
+      --deployment "$mode" --namespace "$namespace" --database-target "$database" --config-target "$config" \
+      --env-file "$env_file" --deploy --apply --review-preflight --wait-timeout 300
 }
 
 deployment_env_dir() {

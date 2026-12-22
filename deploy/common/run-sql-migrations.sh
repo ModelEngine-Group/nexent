@@ -16,7 +16,13 @@ POSTGRES_DB="${POSTGRES_DB:-nexent}"
 POSTGRES_PASSWORD="${NEXENT_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD:-}}"
 
 MODE="${NEXENT_SQL_STARTUP_MODE:-migrate}"
+ACCOUNT_MODE=""
 case "${1:-}" in
+  --migrate-with-accounts|--apply-accounts|--preview-accounts)
+    ACCOUNT_MODE="$1"
+    MODE=migrate
+    shift
+    ;;
   --migrate)
     MODE="migrate"
     shift
@@ -47,7 +53,7 @@ sha256_file() {
 }
 
 psql_base() {
-  PGPASSWORD="$POSTGRES_PASSWORD" psql \
+  PGPASSWORD="$POSTGRES_PASSWORD" psql -X -w \
     -h "$POSTGRES_HOST" \
     -p "$POSTGRES_PORT" \
     -U "$POSTGRES_USER" \
@@ -200,22 +206,44 @@ ON CONFLICT (migration_id) DO UPDATE SET
 SQL
 }
 
+# Build only an execution copy. The ledger always identifies the original file.
+# Ordinary startup wraps 001 for legacy email preservation. A source import
+# extends that transaction through 010, retaining the intervening sections in
+# their published order. Standalone preview/apply only needs the two sections.
 prepare_account_migration_bundle() {
-  local source_file="$1"
-  local legacy_email_sql="${source_file%/*}/../tools/supabase_to_postgres/preserve_legacy_emails.sql"
-  local before_account after_account
-  if [ ! -f "$legacy_email_sql" ]; then
-    legacy_email_sql='/opt/deploy/sql/tools/supabase_to_postgres/preserve_legacy_emails.sql'
+  local source_file="$1" tools before after finish="" manual=false
+  tools="${source_file%/*}/../tools/supabase_to_postgres"
+  if [ -n "$ACCOUNT_MODE" ]; then
+    tools="$NEXENT_ACCOUNT_TOOLS"
+    [ "$ACCOUNT_MODE" = --migrate-with-accounts ] || manual=true
+  elif [ ! -f "$tools/preserve_legacy_emails.sql" ]; then
+    tools=/opt/deploy/sql/tools/supabase_to_postgres
   fi
-  before_account="$(cat <<SQL
-BEGIN;
+  tools="$(escape_sql_literal "$tools")"
+  before="BEGIN;"
+  if [ -n "$ACCOUNT_MODE" ]; then
+    before="$before
+\i '$tools/begin_import.sql'
+SELECT :'import_needed'::boolean OR NOT $manual AS run_account_ddl \gset
+\if :run_account_ddl"
+    finish="\endif
+\if :import_needed
+  \i '$tools/import_accounts.sql'
+\endif
+\if :account_preview
+  ROLLBACK;
+\else
+  COMMIT;
+\endif"
+  fi
+  before="$before
 SET LOCAL nexent.account_import='on';
-\i '$(escape_sql_literal "$legacy_email_sql")'
-SELECT pg_temp.prepare_legacy_account_emails();
-SQL
-)"
-  after_account="$(cat <<'SQL'
-SELECT pg_temp.restore_legacy_account_emails();
+\i '$tools/preserve_legacy_emails.sql'
+SELECT pg_temp.prepare_legacy_account_emails();"
+  after="SELECT pg_temp.restore_legacy_account_emails();"
+  if [ -z "$ACCOUNT_MODE" ]; then
+    after="$after
+$(cat <<'SQL'
 DO $account_email_warnings$
 DECLARE account record;
 BEGIN
@@ -234,25 +262,38 @@ $account_email_warnings$;
 COMMIT;
 SQL
 )"
-  # Wrap only the account section. Keep the role grants in normal startup mode
-  # and use the immutable bundle's path and checksum for the migration ledger.
+  elif [ "$manual" = false ]; then
+    # Automatic deployment must include invitation and operations grants.
+    after="$after
+SET LOCAL nexent.account_import = off;"
+  fi
   MIGRATION_ACCOUNT_BUNDLE="$(mktemp /tmp/nexent-account-bundle.XXXXXX.sql)"
-  NEXENT_BEFORE_ACCOUNT="$before_account" NEXENT_AFTER_ACCOUNT="$after_account" awk '
-    /^-- Source migration: / && in_account {
-      print ENVIRON["NEXENT_AFTER_ACCOUNT"]
-      in_account = 0
+  BEFORE_ACCOUNT="$before" AFTER_ACCOUNT="$after" AFTER_ROLES="$finish" awk -v manual="$manual" '
+    function finish_section() {
+      if (section == "accounts") print ENVIRON["AFTER_ACCOUNT"]
+      if (section == "roles" && ENVIRON["AFTER_ROLES"]) print ENVIRON["AFTER_ROLES"]
+      section = ""
     }
-    $0 == "-- Source migration: v2.9.0_001_local_user_accounts.sql" {
-      print ENVIRON["NEXENT_BEFORE_ACCOUNT"]
-      in_account = 1
-      found = 1
+    /^-- Source migration: / {
+      finish_section()
+      if ($0 == "-- Source migration: v2.9.0_001_local_user_accounts.sql") {
+        if (accounts++ || roles) exit 1
+        section = "accounts"
+        print ENVIRON["BEFORE_ACCOUNT"]
+      } else if ($0 == "-- Source migration: v2.9.0_010_account_and_ops_roles.sql") {
+        if (!accounts || roles++) exit 1
+        section = "roles"
+      }
     }
-    { print }
+    manual == "false" || section { print }
     END {
-      if (in_account) print ENVIRON["NEXENT_AFTER_ACCOUNT"]
-      if (!found) exit 1
+      finish_section()
+      if (accounts != 1 || roles != 1) exit 1
     }
-  ' "$source_file" > "$MIGRATION_ACCOUNT_BUNDLE"
+  ' "$source_file" > "$MIGRATION_ACCOUNT_BUNDLE" || {
+    log "ERROR: invalid account migration section order"
+    return 1
+  }
 }
 
 append_one_migration_sql() {
@@ -447,6 +488,26 @@ run_wait_mode() {
   done
 }
 
+run_account_plan() {
+  local preview=false
+  [ "$ACCOUNT_MODE" != --preview-accounts ] || preview=true
+  psql_base -qAt -v VERBOSITY=terse -v account_preview="$preview" -f "$1" -f - <<'SQL'
+\if :{?account_result}
+  \echo NEXENT_ACCOUNT_RESULT=:account_result
+\else
+  -- Another writer may have finished the entire bundle while this job waited.
+  DO $check$
+  BEGIN
+    IF to_regclass('nexent.user_account_t') IS NULL THEN
+      RAISE EXCEPTION 'Account ledger does not match the target schema';
+    END IF;
+  END
+  $check$;
+  \echo NEXENT_ACCOUNT_RESULT={"skipped":true}
+\endif
+SQL
+}
+
 run_migrate_mode() {
   local skip_if_current=false
   MIGRATION_PLAN_FILE="$(mktemp /tmp/nexent-sql-migrations.XXXXXX.sql)"
@@ -475,7 +536,12 @@ SQL
   fi
   echo "SELECT pg_advisory_unlock(hashtext('$(escape_sql_literal "$LOCK_KEY")'));" >> "$MIGRATION_PLAN_FILE"
 
-  psql_base -f "$MIGRATION_PLAN_FILE"
+  if [ -n "$ACCOUNT_MODE" ]; then
+    [ -n "${MIGRATION_ACCOUNT_BUNDLE:-}" ] || { log "ERROR: account migration bundle is missing"; return 1; }
+    run_account_plan "$MIGRATION_PLAN_FILE"
+  else
+    psql_base -f "$MIGRATION_PLAN_FILE"
+  fi
 
   if [ "$(manifest_count)" = "0" ]; then
     log "no migration files found in $MIGRATION_DIR"
@@ -512,8 +578,13 @@ main() {
   wait_for_postgres
   split_migration_table
   APP_VERSION_VALUE="$(detect_app_version)"
-  collect_manifest
   trap cleanup EXIT
+  if [ "$ACCOUNT_MODE" = --preview-accounts ] || [ "$ACCOUNT_MODE" = --apply-accounts ]; then
+    prepare_account_migration_bundle "$MIGRATION_DIR/v2.9.0_merged_migrations.sql"
+    run_account_plan "$MIGRATION_ACCOUNT_BUNDLE"
+    return
+  fi
+  collect_manifest
 
   case "$MODE" in
     migrate)

@@ -112,7 +112,8 @@ esac
     progress, = archive.glob("upgrade-*/progress.log")
     stages = progress.read_text().splitlines()
     assert stages[-1] == ("result=failed" if fault else "result=verified")
-    assert [int(line[0]) for line in stages[:-1]] == list(range(1, {"account": 5, "bootstrap": 6}.get(fault, 8)))
+    last_stage = 4 if fault in {"account", "bootstrap"} else 6
+    assert [int(line.split()[0]) for line in stages[:-1]] == list(range(1, last_stage + 1))
     if fault == "account":
         assert "system_initialize &&" not in trace
     else:

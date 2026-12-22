@@ -118,6 +118,29 @@ def test_backup_failure_blocks_migration_and_retry_keeps_original(project, tmp_p
     assert any("pending-manual-verification" in file.read_text() for file in folder.glob("upgrade-*/progress.log"))
 
 
+@pytest.mark.parametrize("failure", ["bootstrap", "activate", "verify"])
+def test_upgrade_restores_settings_only_before_activation(project, failure):
+    root, env, _ = project
+    env["FAIL_AT"] = failure
+    with (root / "deploy/deploy.sh").open("a") as script:
+        script.write(r'''
+printf 'ROOT_DIR=../data\nNEW_SETTING=updated\n' > "$DEPLOY_ROOT/env/.env"
+deployment_upgrade_local_accounts() { return 0; }
+bootstrap() { [ "$FAIL_AT" != bootstrap ]; }
+activate() { [ "$FAIL_AT" != activate ]; }
+upgrade_application docker bootstrap activate || exit 1
+NEXENT_UPGRADE_VERIFY_SCRIPT=false upgrade_verify docker || exit 1
+''')
+    result = invoke(project)
+    assert result.returncode != 0
+    progress, = (root.parent / "nexent-backups").glob("upgrade-docker-*/progress.log")
+    lines = progress.read_text().splitlines()
+    assert lines[-1] == "result=failed"
+    assert int(lines[-2].split()[0]) == {"bootstrap": 4, "activate": 5, "verify": 6}[failure]
+    settings = (root / "deploy/env/.env").read_text()
+    assert ("NEW_SETTING=updated" in settings) == (failure != "bootstrap")
+
+
 def test_backup_inside_bind_mount_rejected_before_config_copy(project):
     root, _, trace = project
     archive = root / "deploy/docker/data/backup"
@@ -160,20 +183,31 @@ def test_reuse_preserves_original_relative_mount_and_package(project, tmp_path, 
     assert saved.read_text() == original
 
 
+@pytest.mark.parametrize("platform", ["docker", "kubernetes"])
 @pytest.mark.parametrize("failure", ["", "accounts", "bootstrap", "activate"])
-def test_common_upgrade_orders_writers_and_stops_at_failure(failure, tmp_path):
+def test_common_upgrade_orders_writers_and_stops_at_failure(platform, failure, tmp_path):
     source = REPO / "deploy/common/upgrade.sh"
     result = run_shell(f'source "{source}" || exit\n' + r'''
-deployment_log() { :; }
+deployment_log() { echo "$1" >&2; }
 deployment_run_logged() { "$@"; }
-deployment_upgrade_local_accounts() { echo accounts; [ "$FAIL" != accounts ]; }
+deployment_upgrade_local_accounts() {
+  [ "$#" = 2 ] && [ "$1" = "$PLATFORM" ] && [ "$2" = tenant-ns ] || return 1
+  echo accounts
+  [ "$FAIL" != accounts ]
+}
 bootstrap() { echo bootstrap; [ "$FAIL" != bootstrap ]; }
 activate() { echo activate; [ "$FAIL" != activate ]; }
-upgrade_application docker bootstrap activate
-''', dict(os.environ, FAIL=failure, NEXENT_UPGRADE_DIR=str(tmp_path)))
+upgrade_application "$PLATFORM" bootstrap activate && upgrade_verify "$PLATFORM"
+''', dict(os.environ, FAIL=failure, PLATFORM=platform, NAMESPACE="tenant-ns", NEXENT_UPGRADE_DIR=str(tmp_path),
+         NEXENT_UPGRADE_VERIFY_SCRIPT=""))
     expected = ["accounts", "bootstrap", "activate"]
     assert result.stdout.splitlines() == (expected[:expected.index(failure) + 1] if failure else expected)
     assert (result.returncode != 0) == bool(failure)
+    last = {"accounts": 4, "bootstrap": 4, "activate": 5, "": 6}[failure]
+    stages = (tmp_path / "progress.log").read_text().splitlines()
+    assert [int(line.split()[0]) for line in stages] == list(range(4, last + 1))
+    labels = [line.split()[1] for line in result.stderr.splitlines() if line.startswith("[upgrade ")]
+    assert labels == [f"{stage}/6]" for stage in range(4, last + 1)]
 
 
 def test_online_bootstrap_renders_only_private_inputs_and_job(tmp_path):
