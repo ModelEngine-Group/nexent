@@ -387,7 +387,10 @@ class WorkspaceResources:
         """Probe the mounted run directory without copying or changing Windows ACLs."""
         for container in containers:
             try:
-                if not workspace.drive:
+                # Verified tasks use pre-provisioned grants. Recursive group writes
+                # would invalidate the launcher's protected root and inputs.
+                config = getattr(self, "sandbox_config", None)
+                if not workspace.drive and not getattr(config, "task_verifier", None):
                     self._grant_sandbox_output_access(container, mapping.container_root)
                 probe_workspace(container, mapping.container_root)
             except CancelledError:
@@ -461,6 +464,10 @@ class WorkspaceResources:
                 continue
             if backend not in ("docker", "kubernetes") and getattr(executor, "container", None) is None:
                 continue
+            if (getattr(self.sandbox_config, "task_verifier", None)
+                    and self.sandbox_config.scope == "system"):
+                if mapping is None or getattr(executor, "_task_workspace", None) != mapping:
+                    raise PermissionError("Shared task workspace changed")
             # Runtime prepares tmp under a run root that the Kubernetes kernel cannot modify.
             kubernetes = backend == "kubernetes"
             temp_dir = workspace / ("tmp" if kubernetes else ".cache")
@@ -649,6 +656,8 @@ class WorkspaceResources:
 
     def _cleanup_file_workspace(self, *, containers=None) -> None:
         """Delete only the exact run-scoped workspace after upload finalization."""
+        if getattr(getattr(self, "core_run_info", None), "_retain_workspace", False) is True:
+            return
         if not self.workspace_path or not self.workspace_run_id:
             return
         workspace = Path(self.workspace_path).resolve()
@@ -744,8 +753,10 @@ class WorkspaceResources:
 
         skill_owner = getattr(self, "_sandbox_skill_cleanup_owner", self)
         if skill_owner is self:
+            # Recovery owns the staged files until the original process exits.
             for runner in self._sandbox_skill_runners:
-                runner.cleanup()
+                if getattr(runner, "execution_pending", False) is not True:
+                    runner.cleanup()
         else:
             # Shared skills remain available until the root drains every child.
             with skill_owner._subagent_invocations_lock:

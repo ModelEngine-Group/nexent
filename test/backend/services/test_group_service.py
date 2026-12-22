@@ -32,7 +32,7 @@ patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 
 
-from management.services.permission.identity.groups import (
+from management.services.identity.groups import (
     get_group_info,
     get_groups_by_tenant,
     get_tenant_default_group_id,
@@ -94,7 +94,7 @@ def _default_tenant_membership(monkeypatch):
     orchestration, so the lookup is answered locally and stays overridable.
     """
     monkeypatch.setattr(
-        "management.services.permission.identity.groups.get_user_tenant_in_tenant",
+        "management.services.identity.groups.get_user_tenant_in_tenant",
         lambda user_id, tenant_id: {"user_id": user_id, "tenant_id": tenant_id},
     )
 
@@ -121,11 +121,11 @@ def fake_sessions():
         finally:
             session.close()
 
-    with patch('management.services.permission.identity.groups.get_db_session', side_effect=_ctx):
+    with patch('management.services.identity.groups.get_db_session', side_effect=_ctx):
         yield sessions
 
 
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.query_groups')
 def test_get_group_info_single(mock_query_groups):
     """Test getting single group"""
     mock_query_groups.return_value = {
@@ -138,7 +138,7 @@ def test_get_group_info_single(mock_query_groups):
     mock_query_groups.assert_called_once_with(123)
 
 
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.query_groups')
 def test_get_group_info_not_found(mock_query_groups):
     """Test getting non-existent group"""
     mock_query_groups.return_value = None
@@ -147,7 +147,28 @@ def test_get_group_info_not_found(mock_query_groups):
         get_group_info(123)
 
 
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.query_groups')
+def test_get_group_info_multiple_groups(mock_query_groups):
+    """Test getting multiple groups by list of IDs"""
+    mock_groups = [
+        {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"},
+        {"group_id": 2, "group_name": "Group 2", "group_description": "Desc 2"}
+    ]
+    mock_query_groups.return_value = mock_groups
+
+    result = get_group_info([1, 2])
+
+    assert len(result) == 2
+    assert result[0]["group_id"] == 1
+    assert result[0]["group_name"] == "Group 1"
+    assert result[0]["group_description"] == "Desc 1"
+    assert result[1]["group_id"] == 2
+    assert result[1]["group_name"] == "Group 2"
+    assert result[1]["group_description"] == "Desc 2"
+    mock_query_groups.assert_called_once_with([1, 2])
+
+
+@patch('management.services.identity.groups.query_groups')
 def test_get_group_info_string_group_ids(mock_query_groups):
     """Test getting groups by comma-separated string of IDs"""
     mock_groups = [
@@ -164,8 +185,8 @@ def test_get_group_info_string_group_ids(mock_query_groups):
     mock_query_groups.assert_called_once_with("1")
 
 
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
+@patch('management.services.identity.groups.count_users_by_group_ids')
+@patch('management.services.identity.groups.query_groups_by_tenant')
 def test_get_groups_by_tenant_success_with_pagination(mock_query_groups_by_tenant, mock_count_users):
     """Test getting groups by tenant with pagination"""
     mock_result = {
@@ -202,8 +223,75 @@ def test_get_groups_by_tenant_success_with_pagination(mock_query_groups_by_tenan
     assert mock_count_users.call_count == 1
 
 
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
+@patch('management.services.identity.groups.count_users_by_group_ids')
+@patch('management.services.identity.groups.query_groups_by_tenant')
+def test_get_groups_by_tenant_success_without_pagination(mock_query_groups_by_tenant, mock_count_users):
+    """Test getting groups by tenant without pagination (returns all data)"""
+    mock_result = {
+        "groups": [
+            {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"},
+            {"group_id": 2, "group_name": "Group 2", "group_description": "Desc 2"},
+            {"group_id": 3, "group_name": "Group 3", "group_description": "Desc 3"}
+        ],
+        "total": 3
+    }
+    mock_query_groups_by_tenant.return_value = mock_result
+    mock_count_users.return_value = {1: 5, 2: 3, 3: 7}
+
+    result = get_groups_by_tenant("test_tenant", page=None, page_size=None)
+
+    assert result["total"] == 3
+    assert len(result["groups"]) == 3
+    assert result["groups"][0]["user_count"] == 5
+    assert result["groups"][1]["user_count"] == 3
+    assert result["groups"][2]["user_count"] == 7
+    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", None, None, "created_at", "desc")
+    assert mock_count_users.call_count == 1
+
+
+@patch('management.services.identity.groups.count_users_by_group_ids')
+@patch('management.services.identity.groups.query_groups_by_tenant')
+def test_get_groups_by_tenant_success_with_asc_sort(mock_query_groups_by_tenant, mock_count_users):
+    """Test getting groups by tenant with ascending sort order"""
+    mock_result = {
+        "groups": [
+            {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"}
+        ],
+        "total": 1
+    }
+    mock_query_groups_by_tenant.return_value = mock_result
+    mock_count_users.return_value = {1: 5}
+
+    result = get_groups_by_tenant("test_tenant", page=1, page_size=10, sort_by="created_at", sort_order="asc")
+
+    assert result["total"] == 1
+    assert len(result["groups"]) == 1
+    assert result["groups"][0]["user_count"] == 5
+    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "asc")
+    assert mock_count_users.call_count == 1
+
+
+@patch('management.services.identity.groups.count_users_by_group_ids')
+@patch('management.services.identity.groups.query_groups_by_tenant')
+def test_get_groups_by_tenant_empty_list(mock_query_groups_by_tenant, mock_count_users):
+    """Test getting groups by tenant when no groups exist"""
+    mock_result = {
+        "groups": [],
+        "total": 0
+    }
+    mock_query_groups_by_tenant.return_value = mock_result
+
+    result = get_groups_by_tenant("test_tenant", page=1, page_size=10)
+
+    assert result["total"] == 0
+    assert len(result["groups"]) == 0
+    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "desc")
+    # No member count is read when there are no groups
+    assert mock_count_users.call_count == 0
+
+
+@patch('management.services.identity.groups.count_users_by_group_ids')
+@patch('management.services.identity.groups.query_groups_by_tenant')
 def test_get_groups_by_tenant_with_search(mock_query_groups_by_tenant, mock_count_users):
     """Test that a group search term is forwarded to the database layer."""
     mock_query_groups_by_tenant.return_value = {
@@ -220,8 +308,8 @@ def test_get_groups_by_tenant_with_search(mock_query_groups_by_tenant, mock_coun
     )
 
 
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
+@patch('management.services.identity.groups.count_users_by_group_ids')
+@patch('management.services.identity.groups.query_groups_by_tenant')
 def test_get_groups_by_tenant_with_missing_group_id(mock_query_groups_by_tenant, mock_count_users):
     """Test getting groups by tenant when group_id is missing in result"""
     mock_result = {
@@ -242,9 +330,9 @@ def test_get_groups_by_tenant_with_missing_group_id(mock_query_groups_by_tenant,
 
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.add_group')
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.add_group')
+@patch('management.services.identity.groups.query_groups')
 def test_create_group_success(mock_query_groups, mock_add_group, mock_get_user, mock_user_info, fake_sessions):
     """Test creating group successfully; hierarchy checks now live in add_group under the tenant lock"""
     mock_get_user.return_value = mock_user_info
@@ -275,7 +363,7 @@ def test_create_group_success(mock_query_groups, mock_add_group, mock_get_user, 
     session.rollback.assert_not_called()
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_create_group_unauthorized(mock_get_user, mock_user_info):
     """Test creating group with unauthorized user"""
     mock_user_info["user_role"] = "USER"
@@ -289,8 +377,8 @@ def test_create_group_unauthorized(mock_get_user, mock_user_info):
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.add_group')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.add_group')
 def test_create_group_duplicate_name(mock_add_group, mock_get_user, mock_user_info, fake_sessions):
     """Test creating group with a sibling duplicate name rejected inside add_group"""
     mock_get_user.return_value = mock_user_info
@@ -307,7 +395,7 @@ def test_create_group_duplicate_name(mock_add_group, mock_get_user, mock_user_in
     fake_sessions[0].rollback.assert_called_once()
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_create_group_user_not_found(mock_get_user):
     """Test creating group when user doesn't exist"""
     mock_get_user.return_value = None
@@ -320,9 +408,9 @@ def test_create_group_user_not_found(mock_get_user):
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.modify_group')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.modify_group')
 def test_update_group_success(mock_modify_group, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
     """Test updating group successfully; the rename is written by modify_group"""
     mock_get_user.return_value = mock_user_info
@@ -343,8 +431,8 @@ def test_update_group_success(mock_modify_group, mock_query_groups, mock_get_use
     )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
 def test_update_group_not_found(mock_query_groups, mock_get_user, mock_user_info):
     """Test updating non-existent group"""
     mock_get_user.return_value = mock_user_info
@@ -358,7 +446,7 @@ def test_update_group_not_found(mock_query_groups, mock_get_user, mock_user_info
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_update_group_user_not_found(mock_get_user):
     """Test updating group when user doesn't exist"""
     mock_get_user.return_value = None
@@ -371,7 +459,7 @@ def test_update_group_user_not_found(mock_get_user):
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_update_group_unauthorized_role(mock_get_user, mock_user_info):
     """Test updating group with insufficient user permissions"""
     mock_user_info["user_role"] = "USER"
@@ -385,9 +473,9 @@ def test_update_group_unauthorized_role(mock_get_user, mock_user_info):
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.modify_group')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.modify_group')
 def test_update_group_duplicate_name(mock_modify_group, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
     """A sibling duplicate name is rejected by the one check that runs inside the tenant lock
 
@@ -410,9 +498,9 @@ def test_update_group_duplicate_name(mock_modify_group, mock_query_groups, mock_
     )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.remove_empty_group')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.remove_empty_group')
 def test_delete_group_success(mock_remove_empty, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
     """Test deleting an empty group (no active children, no members) successfully"""
     mock_get_user.return_value = mock_user_info
@@ -433,7 +521,7 @@ def test_delete_group_success(mock_remove_empty, mock_query_groups, mock_get_use
     )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_delete_group_user_not_found(mock_get_user):
     """Test deleting group when user doesn't exist"""
     mock_get_user.return_value = None
@@ -445,7 +533,7 @@ def test_delete_group_user_not_found(mock_get_user):
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_delete_group_unauthorized_role(mock_get_user, mock_user_info):
     """Test deleting group with insufficient user permissions"""
     mock_user_info["user_role"] = "USER"
@@ -458,8 +546,8 @@ def test_delete_group_unauthorized_role(mock_get_user, mock_user_info):
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
 def test_delete_group_group_not_found(mock_query_groups, mock_get_user, mock_user_info):
     """Test deleting non-existent group"""
     mock_get_user.return_value = mock_user_info
@@ -472,10 +560,10 @@ def test_delete_group_group_not_found(mock_query_groups, mock_get_user, mock_use
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.add_user_to_group')
-@patch('management.services.permission.identity.groups.check_user_in_group')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.add_user_to_group')
+@patch('management.services.identity.groups.check_user_in_group')
 def test_add_user_to_single_group_success(mock_check_user, mock_add_user, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
     """Test adding user to group successfully"""
     mock_get_user.return_value = mock_user_info
@@ -498,9 +586,9 @@ def test_add_user_to_single_group_success(mock_check_user, mock_add_user, mock_q
     )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.check_user_in_group')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.check_user_in_group')
 def test_add_user_to_single_group_already_member(mock_check_user, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
     """Test adding user who is already in group"""
     mock_get_user.return_value = mock_user_info
@@ -517,7 +605,7 @@ def test_add_user_to_single_group_already_member(mock_check_user, mock_query_gro
     assert result["group_id"] == 123
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_add_user_to_single_group_current_user_not_found(mock_get_user):
     """Test adding user to group when current user doesn't exist"""
     mock_get_user.return_value = None
@@ -530,8 +618,8 @@ def test_add_user_to_single_group_current_user_not_found(mock_get_user):
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
 def test_add_user_to_single_group_group_not_found(mock_query_groups, mock_get_user, mock_user_info):
     """Test adding user to non-existent group"""
     mock_get_user.return_value = mock_user_info
@@ -545,9 +633,9 @@ def test_add_user_to_single_group_group_not_found(mock_query_groups, mock_get_us
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.query_group_users')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.query_group_users')
 def test_get_group_users_success(mock_query_users, mock_query_groups, mock_get_user, mock_group_info):
     """Test getting group users successfully"""
     mock_query_groups.return_value = mock_group_info
@@ -578,7 +666,7 @@ def test_get_group_users_success(mock_query_users, mock_query_groups, mock_get_u
     assert mock_get_user.call_count == 2
 
 
-@patch('management.services.permission.identity.groups.add_user_to_single_group')
+@patch('management.services.identity.groups.add_user_to_single_group')
 def test_add_user_to_groups(mock_add_user):
     """Test adding user to multiple groups"""
     mock_add_user.side_effect = [
@@ -593,7 +681,7 @@ def test_add_user_to_groups(mock_add_user):
     assert result[1]["group_id"] == 2
 
 
-@patch('management.services.permission.identity.groups.add_user_to_single_group')
+@patch('management.services.identity.groups.add_user_to_single_group')
 def test_add_user_to_groups_with_exception(mock_add_user):
     """Test adding user to multiple groups with exception handling"""
     mock_add_user.side_effect = [
@@ -610,7 +698,7 @@ def test_add_user_to_groups_with_exception(mock_add_user):
     assert result[1]["error"] == "Group not found"
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
 def test_get_tenant_default_group_id_success(mock_get_tenant_info):
     """Test getting tenant default group ID successfully"""
     mock_get_tenant_info.return_value = {"default_group_id": "123"}
@@ -621,7 +709,18 @@ def test_get_tenant_default_group_id_success(mock_get_tenant_info):
     mock_get_tenant_info.assert_called_once_with("test_tenant")
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
+def test_get_tenant_default_group_id_no_default(mock_get_tenant_info):
+    """Test getting tenant default group ID when none is set"""
+    mock_get_tenant_info.return_value = {"default_group_id": ""}
+
+    result = get_tenant_default_group_id("test_tenant")
+
+    assert result is None
+    mock_get_tenant_info.assert_called_once_with("test_tenant")
+
+
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
 def test_get_tenant_default_group_id_exception(mock_get_tenant_info):
     """Test getting tenant default group ID when exception occurs"""
     mock_get_tenant_info.side_effect = Exception("Database error")
@@ -631,10 +730,10 @@ def test_get_tenant_default_group_id_exception(mock_get_tenant_info):
     assert result is None
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.get_single_config_info')
-@patch('management.services.permission.identity.groups.update_config_by_tenant_config_id')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_single_config_info')
+@patch('management.services.identity.groups.update_config_by_tenant_config_id')
 def test_set_tenant_default_group_id_update_existing(mock_update_config, mock_get_config, mock_query_groups, mock_get_tenant_info):
     """Test setting tenant default group ID by updating existing config"""
     mock_get_tenant_info.return_value = {"tenant_id": "test_tenant"}
@@ -648,10 +747,10 @@ def test_set_tenant_default_group_id_update_existing(mock_update_config, mock_ge
     mock_update_config.assert_called_once_with(456, "123")
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.get_single_config_info')
-@patch('management.services.permission.identity.groups.insert_config')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_single_config_info')
+@patch('management.services.identity.groups.insert_config')
 def test_set_tenant_default_group_id_create_new(mock_insert_config, mock_get_config, mock_query_groups, mock_get_tenant_info):
     """Test setting tenant default group ID by creating new config"""
     mock_get_tenant_info.return_value = {"tenant_id": "test_tenant"}
@@ -669,7 +768,7 @@ def test_set_tenant_default_group_id_create_new(mock_insert_config, mock_get_con
     assert call_args["config_value"] == "123"
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
 def test_set_tenant_default_group_id_tenant_not_found(mock_get_tenant_info):
     """Test setting tenant default group ID when tenant doesn't exist"""
     mock_get_tenant_info.return_value = None
@@ -678,8 +777,8 @@ def test_set_tenant_default_group_id_tenant_not_found(mock_get_tenant_info):
         set_tenant_default_group_id("test_tenant", 123, "user_123")
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.query_groups')
 def test_set_tenant_default_group_id_group_not_found(mock_query_groups, mock_get_tenant_info):
     """Test setting tenant default group ID when group doesn't exist"""
     mock_get_tenant_info.return_value = {"tenant_id": "test_tenant"}
@@ -689,8 +788,8 @@ def test_set_tenant_default_group_id_group_not_found(mock_query_groups, mock_get
         set_tenant_default_group_id("test_tenant", 123, "user_123")
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.query_groups')
 def test_set_tenant_default_group_id_wrong_tenant(mock_query_groups, mock_get_tenant_info):
     """Test setting tenant default group ID when group belongs to different tenant"""
     mock_get_tenant_info.return_value = {"tenant_id": "test_tenant"}
@@ -700,10 +799,10 @@ def test_set_tenant_default_group_id_wrong_tenant(mock_query_groups, mock_get_te
         set_tenant_default_group_id("test_tenant", 123, "user_123")
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.get_single_config_info')
-@patch('management.services.permission.identity.groups.update_config_by_tenant_config_id')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_single_config_info')
+@patch('management.services.identity.groups.update_config_by_tenant_config_id')
 def test_set_tenant_default_group_id_update_failure(mock_update_config, mock_get_config, mock_query_groups, mock_get_tenant_info):
     """Test setting tenant default group ID when update fails"""
     mock_get_tenant_info.return_value = {"tenant_id": "test_tenant"}
@@ -716,10 +815,10 @@ def test_set_tenant_default_group_id_update_failure(mock_update_config, mock_get
     assert result is False
 
 
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.get_single_config_info')
-@patch('management.services.permission.identity.groups.insert_config')
+@patch('management.services.identity.groups.tenant_service.get_tenant_info')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_single_config_info')
+@patch('management.services.identity.groups.insert_config')
 def test_set_tenant_default_group_id_exception_handling(mock_insert_config, mock_get_config, mock_query_groups, mock_get_tenant_info):
     """Test exception handling in set_tenant_default_group_id"""
     mock_get_tenant_info.return_value = {"tenant_id": "test_tenant"}
@@ -731,9 +830,9 @@ def test_set_tenant_default_group_id_exception_handling(mock_insert_config, mock
         set_tenant_default_group_id("test_tenant", 123, "user_123")
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.remove_user_from_group')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.remove_user_from_group')
 def test_remove_user_from_single_group_success(mock_remove_user, mock_query_groups, mock_get_user, mock_user_info, mock_group_info):
     """Test removing user from group successfully"""
     mock_get_user.return_value = mock_user_info
@@ -754,7 +853,7 @@ def test_remove_user_from_single_group_success(mock_remove_user, mock_query_grou
     )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_remove_user_from_single_group_unauthorized_user_not_found(mock_get_user):
     """Test removing user from group when current user doesn't exist"""
     mock_get_user.return_value = None
@@ -767,7 +866,7 @@ def test_remove_user_from_single_group_unauthorized_user_not_found(mock_get_user
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_remove_user_from_single_group_unauthorized_role(mock_get_user, mock_user_info):
     """Test removing user from group with insufficient permissions"""
     mock_user_info["user_role"] = "USER"
@@ -781,8 +880,8 @@ def test_remove_user_from_single_group_unauthorized_role(mock_get_user, mock_use
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
 def test_remove_user_from_single_group_group_not_found(mock_query_groups, mock_get_user, mock_user_info):
     """Test removing user from group when group doesn't exist"""
     mock_get_user.return_value = mock_user_info
@@ -796,9 +895,9 @@ def test_remove_user_from_single_group_group_not_found(mock_query_groups, mock_g
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.replace_group_members')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.replace_group_members')
 def test_update_group_members_success(
     mock_replace_members,
     mock_query_groups,
@@ -832,9 +931,9 @@ def test_update_group_members_success(
     mock_replace_members.assert_called_once_with(123, ["user2", "user3"], operator_id="test_user")
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.replace_group_members')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.replace_group_members')
 def test_update_group_members_counts_a_repeated_user_once(
     mock_replace_members,
     mock_query_groups,
@@ -857,9 +956,9 @@ def test_update_group_members_counts_a_repeated_user_once(
     assert result["total_members"] == 2
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.replace_group_members')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.replace_group_members')
 def test_update_group_members_unauthorized_role(mock_replace_members, mock_query_groups, mock_get_user):
     """A caller without a group management role writes nothing."""
     mock_get_user.return_value = {
@@ -879,9 +978,9 @@ def test_update_group_members_unauthorized_role(mock_replace_members, mock_query
     mock_replace_members.assert_not_called()
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.replace_group_members')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.replace_group_members')
 def test_update_group_members_reports_the_limit_of_the_requested_list(
     mock_replace_members,
     mock_query_groups,
@@ -909,7 +1008,7 @@ def test_update_group_members_reports_the_limit_of_the_requested_list(
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_update_group_members_unauthorized_user_not_found(mock_get_user):
     """Test updating group members when current user doesn't exist"""
     mock_get_user.return_value = None
@@ -922,8 +1021,8 @@ def test_update_group_members_unauthorized_user_not_found(mock_get_user):
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
 def test_update_group_members_group_not_found(mock_query_groups, mock_get_user, mock_user_info):
     """Test updating group members when group doesn't exist"""
     mock_get_user.return_value = mock_user_info
@@ -937,9 +1036,9 @@ def test_update_group_members_group_not_found(mock_query_groups, mock_get_user, 
         )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.remove_group_subtrees')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.remove_group_subtrees')
 def test_batch_delete_groups_success(mock_remove_subtrees, mock_query_groups, mock_get_user, mock_user_info):
     """Batch delete cascades into subtrees and unbinds members instead of rejecting"""
     mock_get_user.return_value = mock_user_info
@@ -962,9 +1061,9 @@ def test_batch_delete_groups_success(mock_remove_subtrees, mock_query_groups, mo
     )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.remove_group_subtrees')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.remove_group_subtrees')
 def test_batch_delete_groups_passes_the_confirmed_scope_through(
         mock_remove_subtrees, mock_query_groups, mock_get_user, mock_user_info):
     """The expected scope the client confirmed reaches the database layer unchanged."""
@@ -985,9 +1084,9 @@ def test_batch_delete_groups_passes_the_confirmed_scope_through(
     )
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.remove_group_subtrees')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.remove_group_subtrees')
 def test_batch_delete_groups_never_checks_children_or_members(mock_remove_subtrees, mock_query_groups, mock_get_user, mock_user_info):
     """A batch delete must not go through the single-delete guards.
 
@@ -1004,8 +1103,8 @@ def test_batch_delete_groups_never_checks_children_or_members(mock_remove_subtre
         "unbound_member_count": 0,
     }
 
-    with patch('management.services.permission.identity.groups.remove_empty_group') as mock_guarded_delete, \
-         patch('management.services.permission.identity.groups.get_group_users') as mock_members:
+    with patch('management.services.identity.groups.remove_empty_group') as mock_guarded_delete, \
+         patch('management.services.identity.groups.get_group_users') as mock_members:
         batch_delete_groups(group_ids=[1], user_id="test_user")
 
     mock_guarded_delete.assert_not_called()
@@ -1018,7 +1117,7 @@ def test_batch_delete_groups_requires_ids():
         batch_delete_groups(group_ids=[], user_id="test_user")
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_batch_delete_groups_user_not_found(mock_get_user):
     """Batch delete fails when the operator does not exist"""
     mock_get_user.return_value = None
@@ -1027,7 +1126,7 @@ def test_batch_delete_groups_user_not_found(mock_get_user):
         batch_delete_groups(group_ids=[1], user_id="test_user")
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_batch_delete_groups_unauthorized_role(mock_get_user, mock_user_info):
     """Batch delete rejects a role outside GROUP_MANAGE_ROLES"""
     mock_user_info["user_role"] = "USER"
@@ -1052,9 +1151,9 @@ def _group_lookup(rows, parent=None):
     return _query
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.move_group_subtree')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.move_group_subtree')
 def test_batch_move_groups_success(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
     """Every selected group moves under the same new parent"""
     mock_get_user.return_value = mock_user_info
@@ -1078,9 +1177,9 @@ def test_batch_move_groups_success(mock_move_subtree, mock_query_groups, mock_ge
     }
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.move_group_subtree')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.move_group_subtree')
 def test_batch_move_groups_to_top_level(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
     """Explicit null parent moves every group to top level"""
     mock_get_user.return_value = mock_user_info
@@ -1093,9 +1192,9 @@ def test_batch_move_groups_to_top_level(mock_move_subtree, mock_query_groups, mo
     assert mock_move_subtree.call_args.kwargs["new_parent_id"] is None
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.move_group_subtree')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.move_group_subtree')
 def test_batch_move_groups_partial_failure(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
     """A rejected group is reported while the remaining groups still move.
 
@@ -1117,9 +1216,9 @@ def test_batch_move_groups_partial_failure(mock_move_subtree, mock_query_groups,
     assert "exceeds max level" in result["failed"][0]["reason"]
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.move_group_subtree')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.move_group_subtree')
 def test_batch_move_groups_drops_redundant_descendant(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
     """Selecting an ancestor and its descendant moves only the ancestor.
 
@@ -1139,9 +1238,9 @@ def test_batch_move_groups_drops_redundant_descendant(mock_move_subtree, mock_qu
     mock_move_subtree.assert_called_once()
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.groups.query_groups')
-@patch('management.services.permission.identity.groups.move_group_subtree')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.query_groups')
+@patch('management.services.identity.groups.move_group_subtree')
 def test_batch_move_groups_keeps_prefix_lookalike_sibling(mock_move_subtree, mock_query_groups, mock_get_user, mock_user_info):
     """'/1/5/' must not swallow '/1/50/': canonical paths end with a slash"""
     mock_get_user.return_value = mock_user_info
@@ -1162,7 +1261,7 @@ def test_batch_move_groups_requires_ids():
         batch_move_groups(group_ids=[], new_parent_id=9, user_id="test_user")
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_batch_move_groups_unauthorized_role(mock_get_user, mock_user_info):
     """Batch move rejects a role outside GROUP_MANAGE_ROLES"""
     mock_user_info["user_role"] = "USER"
@@ -1172,7 +1271,7 @@ def test_batch_move_groups_unauthorized_role(mock_get_user, mock_user_info):
         batch_move_groups(group_ids=[1], new_parent_id=9, user_id="test_user")
 
 
-@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.identity.groups.get_user_tenant_by_user_id')
 def test_batch_move_groups_user_not_found(mock_get_user):
     """Batch move fails when the operator does not exist"""
     mock_get_user.return_value = None

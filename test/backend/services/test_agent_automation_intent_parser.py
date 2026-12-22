@@ -9,10 +9,59 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-from management.services.automation.intent_parser import parse_automation_intent
+from tools.automation.intent_parser import parse_automation_intent
 
 
 REFERENCE_TIME = datetime(2026, 7, 13, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+
+@pytest.mark.parametrize("message,cron", [
+    ("每周末上午九点检查服务", "0 9 * * 0,6"),
+    ("every weekend at 10:00 check service", "0 10 * * 0,6"),
+    ("每小时半点检查服务", "30 * * * *"),
+    ("每周五到周一9点检查服务", "0 9 * * 5,6,0,1"),
+    ("每周一到周一9点检查服务", "0 9 * * 1"),
+])
+def test_recurring_windows_preserve_exact_days(message, cron):
+    result = parse_automation_intent(message, reference_time=REFERENCE_TIME)
+    assert result["schedule_trigger"].cron_expr == cron
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("in 5 minutes check service", "2026-07-13 10:05"),
+    ("后天中午检查服务", "2026-07-15 12:00"),
+    ("后天午夜检查服务", "2026-07-15 00:00"),
+    ("后天上午九点一刻检查服务", "2026-07-15 09:15"),
+    ("后天上午九点半检查服务", "2026-07-15 09:30"),
+    ("5号上午9点检查服务", "2026-08-05 09:00"),
+    ("20号上午9点检查服务", "2026-07-20 09:00"),
+])
+def test_one_time_schedules_use_local_calendar(message, expected):
+    trigger = parse_automation_intent(message, reference_time=REFERENCE_TIME)["schedule_trigger"]
+    assert trigger.start_at == datetime.fromisoformat(expected).replace(tzinfo=REFERENCE_TIME.tzinfo)
+    assert trigger.interval_seconds is None
+
+
+@pytest.mark.parametrize("message,seconds", [
+    ("每一百二十分钟检查服务", 7200),
+    ("every 3 hours check service", 10800),
+    ("每十分钟检查服务", 600),
+])
+def test_interval_units(message, seconds):
+    trigger = parse_automation_intent(message, reference_time=REFERENCE_TIME)["schedule_trigger"]
+    assert trigger.interval_seconds == seconds
+    assert (trigger.start_at - REFERENCE_TIME).total_seconds() == seconds
+
+
+@pytest.mark.parametrize("message", ["每小时第65分钟检查服务", "后天上午9点和下午3点检查服务"])
+def test_invalid_time_cannot_silently_start_a_schedule(message):
+    result = parse_automation_intent(message, reference_time=REFERENCE_TIME)
+    assert result["is_automation_intent"] and result["schedule_trigger"] is None
+
+
+def test_invalid_timezone_rejected_before_scheduling():
+    with pytest.raises(ValueError, match="Invalid automation timezone"):
+        parse_automation_intent("every 3 hours check service", timezone_name="Missing/Zone")
 
 
 def test_parse_interval_aliases_and_hourly_offsets():

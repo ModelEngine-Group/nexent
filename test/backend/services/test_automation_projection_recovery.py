@@ -2,15 +2,17 @@
 
 """Reconcile retained scheduled executions with their owned Runtime receipts."""
 
+from infrastructure.rdb import automation_execution
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agentos import AgentRunReference, AgentRunState, AgentStop
-from contracts.conversation import MessageSource
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.protocol import AgentRunReference, AgentRunState, AgentStop
+from contracts.agent.automation import ProjectedRun
+from contracts.conversation.messages import MessageSource
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from management.services.automation import runner
 
 REF = AgentRunReference(conversation_id=42, run_id="a" * 32)
@@ -32,7 +34,7 @@ def setup(mocker):
               "tenant_id": TENANT, "task_id": 6, "status": "RUNNING", "started_at": now,
               "projection_message_index": 3, "projection_memory_agent_id": 7, "user_message_id": 25}
     task = {"task_id": 6, "timeout_seconds": 120}
-    read_task = mocker.patch.object(runner.agent_automation_db, "get_task", return_value=task)
+    read_task = mocker.patch.object(automation_execution, "get_task", return_value=task)
     client = SimpleNamespace(
         inspect_run=AsyncMock(), stop_run=AsyncMock(), resume=AsyncMock(), acknowledge_projection=AsyncMock(),
     )
@@ -107,7 +109,7 @@ async def test_terminal_recovery_reuses_receipt_or_projects_the_original_prompt(
     receipt = mocker.patch.object(
         runner, "get_prepared_projection_receipt", return_value=(61, "completed") if outcome == "receipt" else None,
     )
-    projected = runner.ProjectedRun(61, "completed", 2)
+    projected = ProjectedRun(61, "completed", 2)
     resume = mocker.patch.object(runner, "resume_assistant_projection", return_value=projected)
     if outcome in {"expired", "unavailable"}:
         resume.side_effect = RuntimeUpstreamError(410 if outcome == "expired" else 503, b"", {})
@@ -119,7 +121,7 @@ async def test_terminal_recovery_reuses_receipt_or_projects_the_original_prompt(
     else:
         await setup.service.recover_prepared_run(setup.active)
         expected = None if outcome == "expired" else (
-            runner.ProjectedRun(61, "completed", 0) if outcome == "receipt" else projected
+            ProjectedRun(61, "completed", 0) if outcome == "receipt" else projected
         )
         setup.finish_projection.assert_called_once_with(setup.active, setup.task, expected)
     receipt.assert_called_once_with(
@@ -152,12 +154,12 @@ def test_final_projection_preserves_terminal_state_and_concurrent_task_pause(moc
     task = {"task_id": 6, "user_id": ACTOR, "tenant_id": TENANT, "status": "ACTIVE",
             "fire_count": 3, "consecutive_failures": 4, "next_fire_at": now}
     recovered = {"run_id": 9, "status": "FAILED"} if kind == "stale-receipt" else None
-    read = mocker.patch.object(runner.agent_automation_db, "get_run", return_value=recovered)
-    mocker.patch.object(runner.agent_automation_db, "get_task", return_value={
+    read = mocker.patch.object(automation_execution, "get_run", return_value=recovered)
+    mocker.patch.object(automation_execution, "get_task", return_value={
         **task, "status": "PAUSED" if kind == "pause-race" else "ACTIVE",
     })
     finish = mocker.patch.object(
-        runner.agent_automation_db, "finish_prepared_run",
+        automation_execution, "finish_prepared_run",
         side_effect=lambda run, values, task_values: None if recovered else values,
     )
     service = runner.AgentAutomationRunner()

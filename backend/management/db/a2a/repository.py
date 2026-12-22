@@ -8,14 +8,11 @@ Includes external agent discovery, server agent registration, and task managemen
 from management.utils.a2a import (
     _configured_security_scheme_ids,
     _extract_base_url,
-    _extract_primary_interface as _extract_primary_interface,
     _extract_protocol_type,
     _find_interface_by_protocol_type,
     _generate_endpoint_id,
     _generate_message_id,
     _generate_task_id,
-    _get_interface_by_protocol as _get_interface_by_protocol,
-    _get_protocol_binding_mapping as _get_protocol_binding_mapping,
     _make_default_interfaces,
 )
 from contracts.constants.constants import DEFAULT_CACHE_TTL_HOURS, PROTOCOL_GRPC, PROTOCOL_HTTP_JSON, PROTOCOL_JSONRPC

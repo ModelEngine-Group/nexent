@@ -12,7 +12,7 @@ import requests
 from sqlalchemy import select
 from tavily import TavilyClient
 
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.agent.tool import ToolInstanceInfoRequest
 from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
 from management.db.tool.repository import create_or_update_tool_by_tool_info

@@ -6,9 +6,9 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError as PydanticValidationError
 
-from management.api.tag import tag_management as tag_app
+from management.api.tag import management as tag_app
 from contracts.errors.exceptions import TagManagementConflictError, TagManagementNotFoundError, ValidationError
-from contracts.tag import AgentTagAssignmentBatchRequest, KnowledgeTagAssignmentBatchRequest, SkillTagAssignmentBatchRequest, TagDefinitionCreateRequest, TagDefinitionUpdateRequest, TagHTTPConflictResponse, TagOrderUpdateRequest, TagStatusUpdateRequest, TagValueCreateRequest, TagValueUpdateRequest, ToolTagAssignmentBatchRequest
+from contracts.system.tag import AgentTagAssignmentBatchRequest, KnowledgeTagAssignmentBatchRequest, SkillTagAssignmentBatchRequest, TagDefinitionCreateRequest, TagDefinitionUpdateRequest, TagHTTPConflictResponse, TagOrderUpdateRequest, TagStatusUpdateRequest, TagValueCreateRequest, TagValueUpdateRequest, ToolTagAssignmentBatchRequest
 
 AUTHORIZATION = "Bearer auth-token"
 
@@ -19,7 +19,7 @@ def install_auth(monkeypatch, *, allowed=True, tenant_id="tenant-from-auth"):
         "get_current_user_context",
         lambda authorization: ("user-from-auth", tenant_id, "ADMIN"),
     )
-    monkeypatch.setattr(tag_app, "check_role_permission", lambda *args: allowed)
+    monkeypatch.setattr("management.services.tag.library.check_role_permission", lambda *args: allowed)
 
 
 def definition_payload():

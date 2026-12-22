@@ -23,7 +23,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.object_storage.client import minio_client
 from management.db.models import KnowledgeFileLifecycle
 from management.db.knowledge_base.file_lifecycle import create_file_record, delete_file_record, get_file_record, list_uploading_files_created_before
-from management import recovery as startup_recovery_service
+from management.services.system import recovery as startup_recovery_service
 
 GRACE_SECONDS = startup_recovery_service.UPLOAD_RECOVERY_GRACE_SECONDS
 OTHER_SERVICE_NAME = 'nexent-other-service'

@@ -1,7 +1,9 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { beforeEach, expect, it, vi } from "vitest";
-import type { ChatModelRunOptions } from "@assistant-ui/react";
+import { renderHook } from "@testing-library/react";
+import type { AssistantRuntime, ChatModelRunOptions } from "@assistant-ui/react";
+import { useConversationResume } from "@/hooks/chat/useConversationResume";
 import {
   conversationSourcesRegistry,
   planRegistry,
@@ -22,6 +24,7 @@ const service = vi.hoisted(() => ({
   runAgent: vi.fn(),
   stop: vi.fn(),
   getFirstSubmission: vi.fn(),
+  getById: vi.fn(),
 }));
 vi.mock("@/services/conversationService", () => ({
   CONVERSATION_PAGE_SIZE: 20,
@@ -35,6 +38,7 @@ beforeEach(() => {
   service.runAgent.mockReset();
   service.stop.mockReset().mockResolvedValue(undefined);
   service.getFirstSubmission.mockReset();
+  service.getById.mockReset().mockResolvedValue({});
 });
 
 it("preserves a restored stopped plan through an Execution follow-up", async () => {
@@ -262,7 +266,8 @@ it.each([
   { entry: "agent", custom: { agentId: 7, firstSubmission: firstSubmission() } },
   { entry: "workbench", custom: { workbenchConfig: {}, firstSubmission: firstSubmission() } },
   { entry: "follow-up", custom: { workbenchConfig: {}, threadId: "12" } },
-])("stops a $entry run while its response headers are still pending", async ({ custom }) => {
+  { entry: "agent follow-up", custom: { agentId: 7, threadId: "12" } },
+])("stops a $entry run while its response headers are still pending", async ({ entry, custom }) => {
   const controller = new AbortController();
   const run = "c".repeat(32);
   let key!: string;
@@ -280,11 +285,18 @@ it.each([
     run_id: run,
     status: "admitted",
   });
-  const sending = consume(options(controller, custom));
+  const onRunRejected = vi.fn();
+  const onRunStarted = vi.fn();
+  const sending = consume(options(controller, { ...custom, onRunRejected, onRunStarted }));
   await vi.waitFor(() => expect(key).toBeDefined());
   controller.abort();
   try {
-    await vi.waitFor(() => expect(service.stop).toHaveBeenCalledExactlyOnceWith(run));
+    await vi.waitFor(() => expect(service.stop).toHaveBeenCalledOnce());
+    if (entry !== "agent") {
+      expect(service.stop).toHaveBeenCalledWith(run, undefined, expect.any(AbortSignal));
+    } else {
+      expect(service.stop).toHaveBeenCalledWith(run);
+    }
     expect(service.getFirstSubmission).toHaveBeenCalledExactlyOnceWith(key, expect.any(AbortSignal));
     expect(service.runAgent.mock.calls[0][1].aborted).toBe(true);
   } finally {
@@ -293,7 +305,57 @@ it.each([
   }
   expect(service.runAgent).toHaveBeenCalledOnce();
   expect(service.stop).toHaveBeenCalledOnce();
+  expect(onRunRejected).not.toHaveBeenCalled();
+  if (entry === "agent follow-up") {
+    expect(key).toMatch(/^turn-[a-f0-9]{32}$/);
+    expect(onRunStarted).toHaveBeenCalledOnce();
+  }
 });
+
+it("keeps an Agent follow-up when its run header wins the stop race", async () => {
+  const controller = new AbortController();
+  const onRunStarted = vi.fn();
+  const onRunRejected = vi.fn();
+  const run = "e".repeat(32);
+  service.runAgent.mockImplementation(async (_body, signal, _id, _version, runId) => {
+    controller.abort();
+    expect(signal.aborted).toBe(false);
+    runId(run);
+    return new ReadableStream<Uint8Array>().getReader();
+  });
+  await consume(options(controller, { threadId: "12", agentId: 7, onRunStarted, onRunRejected }));
+  expect(service.stop).toHaveBeenCalledExactlyOnceWith(run, undefined, expect.any(AbortSignal));
+  expect(service.getFirstSubmission).not.toHaveBeenCalled();
+  expect(onRunStarted).toHaveBeenCalledOnce();
+  expect(onRunRejected).not.toHaveBeenCalled();
+});
+
+it.each(["failed", "admitted", "stale"])(
+  "distinguishes an Agent follow-up rejection from an unconfirmed stop (%s)",
+  async (status) => {
+    const controller = new AbortController();
+    const onRunRejected = vi.fn();
+    const onStopUnconfirmed = vi.fn();
+    const run = "b".repeat(32);
+    service.runAgent.mockImplementation(async (_body, signal: AbortSignal) => {
+      controller.abort();
+      if (!signal.aborted) {
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      }
+      throw new Error("connection lost");
+    });
+    service.getFirstSubmission.mockResolvedValue({
+      conversation_id: status === "stale" ? 99 : 12,
+      run_id: run,
+      status: status === "stale" ? "admitted" : status,
+    });
+    service.stop.mockRejectedValue(new Error("stop failed"));
+    await consume(options(controller, { threadId: "12", agentId: 7, onRunRejected, onStopUnconfirmed }));
+    expect(service.stop).toHaveBeenCalledTimes(status === "admitted" ? 1 : 0);
+    expect(onRunRejected).toHaveBeenCalledTimes(status === "failed" ? 1 : 0);
+    expect(onStopUnconfirmed).toHaveBeenCalledTimes(status === "failed" ? 0 : 1);
+  }
+);
 
 it("recovers the cancelled first run by receipt if its response was lost", async () => {
   const controller = new AbortController();
@@ -418,22 +480,160 @@ it.each([12, 99])("recovers only the stopped workbench submission after a lost r
   expect(key).toMatch(/^turn-[a-f0-9]{32}$/);
   expect(service.getFirstSubmission).toHaveBeenCalledWith(key, expect.any(AbortSignal));
   expect(service.getFirstSubmission).toHaveBeenCalledTimes(conversationId === 12 ? 2 : 1);
-  if (conversationId === 12) expect(service.stop).toHaveBeenCalledExactlyOnceWith(run);
+  if (conversationId === 12) expect(service.stop).toHaveBeenCalledExactlyOnceWith(run, undefined, expect.any(AbortSignal));
   else expect(service.stop).not.toHaveBeenCalled();
   expect(service.runAgent).toHaveBeenCalledOnce();
 });
 
-it("does not look up or stop an existing workbench run after a conflict", async () => {
+it.each([{ workbenchConfig: {} }, { agentId: 7 }])("does not look up or stop an existing run after a conflict (%j)", async (entry) => {
   const controller = new AbortController();
   service.runAgent.mockImplementation(async () => {
     controller.abort();
     throw new Error("agent_run_conflict");
   });
   const onMessageRejected = vi.fn();
-  await consume(options(controller, { threadId: "12", workbenchConfig: {}, onMessageRejected }));
-  expect(onMessageRejected).toHaveBeenCalledOnce();
+  const onRunRejected = vi.fn();
+  await consume(options(controller, { threadId: "12", ...entry, onMessageRejected, onRunRejected }));
+  expect(onRunRejected).toHaveBeenCalledOnce();
+  expect(onMessageRejected).toHaveBeenCalledTimes("workbenchConfig" in entry ? 1 : 0);
   expect(service.getFirstSubmission).not.toHaveBeenCalled();
   expect(service.stop).not.toHaveBeenCalled();
+});
+
+it("detaches a connecting Agent follow-up without rejecting or stopping it", async () => {
+  const controller = new AbortController();
+  const onRunRejected = vi.fn();
+  service.runAgent.mockImplementation(async () => {
+    controller.abort({ detach: true });
+    throw new DOMException("Detached", "AbortError");
+  });
+  await consume(options(controller, { threadId: "12", agentId: 7, onRunRejected }));
+  expect(onRunRejected).not.toHaveBeenCalled();
+  expect(service.getFirstSubmission).not.toHaveBeenCalled();
+  expect(service.stop).not.toHaveBeenCalled();
+});
+
+it.each([{ agentId: 7 }, { workbenchConfig: {} }])("waits for stop only in the same conversation (%j)", async (entry) => {
+  const controller = new AbortController();
+  const custom = { threadId: "42", ...entry };
+  let finish!: () => void;
+  service.getById.mockResolvedValueOnce({ streaming_message: { status: "streaming" } });
+  service.stop.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+  service.runAgent.mockImplementationOnce(async (_body, _signal, _id, _version, runId) => {
+    controller.abort();
+    runId("e".repeat(32));
+    return new ReadableStream<Uint8Array>().getReader();
+  }).mockResolvedValue({ type: "json", data: {} });
+  const first = consume(options(controller, custom));
+  await vi.waitFor(() => expect(service.stop).toHaveBeenCalledOnce());
+  const next = consume({ ...options(new AbortController(), custom), unstable_threadId: "remounted" });
+  await consume({ ...options(new AbortController(), { ...custom, threadId: "13" }), unstable_threadId: "local-b" });
+  expect(service.runAgent.mock.calls.map(([body]) => body.conversation_id)).toEqual([42, 13]);
+  expect(service.getById).not.toHaveBeenCalled();
+  finish();
+  await Promise.all([first, next]);
+  expect(service.getById).toHaveBeenCalledTimes(2);
+  expect(service.getById).toHaveBeenCalledWith("42", expect.objectContaining({ turnLimit: 1 }));
+  expect(service.runAgent.mock.calls.map(([body]) => body.conversation_id)).toEqual([42, 13, 42]);
+});
+
+function stopOnAgentRunHeader(controller: AbortController) {
+  service.runAgent.mockImplementationOnce(async (_body, _signal, _id, _version, runId) => {
+    runId("f".repeat(32));
+    controller.abort();
+    return new ReadableStream<Uint8Array>().getReader();
+  }).mockResolvedValue({ type: "json", data: {} });
+}
+
+it("checks a just-acknowledged stop only on the next Agent send", async () => {
+  const controller = new AbortController();
+  const custom = { threadId: "43", agentId: 7 };
+  stopOnAgentRunHeader(controller);
+  await consume(options(controller, custom));
+  expect(service.getById).not.toHaveBeenCalled();
+  service.getById.mockRejectedValueOnce(new Error("status unavailable"));
+  await consume(options(new AbortController(), custom));
+  await consume(options(new AbortController(), custom));
+  expect(service.getById).toHaveBeenCalledOnce();
+  expect(service.runAgent).toHaveBeenCalledTimes(3);
+});
+
+it("releases a queued Agent send when the stop request times out", async () => {
+  const controller = new AbortController();
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const onStopUnconfirmed = vi.fn();
+  const custom = { threadId: "45", agentId: 7, onStopUnconfirmed };
+  stopOnAgentRunHeader(controller);
+  service.stop.mockImplementationOnce((_run, _generation, signal: AbortSignal) =>
+    new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
+  );
+  const first = consume(options(controller, custom));
+  await vi.waitFor(() => expect(service.stop).toHaveBeenCalledOnce());
+  expect(service.stop.mock.calls[0][2]).toBe(deadline.signal);
+  const next = consume(options(new AbortController(), custom));
+  deadline.abort();
+  await Promise.all([first, next]);
+  expect(onStopUnconfirmed).toHaveBeenCalledOnce();
+  expect(service.getById).not.toHaveBeenCalled();
+  expect(service.runAgent).toHaveBeenCalledTimes(2);
+});
+
+it.each([{ agentId: 7 }, { workbenchConfig: {} }])("restores only the unsent draft on cancellation (%j)", async (entry) => {
+  const first = new AbortController();
+  const next = new AbortController();
+  const onRunRejected = vi.fn();
+  const onMessageRejected = vi.fn();
+  const resumedConversationIdsRef = { current: new Set<number>() };
+  const onGenerationStopped = (id: number) => resumedConversationIdsRef.current.add(id);
+  const custom = { threadId: "44", ...entry, onRunRejected, onMessageRejected, onGenerationStopped };
+  stopOnAgentRunHeader(first);
+  await consume(options(first, custom));
+  expect(onRunRejected).not.toHaveBeenCalled();
+  // The composer marks the next turn as running before it can submit.
+  const loadDetail = vi.fn().mockResolvedValue({});
+  const recovery = renderHook((isThreadRunning: boolean) => useConversationResume({
+    runtime: {} as AssistantRuntime,
+    activeConversationId: "44",
+    activeThreadId: "local-a",
+    ready: true,
+    isThreadRunning,
+    selectedAgent: null,
+    chatMode: "execution",
+    resumedConversationIdsRef,
+    handleGenerationStopped: onGenerationStopped,
+    loadDetail,
+  }), { initialProps: true });
+  service.getById.mockImplementationOnce(async () => { next.abort(); return {}; });
+  const input = options(next, custom);
+  await consume(input);
+  recovery.rerender(false);
+  recovery.unmount();
+  expect(loadDetail).not.toHaveBeenCalled();
+  expect(onRunRejected).toHaveBeenCalledExactlyOnceWith(expect.any(Error), input.messages[0]);
+  if ("workbenchConfig" in entry) expect(onMessageRejected).toHaveBeenCalledExactlyOnceWith("hello");
+  else expect(onMessageRejected).not.toHaveBeenCalled();
+  expect(service.runAgent).toHaveBeenCalledOnce();
+  expect(service.stop).toHaveBeenCalledOnce();
+});
+
+it("waits for the first Workbench stop after its delayed server ID replaces the local ID", async () => {
+  const controller = new AbortController();
+  const custom = { workbenchConfig: {}, firstSubmission: firstSubmission() };
+  service.runAgent.mockImplementationOnce(async (...args) => {
+    args[7]("{}");
+    controller.abort();
+    args[2]("71", true);
+    args[4]("c".repeat(32));
+    return new ReadableStream<Uint8Array>().getReader();
+  }).mockResolvedValue({ type: "json", data: {} });
+  await consume(options(controller, custom));
+  expect(service.stop).toHaveBeenCalledExactlyOnceWith("c".repeat(32), undefined, expect.any(AbortSignal));
+  expect(service.getById).not.toHaveBeenCalled();
+  const followup = options(new AbortController(), { workbenchConfig: {}, threadId: "71" });
+  await consume({ ...followup, unstable_threadId: "server-71" });
+  expect(service.getById).toHaveBeenCalledExactlyOnceWith("71", expect.objectContaining({ turnLimit: 1 }));
+  expect(service.runAgent).toHaveBeenCalledTimes(2);
 });
 
 it("releases subsequent workbench sends after stopping a stream without a run header", async () => {

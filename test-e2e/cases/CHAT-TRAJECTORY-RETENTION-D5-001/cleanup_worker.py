@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
     parse_time,

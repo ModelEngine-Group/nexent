@@ -6,19 +6,19 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import PreparedEphemeralRun, PreparedEvaluationRun
+from agentos.protocol import PreparedEphemeralRun, PreparedEvaluationRun
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceUnavailableError
-from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
+from agentos.errors import RuntimeServiceUnavailableError
+from agentos.northbound.a2a import NorthboundA2APrepare, NorthboundA2APrepared
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from runtime.agentos import a2a_ingress, a2a_preparation
-from runtime.api import northbound_a2a
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from runtime.agentos.a2a import ingress as a2a_ingress, preparation as a2a_preparation
+from runtime.api.northbound import a2a as northbound_a2a
 from starlette.responses import JSONResponse, StreamingResponse
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.a2a_task_records import (
     A2ATaskTerminalError,
     A2ATaskUnavailableError,

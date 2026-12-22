@@ -21,8 +21,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.orchestration.entry import agent_run_thread
@@ -47,9 +47,9 @@ from opentelemetry import metrics, trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, ALWAYS_ON
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 
 @contextmanager

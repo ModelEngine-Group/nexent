@@ -10,7 +10,8 @@ from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 from .test_agentos_native_projection import REQUEST, RUN, chain, collect, observer, response, terminal
 
-from management.services.agent import prepared_turn, runtime_client
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 
 
 @pytest.fixture(autouse=True)
@@ -182,7 +183,7 @@ async def test_suffix_disconnect_or_cancellation_releases_both_streams(mocker, m
 @pytest.mark.parametrize("fault", ["eof", "outer_before_ack", "gap", "runtime_error"])
 @pytest.mark.parametrize("controls", [False, True])
 async def test_prefix_failure_before_ack_is_not_a_silent_success(mocker, fault, controls):
-    from management.services.agent import agentos_events
+    from management.services.agent.runtime import events as agentos_events
 
     frames = [observer(1, chain()[0])]
     if fault == "outer_before_ack":

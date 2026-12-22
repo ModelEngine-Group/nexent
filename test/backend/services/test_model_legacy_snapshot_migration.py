@@ -7,7 +7,7 @@ import json
 
 import pytest
 from contracts.errors.exceptions import ModelOutletValidationError
-from management.services.model.adapter import restore_model_snapshot
+from nexent.core.model_service.adapters.factory import restore_model_snapshot
 from management.services.model.legacy_snapshot import model_source_fingerprint, restore_legacy_outlet_snapshot
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
@@ -80,7 +80,7 @@ def test_missing_historical_data_uses_existing_legacy_migration(extra):
 
 def test_removed_schema_and_runtime_dependencies():
     from pathlib import Path
-    from management.db.model.models import ModelRecord
+    from infrastructure.rdb.model_record import ModelRecord
     root = Path(__file__).resolve().parents[3]
     assert "runtime_outlet_snapshot" not in ModelRecord.__table__.columns
     assert not (root / "deploy/sql/migrations/v2.7.2_1015_runtime_outlet_snapshot.sql").exists()

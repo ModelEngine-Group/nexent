@@ -6,8 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.agentos import AgentRunReference
-from infrastructure.agentos_identity import ServicePrincipal
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentRunReference, CompatibilityConversationRun
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import agent_execution, conversation_admission_state
 from infrastructure.rdb import first_conversation_submission as submissions
 
@@ -29,6 +30,31 @@ def store(monkeypatch):
     monkeypatch.setattr(submissions, "tenant_membership_matches", lambda *_: True)
     monkeypatch.setattr(submissions, "insert_conversation_message", message)
     return row, session, message
+
+
+def test_queued_stop_and_replay_keep_the_initial_model_without_confirming_all_config(store, monkeypatch):
+    row, session, message = store
+    row.status = submissions.FIRST_QUEUED
+    row.prepared_message_index = None
+    row.request_sha256 = "digest"
+    session.scalar.side_effect = [RUN_ID, row, 42, row, None, row]
+    create = Mock()
+    monkeypatch.setattr(submissions, "_create_staged_conversation", create)
+    monkeypatch.setattr(submissions, "conversation_request_fingerprint", lambda _: "digest")
+    request = AgentRequest(query="hello", agent_id=7, model_id=2, model_parameter_preferences={"2": {"top_p": 0.8}})
+    payload = CompatibilityConversationRun(request=request.model_dump(mode="json"), idempotency_key="first-" + RUN_ID)
+    message.return_value = 12
+    receipt, _ = submissions.enqueue_first_turn(payload, request, ACTOR, 7, "Chat", 2, request.model_parameter_preferences)
+    assert receipt["status"] == "queued"
+    assert create.call_args.kwargs["selected_model_id"] == 2
+    assert create.call_args.kwargs["model_parameter_preferences"] == {"2": {"top_p": 0.8}}
+    assert create.call_args.kwargs["db_session"] is session
+    assert submissions.stop_queued_turn(ACTOR, RUN_ID) == RUN_ID
+    replay, question = submissions.enqueue_first_turn(payload, request, ACTOR, 7, "Chat")
+    assert replay["status"] == "stopped" and "configuration_saved" not in replay
+    assert question is None
+    create.assert_called_once()
+    assert message.call_count == 2
 
 
 @pytest.mark.parametrize("status", ["first_queued", "first_preparing", "dispatching"])

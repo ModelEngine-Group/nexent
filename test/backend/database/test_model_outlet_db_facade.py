@@ -21,7 +21,7 @@ def test_model_management_entry_delegates_without_legacy_filter(
     database, monkeypatch, name
 ):
     db, client, _ = database
-    from contracts import model as model_contract
+    from contracts.model import requests as model_contract
     legacy_filter = MagicMock(
         side_effect=AssertionError("New profile must not enter legacy filter")
     )

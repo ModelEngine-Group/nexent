@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-import backend.http.logging as shared_logging
+import web.logging as shared_logging
 
 
 def test_file_output_rotates_with_shared_size_limit(tmp_path, monkeypatch):

@@ -52,11 +52,11 @@ def test_trusted_outlet_postgres_lifecycle(monkeypatch):
         from infrastructure.rdb import client
         from infrastructure.rdb.client import get_db_session
         from management.db.models import ModelRecord
-        from management.db.model.repository import create_model_record, get_model_by_model_id
-        from management.db.model.outlets import create_resolved_model_record, update_resolved_model_record
-        from management.services.model.adapter import restore_model_snapshot
-        from management.services.model.outlet_legacy import create_legacy_llm_outlet, update_legacy_llm_outlet
-        from management.services.model.outlet_migration import migrate_legacy_outlets, build_legacy_outlet_snapshot
+        from infrastructure.rdb.model_records import create_model_record, get_model_by_model_id
+        from infrastructure.rdb.outlets import create_resolved_model_record, update_resolved_model_record
+        from nexent.core.model_service.adapters.factory import restore_model_snapshot
+        from management.services.model.outlet.legacy import create_legacy_llm_outlet, update_legacy_llm_outlet
+        from management.services.model.outlet.migration import migrate_legacy_outlets, build_legacy_outlet_snapshot
         from management.services.model.legacy_snapshot import model_source_fingerprint
         from contracts.errors.exceptions import ModelOutletConflictError
         from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
@@ -104,7 +104,7 @@ def test_trusted_outlet_postgres_lifecycle(monkeypatch):
             with engine.connect() as connection:
                 model_id = connection.execute(select(ModelRecord.model_id).where(ModelRecord.display_name == label)).scalar_one()
             old = get_model_by_model_id(model_id, "tenant")
-            from configs.model_catalog_loader import resolve_reasoning_capability
+            from contracts.model.catalog import resolve_reasoning_capability
             profile = build_legacy_outlet_snapshot(old, legacy_capability=resolve_reasoning_capability(
                 old["model_name"], old["base_url"], old["model_factory"]), migrated_at="2026-11-16T00:00:00Z")
             if label == "frozen":

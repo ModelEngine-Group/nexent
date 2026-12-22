@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from management.db.base import SCHEMA, TableBase
+from infrastructure.rdb.base import SCHEMA, TableBase
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,

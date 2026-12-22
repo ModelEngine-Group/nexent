@@ -72,7 +72,7 @@ export function getSourceAttributes(
 export function getAidpImageMarkerKey(
   url: string | undefined
 ): string | undefined {
-  return url?.match(/\/__aidp_image__\/([a-z]+\d+)(?:[?#].*)?$/i)?.[1];
+  return url?.match(/\/__(?:aidp|knowledge)_image__\/([a-z]+\d+)(?:[?#].*)?$/i)?.[1];
 }
 
 export function isAidpSource(source: SourceAttributes): boolean {

@@ -18,7 +18,7 @@ from contracts.constants.constants import (
     SYSTEM_MANAGED_TOOL_NAMES,
 )
 from contracts.errors.exceptions import ForbiddenError, NotFoundException
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.mcp.remote import get_mcp_record_by_id_and_tenant
 from management.db.tool.display_text_repository import (

@@ -17,7 +17,7 @@ from infrastructure.rdb.client import get_db_session
 from management.db.models import KnowledgeFileLifecycle
 from management.db.knowledge_base.file_lifecycle import delete_file_record, get_file_record
 from management.services.knowledge_base.task_state import get_redis_service
-from management.recovery import recover_data_process_tasks
+from management.services.system.recovery import recover_data_process_tasks
 
 CASE_ID = 'REL-AUTO-3CE643378A04EF53'
 CONTAINER_RESTARTED_MESSAGE = 'Data-process service restarted before the task completed'

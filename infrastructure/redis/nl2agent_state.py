@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from contracts.constants.environment import NL2AGENT_RESOURCE_STATE_TTL_SECONDS
-from contracts.nl2agent_resources import ResourceCardAction, ResourceCardType
+from contracts.nl2agent.resources import ResourceCardAction, ResourceCardType
 from nexent.core.concurrency import run_blocking
 from redis.exceptions import RedisError, WatchError
 

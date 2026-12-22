@@ -9,7 +9,7 @@ import pytest
 
 from contracts.errors.exceptions import ForbiddenError
 from management.db.file import attachment as attachment_db
-from management.services.agent import service as agent_service
+from management.services.agent import configuration as agent_service
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 16

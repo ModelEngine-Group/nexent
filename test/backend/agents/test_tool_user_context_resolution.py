@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from contracts.constants.constants import TENANT_NAME
-from infrastructure import tool_caller_identity as tool_user_context
+from permission.identity import tool_caller as tool_user_context
 
 
 def _agent_config(*, tool_sources=(), has_external_a2a=False, worker_agents=()):

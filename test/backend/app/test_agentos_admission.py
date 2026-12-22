@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from functools import partial
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 
@@ -9,11 +10,12 @@ import pytest
 from fastapi import HTTPException
 from starlette.responses import Response
 
-from backend.http.server import conversation_submission as submission
-from contracts.agentos import CompatibilityConversationRun
-from infrastructure.agentos_identity import ServicePrincipal
+from web.server import conversation_submission as submission
+from agentos.protocol import CompatibilityConversationRun
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
-from management.services.agent.conversation_submission import submit_conversation
+
+submit_conversation = partial(submission.submit_conversation, owner="management")
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -256,7 +258,7 @@ async def test_retry_retains_rejected_or_pending_claim_after_dispatch_error(clai
 @pytest.mark.asyncio
 @pytest.mark.parametrize("acknowledged", [True, False])
 async def test_management_owns_claim_and_retries_never_dispatch(monkeypatch, acknowledged):
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
 
     async def control_io(_task, function, *args, lane, owner, **kwargs):
         return function(*args, **kwargs)

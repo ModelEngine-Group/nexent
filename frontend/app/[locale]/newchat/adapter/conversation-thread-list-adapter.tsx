@@ -5,6 +5,10 @@
 import { parseReviewPlan } from "@/lib/planning";
 import type { ReviewPlan } from "@/types/planning";
 import {
+  collectTrace,
+  type RetrievalTrace,
+} from "@/ext_components/aidp/pages/knowledge-graph/utils/traceGraph";
+import {
   formatNl2AgentActionSummary,
   isCoverageRefreshAction,
 } from "../ui/nl2agent-action-summary";
@@ -24,6 +28,12 @@ import type { FC, MutableRefObject, PropsWithChildren } from "react";
 import { useMemo } from "react";
 import { getFileExtension } from "@/lib/officePreview";
 import { getSourceAttributes } from "@/lib/source";
+import {
+  getKnowledgeSourceAttributes,
+  knowledgeImageRequest,
+  knowledgeReferenceKey,
+  parseKnowledgePictures,
+} from "@/lib/knowledgeReference";
 import {
   ExportedMessageRepository,
   RuntimeAdapterProvider,
@@ -80,7 +90,7 @@ import {
   buildSearchThumbnailParts,
   buildToolCallPart,
   conversationSourcesRegistry,
-  extractAidpImageKeys,
+  extractSearchImageKeys,
   searchImagesRegistry,
   isReasoningChunkType,
   skillFileUploadsRegistry,
@@ -247,6 +257,7 @@ const toToolSearchItem = (value: unknown) => {
   const sourceFile =
     typeof item.source_file === "string" ? item.source_file : "";
   const imageMetadata = parseImageMetadata(item.text);
+  const knowledgeAttributes = getKnowledgeSourceAttributes(item);
   const resolvedUrl = imageMetadata?.image_url || url;
   const title =
     (typeof item.title === "string" && item.title) ||
@@ -267,11 +278,12 @@ const toToolSearchItem = (value: unknown) => {
     ? {
         url: resolvedUrl,
         title,
-        text: imageMetadata
-          ? undefined
-          : typeof item.text === "string"
-            ? item.text
-            : undefined,
+        text:
+          imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+            ? undefined
+            : typeof item.text === "string"
+              ? item.text
+              : undefined,
         sourceType:
           typeof item.source_type === "string" ? item.source_type : undefined,
         filename: filename || undefined,
@@ -286,9 +298,12 @@ const toToolSearchItem = (value: unknown) => {
           typeof item.object_name === "string" ? item.object_name : undefined,
         citeIndex,
         toolSign,
-        isImage: Boolean(imageMetadata),
+        isImage: Boolean(
+          imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+        ),
         retrievalHighlightTerms: getRetrievalHighlightTerms(item.score_details),
         ...getSourceAttributes(item.search_type, item.score_details),
+        ...knowledgeAttributes,
       }
     : null;
 };
@@ -587,7 +602,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       const runHasFinalAnswer = messageParts.some(
         (part) => part.type === "final_answer"
       );
-      const persistedAnswerImageKeys = extractAidpImageKeys(
+      const persistedAnswerImageKeys = extractSearchImageKeys(
         messageParts.flatMap((part) =>
           (part.type === "final_answer" || part.type === "text") &&
           typeof part.content === "string"
@@ -597,6 +612,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       );
 
       // Restore legacy step metadata from saved token_count units.
+      const traces = new Map<string, RetrievalTrace>();
       const stepTokenCounts: StepTokenCount[] = [];
 
       const content: any[] = [];
@@ -733,7 +749,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         };
 
         const answerImageKeys = persistedAnswerImageKeys;
-        const persistedSources = Array.isArray(msg.search)
+        const persistedSources: unknown[] = Array.isArray(msg.search)
           ? msg.search.filter(
               (searchItem) =>
                 typeof searchItem === "object" && searchItem !== null
@@ -964,6 +980,47 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           }
 
           if (part.type === "picture_web") {
+            try {
+              for (const picture of parseKnowledgePictures(
+                JSON.parse(part.content)
+              )) {
+                const imageKey = `${picture.toolSign}${picture.citeIndex}`;
+                if (restoredImageKeys.has(imageKey)) continue;
+                const metadata = persistedSources
+                  .map(toToolSearchItem)
+                  .find(
+                    (source) =>
+                      source &&
+                      knowledgeReferenceKey(source) ===
+                        knowledgeReferenceKey(picture) &&
+                      source.citeIndex === picture.citeIndex &&
+                      source.toolSign === picture.toolSign
+                  );
+                const imagePart = {
+                  ...metadata,
+                  ...picture,
+                  type: "source",
+                  sourceType: "file",
+                  url: "",
+                  title: metadata?.title || "",
+                  text: undefined,
+                  isImage: true,
+                  imageKey,
+                };
+                restoredImageKeys.add(imageKey);
+                restoredImages.push(imagePart);
+                attachSearchContentToTool(
+                  content,
+                  imagePart,
+                  part.tool_call_id
+                );
+              }
+            } catch (error) {
+              log.warn(
+                "[history-adapter] Failed to parse knowledge picture references",
+                error
+              );
+            }
             for (const imageUrl of parseSearchImageUrls(part.content)) {
               for (const imagePart of appendHistoricalImage(imageUrl)) {
                 attachSearchContentToTool(
@@ -1231,6 +1288,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               if (meta) executionCodePart.metadata = meta;
               content.push(executionCodePart);
             }
+            continue;
+          }
+
+          if (part.type === "aidp_trace_graph") {
+            collectTrace(traces, part);
             continue;
           }
 
@@ -1506,7 +1568,10 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (
-        (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
+        (traces.size ||
+          historicalCardAction ||
+          historicalNl2a ||
+          historicalWorkflowStates.length > 0 ||
           (msg.role === "assistant" &&
             (msg.status === "streaming" ||
               msg.status === "stopped" ||
@@ -1541,6 +1606,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       const metadata = {
         ...(timing ? { timing } : {}),
         custom: {
+          ...(traces.size
+            ? { aidpTraceGraphs: Array.from(traces.values()) }
+            : {}),
           ...(historicalCardAction
             ? { nl2agentCardAction: historicalCardAction }
             : {}),

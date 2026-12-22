@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 journey("JIUWEN-CLARIFICATION-D4-001", async ({ page, contract, expect }) => {
   const config = readFixtureConfig("NEXENT_REAL_HITL_CONFIG");
   const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
-  const container = config.container || "nexent-config";
+  const container = config.container || "nexent-management";
   const expectedCore: "jiuwen" | "smolagents" = config.core ?? "jiuwen";
   if (process.env.NEXENT_CASE_DEPLOYMENT_PROFILE === "jiuwen" && expectedCore !== "jiuwen") {
     throw new Error("The managed Jiuwen profile requires the native clarification fixture (core: jiuwen)");

@@ -9,10 +9,10 @@ from functools import partial
 import httpx
 import requests
 
-from infrastructure.memory_embedding_health import (
+from runtime.agentos.memory.embedding_health import (
     admit_embedding, embedding_circuit_key, record_embedding_failure, record_embedding_success, run_embedding_health,
 )
-from infrastructure.memory_io import remaining_time
+from plugins.memory.io import remaining_time
 from nexent.core.gateway.modality.embedding.embedding_adapter import EmbeddingRequest
 from nexent.core.gateway.modality.embedding.openai import InvalidEmbeddingResponse, OpenAICompatibleEmbeddingAdapter
 from nexent.memory.embedding_model import EmbeddingModelInfo

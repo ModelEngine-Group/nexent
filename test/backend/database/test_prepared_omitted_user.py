@@ -4,7 +4,7 @@
 import pytest
 from sqlalchemy import delete, select
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from management.db.conversation import prepared_turn as store
@@ -67,7 +67,7 @@ def test_memory_source_survives_projection_close_without_a_user_message(database
     from sqlalchemy.dialects.postgresql import JSONB
     from infrastructure.rdb.agent_admission import ConversationRunAdmission
     from infrastructure.rdb import conversation_memory_completion as queue
-    from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+    from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 
     if background:
         turn = store.stage_turn("scope", AgentRunReference(conversation_id=42, run_id="a" * 32), "actor", "tenant", 8,

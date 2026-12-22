@@ -15,8 +15,8 @@ async def test_password_restriction_follows_real_credential_state_and_session_ro
     from sqlalchemy import text
 
     from gateway.application import create_gateway_app
-    from gateway.configuration import load_settings
-    from gateway.identity.middleware import GatewayIdentityMiddleware
+    from gateway.utils.configuration import load_settings
+    from permission.identity.middleware import GatewayIdentityMiddleware
     from infrastructure.rdb.client import get_db_session
     from management.db.identity.account import get_account
 

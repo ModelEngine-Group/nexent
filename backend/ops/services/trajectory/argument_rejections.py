@@ -14,7 +14,7 @@ from nexent.monitor.tool_arguments import (
     valid_diagnostic_name,
 )
 
-from infrastructure.trace.trajectory_reader import Text
+from nexent.monitor.trajectory.reader import Text
 
 
 def _identifier(value):

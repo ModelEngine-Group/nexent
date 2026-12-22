@@ -1,62 +1,39 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Runtime connectivity checks for non-chat providers."""
 
-import logging
-from nexent.core.concurrency import run_blocking
 from typing import Optional
 
 import httpx
 from contracts.constants.constants import DOCKER_INTERNAL_HOST, LOCALHOST_IP, LOCALHOST_NAME
-from contracts.model import ModelConnectStatusEnum
-from infrastructure.rdb.model_records import get_model_by_display_name, update_model_record
-from infrastructure.model_adapter import build_adapter_fresh
-from runtime.model.probe import (
-    _embedding_url_candidates,
-    _infer_model_factory,
-)
+from contracts.model.names import _embedding_url_candidates
 from nexent.core import MessageObserver
-from nexent.monitor import set_monitoring_context, set_monitoring_operation
-from runtime.model.voice import get_voice_service
-
-logger = logging.getLogger("model_health_service")
-
-DASHSCOPE_MODEL_FACTORY = "dashscope"
-TOKENPONY_MODEL_FACTORY = "tokenpony"
-SILICONFLOW_MODEL_FACTORY = "silicon"
-PROVIDER_CATALOG_HEALTHCHECK_FACTORIES = {
-    DASHSCOPE_MODEL_FACTORY,
-    TOKENPONY_MODEL_FACTORY,
-}
+from nexent.core.model_service.adapters.factory import build_adapter_fresh
+from nexent.core.models.voice import VoiceProvider
+from nexent.monitor import set_monitoring_operation
 
 EMBEDDING_TYPES = {"embedding", "multi_embedding"}
 
 
 async def _provider_catalog_connectivity_check(
-    model_name: str,
-    model_type: str,
-    model_api_key: str,
-    model_factory: Optional[str],
-) -> bool:
-    """Validate provider-managed multimodal models through their model catalog."""
-    provider = (model_factory or "").lower()
-    if provider not in PROVIDER_CATALOG_HEALTHCHECK_FACTORIES:
+    model_name, model_api_key, model_factory, base_url, ssl_verify, timeout,
+):
+    """For catalog-backed providers, try the configured endpoint before a billable generation."""
+    if (model_factory or "").lower() not in {"dashscope", "tokenpony"} or not base_url:
         return False
-
-    from runtime.model.provider import get_provider_models
-
-    model_list = await get_provider_models(
-        {
-            "provider": provider,
-            "model_type": model_type,
-            "api_key": model_api_key,
-        }
-    )
-    if not model_list or any(model.get("_error") for model in model_list):
+    root = base_url.rstrip("/").removesuffix("/images/generations").removesuffix("/chat/completions")
+    try:
+        async with httpx.AsyncClient(verify=ssl_verify, timeout=timeout) as client:
+            response = await client.get(
+                f"{root}/models", headers={"Authorization": f"Bearer {model_api_key}"},
+            )
+            response.raise_for_status()
+            rows = response.json().get("data")
+            return isinstance(rows, list) and any(
+                isinstance(row, dict) and str(row.get("id", "")).lower() == model_name.lower()
+                for row in rows
+            )
+    except (httpx.HTTPError, ValueError, AttributeError):
         return False
-
-    expected_model_id = model_name.lower()
-    return any(
-        str(model.get("id", "")).lower() == expected_model_id for model in model_list
-    )
 
 
 async def _image_generation_connectivity_check(
@@ -151,28 +128,6 @@ async def _perform_connectivity_check(
             if len(emb) > 0 and len(emb[0]) > 0:
                 return True
         return False
-    elif model_type == "llm":
-        observer = MessageObserver()
-        set_monitoring_operation("connectivity_check", display_name=display_name)
-        connectivity = await build_adapter_fresh(
-            {
-                "base_url": model_base_url,
-                "api_key": model_api_key,
-                "ssl_verify": ssl_verify,
-                "timeout_seconds": timeout_seconds,
-                "display_name": display_name,
-                "temperature": temperature,
-                "top_p": top_p,
-                "extra_params": extra_params,
-            },
-            "llm",
-            "llm",
-            None,
-            observer=observer,
-            model_name=model_name,
-            timeout_seconds=timeout_seconds,
-            display_name=display_name,
-        ).health_check()
     elif model_type == "rerank":
         # Normalize the probe URL to the rerank endpoint — the form/base_url
         # passed in at verify time is usually the bare provider root (e.g.
@@ -215,10 +170,7 @@ async def _perform_connectivity_check(
         # "model does not exist". Try the free provider-catalog check first,
         # then probe the generation endpoint directly.
         if await _provider_catalog_connectivity_check(
-            model_name=model_name,
-            model_type=model_type,
-            model_api_key=model_api_key,
-            model_factory=model_factory,
+            model_name, model_api_key, model_factory, model_base_url, ssl_verify, effective_timeout,
         ):
             return True
         connectivity = await _image_generation_connectivity_check(
@@ -230,10 +182,7 @@ async def _perform_connectivity_check(
         )
     elif model_type in ("vlm", "vlm3", "vlm4"):
         if await _provider_catalog_connectivity_check(
-            model_name=model_name,
-            model_type=model_type,
-            model_api_key=model_api_key,
-            model_factory=model_factory,
+            model_name, model_api_key, model_factory, model_base_url, ssl_verify, effective_timeout,
         ):
             return True
 
@@ -261,7 +210,7 @@ async def _perform_connectivity_check(
             display_name=display_name,
         ).health_check()
     elif model_type == "stt":
-        voice_service = get_voice_service()
+        voice_service = VoiceProvider()
 
         # Determine STT provider based on model_factory
         use_volc = model_factory and model_factory.lower() in [
@@ -294,7 +243,7 @@ async def _perform_connectivity_check(
                 },
             )
     elif model_type == "tts":
-        voice_service = get_voice_service()
+        voice_service = VoiceProvider()
 
         # Determine TTS provider based on model_factory
         use_volc = model_factory and model_factory.lower() in [
@@ -329,240 +278,3 @@ async def _perform_connectivity_check(
         raise ValueError(f"Unsupported model type: {model_type}")
 
     return connectivity
-
-
-async def check_model_connectivity(display_name: str, tenant_id: str, model_type: str = None, *, persist_status: bool = True) -> dict:
-    """Use one streamed LLM check; retain all other model checks unchanged."""
-    model = get_model_by_display_name(display_name, tenant_id=tenant_id, model_type=model_type)
-    if model and model.get("model_type") in {"llm", "chat"}:
-        from nexent.core.model_service.profiles.outlet_storage import decode_resolved_model_profile
-        from nexent.core.model_service.registry import model_service_references
-        from infrastructure.rdb.outlets import update_model_outlet_connectivity
-        from runtime.model.profile_probe import probe_model_profile
-
-        profile = decode_resolved_model_profile(model, registered_references=model_service_references())
-        if profile.identity.tenant_id != tenant_id or profile.outlet_id != model["model_id"]:
-            raise ValueError("MODEL_OUTLET_NOT_AVAILABLE")
-        result = await probe_model_profile(profile, model.get("api_key"), http_headers=model.get("http_headers") or {})
-        if persist_status:
-            await run_blocking("runtime-outlet-connectivity-status", update_model_outlet_connectivity,
-                model["model_id"], tenant_id, profile.config_revision,
-                "available" if result["ok"] else "unavailable", lane="control-io", owner="runtime.model")
-        return {"connectivity": result["ok"], "model_name": model["model_name"],
-                **({"error": result["error"]["category"]} if result["error"] else {})}
-    if not model:
-        raise LookupError("MODEL_CONFIGURATION_NOT_FOUND")
-    if not persist_status:
-        return await _verify_non_llm_config_connectivity(model)
-    return await _check_non_llm_connectivity(display_name, tenant_id, model_type, _model=model)
-
-
-async def verify_model_config_connectivity(model_config: dict):
-    """Translate old LLM drafts without saving them or weakening TLS settings."""
-    if model_config.get("model_type") in {"llm", "chat"}:
-        from datetime import datetime, timezone
-
-        from configs.model_catalog_loader import resolve_reasoning_capability
-        from nexent.core.model_service.compatibility.legacy_outlet import build_legacy_outlet_snapshot
-        from runtime.model.profile_probe import probe_model_profile
-
-        name = model_config.get("model_name", "")
-        profile = build_legacy_outlet_snapshot({**model_config, "model_id": 1, "tenant_id": "connection-preview"},
-            legacy_capability=resolve_reasoning_capability(name, model_config.get("base_url"), model_config.get("model_factory")),
-            migrated_at=datetime.now(timezone.utc).isoformat())
-        result = await probe_model_profile(profile, model_config.get("api_key"), http_headers=model_config.get("http_headers") or {})
-        return {"connectivity": result["ok"], "model_name": name,
-                **({"error": result["error"]["category"]} if result["error"] else {})}
-    return await _verify_non_llm_config_connectivity(model_config)
-
-
-async def _check_non_llm_connectivity(display_name: str, tenant_id: str, model_type: str = None, *, _model=None) -> dict:
-    try:
-        # Query the database using display_name and tenant context from app layer
-        model = _model if _model is not None else get_model_by_display_name(display_name, tenant_id=tenant_id, model_type=model_type)
-        if not model:
-            raise LookupError(f"Model configuration not found for {display_name}")
-
-        repo, name = model.get("model_repo", ""), model.get("model_name", "")
-        model_name = f"{repo}/{name}" if repo else name
-
-        update_data = {"connect_status": ModelConnectStatusEnum.DETECTING.value}
-        update_model_record(model["model_id"], update_data, tenant_id=tenant_id)
-
-        model_type = model["model_type"]
-        model_base_url = model["base_url"]
-        model_api_key = model["api_key"]
-        # Default to True if not present
-        ssl_verify = model.get("ssl_verify", True)
-        model_factory = model.get("model_factory")
-        model_appid = model.get("model_appid")
-        access_token = model.get("access_token")
-        timeout_seconds = model.get("timeout_seconds")
-        temperature = model.get("temperature")
-        top_p = model.get("top_p")
-        extra_params = model.get("extra_params")
-
-        try:
-            set_monitoring_context(tenant_id=tenant_id)
-
-            ssl_verify_fallback = False
-            connectivity_kwargs = {}
-            if temperature is not None:
-                connectivity_kwargs["temperature"] = temperature
-            if top_p is not None:
-                connectivity_kwargs["top_p"] = top_p
-            if extra_params is not None:
-                connectivity_kwargs["extra_params"] = extra_params
-            connectivity = await _perform_connectivity_check(
-                model_name,
-                model_type,
-                model_base_url,
-                model_api_key,
-                ssl_verify,
-                model_factory,
-                model_appid,
-                access_token,
-                display_name,
-                timeout_seconds,
-                **connectivity_kwargs,
-            )
-            if not connectivity and ssl_verify:
-                ssl_verify_fallback = True
-                connectivity = await _perform_connectivity_check(
-                    model_name,
-                    model_type,
-                    model_base_url,
-                    model_api_key,
-                    False,
-                    model_factory,
-                    model_appid,
-                    access_token,
-                    display_name,
-                    timeout_seconds,
-                    **connectivity_kwargs,
-                )
-        except Exception as e:
-            update_data = {"connect_status": ModelConnectStatusEnum.UNAVAILABLE.value}
-            logger.error(f"Error checking model connectivity: {str(e)}")
-            update_model_record(model["model_id"], update_data, tenant_id=tenant_id)
-            if isinstance(e, ValueError):
-                raise e
-            return {
-                "connectivity": False,
-                "model_name": model_name,
-                "error": str(e),
-            }
-
-        if connectivity:
-            logger.info(f"CONNECTED: {model_name}")
-        else:
-            logger.warning(f"UNCONNECTED: {model_name}")
-        connect_status = (
-            ModelConnectStatusEnum.AVAILABLE.value
-            if connectivity
-            else ModelConnectStatusEnum.UNAVAILABLE.value
-        )
-        update_data = {"connect_status": connect_status}
-        if ssl_verify_fallback:
-            update_data["ssl_verify"] = False
-        update_model_record(model["model_id"], update_data, tenant_id=tenant_id)
-        result = {
-            "connectivity": connectivity,
-            "model_name": model_name,
-        }
-        return result
-    except Exception as e:
-        logger.error(f"Error checking model connectivity: {str(e)}")
-        if "model" in locals() and model:
-            update_data = {"connect_status": ModelConnectStatusEnum.UNAVAILABLE.value}
-            update_model_record(model["model_id"], update_data, tenant_id=tenant_id)
-        raise e
-
-
-
-
-async def _verify_non_llm_config_connectivity(model_config: dict):
-    """
-    Verify the connectivity of the model configuration, do not save to the database.
-    """
-    try:
-        model_name = model_config.get("model_name", "")
-        model_type = model_config["model_type"]
-        model_base_url = model_config.get("base_url", "")
-        model_api_key = model_config["api_key"]
-        # Default to True if not present
-        ssl_verify = model_config.get("ssl_verify", True)
-        model_factory = model_config.get("model_factory")
-        model_appid = model_config.get("model_appid")
-        access_token = model_config.get("access_token")
-        # Get timeout from model config if present
-        timeout_seconds = model_config.get("timeout_seconds")
-        # v2.6.0 inference params (temperature / top_p / extra_params incl.
-        # __custom__) — carried into the connectivity probe so that an invalid
-        # custom param surfaces here as a 400, instead of failing at runtime.
-        temperature = model_config.get("temperature")
-        top_p = model_config.get("top_p")
-        extra_params = model_config.get("extra_params")
-
-        # Infer model_factory from base_url when not provided
-        model_factory = _infer_model_factory(
-            model_type, model_base_url, model_config.get("model_factory")
-        )
-
-        try:
-            connectivity = await _perform_connectivity_check(
-                model_name,
-                model_type,
-                model_base_url,
-                model_api_key,
-                ssl_verify,
-                model_factory,
-                model_appid,
-                access_token,
-                None,
-                timeout_seconds,
-                temperature=temperature,
-                top_p=top_p,
-                extra_params=extra_params,
-            )
-            if not connectivity and ssl_verify:
-                connectivity = await _perform_connectivity_check(
-                    model_name,
-                    model_type,
-                    model_base_url,
-                    model_api_key,
-                    False,
-                    model_factory,
-                    model_appid,
-                    access_token,
-                    None,
-                    timeout_seconds,
-                    temperature=temperature,
-                    top_p=top_p,
-                    extra_params=extra_params,
-                )
-            if not connectivity:
-                error_msg = f"Failed to connect to model '{model_name}' at {model_base_url}. Please verify the URL, API key, and network connection."
-                return {
-                    "connectivity": False,
-                    "model_name": model_name,
-                    "error": f"Failed to connect to model '{model_name}'. Please verify the URL, API key, and network connection.",
-                }
-
-            return {
-                "connectivity": True,
-                "model_name": model_name,
-            }
-        except ValueError as e:
-            error_msg = str(e)
-            logger.warning(f"UNCONNECTED: {model_name}; Error: {error_msg}")
-            return {"connectivity": False, "model_name": model_name, "error": error_msg}
-
-    except Exception as e:
-        error_msg = str(e)
-        logger.error(f"Failed to check connectivity of models: {error_msg}")
-        return {
-            "connectivity": False,
-            "model_name": model_config.get("model_name", "UNKNOWN_MODEL"),
-            "error": f"Connection verification failed: {error_msg}",
-        }

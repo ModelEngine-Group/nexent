@@ -9,7 +9,7 @@ import httpx
 import pytest
 from starlette.requests import Request
 
-from gateway.configuration import GatewaySettings, load_settings
+from gateway.utils.configuration import GatewaySettings, load_settings
 from gateway.proxy.browser_auth import browser_error, forward_browser_auth
 from gateway.security.browser_session import ACCESS, OAUTH_PENDING, REFRESH, SCOPE, SIGNED_OUT, BrowserSession
 

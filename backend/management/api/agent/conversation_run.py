@@ -8,24 +8,32 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
-from backend.http.server.request_context import ConversationRunRoute
+from web.server.request_context import ConversationRunRoute
 
-from contracts.agent import AgentRequest
-from contracts.agentos import (
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import (
     EVENT_ID_PATTERN, IDEMPOTENCY_KEY_PATTERN, RUN_ID_PATTERN, AgentResume, AgentStop, CompatibilityConversationRun,
 )
 from contracts.errors.codes import ErrorCode
 from contracts.errors.domain import domain_error_body
 from contracts.errors.exceptions import (
-    AgentNotFoundError, AppException, ForbiddenError, RunModelControlsError, RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError, RuntimeUpstreamError, SnapshotCompilationError, UnauthorizedError,
-    UnknownMCPArgumentOverrideError, ValidationError,
+    AgentNotFoundError,
+    AppException,
+    ForbiddenError,
+    RunModelControlsError,
+    SnapshotCompilationError,
+    UnauthorizedError,
+    UnknownMCPArgumentOverrideError,
+    ValidationError,
 )
-from management.services.agent.runtime_client import (
+from management.api.system.agentos_request import conversation_http_error
+from agentos.errors import ConversationRunError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from management.services.agent.runtime.client import (
     forward_active_run, forward_conversation_resume, forward_conversation_run, forward_debug_stop, forward_scoped_stop,
 )
-from management.services.permission.identity.session import get_current_user_id
-from management.utils.request_context import get_request_id, get_user_language
+from permission.authentication.session import get_current_user_id
+from web.server.request_context import get_request_id
+from web.server.language import get_user_language
 
 router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
 
@@ -65,7 +73,8 @@ async def run_conversation(
             timezone=timezone if timezone and len(timezone) <= 128 else None,
             idempotency_key=idempotency_key,
         )
-        return await forward_conversation_run(payload, user_id, tenant_id, metrics_started_ns=metrics_started_ns)
+        result = await forward_conversation_run(payload, user_id, tenant_id, metrics_started_ns=metrics_started_ns)
+        return JSONResponse(result) if isinstance(result, dict) else result
     except AgentNotFoundError as exc:
         body = domain_error_body(exc, get_request_id(request))
         return JSONResponse(status_code=404, content=body)
@@ -99,6 +108,8 @@ async def run_conversation(
         raise HTTPException(status_code=error.status_code, detail=error.to_detail()) from exc
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ConversationRunError as exc:
+        raise conversation_http_error(exc) from exc
     except RuntimeServiceTimeoutError as exc:
         raise HTTPException(status_code=504, detail="Runtime service timed out") from exc
     except RuntimeServiceUnavailableError as exc:
@@ -127,7 +138,7 @@ async def stop_conversation(
             if not re.fullmatch(r"[0-9]{1,10}", run_id) or not 0 < int(run_id) <= 2147483647:
                 raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"})
             conversation_id = int(run_id)
-            from management.services.conversation.creator_runtime import stop_creator
+            from management.services.conversation.creator.runtime import stop_creator
 
             creator_stopped = await stop_creator(conversation_id, user_id, generation)
             if creator_stopped is not None or generation is not None:
@@ -152,6 +163,8 @@ async def stop_conversation(
         if not state.cancellation_requested:
             result["already_stopped"] = True
         return result
+    except ConversationRunError as exc:
+        raise conversation_http_error(exc) from exc
     except RuntimeServiceTimeoutError as exc:
         raise HTTPException(status_code=504, detail="Runtime service timed out") from exc
     except RuntimeServiceUnavailableError as exc:

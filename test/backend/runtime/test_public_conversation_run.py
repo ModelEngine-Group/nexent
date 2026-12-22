@@ -9,17 +9,21 @@ from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTi
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from starlette.responses import JSONResponse
 
-from contracts.agentos import AgentLegacyResume, AgentResume
+from agentos.protocol import AgentLegacyResume, AgentResume
 from contracts.constants import environment
 from contracts.errors.exceptions import (
-    AgentNotFoundError, ForbiddenError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError,
-    RuntimeUpstreamError, SnapshotCompilationError, UnknownMCPArgumentOverrideError, ValidationError,
+    AgentNotFoundError,
+    ForbiddenError,
+    SnapshotCompilationError,
+    UnknownMCPArgumentOverrideError,
+    ValidationError,
 )
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import debug_preparation
-from runtime.api import conversation_run
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from agentos.identity import ServicePrincipal
+from runtime.agentos.debug import preparation as debug_preparation
+from runtime.api.agent import conversation as conversation_run
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")

@@ -12,7 +12,7 @@ from uuid import UUID
 from aiohttp import ClientSession, ClientTimeout, web
 from yarl import URL
 
-from contracts.agentos import AgentOperation
+from agentos.protocol import AgentOperation
 
 
 RUN_PATH = "/api" + AgentOperation.RUN.value

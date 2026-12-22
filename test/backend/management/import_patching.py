@@ -12,33 +12,25 @@ SPLIT_MODULES = (
     (
         "management.services.file.service", "management.services.file.access",
         "management.services.file.preview", "management.services.file.image_proxy",
-        "management.services.file.upload", "management.services.model.media",
-        "infrastructure.office_conversion",
+        "management.services.file.upload.utils", "management.services.model.media",
+        "management.services.file.processing.conversion",
     ),
     (
-        "management.services.permission.identity.session", "management.services.permission.identity.northbound",
-        "management.services.permission.identity.provider",
-        "gateway.identity.internal_tokens", "management.services.permission.identity.signatures",
-        "gateway.identity.token_codec", "gateway.identity.service_tokens",
+        "permission.authentication.session", "permission.authentication.northbound",
+        "management.services.identity.provider",
+        "permission.identity.internal_tokens",
+        "permission.identity.token_codec", "permission.identity.service_tokens",
     ),
-    ("management.services.monitor.audit", "management.utils.request_context"),
+    ("web.server.security_audit", "web.server.request_context"),
     ("management.services.notification.service", "management.services.repository.review_notifications"),
     tuple("management.services.evaluation." + name for name in (
-        "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")) + ("infrastructure.evaluation_scoring",),
+        "runs", "execution", "scoring", "rules", "case_generation", "analysis", "queries", "common")) + ("nexent.core.agents.evaluation.scoring",),
     tuple("management.services.repository.agent." + name for name in (
         "listing", "icons", "publishing", "installation", "common")),
     tuple("management.services.mcp." + name for name in (
         "service", "health", "provisioning", "registration", "tools", "common")),
     tuple("management.services.tool." + name for name in (
         "configuration", "discovery", "validation", "common")) + ("management.services.mcp.openapi",),
-    (
-        "management.services.knowledge_base.quota",
-        "management.services.knowledge_base.quota_common",
-        "management.services.knowledge_base.usage",
-        "management.services.configuration.platform.capacity",
-        "management.services.configuration.tenant.quotas",
-        "management.services.configuration.user.quotas",
-    ),
 )
 
 

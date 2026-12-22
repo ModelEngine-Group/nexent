@@ -2,7 +2,7 @@
 
 """Frozen, synthetic profile fixtures for the shared conversation-control contract."""
 
-from management.services.model.outlet_migration import build_legacy_outlet_snapshot
+from management.services.model.outlet.migration import build_legacy_outlet_snapshot
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 
 

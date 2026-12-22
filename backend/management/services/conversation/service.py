@@ -1,12 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.conversation.repository import get_conversation_list_page
+from management.db.conversation import repository as conversation_repository
 import asyncio
 import json
 import logging
 
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
+from agentos.knowledge.protocol import validate_knowledge_source_reference
 
-from management.services.agent.context import (
+from nexent.core.agents.prompt.user_context import (
     strip_current_time_prefix,
 )
 from datetime import datetime
@@ -17,8 +20,8 @@ from nexent.monitor import get_monitoring_manager, set_monitoring_context, set_m
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.constants.constants import MESSAGE_ROLE, DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
-from contracts.agent import AgentRequest
-from contracts.conversation import (
+from contracts.agent.requests import AgentRequest
+from contracts.conversation.messages import (
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     MessageRequest,
     MessageUnit,
@@ -28,22 +31,56 @@ from contracts.conversation import (
 )
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ValidationError
 from contracts.constants.constants import CHAT_MODE_VALUES
-from management.db.conversation.repository import branch_conversation, create_conversation, create_conversation_message, create_message_unit, create_source_image, create_source_search, delete_conversation, delete_conversations_batch, get_conversation, get_conversation_history, get_historical_context, get_latest_assistant_message_id, get_latest_user_message_id, get_message_id_by_index, get_source_images_by_conversation, get_source_images_by_message, get_source_searches_by_conversation, get_source_searches_by_message, persist_assistant_run_batch as persist_assistant_run_batch_db, rename_conversation, save_history_summary, update_conversation_agent_id, update_conversation_chat_mode, update_conversation_knowledge_scope, replace_conversation_workbench_config, replace_conversation_workbench_and_metadata, update_conversation_message_content, update_conversation_message_status, update_message_minio_files, update_message_opinion, update_message_unit_content, update_message_unit_status
+from management.db.conversation.repository import (
+    branch_conversation,
+    create_conversation,
+    create_conversation_message,
+    create_message_unit,
+    create_source_image,
+    create_source_search,
+    delete_conversation,
+    delete_conversations_batch,
+    get_conversation,
+    get_conversation_history,
+    get_historical_context,
+    get_latest_assistant_message_id,
+    get_latest_user_message_id,
+    get_message_id_by_index,
+    get_source_images_by_conversation,
+    get_source_images_by_message,
+    get_source_searches_by_conversation,
+    get_source_searches_by_message,
+    rename_conversation,
+    save_history_summary,
+    update_conversation_agent_id,
+    update_conversation_chat_mode,
+    update_conversation_knowledge_scope,
+    replace_conversation_workbench_config,
+    replace_conversation_workbench_and_metadata,
+    update_conversation_message_content,
+    update_conversation_message_status,
+    update_message_minio_files,
+    update_message_opinion,
+    update_message_unit_content,
+    update_message_unit_status,
+)
+from infrastructure.rdb.conversation_projection import (
+    persist_assistant_run_batch as persist_assistant_run_batch_db,
+)
 # Public read facade consumed by Agent subscriptions; these are intentional re-exports.
 from management.db.conversation.repository import (  # noqa: F401
     get_last_unit_for_message,
     get_latest_assistant_message,
 )
-from management.db.model.repository import get_model_by_model_id
-from contracts.agentos import ChatOptions
-from management.clients.model import invoke_chat_prompt
+from infrastructure.rdb.model_records import get_model_by_model_id
+from agentos.protocol import ChatOptions
+from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.conversation.repository import append_conversation_user_message, resolve_conversation_retry_user
-from management.services.model.adapter import get_llm_adapter_from_config
 from management.services.configuration.tenant.settings import tenant_config_manager
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
-from management.services.model.text import remove_think_blocks
-from management.services.conversation.runtime_output import is_runtime_event, project_runtime_history
-from management.services.conversation.nexent_output import normalize_nexent_history
+from nexent.core.models.response_text import remove_think_blocks
+from nexent.core.agents.output.native_events import is_runtime_event
+from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 from infrastructure.workbench_credentials import public_workbench_config
 
 logger = logging.getLogger("conversation_management_service")
@@ -493,7 +530,7 @@ def update_conversation_workbench_config_service(
 ) -> Dict[str, Any]:
     """Validate and atomically replace a conversation Workbench declaration."""
 
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     normalized = WorkbenchSessionConfig.model_validate(config).model_dump(mode="json")
     return replace_conversation_workbench_config(
@@ -515,7 +552,7 @@ def update_conversation_workbench_and_metadata_service(
 ) -> Dict[str, Any]:
     """Validate Workbench config and commit it with runtime metadata atomically."""
 
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     normalized = WorkbenchSessionConfig.model_validate(config).model_dump(mode="json")
     return replace_conversation_workbench_and_metadata(
@@ -594,7 +631,7 @@ def _resolve_knowledge_scope_for_update(
     **kwargs,
 ):
     """Load the scope resolver lazily to avoid service import cycles."""
-    from contracts.knowledge import ConversationKnowledgeScopeRequest
+    from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
     from management.services.knowledge_base.scope import resolve_knowledge_scope
 
     return resolve_knowledge_scope(
@@ -909,6 +946,7 @@ def get_conversation_history_service(
                            "tool_sign": record["tool_sign"], "score_details": {}}
 
             search_item["score_details"].update(record.get("aidp_source_reference") or {})
+            search_item.update(validate_knowledge_source_reference(record.get("knowledge_reference")) or {})
             if record.get("aidp_metadata") is not None:
                 search_item["score_details"]["metadata"] = record["aidp_metadata"]
 
@@ -984,7 +1022,7 @@ def get_conversation_history_service(
                 config = history_data.get("workbench_config")
                 if (history_data.get("agent_system_key") == "nl2skill_main"
                         or isinstance(config, dict) and config.get("mode") == "skill_create"):
-                    from management.services.skill.stream_parser import project_skill_history_units
+                    from management.services.conversation.skill_history import project_skill_history_units
 
                     message_units = project_skill_history_units(message_units)
                 message_content, message_units, invalid_runtime_answer = project_runtime_history(
@@ -1245,6 +1283,7 @@ def get_sources_service(conversation_id: Optional[int], message_id: Optional[int
 
                 search_item["score_details"] = {}
                 search_item["score_details"].update(record.get("aidp_source_reference") or {})
+                search_item.update(validate_knowledge_source_reference(record.get("knowledge_reference")) or {})
                 if record.get("aidp_metadata") is not None:
                     search_item["score_details"]["metadata"] = record["aidp_metadata"]
                 if record["score_accuracy"] is not None:
@@ -1403,3 +1442,24 @@ def save_skill_files_to_conversation(
             conversation_id,
         )
         return False
+
+
+def list_conversation_questions(conversation_id, user_id, limit, before):
+    return conversation_repository.list_conversation_questions(conversation_id, user_id, limit, before)
+
+
+def get_conversation_question_preview(conversation_id, user_id, message_id):
+    return conversation_repository.get_conversation_question_preview(conversation_id, user_id, message_id)
+
+
+def conversation_history_page(user_id, today_start_ms, week_start_ms, limit, offset, conversation_type, cursor):
+    """Keep absent filters out of the legacy offset query and preserve the keyset cursor."""
+    return get_conversation_list_page(
+        user_id=user_id,
+        today_start_ms=today_start_ms,
+        week_start_ms=week_start_ms,
+        limit=limit,
+        offset=offset,
+        **({"conversation_type": conversation_type} if conversation_type is not None else {}),
+        **({"cursor": cursor} if cursor is not None else {}),
+    )

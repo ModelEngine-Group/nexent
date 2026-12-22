@@ -20,7 +20,7 @@ from nexent.core.models.capacity_budget import (
     ContextBudgetCapacityMismatch, verify_context_budget_capacity,
 )
 from nexent.core.models.capacity_resolver import ModelCapacitySnapshot
-from management.services.model.outlet_projection import project_saved_outlet
+from management.services.model.outlet.projection import project_saved_outlet
 from test.sdk.core.model_service.conftest import protocol_profile as _protocol_profile
 
 

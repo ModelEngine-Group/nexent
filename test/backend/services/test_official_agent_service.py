@@ -16,16 +16,16 @@ import pytest
 
 from pydantic import BaseModel, model_validator
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _BACKEND_DIR = _REPO_ROOT / "backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
-# Mock contracts.agent before importing the service under test so the module stays
-# isolated from other test files that install their own fake contracts.agent.
-consts_model = types.ModuleType("contracts.agent")
+# Mock contracts.agent.requests before importing the service under test so the module stays
+# isolated from other test files that install their own fake contracts.agent.requests.
+consts_model = types.ModuleType("contracts.agent.requests")
 
 
 class _ModelConnectStatusEnum(Enum):
@@ -200,12 +200,14 @@ consts_model.AgentRepositorySnapshot = _AgentRepositorySnapshot
 consts_model.ProcessParams = _ProcessParams
 consts_model.ToolInstanceInfoRequest = _ToolInstanceInfoRequest
 # The naming service imports model_management_db, which imports this helper
-# while the test intentionally replaces contracts.agent with an isolated stub.
+# while the test intentionally replaces contracts.agent.requests with an isolated stub.
 consts_model.filter_extra_params = lambda params: params
 install_business_contract_stubs(consts_model)
 
 from management.services.repository.agent import official as official_agent_service  # noqa: E402
 
+
+from agentos.identity import ServicePrincipal
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -268,7 +270,7 @@ def mock_install_agent_lookup():
         "management.db.agent.repository.query_all_agent_info_by_tenant_id",
         return_value=[],
     ), patch(
-        "management.db.identity.user_tenant.get_user_tenant_by_user_id",
+        "infrastructure.rdb.membership.get_user_tenant_by_user_id",
         return_value={"user_email": "user@example.com"},
     ):
         yield
@@ -311,6 +313,27 @@ async def test_kb_bundle_needs_model_when_embedding_missing(tmp_path):
     assert by_name["research"].status == "needs_model"
     assert by_name["research"].missing_models == ["embedding"]
     assert by_name["cleaner"].status == "installable"
+
+
+async def test_installable_when_models_available(tmp_path):
+    _write_bundle(tmp_path, "research", has_knowledge=True)
+
+    with patch.object(
+        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
+    ), patch.object(
+        official_agent_service, "_is_agent_installed", return_value=False
+    ), patch.object(
+        official_agent_service,
+        "_missing_model_types",
+        new_callable=AsyncMock,
+        return_value=[],
+    ):
+        items = await official_agent_service.list_official_agents_with_status(
+            "tenant-1"
+        )
+
+    assert items[0].status == "installable"
+    assert items[0].missing_models == []
 
 
 async def test_installed_takes_priority_over_missing_model(tmp_path):
@@ -446,6 +469,22 @@ async def test_has_available_embedding_model_true():
         )
 
 
+async def test_first_available_embedding_model_id_returns_id():
+    fake = types.ModuleType("management.services.model.management")
+    fake.list_models_for_tenant = AsyncMock(
+        return_value=[
+            {"model_id": 1, "model_type": "llm", "connect_status": "available"},
+            {"model_id": 2, "model_type": "embedding", "connect_status": "available"},
+            {"model_id": 3, "model_type": "multi_embedding", "connect_status": "available"},
+        ]
+    )
+    with patch.dict(sys.modules, {"management.services.model.management": fake}):
+        model_id = await official_agent_service._first_available_embedding_model_id(
+            "tenant-1"
+        )
+    assert model_id == 2
+
+
 async def test_has_available_embedding_model_false_when_unavailable():
     fake = types.ModuleType("management.services.model.management")
     fake.list_models_for_tenant = AsyncMock(
@@ -491,9 +530,53 @@ async def test_missing_model_types_reports_rerank_when_enabled():
     assert missing == ["rerank"]
 
 
+async def test_missing_model_types_empty_when_all_present():
+    bundle = _make_bundle(name="research", has_knowledge=True)
+    fake = types.ModuleType("management.services.model.management")
+    fake.list_models_for_tenant = AsyncMock(
+        return_value=[
+            {"model_id": 1, "model_type": "llm", "connect_status": "available"},
+            {"model_id": 2, "model_type": "multi_embedding", "connect_status": "available"},
+        ]
+    )
+    with patch.dict(sys.modules, {"management.services.model.management": fake}):
+        missing = await official_agent_service._missing_model_types(bundle, "tenant-1")
+    assert missing == []
+
+
 # ---------------------------------------------------------------------------
 # install_official_agents
 # ---------------------------------------------------------------------------
+
+
+async def test_install_success():
+    bundle = _make_bundle(name="research", has_knowledge=False)
+    with patch.object(
+        official_agent_service, "_load_bundle", return_value=bundle
+    ), patch.object(
+        official_agent_service, "_is_agent_installed", return_value=False
+    ), patch.object(
+        official_agent_service,
+        "_missing_model_types",
+        new_callable=AsyncMock,
+        return_value=[],
+    ), patch.object(
+        official_agent_service,
+        "_install_bundle",
+        new_callable=AsyncMock,
+        return_value=42,
+    ) as mock_install:
+        results = await official_agent_service.install_official_agents(
+            ["research"], tenant_id="tenant-1", user_id="u", authorization="auth"
+        )
+
+    assert results[0].status == "installed"
+    assert results[0].agent_id == 42
+    assert mock_install.await_count == 1
+    call_kwargs = mock_install.await_args.kwargs
+    assert call_kwargs["embedding_model_id"] is None
+    assert isinstance(call_kwargs["steps"], list)
+    assert mock_install.await_args.args == (bundle, "tenant-1", "u", "auth")
 
 
 async def test_install_uses_provided_embedding_model():
@@ -601,6 +684,31 @@ def test_apply_install_options_renames_and_sets_model():
     assert bundle.agent_info["2"].model_ids == [7]
 
 
+async def test_install_proceeds_when_root_renamed():
+    bundle = _make_bundle(name="research")
+    with patch.object(
+        official_agent_service, "_load_bundle", return_value=bundle
+    ), patch.object(
+        official_agent_service,
+        "_missing_model_types",
+        new_callable=AsyncMock,
+        return_value=[],
+    ), patch.object(
+        official_agent_service, "_install_bundle", new_callable=AsyncMock
+    ) as mock_install:
+        results = await official_agent_service.install_official_agents(
+            ["research"],
+            tenant_id="tenant-1",
+            user_id="u",
+            authorization="auth",
+            renames={"research_agent": "research_v2"},
+        )
+
+    assert results[0].status == "installed"
+    assert bundle.agent_info["1"].name == "research_v2"
+    mock_install.assert_awaited_once()
+
+
 async def test_install_needs_model_when_model_missing():
     bundle = _make_bundle(name="research", has_knowledge=True)
     with patch.object(
@@ -674,7 +782,7 @@ async def test_install_bundle_with_skills():
     bundle = _make_bundle(name="research", skill_count=1)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock(return_value={1: 100})
     fake_agent._create_skills_for_install = AsyncMock(
@@ -688,7 +796,7 @@ async def test_install_bundle_with_skills():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         result = await official_agent_service._install_bundle(
@@ -708,6 +816,37 @@ async def test_install_bundle_with_skills():
         language="en",
     )
     fake_agent.import_agent_impl.assert_not_awaited()
+
+
+async def test_install_bundle_without_skills():
+    bundle = _make_bundle(name="research", skill_count=0)
+    fake_tool = types.ModuleType("management.services.tool.configuration")
+    fake_tool.update_tool_list = AsyncMock()
+    fake_agent = types.ModuleType("management.services.agent.transfer")
+    fake_agent.import_agent_impl = AsyncMock(return_value={1: 100})
+    fake_agent.import_agent_with_skills_impl = AsyncMock()
+    fake_agent._create_skills_for_install = AsyncMock()
+    fake_agent._import_agent_with_skill_links = AsyncMock()
+
+    with patch.object(
+        official_agent_service, "_install_mcp_servers", new_callable=AsyncMock
+    ), patch.dict(
+        sys.modules,
+        {
+            "management.services.tool.configuration": fake_tool,
+            "management.services.agent.transfer": fake_agent,
+        },
+    ):
+        result = await official_agent_service._install_bundle(
+            bundle, "tenant-1", "u", "auth"
+        )
+
+    assert result == 100
+    fake_agent.import_agent_impl.assert_awaited_once_with(
+        bundle, AuthenticatedIdentity("u", "tenant-1")
+    )
+    fake_agent._create_skills_for_install.assert_not_awaited()
+    fake_agent._import_agent_with_skill_links.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -767,28 +906,36 @@ async def test_install_mcp_servers_raises_on_same_name_different_url():
 
 # ---------------------------------------------------------------------------
 # _create_knowledge_bases
+
+
+@pytest.fixture(autouse=True)
+def seed_text_writer():
+    module = types.ModuleType("management.services.knowledge_base.seed_documents")
+    module.index_seed_texts = AsyncMock()
+    module.get_seed_model_name = AsyncMock(return_value="repo/model")
+    with patch.dict(sys.modules, {module.__name__: module}):
+        yield module.index_seed_texts
 # ---------------------------------------------------------------------------
 
 
-async def test_create_knowledge_bases_creates_and_indexes():
+async def test_create_knowledge_bases_creates_and_indexes(seed_text_writer):
     bundle = _make_bundle(name="research", has_knowledge=True)
     fake_kb_db = types.ModuleType("management.db.knowledge_base.repository")
     fake_kb_db.get_knowledge_record = MagicMock(return_value=None)
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
-    fake_vdb.ElasticSearchService.create_knowledge_base.return_value = {
+    fake_vdb.ElasticSearchService.create_knowledge_base = AsyncMock(return_value={
         "id": "42-abc"
-    }
+    })
     fake_vdb.ElasticSearchService.index_documents = MagicMock()
-    fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock(return_value=MagicMock())
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
     fake_kb_service = types.ModuleType("management.services.knowledge_base.service")
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
+    fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
-    fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
     fake_group_db.query_groups_by_tenant = MagicMock(return_value={"groups": []})
 
@@ -798,6 +945,7 @@ async def test_create_knowledge_bases_creates_and_indexes():
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,
+            "management.services.knowledge_base.creation": fake_kb_service,
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
         },
@@ -810,26 +958,19 @@ async def test_create_knowledge_bases_creates_and_indexes():
     fake_vdb.ElasticSearchService.create_knowledge_base.assert_called_once_with(
         knowledge_name="KB",
         embedding_dim=None,
-        vdb_core=fake_vdb.get_vector_db_core.return_value,
-        user_id="u",
-            tenant_id="tenant-1",
+        actor=ServicePrincipal("u", "tenant-1"),
             embedding_model_id=5,
             ingroup_permission="READ_ONLY",
             group_ids=[],
         )
-    fake_vdb.ElasticSearchService.index_documents.assert_called_once()
-    call = fake_vdb.ElasticSearchService.index_documents.call_args
-    assert call.kwargs["index_name"] == "42-abc"
-    assert call.kwargs["model_id"] == 5
-    assert call.kwargs["data"] == [
-        {
-            "content": "hi",
-            "path_or_url": "a.md",
-            "source_type": "local",
-            "filename": "a.md",
-            "metadata": {"title": "a.md"},
-        }
-    ]
+    fake_vdb.ElasticSearchService.index_documents.assert_not_called()
+    seed_text_writer.assert_awaited_once()
+    call = seed_text_writer.await_args
+    assert call.args[0] == "42-abc"
+    assert [(doc.content, doc.file_name) for doc in call.args[1]] == [("hi", "a.md")]
+    assert call.args[2].user_id == "u" and call.args[2].tenant_id == "tenant-1"
+    assert call.kwargs["embedding_model_name"] == "repo/model"
+
 
 
 async def test_create_knowledge_bases_reuses_existing():
@@ -841,14 +982,13 @@ async def test_create_knowledge_bases_reuses_existing():
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
-    fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
     fake_vdb.get_vector_db_core = MagicMock()
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
     fake_kb_service = types.ModuleType("management.services.knowledge_base.service")
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
+    fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
-    fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
     fake_group_db.query_groups_by_tenant = MagicMock(return_value={"groups": []})
 
@@ -858,6 +998,7 @@ async def test_create_knowledge_bases_reuses_existing():
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,
+            "management.services.knowledge_base.creation": fake_kb_service,
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
         },
@@ -905,17 +1046,16 @@ async def test_create_knowledge_bases_can_create_unique_copy(
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
-    fake_vdb.ElasticSearchService.create_knowledge_base.return_value = {
+    fake_vdb.ElasticSearchService.create_knowledge_base = AsyncMock(return_value={
         "id": "43-def"
-    }
-    fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
+    })
     fake_vdb.get_vector_db_core = MagicMock(return_value=MagicMock())
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
     fake_kb_service = types.ModuleType("management.services.knowledge_base.service")
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
+    fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
-    fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
     fake_group_db.query_groups_by_tenant = MagicMock(return_value={"groups": []})
 
@@ -925,6 +1065,7 @@ async def test_create_knowledge_bases_can_create_unique_copy(
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,
+            "management.services.knowledge_base.creation": fake_kb_service,
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
         },
@@ -956,6 +1097,29 @@ async def test_create_knowledge_bases_can_create_unique_copy(
 # ---------------------------------------------------------------------------
 # _remap_kb_refs
 # ---------------------------------------------------------------------------
+
+
+def test_remap_kb_refs_rewrites_index_names():
+    agent_info = {
+        "1": {
+            "name": "a",
+            "tools": [
+                {
+                    "class_name": "KnowledgeBaseSearchTool",
+                    "name": "kb",
+                    "params": {"index_names": ["industry-kb", "other"]},
+                    "source": "local",
+                }
+            ],
+        }
+    }
+    bundle = _OfficialAgentBundle.model_validate(
+        {"name": "x", "agent_id": 1, "agent_info": agent_info}
+    )
+    official_agent_service._remap_kb_refs(bundle, {"industry-kb": "42-abc"})
+
+    tool = bundle.agent_info["1"].tools[0]
+    assert tool.params["index_names"] == ["42-abc", "other"]
 
 
 def test_remap_kb_refs_ignores_non_kb_tools():
@@ -997,7 +1161,7 @@ async def test_install_bundle_creates_kb_and_remaps_refs():
     ]
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
@@ -1015,7 +1179,7 @@ async def test_install_bundle_creates_kb_and_remaps_refs():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         await official_agent_service._install_bundle(
@@ -1042,7 +1206,7 @@ async def test_install_bundle_derives_embedding_model_when_not_given():
     bundle = _make_bundle(name="research", has_knowledge=True)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock()
@@ -1064,7 +1228,7 @@ async def test_install_bundle_derives_embedding_model_when_not_given():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         await official_agent_service._install_bundle(bundle, "tenant-1", "u", "auth")
@@ -1084,7 +1248,7 @@ async def test_install_bundle_raises_when_embedding_missing():
     bundle = _make_bundle(name="research", has_knowledge=True)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock()
@@ -1101,7 +1265,7 @@ async def test_install_bundle_raises_when_embedding_missing():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         with pytest.raises(ValueError):
@@ -1150,6 +1314,66 @@ def _write_dir_bundle(tmp_path, name, *, skill_names=(), kb_logical=None, kb_doc
             (kb_path / doc_name).write_text(f"content of {doc_name}", encoding="utf-8")
 
 
+def test_list_bundle_files_recognizes_directory_and_single(tmp_path):
+    (tmp_path / "single.json").write_text("{}", encoding="utf-8")
+    _write_dir_bundle(tmp_path, "foldered")
+
+    with patch.object(
+        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
+    ):
+        assert official_agent_service._list_bundle_files() == ["foldered", "single"]
+
+
+def test_load_bundle_directory_layout_attaches_skills_and_kb_docs(tmp_path):
+    _write_dir_bundle(
+        tmp_path,
+        "foldered",
+        skill_names=("skill-a",),
+        kb_logical="industry-kb",
+        kb_docs=("overview.md",),
+    )
+
+    with patch.object(
+        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
+    ):
+        bundle = official_agent_service._load_bundle("foldered")
+
+    assert bundle is not None
+    assert bundle.name == "foldered"
+    assert bundle.display_name == "Display foldered"
+    assert bundle.icon == "🤖"
+    assert bundle.version_label == "V1"
+    assert len(bundle.skills or []) == 1
+    skill = bundle.skills[0]
+    assert skill.skill_name == "skill-a"
+    assert skill.skill_zip_base64 == "UEsDBGZha2U="  # base64(b"PK\x03\x04fake")
+    assert len(bundle.knowledge_bases) == 1
+    assert bundle.knowledge_bases[0].documents[0].file_name == "overview.md"
+    assert bundle.knowledge_bases[0].documents[0].content == "content of overview.md"
+
+
+def test_load_bundle_single_file_still_works(tmp_path):
+    (tmp_path / "single.json").write_text(
+        json.dumps(_bundle_dict("single")), encoding="utf-8"
+    )
+
+    with patch.object(
+        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
+    ):
+        bundle = official_agent_service._load_bundle("single")
+
+    assert bundle is not None
+    assert bundle.name == "single"
+    assert bundle.display_name == "Display single"
+
+
+def test_load_bundle_missing_returns_none(tmp_path):
+    with patch.object(
+        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
+    ):
+        assert official_agent_service._load_bundle("ghost") is None
+
+
 def test_attach_kb_docs_distinguishes_text_and_binary(tmp_path):
     # 目录布局：kb/industry-kb/ 里同时放 .md（文本）和 .docx（二进制）
     _write_dir_bundle(tmp_path, "foldered", kb_logical="industry-kb", kb_docs=("a.md",))
@@ -1182,37 +1406,37 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     fake_kb_db.update_knowledge_record = MagicMock()
     fake_vdb = types.ModuleType("management.services.knowledge_base.service")
     fake_vdb.ElasticSearchService = MagicMock()
-    fake_vdb.ElasticSearchService.create_knowledge_base.return_value = {
+    fake_vdb.ElasticSearchService.create_knowledge_base = AsyncMock(return_value={
         "id": "42-abc"
-    }
-    fake_vdb.get_embedding_model_by_id = MagicMock(return_value=(MagicMock(), 5))
+    })
     fake_vdb.get_vector_db_core = MagicMock()
     fake_kb_common = types.ModuleType("management.services.knowledge_base.common")
     fake_kb_common.get_vector_db_core = fake_vdb.get_vector_db_core
     fake_kb_service = types.ModuleType("management.services.knowledge_base.service")
     fake_kb_service.ElasticSearchService = fake_vdb.ElasticSearchService
+    fake_kb_service.create_knowledge_base = fake_vdb.ElasticSearchService.create_knowledge_base
     fake_model_resolver = types.ModuleType("management.services.model.resolver")
-    fake_model_resolver.get_embedding_model_by_id = fake_vdb.get_embedding_model_by_id
     fake_group_db = types.ModuleType("management.db.identity.group")
     fake_group_db.query_groups_by_tenant = MagicMock(return_value={"groups": []})
     fake_file_svc = types.ModuleType("management.services.file.service")
     fake_file_svc.upload_files_impl = AsyncMock(
         return_value=([], ["minio/a.docx"], ["a.docx"])
     )
-    fake_utils = types.ModuleType("management.services.knowledge_base.ingestion")
-    fake_utils.trigger_data_process = AsyncMock()
+    fake_utils = types.ModuleType("management.services.knowledge_base.ingestion.admission")
+    fake_utils.submit_knowledge_files = AsyncMock()
 
     with patch.dict(
         sys.modules,
         {
-            "contracts.agent": consts_model,
+            "contracts.agent.requests": consts_model,
             "management.db.knowledge_base.repository": fake_kb_db,
             "management.services.knowledge_base.common": fake_kb_common,
             "management.services.knowledge_base.service": fake_kb_service,
+            "management.services.knowledge_base.creation": fake_kb_service,
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
             "management.services.file.service": fake_file_svc,
-            "management.services.knowledge_base.ingestion": fake_utils,
+            "management.services.knowledge_base.ingestion.admission": fake_utils,
         },
     ):
         mapping = await official_agent_service._create_knowledge_bases(
@@ -1231,20 +1455,78 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     assert upload_kwargs["user_id"] == "u"
     assert upload_kwargs["uploader_tenant_id"] == "tenant-1"
 
-    fake_utils.trigger_data_process.assert_awaited_once()
-    files, process_params = fake_utils.trigger_data_process.await_args.args
-    assert files == [{"path_or_url": "minio/a.docx", "filename": "a.docx"}]
-    assert process_params.index_name == "42-abc"
-    assert process_params.source_type == "minio"
-    assert process_params.model_id == 5
-    assert process_params.authorization == "auth"
+    fake_utils.submit_knowledge_files.assert_awaited_once()
+    files, index_name, actor = fake_utils.submit_knowledge_files.await_args.args
+    assert files == [{"path_or_url": "minio/a.docx", "filename": "a.docx", "file_id": None}]
+    assert index_name == "42-abc"
+    assert actor.user_id == "u" and actor.tenant_id == "tenant-1"
+    assert "authorization" not in fake_utils.submit_knowledge_files.await_args.kwargs
+
+
+async def test_install_bundle_records_steps():
+    bundle = _make_bundle(name="research", skill_count=0)
+    fake_tool = types.ModuleType("management.services.tool.configuration")
+    fake_tool.update_tool_list = AsyncMock()
+    fake_agent = types.ModuleType("management.services.agent.transfer")
+    fake_agent.import_agent_impl = AsyncMock(return_value={1: 100})
+    fake_agent.import_agent_with_skills_impl = AsyncMock()
+    fake_agent._create_skills_for_install = AsyncMock()
+    fake_agent._import_agent_with_skill_links = AsyncMock()
+    steps = []
+
+    with patch.object(
+        official_agent_service, "_install_mcp_servers", new_callable=AsyncMock
+    ), patch.dict(
+        sys.modules,
+        {
+            "management.services.tool.configuration": fake_tool,
+            "management.services.agent.transfer": fake_agent,
+        },
+    ):
+        await official_agent_service._install_bundle(
+            bundle, "tenant-1", "u", "auth", steps=steps
+        )
+
+    assert [(s.name, s.status) for s in steps] == [
+        ("mcp", "ok"),
+        ("agent", "ok"),
+    ]
+
+
+async def test_install_bundle_records_skill_step():
+    bundle = _make_bundle(name="research", skill_count=1)
+    fake_tool = types.ModuleType("management.services.tool.configuration")
+    fake_tool.update_tool_list = AsyncMock()
+    fake_agent = types.ModuleType("management.services.agent.transfer")
+    fake_agent.import_agent_impl = AsyncMock()
+    fake_agent.import_agent_with_skills_impl = AsyncMock()
+    fake_agent._create_skills_for_install = AsyncMock(
+        return_value={"skill-0": 7}
+    )
+    fake_agent._import_agent_with_skill_links = AsyncMock(return_value={1: 100})
+    steps = []
+
+    with patch.object(
+        official_agent_service, "_install_mcp_servers", new_callable=AsyncMock
+    ), patch.dict(
+        sys.modules,
+        {
+            "management.services.tool.configuration": fake_tool,
+            "management.services.agent.transfer": fake_agent,
+        },
+    ):
+        await official_agent_service._install_bundle(
+            bundle, "tenant-1", "u", "auth", steps=steps
+        )
+
+    assert [(s.name, s.status) for s in steps] == [("mcp", "ok"), ("agent", "ok")]
 
 
 async def test_install_bundle_records_failed_step():
     bundle = _make_bundle(name="research")
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock(side_effect=RuntimeError("boom"))
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock()
@@ -1257,7 +1539,7 @@ async def test_install_bundle_records_failed_step():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         with pytest.raises(RuntimeError):
@@ -1316,6 +1598,13 @@ def test_attach_skills_from_dir_skips_missing_declared_skill(tmp_path):
     official_agent_service._attach_skills_from_dir(bundle, str(tmp_path))
 
     assert [skill.skill_name for skill in bundle.skills] == ["present"]
+
+
+def test_attach_kb_docs_returns_when_kb_directory_is_missing(tmp_path):
+    bundle = _make_bundle(name="research", has_knowledge=True)
+    bundle.knowledge_bases[0].documents = []
+    official_agent_service._attach_kb_docs_from_dir(bundle, str(tmp_path))
+    assert bundle.knowledge_bases[0].documents == []
 
 
 def test_attach_kb_docs_skips_missing_logical_directory(tmp_path):
@@ -1393,6 +1682,12 @@ def test_load_bundle_rejects_zip_path_traversal(tmp_path):
         assert official_agent_service._load_bundle("assistant") is None
 
 
+def test_load_bundle_skips_invalid_zip_bundle(tmp_path):
+    (tmp_path / "assistant.zip").write_bytes(b"not-a-zip")
+    with patch.object(official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)):
+        assert official_agent_service._load_bundle("assistant") is None
+
+
 def test_find_installed_agent_id_handles_missing_or_blank_root_agent():
     bundle = _make_bundle(name="research")
     bundle.agent_info = {}
@@ -1439,15 +1734,15 @@ async def test_index_binary_docs_skips_processing_when_upload_returns_no_path(tm
     binary_file.write_bytes(b"pdf")
     fake_file_svc = types.ModuleType("management.services.file.service")
     fake_file_svc.upload_files_impl = AsyncMock(return_value=([], [], []))
-    fake_utils = types.ModuleType("management.services.knowledge_base.ingestion")
-    fake_utils.trigger_data_process = AsyncMock()
+    fake_utils = types.ModuleType("management.services.knowledge_base.ingestion.admission")
+    fake_utils.submit_knowledge_files = AsyncMock()
     doc = _KnowledgeBaseSeedDoc(file_name="guide.pdf", file_path=str(binary_file))
 
     with patch.dict(
         sys.modules,
         {
             "management.services.file.service": fake_file_svc,
-            "management.services.knowledge_base.ingestion": fake_utils,
+            "management.services.knowledge_base.ingestion.admission": fake_utils,
         },
     ):
         await official_agent_service._index_binary_docs(
@@ -1455,12 +1750,10 @@ async def test_index_binary_docs_skips_processing_when_upload_returns_no_path(tm
             [doc],
             tenant_id="tenant-1",
             user_id="u",
-            embedding_model_id=5,
-            authorization="auth",
         )
 
     fake_file_svc.upload_files_impl.assert_awaited_once()
-    fake_utils.trigger_data_process.assert_not_awaited()
+    fake_utils.submit_knowledge_files.assert_not_awaited()
 
 
 def test_update_existing_agent_kb_refs_updates_matching_tool_instance():
@@ -1509,7 +1802,7 @@ async def test_install_bundle_reuses_existing_agent_after_kb_repair():
     bundle = _make_bundle(name="research", has_knowledge=True)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     steps = []
@@ -1528,7 +1821,7 @@ async def test_install_bundle_reuses_existing_agent_after_kb_repair():
                     sys.modules,
                     {
                         "management.services.tool.configuration": fake_tool,
-                        "management.services.agent.service": fake_agent,
+                        "management.services.agent.transfer": fake_agent,
                     },
                 ):
                     result = await official_agent_service._install_bundle(
