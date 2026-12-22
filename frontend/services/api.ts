@@ -11,9 +11,7 @@ import {
 import { withBasePath } from "@/lib/basePath";
 import { handleSessionExpired } from "@/lib/session";
 import log from "@/lib/logger";
-import type {
-  AgentRepositoryListingListParams,
-} from "@/types/agentRepository";
+import type { AgentRepositoryListingListParams } from "@/types/agentRepository";
 import type {
   MyEditableSkillListParams,
   SkillRepositoryListingListParams,
@@ -146,7 +144,12 @@ export const API_ENDPOINTS = {
     rename: `${API_BASE_URL}/conversation/rename`,
     branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
-    historyPage: (id: number, turnLimit: number, cursor?: string, newerCursor?: string) => {
+    historyPage: (
+      id: number,
+      turnLimit: number,
+      cursor?: string,
+      newerCursor?: string
+    ) => {
       const query = new URLSearchParams({ turn_limit: String(turnLimit) });
       if (cursor) query.set("cursor", cursor);
       if (newerCursor) query.set("newer_cursor", newerCursor);
@@ -579,6 +582,18 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/${encodeURIComponent(fileUuid)}/preview`,
     models: `${API_BASE_URL}/aidp-mgmt/models`,
     graphTemplate: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/graph-template`,
+    kbGraphTriples: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples`,
+    kbGraphTriplesExport: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/export`,
+    kbGraphTriplesPreview: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/preview`,
+    kbGraphTriplesQuery: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/query`,
+    kbGraphTriplesDelete: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/delete`,
+    kbGraphAliasMapping: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/alias-mappings`,
     /** PATCH endpoint for the per-KB in-group permission. */
     kbPermission: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/aidp-permissions/${id}`,
@@ -1130,6 +1145,11 @@ export const fetchWithErrorHandling = async (
           errorMessage = errorData.detail;
         } else if (typeof errorData?.message === "string") {
           errorMessage = errorData.message;
+        } else if (typeof errorDetail?.message === "string") {
+          // Domain endpoints such as tag management wrap their conflicts as
+          // {"message": {message, details}}; without this branch the raw JSON
+          // body leaks into the toast instead of the readable text.
+          errorMessage = errorDetail.message;
         } else {
           errorMessage = errorText || errorMessage;
         }

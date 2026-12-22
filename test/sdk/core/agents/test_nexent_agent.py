@@ -6558,6 +6558,7 @@ class TestCreateSingleAgentSandboxAndPlanning:
         """Create a sandbox_config mock with proper enum-like level and scope."""
         SandboxLevel = self._make_sandbox_level()
         mock_sandbox_config = MagicMock()
+        mock_sandbox_config.task_state = None
         mock_sandbox_config.level = SandboxLevel(level_value)
         mock_sandbox_config.scope = MagicMock()
         mock_sandbox_config.scope.value = scope_value

@@ -381,6 +381,15 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
     }
     tool = build_local_tool(row, "en", None, None)
     tool.params["kds_list"] = ["authorized"]
+    metadata_filter = {
+        "enabled": True, "match": "all",
+        "conditions": [
+            {"field_name": "area", "field_type": "string", "operator": "in", "value": ["A", "B"]},
+            {"field_name": "count", "field_type": "number", "operator": ">=", "value": "0"},
+            {"field_name": "day", "field_type": "date", "operator": "not_empty", "value": None},
+        ],
+    }
+    tool.params["metadata_filter"] = metadata_filter
     tool.metadata = {SCOPED_SHARED_AIDP_CATALOG_ID: row["tool_id"]}
     for module in (local_tool, prepared_local_tool):
         mocker.patch.object(module, "read_shared_aidp_catalog_tool", return_value=None if platform_binding else row)
@@ -390,7 +399,9 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
         tool, 8, 3, "tenant-a", "en", allow_workbench_default_aidp=platform_binding,
     )
     expected = {key: value for key, value in migrated.items() if key != "kwargs"}
-    assert binding.parameters["options"] == {**expected, "kds_list": ["authorized"]}
+    assert binding.parameters["options"] == {
+        **expected, "kds_list": ["authorized"], "metadata_filter": metadata_filter,
+    }
     resource = SimpleNamespace(agent_id=8, version_no=3, origin="SYSTEM", tools=[binding])
     actor = ServicePrincipal("user-a", "tenant-a")
     bind_access = mocker.patch.object(prepared_local_tool, "_bind_shared_aidp_access")
@@ -404,6 +415,19 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
             lookup.assert_called_once_with(7, 8, 3)
         else:
             lookup.assert_not_called()
+
+
+def test_graph_retrieval_accepts_metadata_with_reranking_off():
+    from contracts.agentos import ScopedSharedAidpOptions
+
+    options = ScopedSharedAidpOptions.model_validate({
+        "kds_list": ["kb1"], "search_method": "graph_search", "rerank_method": None,
+        "metadata_filter": {"enabled": True, "match": "all", "conditions": [
+            {"field_name": "rating", "field_type": "number", "operator": ">=", "value": "0"},
+        ]},
+    })
+    assert options.rerank_method is None
+    assert options.metadata_filter.conditions[0].field_name == "rating"
 
 
 @pytest.mark.parametrize("invalid", [

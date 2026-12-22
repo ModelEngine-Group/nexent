@@ -85,7 +85,7 @@ def read_submission(actor, key):
         return {**_receipt(row), "title": owned.conversation_title if owned.title_version > 0 else None}
 
 
-def enqueue_first_turn(payload, request, actor, agent_id, title):
+def enqueue_first_turn(payload, request, actor, agent_id, title, selected_model_id=None, model_parameter_preferences=None):
     """Commit the first turn and return its question only for a new submission."""
     key = payload.idempotency_key
     user, tenant = actor.user_id, actor.tenant_id
@@ -113,6 +113,7 @@ def enqueue_first_turn(payload, request, actor, agent_id, title):
         _create_staged_conversation(
             title, user, agent_id=agent_id, chat_mode=mode,
             workbench_config=initial_config, knowledge_scope=None,
+            selected_model_id=selected_model_id, model_parameter_preferences=model_parameter_preferences,
             reserved_conversation_id=conversation_id, db_session=session,
         )
         first_message = {

@@ -215,6 +215,7 @@ function ToolFallbackSearchContent({
   searchContent?: ToolSearchSource[];
 }) {
   const { open } = useSourcesPanelActions();
+  const messageId = useAuiState((s) => s.message.id);
   const content = useAuiState((s) => s.message.content) as readonly {
     type?: string;
     text?: unknown;
@@ -268,7 +269,7 @@ function ToolFallbackSearchContent({
                 className="inline-flex"
                 onClick={() =>
                   open({
-                    messageId: "tool-search",
+                    messageId,
                     groupId: `tool-search-${index}`,
                     sources: numberedSources,
                     images: [],

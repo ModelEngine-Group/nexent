@@ -43,7 +43,7 @@ import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
-import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import {
   updateUser,
   type User,
@@ -662,7 +662,7 @@ export default function UserList({
         current={page}
         pageSize={pageSize}
         total={total}
-        showSizeChanger
+        showSizeChanger={PAGE_SIZE_SELECT_PROPS}
         pageSizeOptions={PAGE_SIZE_OPTIONS}
         onChange={handlePageChange}
       />

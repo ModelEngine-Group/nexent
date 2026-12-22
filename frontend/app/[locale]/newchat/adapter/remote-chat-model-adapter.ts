@@ -2,6 +2,10 @@
 
 "use client";
 
+import {
+  collectTrace,
+  type RetrievalTrace,
+} from "@/ext_components/aidp/pages/knowledge-graph/utils/traceGraph";
 import { createPlanStore } from "@/lib/planStore";
 import type { PlanData } from "@/types/planning";
 import { isPlanningEnabled, parseReviewPlan } from "@/lib/planning";
@@ -458,6 +462,7 @@ interface NexentRunConfig {
     titleManaged?: boolean
   ) => void;
   onGenerationStopped?: (conversationId: number) => void;
+  onStopUnconfirmed?: () => void;
   loadPersistedReplay?: () => Promise<PersistedReplay | undefined>;
   resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
@@ -1733,7 +1738,23 @@ function buildTimingFromTokenCount(
  *   Each parsed chunk is yielded as a separate ChatModelRunResult update.
  *   Internal status/resume events are skipped (no UI surface).
  */
-const stoppingWorkbenchThreads = new Map<string, Promise<void>>();
+const stoppingThreads = new Map<string, { done: Promise<void>; deadline?: AbortSignal }>();
+const STOP_SETTLE_MS = 10_000;
+
+// Stop acknowledges cancellation before the runtime releases the conversation.
+// Only a send immediately following a stop needs to check the last turn.
+async function waitForStoppedTurn(threadId: string, signal: AbortSignal) {
+  try {
+    while (!signal.aborted) {
+      const last = await conversationService.getById(threadId, { turnLimit: 1, signal });
+      if (!last.streaming_message) return;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  } catch (error) {
+    // The normal submission conflict check remains authoritative.
+    if (!signal.aborted) log.warn("[ChatModelAdapter] Could not verify stopped turn", error);
+  }
+}
 
 export const remoteChatModelAdapter: ChatModelAdapter = {
   async *run({
@@ -1975,11 +1996,35 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const workbenchConfig = custom?.workbenchConfig;
     const workbenchStart =
       !!workbenchConfig && !isResume && !isEphemeralRuntime;
-    const stopKey = workbenchStart
-      ? (unstable_threadId ?? serverThreadId)
-      : undefined;
+    const ordinarySend =
+      !isResume && !isEphemeralRuntime &&
+      !custom?.automationEntry && !clarificationResponse &&
+      custom?.retry_user_message_id == null && custom?.retry_message_index == null;
+    const agentFollowup = hasServerConversationId && !workbenchConfig && ordinarySend;
+    const trackRun = workbenchStart || agentFollowup;
+    const stopKey = trackRun && hasServerConversationId ? String(numericServerThreadId) : undefined;
     if (!isResume && !abortSignal.aborted) custom?.onRunSubmitting?.();
-    if (stopKey) await stoppingWorkbenchThreads.get(stopKey);
+    const pendingStop = stopKey && stoppingThreads.get(stopKey);
+    if (stopKey && pendingStop) {
+      await pendingStop.done;
+      if (pendingStop.deadline && ordinarySend) {
+        if (stoppingThreads.get(stopKey) === pendingStop) {
+          await waitForStoppedTurn(String(numericServerThreadId), AbortSignal.any([abortSignal, pendingStop.deadline]));
+        }
+        if (abortSignal.aborted) {
+          // This new message was never submitted while the old run was closing.
+          if (!abortSignal.reason?.detach) {
+            // Starting the unsent turn cleared the local stop marker. Keep
+            // recovery from replaying the previous run while it shuts down.
+            custom?.onGenerationStopped?.(numericServerThreadId);
+            if (workbenchStart) custom?.onMessageRejected?.(visibleQuery);
+            custom?.onRunRejected?.(new Error("agent_run_conflict"), messages[lastUserIndex]);
+          }
+          return;
+        }
+        if (stoppingThreads.get(stopKey) === pendingStop) stoppingThreads.delete(stopKey);
+      }
+    }
     if (creatorTurn && (isNl2Agent || isNl2Skill))
       requestBody.model_id = creatorTurn.model_id;
     if (abortSignal?.aborted) return;
@@ -2012,27 +2057,46 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const firstSubmission = !hasServerConversationId && !isResume && !isAgentDebug &&
       !isEphemeralRuntime && !custom?.automationEntry ? custom?.firstSubmission : undefined;
     // A follow-up needs its own receipt if the POST response never reaches us.
-    const followupId = workbenchStart && hasServerConversationId && !isAgentDebug
+    const followupId = trackRun && hasServerConversationId
       ? "turn-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
           byte.toString(16).padStart(2, "0")
         ).join("")
       : undefined;
     // Keep admission attached until an explicit stop can target the exact run.
-    const admission = workbenchStart || firstSubmission ? new AbortController() : undefined;
+    const admission = trackRun || firstSubmission ? new AbortController() : undefined;
     let admissionTimeout: ReturnType<typeof setTimeout> | undefined;
     let responseReceived = false;
     let admissionRejected = false;
     let receiptStop: Promise<void> | undefined;
     let releaseStop: (() => void) | undefined;
+    let stopDeadline: AbortSignal | undefined;
+    const trackStop = (conversationId: number) => {
+      if (!trackRun || releaseStop) return;
+      const key = String(conversationId);
+      const done = new Promise<void>((resolve) => { releaseStop = resolve; });
+      if (ordinarySend) stopDeadline = AbortSignal.timeout(STOP_SETTLE_MS);
+      const pending = { done, deadline: stopDeadline };
+      stoppingThreads.set(key, pending);
+      const clearStop = () => {
+        if (stoppingThreads.get(key) === pending) stoppingThreads.delete(key);
+      };
+      void done.then(() => {
+        if (stopDeadline && !stopDeadline.aborted && backendStopPromise)
+          stopDeadline.addEventListener("abort", clearStop, { once: true });
+        else clearStop();
+      });
+    };
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
-      const stop =
-        (isNl2Agent || isNl2Skill) && backendRunId
+      const stop = stopDeadline
+        ? conversationService.stop(runId, undefined, stopDeadline)
+        : (isNl2Agent || isNl2Skill) && backendRunId
           ? conversationService.stop(runId, backendRunId)
           : conversationService.stop(runId);
       backendStopPromise = stop
         .then(() => undefined)
         .catch((error) => {
+          if (agentFollowup) custom?.onStopUnconfirmed?.();
           log.error(
             `[ChatModelAdapter] Failed to stop backend run ${runId}:`,
             error
@@ -2054,17 +2118,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         return;
       }
       userAborted = true;
-      if (stopKey) {
-        const pending = new Promise<void>((resolve) => {
-          releaseStop = resolve;
-        });
-        stoppingWorkbenchThreads.set(stopKey, pending);
-        void pending.then(() => {
-          if (stoppingWorkbenchThreads.get(stopKey) === pending)
-            stoppingWorkbenchThreads.delete(stopKey);
-        });
-      }
       if (backendConversationId !== null) {
+        trackStop(backendConversationId);
         custom?.onGenerationStopped?.(backendConversationId);
       }
       if (
@@ -2119,6 +2174,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         return;
       reportedConversationId = numericId;
       backendConversationId = numericId;
+      // A first Workbench send may be stopped before its server ID arrives.
+      if (userAborted) trackStop(numericId);
       const confirmDraft = () => {
         if (preferenceScope && draftSnapshot) acknowledgeModelDrafts(preferenceScope, draftSnapshot);
       };
@@ -2159,6 +2216,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           !/^[0-9a-f]{32}$/.test(receipt.run_id)
         ) break;
         if (followupId && receipt.status === "queued") continue;
+        if (agentFollowup) {
+          if (receipt.status === "failed") admissionRejected = true;
+          if (receipt.status === "admitted") backendRunId = receipt.run_id;
+        }
         if (submissionId) bindServerConversation(String(receipt.conversation_id), true);
         if (receipt.status === "queued" || receipt.status === "admitted") {
           admission?.abort();
@@ -2172,6 +2233,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const finishStop = async () => {
       try {
         if (!backendRunId) await (receiptStop ?? recoverStop());
+        // A cancelled POST is not a rejection. A matching receipt can confirm
+        // the send even when its response never reached the composer.
+        if (agentFollowup && !admissionRejected) {
+          if (!backendRunId) custom?.onStopUnconfirmed?.();
+          else if (!responseReceived) custom?.onRunStarted?.();
+        }
         await backendStopPromise;
       } finally {
         releaseStop?.();
@@ -2355,7 +2422,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         firstSubmission?.rejected(submissionId);
       }
       const conflict = error instanceof Error && error.message === "agent_run_conflict";
-      admissionRejected = definiteRejection || conflict;
+      admissionRejected ||= definiteRejection || conflict;
       if (workbenchStart && admissionRejected) {
         custom?.onMessageRejected?.(visibleQuery);
       }
@@ -2373,7 +2440,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       cleanupAbortHandler();
       if (userAborted && (submissionId || followupId) && !definiteRejection && !conflict) {
         await finishStop();
-        if (submissionId || backendStopPromise) return;
+        if (submissionId || backendStopPromise || (agentFollowup && !admissionRejected)) return;
       }
       custom?.onRunRejected?.(error, messages[lastUserIndex]);
       if (
@@ -2444,6 +2511,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     };
     const invocationSlots = new Map<string, InvocationSlot>();
     const contentParts: any[] = [];
+    const traces = new Map<string, RetrievalTrace>();
+    let aidpTraceGraphs: RetrievalTrace[] = [];
+    const appendTrace = (part: Parameters<typeof collectTrace>[1]) => {
+      const trace = collectTrace(traces, part);
+      if (trace) aidpTraceGraphs = [...aidpTraceGraphs, trace];
+    };
     const reviewPlans = new Map<string, ReviewPlan>();
     const streamTokenCounts = new Map<string, StepTokenCount>();
     let turnMetrics: TurnMetrics | undefined;
@@ -3067,6 +3140,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             ...(workflowStates.length
               ? { nl2agentStates: workflowStates }
               : {}),
+            ...(aidpTraceGraphs.length ? { aidpTraceGraphs } : {}),
             stepTokenCounts: [...streamTokenCounts.values()],
             ...(turnMetrics ? { turnMetrics } : {}),
           },
@@ -3243,6 +3317,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             continue;
           }
 
+          if (chunk.type === "aidp_trace_graph") {
+            appendTrace(chunk);
+            yield buildStreamResult(contentParts);
+            continue;
+          }
           // Attach execution logs to their originating tool call. Ignore
           // uncorrelated logs so internal data is never rendered as chat text.
           if (chunk.type === "execution_logs") {
@@ -3745,6 +3824,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             const update = parsePlanStepUpdate(chunk.content);
             if (update && planStore.isCurrent(planGeneration))
               planStore.updateStep(update.stepId, update.status);
+          } else if (chunk.type === "aidp_trace_graph") {
+            appendTrace(chunk);
+            yield buildStreamResult(contentParts);
           } else if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);
