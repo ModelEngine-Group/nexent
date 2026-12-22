@@ -37,64 +37,14 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
 
 jobs:
-  plan:
-    name: Plan UT modules
-    runs-on: ubuntu-latest
-    outputs:
-      mode: ${{ steps.scope.outputs.mode }}
-      modules: ${{ steps.scope.outputs.modules }}
-      baseline_run: ${{ steps.baseline.outputs.run }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # A PR's first parent is the base used for its merge checkout.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      - name: Find the exact base coverage snapshot
-        id: baseline
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if base=$(git rev-parse --verify HEAD^1) &&
-             runs=$(gh api -X GET "repos/$GH_REPO/actions/workflows/auto-unit-test.yml/runs" \
-               -f head_sha="$base" -f status=success -F per_page=10 \
-               --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .id'); then
-            for run in $runs; do
-              if gh run download "$run" --name ut-baseline-index --dir "$RUNNER_TEMP/ut-baseline-index"; then
-                echo "run=$run" >> "$GITHUB_OUTPUT"
-                break
-              fi
-            done
-          fi
-
-      - name: Generate and validate the UT scope
-        id: scope
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          SINGLE_JOB: ${{ inputs.pytest_single_job }}
-        run: |
-          args=(--plan-ci)
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            args+=(--pr-diff)
-            index="$RUNNER_TEMP/ut-baseline-index/sources.json"
-            if [[ -s "$index" ]]; then
-              args+=(--baseline-index "$index")
-            fi
-          elif [[ "$SINGLE_JOB" == true ]]; then
-            args+=(--single-job)
-          fi
-          python3 test/run_all_test.py "${args[@]}" >> "$GITHUB_OUTPUT"
-
-  test-modules:
-    name: Run Python UT
-    needs: plan
-    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected'
+  test:
+    name: Python Unit Tests
     runs-on: ut
     env:
       UV_PYTHON: "3.11.15"
       NEXENT_PYTEST_TARGETS: ""
       SINGLE_JOB: ${{ inputs.pytest_single_job }}
+      CODECOV_CLI_VERSION: "11.3.2"
     steps:
       - name: Restore write access to leftover test directories
         shell: bash
@@ -114,6 +64,8 @@ jobs:
           # kept outside the repo tree (see test/conftest.py) so the old
           # .pytest-tmp/ is now dead weight and nothing writes there.
           clean: false
+          # The PR planner and coverage gate compare the merge commit with its first parent.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Clean leftover pre-refactor paths (best-effort)
         run: |
@@ -169,41 +121,89 @@ jobs:
           git clean -ffdxn 2>&1 | head -50 || true
           echo "=== End diagnostic ==="
 
+      - name: Find the exact base coverage snapshot
+        id: baseline
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if base=$(git rev-parse --verify HEAD^1) &&
+             runs=$(gh api -X GET "repos/$GH_REPO/actions/workflows/auto-unit-test.yml/runs" \
+               -f head_sha="$base" -f status=success -F per_page=10 \
+               --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .id'); then
+            for run in $runs; do
+              if gh run download "$run" --name ut-baseline-index --dir "$RUNNER_TEMP/ut-baseline-index-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; then
+                echo "run=$run" >> "$GITHUB_OUTPUT"
+                break
+              fi
+            done
+          fi
+
+      - name: Generate and validate the UT scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASELINE_RUN: ${{ steps.baseline.outputs.run }}
+        run: |
+          args=(--plan-ci)
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            args+=(--pr-diff)
+            index="$RUNNER_TEMP/ut-baseline-index-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/sources.json"
+            if [[ -n "$BASELINE_RUN" && -s "$index" ]]; then
+              args+=(--baseline-index "$index")
+            fi
+          elif [[ "$SINGLE_JOB" == true ]]; then
+            args+=(--single-job)
+          fi
+          scope=$(python3 test/run_all_test.py "${args[@]}")
+          case "$scope" in
+            mode=full$'\n'*|mode=selected$'\n'*) ;;
+            mode=skip$'\n'*) echo "This pull request does not change UT-sensitive files." ;;
+            *) echo "::error::Invalid Python UT scope"; exit 1 ;;
+          esac
+          printf '%s\n' "$scope" >> "$GITHUB_OUTPUT"
+
       - name: Install uv
+        if: steps.scope.outputs.mode != 'skip'
         # astral-sh/setup-uv@v10.3.3
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
         with:
           version: "latest"
 
       - name: Set up managed Python
+        if: steps.scope.outputs.mode != 'skip'
         run: |
           uv python install 3.11.15 --no-bin
           managed_python_bin="$(dirname "$(uv python find --managed-python 3.11.15)")"
           echo "$managed_python_bin" >> "$GITHUB_PATH"
 
       - name: Install Helm test dependency
+        if: steps.scope.outputs.mode != 'skip'
         uses: azure/setup-helm@v4
         with:
           version: "v3.21.3"
 
       - name: Install dependencies
+        if: steps.scope.outputs.mode != 'skip'
         run: |
           cd backend
           uv sync --managed-python --extra management-cleanse --extra runtime-images --extra runtime-knowledge --extra test --index pytorch-cpu --upgrade-package torch --upgrade-package torchvision
           cd ..
 
       - name: Exercise failed runner retry
-        if: inputs.pytest_retry_probe && !inputs.pytest_single_job && github.run_attempt == 1
+        if: steps.scope.outputs.mode != 'skip' && inputs.pytest_retry_probe && !inputs.pytest_single_job && github.run_attempt == 1
         run: |
           echo "::error::Intentional one-shot failure for the UT runner retry drill"
           exit 1
 
       - name: Run tests and collect coverage
+        if: steps.scope.outputs.mode != 'skip'
         id: unit-tests
         env:
           NEXENT_PYTEST_BATCHES: ${{ inputs.pytest_isolate_files && '0' || '1' }}
           NEXENT_PYTEST_FILE_TIMEOUT: ${{ github.event.inputs.pytest_file_timeout || '600' }}
-          SELECTED_MODULES: ${{ needs.plan.outputs.modules }}
+          SELECTED_MODULES: ${{ steps.scope.outputs.modules }}
           UT_OUTPUT: ${{ runner.temp }}/ut-results-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           source backend/.venv/bin/activate
@@ -211,8 +211,6 @@ jobs:
           if [[ "$SINGLE_JOB" == true ]]; then
             NEXENT_PYTEST_TMPDIR="$tmp_root-all" python test/run_all_test.py
             test -s test/coverage.xml
-            mkdir -p "$UT_OUTPUT"
-            cp test/coverage.xml "$UT_OUTPUT/"
             exit 0
           fi
           modules=$(python -c 'import json, os; print("\n".join(json.loads(os.environ["SELECTED_MODULES"])))')
@@ -231,6 +229,7 @@ jobs:
           fi
 
       - name: Upload module results
+        if: steps.scope.outputs.mode != 'skip' && inputs.pytest_single_job != true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ut-modules
@@ -239,90 +238,49 @@ jobs:
           overwrite: true
           compression-level: 1
 
-  test:
-    needs: [plan, test-modules]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    env:
-      CODECOV_CLI_VERSION: "11.3.2"
-      SINGLE_JOB: ${{ inputs.pytest_single_job }}
-    steps:
-      - name: Verify the UT workflow result
-        env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          MODULE_RESULT: ${{ needs.test-modules.result }}
-          UT_MODE: ${{ needs.plan.outputs.mode }}
-        run: |
-          if [[ "$PLAN_RESULT" == success && "$UT_MODE" == skip && "$MODULE_RESULT" == skipped ]]; then
-            echo "This pull request does not change UT-sensitive files."
-          elif [[ "$PLAN_RESULT" != success || "$MODULE_RESULT" != success ]] ||
-               [[ "$UT_MODE" != full && "$UT_MODE" != selected ]]; then
-            echo "::error::UT plan finished with status $PLAN_RESULT (mode=$UT_MODE) and the runner job with status $MODULE_RESULT"
-            exit 1
-          fi
-
-      - name: Checkout tested revision
-        if: needs.plan.outputs.mode != 'skip'
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-
-      - name: Download module results
-        if: needs.plan.outputs.mode != 'skip'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ut-modules
-          path: ${{ runner.temp }}/ut-modules
-
       - name: Download unchanged module coverage from the tested base
-        if: needs.plan.outputs.mode == 'selected'
+        if: steps.scope.outputs.mode == 'selected'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ needs.plan.outputs.baseline_run }}
+          run-id: ${{ steps.baseline.outputs.run }}
           pattern: ut-module*
-          path: ${{ runner.temp }}/ut-baseline-modules
+          path: ${{ runner.temp }}/ut-baseline-modules-${{ github.run_id }}-${{ github.run_attempt }}
           merge-multiple: false
 
-      - name: Install uv
-        if: needs.plan.outputs.mode != 'skip' && inputs.pytest_single_job != true
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: "0.13.6"
-
       - name: Merge coverage and verify the planned tests ran
-        if: needs.plan.outputs.mode != 'skip'
+        if: steps.scope.outputs.mode != 'skip'
         env:
-          UT_MODE: ${{ needs.plan.outputs.mode }}
-          SELECTED_MODULES: ${{ needs.plan.outputs.modules }}
+          UT_MODE: ${{ steps.scope.outputs.mode }}
+          SELECTED_MODULES: ${{ steps.scope.outputs.modules }}
           EVENT_NAME: ${{ github.event_name }}
           ISOLATE_FILES: ${{ inputs.pytest_isolate_files }}
+          UT_OUTPUT: ${{ runner.temp }}/ut-results-${{ github.run_id }}-${{ github.run_attempt }}
+          UT_BASELINE: ${{ runner.temp }}/ut-baseline-modules-${{ github.run_id }}-${{ github.run_attempt }}
+          UT_BASELINE_INDEX: ${{ runner.temp }}/ut-generated-baseline-${{ github.run_id }}-${{ github.run_attempt }}/sources.json
         run: |
-          if [[ "$SINGLE_JOB" == true ]]; then
-            cp "$RUNNER_TEMP/ut-modules/coverage.xml" test/coverage.xml
-          else
+          if [[ "$SINGLE_JOB" != true ]]; then
             args=()
             if [[ "$UT_MODE" == selected ]]; then
-              baseline="$RUNNER_TEMP/ut-baseline-modules"
+              baseline="$UT_BASELINE"
               # Older baselines store one artifact per module. New baselines store a bundle.
               if [[ -d "$baseline/ut-modules" ]]; then
                 baseline="$baseline/ut-modules"
               fi
               args+=(--selected-modules "$SELECTED_MODULES" --baseline-artifacts "$baseline")
             fi
-            coverage_version=$(python3 test/run_all_test.py --coverage-version "$RUNNER_TEMP/ut-modules" "${args[@]}")
             if [[ "$EVENT_NAME" == pull_request ]]; then
               args+=(--pr-diff)
             elif [[ "$ISOLATE_FILES" != true ]]; then
-              args+=(--write-baseline-index "$RUNNER_TEMP/sources.json")
+              mkdir -p "$(dirname "$UT_BASELINE_INDEX")"
+              args+=(--write-baseline-index "$UT_BASELINE_INDEX")
             fi
-            uv run --no-project --python 3.11.15 --with "coverage==$coverage_version" \
-              python test/run_all_test.py --merge-modules "$RUNNER_TEMP/ut-modules" "${args[@]}"
+            backend/.venv/bin/python test/run_all_test.py --merge-modules "$UT_OUTPUT" "${args[@]}"
           fi
           test -s test/coverage.xml
 
       - name: Publish merged coverage report
-        if: needs.plan.outputs.mode != 'skip'
+        if: steps.scope.outputs.mode != 'skip'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ut-shard-coverage
@@ -331,36 +289,36 @@ jobs:
           overwrite: true
 
       - name: Publish baseline module index
-        if: github.event_name != 'pull_request' && needs.plan.outputs.mode == 'full' && inputs.pytest_single_job != true && inputs.pytest_isolate_files != true
+        if: github.event_name != 'pull_request' && steps.scope.outputs.mode == 'full' && inputs.pytest_single_job != true && inputs.pytest_isolate_files != true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ut-baseline-index
-          path: ${{ runner.temp }}/sources.json
+          path: ${{ runner.temp }}/ut-generated-baseline-${{ github.run_id }}-${{ github.run_attempt }}/sources.json
           if-no-files-found: error
           overwrite: true
 
       - name: Download the tested base coverage report
-        if: github.event_name == 'pull_request' && needs.plan.outputs.mode != 'skip' && needs.plan.outputs.baseline_run
+        if: github.event_name == 'pull_request' && steps.scope.outputs.mode != 'skip' && steps.baseline.outputs.run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ needs.plan.outputs.baseline_run }}
+          run-id: ${{ steps.baseline.outputs.run }}
           name: ut-shard-coverage
-          path: ${{ runner.temp }}/ut-baseline-report
+          path: ${{ runner.temp }}/ut-baseline-report-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Check patch coverage and affected modules
         id: coverage-gate
-        if: github.event_name == 'pull_request' && needs.plan.outputs.mode != 'skip'
+        if: github.event_name == 'pull_request' && steps.scope.outputs.mode != 'skip'
         continue-on-error: true
         env:
           REPOSITORY: ${{ github.repository }}
         run: |
           base=$(git rev-parse HEAD^1)
           echo "Checking coverage against $base"
-          baseline="$RUNNER_TEMP/ut-baseline-report/coverage.xml"
+          baseline="$RUNNER_TEMP/ut-baseline-report-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/coverage.xml"
           if [[ ! -s "$baseline" ]]; then
             # Older base runs uploaded to Codecov before the workflow saved XML artifacts.
-            baseline="$RUNNER_TEMP/base-totals.json"
+            baseline="$RUNNER_TEMP/base-totals-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
             owner="${REPOSITORY%/*}"
             repo="${REPOSITORY#*/}"
             curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 25 \
@@ -370,7 +328,7 @@ jobs:
         shell: bash
 
       - name: Set up cached Codecov CLI
-        if: needs.plan.outputs.mode != 'skip'
+        if: steps.scope.outputs.mode != 'skip'
         id: codecov-cli
         env:
           CODECOV_OS: ${{ inputs.codecov_os || (runner.arch == 'ARM64' && 'linux-arm64' || 'linux') }}
@@ -416,7 +374,7 @@ jobs:
           echo "binary=$binary" >> "$GITHUB_OUTPUT"
 
       - name: Upload coverage to Codecov
-        if: needs.plan.outputs.mode != 'skip'
+        if: steps.scope.outputs.mode != 'skip'
         # codecov/codecov-action@v7
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
         with:
