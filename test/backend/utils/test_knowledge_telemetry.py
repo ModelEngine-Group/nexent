@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import types
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -168,7 +169,15 @@ def test_set_span_attributes_only_updates_recording_span(monkeypatch):
     span.set_attributes.assert_called_once_with({"task.id": "task-1", "file.extension": ".txt"})
 
 
-def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch):
+@pytest.mark.parametrize(
+    "current, limit, expected",
+    [
+        ("4194304", "max", {"container.used_memory_mb": 4.0}),
+        (PermissionError(), "8388608", {"container.memory_limit_mb": 8.0}),
+        ("4194304", "invalid", {"container.used_memory_mb": 4.0}),
+    ],
+)
+def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch, current, limit, expected):
     child = MagicMock()
     child.is_running.return_value = True
     child.memory_info.return_value = types.SimpleNamespace(rss=knowledge_telemetry.BYTES_PER_MB)
@@ -190,17 +199,21 @@ def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch)
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr("builtins.__import__", fake_import)
-    monkeypatch.setattr("builtins.open", MagicMock(side_effect=[
-        MagicMock(__enter__=lambda self: self, __exit__=lambda *args: None, read=lambda: str(4 * knowledge_telemetry.BYTES_PER_MB)),
-        MagicMock(__enter__=lambda self: self, __exit__=lambda *args: None, read=lambda: "max"),
-    ]))
+    files = {"/sys/fs/cgroup/memory.current": current, "/sys/fs/cgroup/memory.max": limit}
+
+    def open_cgroup(path, **kwargs):
+        value = files[path]
+        if isinstance(value, OSError):
+            raise value
+        return StringIO(value)
+
+    monkeypatch.setattr(knowledge_telemetry, "open", open_cgroup, raising=False)
 
     snapshot = knowledge_telemetry._resource_snapshot()
 
     assert snapshot["process.rss_memory_mb"] == 2.0
     assert snapshot["process_tree.rss_memory_mb"] == 3.0
-    assert snapshot["container.used_memory_mb"] == 4.0
-    assert "container.memory_limit_mb" not in snapshot
+    assert {k: v for k, v in snapshot.items() if k.startswith("container.")} == expected
 
 
 def test_record_metrics_records_available_resource_measurements(monkeypatch):
