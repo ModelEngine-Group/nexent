@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from agentos.knowledge.protocol import KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE, KnowledgeJobState
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from contracts.knowledge.cleanse import KnowledgeCleanseState
+from management.services.knowledge_base.ingestion import coordinator as coordinator_module
 from management.services.knowledge_base.ingestion.coordinator import (
     IngestionCoordinator,
 )
@@ -312,16 +313,27 @@ async def test_revocation_after_child_response_blocks_late_projection(setup):
 
 
 @pytest.mark.asyncio
-async def test_total_deadline_cancels_stalled_model_lookup_without_admission(setup):
+async def test_total_deadline_cancels_stalled_model_lookup_without_admission(setup, monkeypatch):
     from time import monotonic
 
     from nexent.storage.models import OperationContext
 
     s = setup
     stopped = asyncio.Event()
+    operation_timeout = None
+
+    def capture_timeout(delay):
+        nonlocal operation_timeout
+        operation_timeout = asyncio.timeout(delay)
+        return operation_timeout
+
+    monkeypatch.setattr(coordinator_module, "asyncio", SimpleNamespace(timeout=capture_timeout))
 
     async def stalled(*args, **kwargs):
+        assert operation_timeout is not None
         try:
+            # Expire the actual timeout after the lookup starts, independent of setup latency.
+            operation_timeout.reschedule(asyncio.get_running_loop().time())
             await asyncio.Event().wait()
         finally:
             stopped.set()
@@ -329,9 +341,10 @@ async def test_total_deadline_cancels_stalled_model_lookup_without_admission(set
     s.client.get_model.side_effect = stalled
     with pytest.raises(DeadlineExceeded):
         await s.coordinator.admit(
-            s.value, s.actor, context=OperationContext("deadline", monotonic() + 0.05)
+            s.value, s.actor, context=OperationContext("deadline", monotonic() + 10)
         )
-    assert stopped.is_set() and s.row()["ingestion_request"] is None
+    assert stopped.is_set()
+    assert s.row()["ingestion_request"] is None
     s.client.get_model.assert_awaited_once()
 
 
