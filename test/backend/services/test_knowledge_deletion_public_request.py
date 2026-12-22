@@ -4,9 +4,11 @@
 import asyncio
 from dataclasses import replace
 from time import monotonic
+from types import SimpleNamespace
 
 import pytest
 from agentos.errors import RuntimeServiceTimeoutError
+from management.services.knowledge_base.deletion import coordinator as deletion_coordinator
 from management.services.tag.library import TagManagementService
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
@@ -68,21 +70,35 @@ async def test_deadline_before_admission_propagates_without_writes_or_runtime(re
     s.client.delete_knowledge_file.assert_not_called()
 
 
-async def test_one_total_budget_cancels_blocked_http_after_admission(ready):
+async def test_one_total_budget_cancels_blocked_http_after_admission(ready, monkeypatch):
     s = ready
     closed = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    timeouts = []
+    deadline = monotonic() + 5
+
+    def capture_timeout(delay):
+        timeout = asyncio.timeout(delay)
+        timeouts.append(timeout)
+        return timeout
+
+    monkeypatch.setattr(deletion_coordinator, 'asyncio', SimpleNamespace(timeout=capture_timeout))
 
     async def hang(*args, **kwargs):
+        # Fire the real outer timeout only after admission and runtime reservation finish.
+        assert len(timeouts) == 2
+        assert s.cleanse.cancel_file.call_args.kwargs['context'].deadline == deadline
+        assert timeouts[0].when() == pytest.approx(timeouts[1].when(), rel=0, abs=.05)
+        timeouts[0].reschedule(loop.time())
         try:
             await asyncio.Event().wait()
         finally:
             closed.set()
 
     s.client.delete_knowledge_file.side_effect = hang
-    started = monotonic()
     row = await s.coordinator.request('kb-one', 'source.txt', 'full', s.actor,
-                                      context=replace(context(), deadline=started + .1))
-    assert monotonic() - started < 1 and closed.is_set()
+                                      context=replace(context(), deadline=deadline))
+    assert timeouts[0].expired() and closed.is_set()
     assert row['stage'] == 'DELETE_ACCEPTED'
     assert s.row()['stage'] == 'DELETE_RUNTIME_SUBMITTING'
     s.source.assert_not_called()

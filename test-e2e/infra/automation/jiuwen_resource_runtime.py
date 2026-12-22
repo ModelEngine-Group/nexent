@@ -111,8 +111,6 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
 
     def track_prepare(adapter):
         prepare(adapter)
-        if docker_sandbox:
-            assert adapter.resources.agent.python_executor._nexent_backend == "docker"
         owned_cards.extend(card.id for card in adapter.native_agent.ability_manager.list())
 
     monkeypatch.setattr(JiuwenAdapter, "prepare", track_prepare)
@@ -142,15 +140,28 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
     parameters = {"local_skills_dir": str(skill.parent), "authorized_skill_names": ["fixture_skill"],
                   "isolated_skills_root": True}
     sandbox = None
+    sandbox_pool = None
     if docker_sandbox:
         from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
+        from nexent.core.agents.sandbox.execution import SandboxPoolManager
 
+        sandbox_pool = SandboxPoolManager()
+        monkeypatch.setattr(SandboxPoolManager, "_instance", sandbox_pool)
         parameters["workspace_path"] = str(tmp_path / "run")
         sandbox = SandboxConfig(level=SandboxLevel.DOCKER, docker_image="nexent/nexent-sandbox-full:latest",
             network_disabled=False, timeout_seconds=30, workspace_mode="bind", container_workspace_root="/work",
             failure_policy="error", extra_kwargs={"workspace_root": str(tmp_path)})
+    multiply_inputs = {
+        "a": {"type": "integer"}, "b": {"type": "integer"},
+        "user_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None},
+        "payload": {"anyOf": [{"type": "object"}, {"type": "null"}], "default": None},
+        "style": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "mode": {"type": "string", "default": "a"},
+        "project_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None},
+    }
     tools = [ToolConfig(name="add", class_name="ResourceAddTool", source="local", params={}),
-             ToolConfig(name="multiply", class_name="multiply_values", source="mcp", params={"b": 4}),
+             ToolConfig(name="multiply", class_name="multiply_values", origin_name="multiply-values", source="mcp",
+                        params={"b": 4}, inputs=json.dumps(multiply_inputs)),
              ToolConfig(name="read_skill_md", class_name="ReadSkillMdTool", source="builtin", params=parameters),
              ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin", params=parameters)]
     if scenario == "parallel":
@@ -222,6 +233,8 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
             state = (await client.get(url + "/state")).json()
         if scenario in {"normal", "parallel"}:
             assert info.attempt_outcome == "completed", output[-1:]
+            if docker_sandbox:
+                assert "actual_backend=docker" in json.dumps(state["requests"])
             if docker_sandbox and protocol == "native":
                 artifact = tmp_path / "run/outputs/native-created.txt"
                 assert read_workspace_evidence(artifact) == "NATIVE_SANDBOX_FILE_MARKER"
@@ -247,6 +260,10 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
         drained = await manager.shutdown(timeout=5)
         assert not drained.stuck_execution_ids
         assert manager.snapshot().active_count == 0
+        if sandbox_pool is not None:
+            import logging
+
+            sandbox_pool.shutdown(logging.getLogger(__name__))
         from openjiuwen.core.runner import Runner
 
         assert all(Runner.resource_mgr.get_tool(card_id) is None for card_id in owned_cards)

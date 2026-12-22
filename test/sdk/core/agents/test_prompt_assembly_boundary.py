@@ -18,7 +18,7 @@ def test_ut_sdk_fps_037_resource_package_has_no_assembly_modules():
 def test_ut_sdk_fps_037_assembly_functions_are_grouped_by_purpose():
     expected = {
         "auxiliary.py": {"compose_auxiliary_prompt", "render_auxiliary_field"},
-        "meta.py": {"compose_agent_optimization", "compose_nl2skill"},
+        "meta.py": {"compose_name_regeneration", "compose_nl2agent_system", "compose_nl2skill"},
         "evaluation.py": {"compose_evaluation_set_cases", "format_agent_profile_context"},
         "document.py": {"compose_document_cluster_summary"},
         "memory.py": {"compose_memory_prompt"},
