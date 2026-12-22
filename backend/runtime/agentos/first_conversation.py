@@ -33,7 +33,7 @@ from nexent.monitor import AgentRunMetadata
 from nexent.monitor.run_timing import RunTiming
 from runtime.agentos.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_code
 from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
-from runtime.agentos.conversation_preparation import _stage_claimed, first_turn_error_code
+from runtime.agentos.conversation_preparation import _stage_claimed, first_turn_error_code, initial_model_preferences
 from runtime.agentos.conversation_title import generate_first_title
 from runtime.agentos.resume import resume_run
 from runtime.trajectory import record_preparation_failure
@@ -52,16 +52,19 @@ async def _io(name, fn, *args):
     return await run_blocking(name, fn, *args, lane="control-io", owner="runtime")
 
 
-def _first_agent_id(request, actor):
+def _first_turn_settings(request, actor):
     if request.entrypoint == "workbench":
         root = read_published_workbench_main()
         if root is None:
             raise HTTPException(status_code=404, detail={"code": "WORKBENCH_MAIN_UNAVAILABLE"})
-        return root["agent_id"]
-    if not request.agent_id:
-        raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_REQUEST"})
-    resolve_root_version(request.agent_id, actor.tenant_id, request.version_no, is_debug=False)
-    return request.agent_id
+        agent_id, version = root["agent_id"], None
+    else:
+        if not request.agent_id:
+            raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_REQUEST"})
+        agent_id = request.agent_id
+        version = resolve_root_version(agent_id, actor.tenant_id, request.version_no, is_debug=False)
+    model_id, preferences = initial_model_preferences(request, actor.tenant_id, version)
+    return agent_id, model_id, preferences
 
 
 async def first_submission_status(actor, key):
@@ -133,10 +136,11 @@ async def open_first_conversation(payload, request, actor):
     if len(payload.model_dump_json().encode()) > MAX_REQUEST_BYTES:
         raise HTTPException(status_code=413, detail={"code": "AGENTOS_REQUEST_TOO_LARGE"})
     try:
-        agent_id = await _io("first-conversation-agent", _first_agent_id, request, actor)
+        agent_id, model_id, preferences = await _io("first-conversation-agent", _first_turn_settings, request, actor)
         title = DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE
         receipt, question = await _io(
             "first-conversation-enqueue", enqueue_first_turn, payload, request, actor, agent_id, title,
+            model_id, preferences,
         )
     except AdmissionScopeError as exc:
         raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc
