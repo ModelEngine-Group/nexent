@@ -669,7 +669,8 @@ def _start_heartbeat(agent_evaluation_id: int, tenant_id: str) -> str:
     Thread creation must go through the ThreadManager (the
     ``test_thread_creation_gate`` architecture test forbids raw
     ``threading.Thread`` calls outside ``sdk/nexent/core/concurrency``).
-    With ``pass_cancel_event=True`` the manager injects its cancel event as
+    ``register_service`` always builds the managed task spec with
+    ``pass_cancel_event=True``, so the manager injects its cancel event as
     the loop's first argument; ``cancel()`` sets it, stopping the loop.
     """
     from management.thread_management import config_thread_manager
@@ -679,7 +680,6 @@ def _start_heartbeat(agent_evaluation_id: int, tenant_id: str) -> str:
         ManagedThreadSpec(
             task_name=f"evaluation-heartbeat-{agent_evaluation_id}",
             owner="management.services.evaluation.execution",
-            pass_cancel_event=True,
             daemon=True,
         ),
         _heartbeat_loop,

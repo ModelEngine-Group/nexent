@@ -149,8 +149,31 @@ class _ManagedTaskSpec:
         self.__dict__.update(kwargs)
 
 
+# Load the real concurrency spec and error types from the SDK by path so the
+# stubbed ``nexent.core.concurrency`` namespace still constructs genuine SDK
+# dataclasses.  A loose stand-in would accept any kwarg and hide signature
+# regressions — an unknown field (e.g. ``pass_cancel_event`` on
+# ``ManagedThreadSpec``) must raise here exactly as it does in production.
+_real_concurrency_pkg = types.ModuleType("_real_nexent_concurrency")
+_real_concurrency_pkg.__path__ = [
+    str(_REPO_ROOT / "sdk" / "nexent" / "core" / "concurrency")
+]
+sys.modules["_real_nexent_concurrency"] = _real_concurrency_pkg
+_real_concurrency_errors = importlib.import_module(
+    "_real_nexent_concurrency.errors"
+)
+_real_concurrency_models = importlib.import_module(
+    "_real_nexent_concurrency.models"
+)
+
 _nexent_concurrency_module = types.ModuleType("nexent.core.concurrency")
 _nexent_concurrency_module.ManagedTaskSpec = _ManagedTaskSpec
+_nexent_concurrency_module.ManagedThreadSpec = (
+    _real_concurrency_models.ManagedThreadSpec
+)
+_nexent_concurrency_module.ThreadCapacityExceeded = (
+    _real_concurrency_errors.ThreadCapacityExceeded
+)
 sys.modules["nexent.core.concurrency"] = _nexent_concurrency_module
 _nexent_core.concurrency = _nexent_concurrency_module
 
@@ -3041,6 +3064,32 @@ class TestTrialRunEvaluatorImpl:
         eval_mock.assert_not_called()
 
 
+def _bind_real_heartbeat_seams(service_module, monkeypatch):
+    """Re-bind the real heartbeat seams over the fixture's thread fakes.
+
+    The fixture binds raw-thread fakes for executor tests; the seam tests
+    here need the real functions.  A private fresh reimport (the same stub
+    environment the fixture uses for its own import of this module family)
+    recovers them, and ``bind_import_attribute`` installs them back on every
+    owner of the split-module family.  Returns the freshly imported
+    execution module so tests can reference its loop function.
+    """
+    saved_execution = sys.modules.get("management.services.evaluation.execution")
+    monkeypatch.delitem(sys.modules, "management.services.evaluation.execution", raising=False)
+    try:
+        execution_module = importlib.import_module("management.services.evaluation.execution")
+        real_start_heartbeat = execution_module._start_heartbeat
+        real_stop_heartbeat = execution_module._stop_heartbeat
+    finally:
+        if saved_execution is not None:
+            sys.modules["management.services.evaluation.execution"] = saved_execution
+        else:
+            sys.modules.pop("management.services.evaluation.execution", None)
+    bind_import_attribute(service_module, '_start_heartbeat', real_start_heartbeat)
+    bind_import_attribute(service_module, '_stop_heartbeat', real_stop_heartbeat)
+    return execution_module
+
+
 class TestHeartbeatSeams:
     """The heartbeat seams delegate to the managed ThreadManager."""
 
@@ -3057,40 +3106,17 @@ class TestHeartbeatSeams:
         monkeypatch.setattr(thread_management, "config_thread_manager", manager)
 
         # The fixture binds thread-spawning fakes for the heartbeat seams; this
-        # test exercises the real seams (captured at collection time, before
-        # any fixture binding) — the next fixture setup re-applies the fakes.
-        # The fixture has bound doubles onto the split-module family; fetch
-        # the REAL seams from a private fresh reimport (same stub environment
-        # the fixture uses for its own fresh import of this module family).
-        saved_execution = sys.modules.get("management.services.evaluation.execution")
-        monkeypatch.delitem(sys.modules, "management.services.evaluation.execution", raising=False)
-        try:
-            execution_module = importlib.import_module("management.services.evaluation.execution")
-            real_start_heartbeat = execution_module._start_heartbeat
-            real_stop_heartbeat = execution_module._stop_heartbeat
-        finally:
-            if saved_execution is not None:
-                sys.modules["management.services.evaluation.execution"] = saved_execution
-            else:
-                sys.modules.pop("management.services.evaluation.execution", None)
-        bind_import_attribute(service_module, '_start_heartbeat', real_start_heartbeat)
-        bind_import_attribute(service_module, '_stop_heartbeat', real_stop_heartbeat)
-
-        # The stubbed concurrency package may lack ManagedThreadSpec; the seam
-        # only reads spec attributes, so a namespace stand-in is enough.
-        concurrency_pkg = sys.modules.get("nexent.core.concurrency")
-        if concurrency_pkg is not None and not hasattr(concurrency_pkg, "ManagedThreadSpec"):
-            monkeypatch.setattr(
-                concurrency_pkg, "ManagedThreadSpec",
-                lambda **kwargs: SimpleNamespace(**kwargs), raising=False,
-            )
+        # test exercises the real seams.  The stubbed concurrency package now
+        # carries the real ManagedThreadSpec dataclass, so an invalid kwarg
+        # (the pass_cancel_event regression) fails here instead of being
+        # silently accepted by a namespace stand-in.
+        execution_module = _bind_real_heartbeat_seams(service_module, monkeypatch)
 
         assert service_module._start_heartbeat(9, "t1") == "exec-1"
 
         spec = manager.register_service.call_args.args[0]
         assert spec.task_name == "evaluation-heartbeat-9"
         assert spec.owner == "management.services.evaluation.execution"
-        assert spec.pass_cancel_event is True
         assert spec.daemon is True
         assert manager.register_service.call_args.args[1:] == (
             execution_module._heartbeat_loop, 9, "t1",
