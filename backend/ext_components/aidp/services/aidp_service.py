@@ -472,7 +472,7 @@ def fetch_all_aidp_knowledge_bases_impl(
     api_key: str,
     keyword: str | None = None,
 ) -> Dict[str, Any]:
-    """Reuse page one, falling back to the legacy Count endpoint only when needed."""
+    """Collect the catalog without assuming total_count spans all pages."""
     normalized_keyword = (keyword or "").strip()
     page_size = 100
     started_at = time.perf_counter()
@@ -485,25 +485,19 @@ def fetch_all_aidp_knowledge_bases_impl(
         total_count = count_aidp_kbs_impl(server_url, api_key)
         count_ms = (time.perf_counter() - count_started_at) * 1000
 
-    total_pages = (total_count + page_size - 1) // page_size
     max_pages = 1000
-    if total_pages > max_pages:
-        raise AppException(
-            ErrorCode.AIDP_RESPONSE_ERROR,
-            f"AIDP knowledge base pagination exceeded {max_pages} pages",
-        )
+    limit_message = f"AIDP knowledge base pagination exceeded {max_pages} pages"
+    if total_count > page_size * max_pages:
+        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, limit_message)
 
-    # AIDP may return next_link even on the last or an empty page.
-    # Bound requests by the reported total and stop at the first empty page.
     all_items: list[Any] = []
     seen_kds_ids: set[str] = set()
-    pages_fetched = 1
-    for current_page in range(1, total_pages + 1):
+    for current_page in range(1, max_pages + 1):
         page = first_page if current_page == 1 else _fetch_kb_page(
             server_url, api_key, current_page, page_size, normalized_keyword
         )
-        pages_fetched = current_page
-        page_items = _normalize_response(page)["value"]
+        normalized = _normalize_response(page)
+        page_items = normalized["value"]
         if not isinstance(page_items, list) or not page_items:
             break
         for item in page_items:
@@ -519,6 +513,13 @@ def fetch_all_aidp_knowledge_bases_impl(
                 continue
             seen_kds_ids.add(kds_id)
             all_items.append(item)
+
+        # Older catalogs report a page-local total. Some also send stale links
+        # on short or empty pages. Only a full page with a link can continue.
+        if len(page_items) < page_size or not normalized["next_link"]:
+            break
+    else:
+        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, limit_message)
 
     accumulated_count = len(all_items)
     result_count = accumulated_count
@@ -549,7 +550,7 @@ def fetch_all_aidp_knowledge_bases_impl(
         count_ms,
         list_ms,
         total_count,
-        pages_fetched,
+        current_page,
         accumulated_count,
     )
 

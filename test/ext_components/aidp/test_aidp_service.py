@@ -281,17 +281,11 @@ class TestFetchAllAidpKnowledgeBasesImpl:
     def test_forwards_url_encoded_keyword_on_every_page(self, aidp_service_module):
         """The keyword rides along on every list request, percent-encoded."""
         aidp_service_module.count_aidp_kbs_impl.return_value = 101
-        page1 = MagicMock(status_code=200)
-        page1.raise_for_status.return_value = None
-        page1.json.return_value = {"value": [{"kds_id": "kb-1"}], "next_link": None}
-        page2 = MagicMock(status_code=200)
-        page2.raise_for_status.return_value = None
-        page2.json.return_value = {"value": [{"kds_id": "kb-1"}], "next_link": None}
-        mock_client = MagicMock()
-        mock_client.get.side_effect = [page1, page2]
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
+        rows = [{"kds_id": str(index)} for index in range(101)]
+        mock_client = _setup_mock_client(aidp_service_module, side_effect=[
+            _make_success_response({"value": rows[:100], "next_link": "/next"}),
+            _make_success_response({"value": rows[100:], "next_link": None}),
+        ])
 
         aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
             server_url="http://127.0.0.1:30081",
@@ -353,9 +347,10 @@ class TestFetchAllAidpKnowledgeBasesImpl:
         aidp_service_module.count_aidp_kbs_impl.assert_not_called()
 
     def test_list_total_reuses_page_one(self, aidp_service_module):
+        rows = [{"kds_id": str(index)} for index in range(101)]
         pages = [
-            _make_success_response({"value": [{"kds_id": "a"}], "total_count": 101}),
-            _make_success_response({"value": [{"kds_id": "a"}, {"kds_id": "b"}]}),
+            _make_success_response({"value": rows[:100], "total_count": 102, "next_link": "/next"}),
+            _make_success_response({"value": rows[99:], "total_count": 102, "next_link": None}),
         ]
         client = _setup_mock_client(aidp_service_module, side_effect=pages)
         result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
@@ -363,8 +358,8 @@ class TestFetchAllAidpKnowledgeBasesImpl:
             "page=1&page_size=100", "page=2&page_size=100",
         ]
         aidp_service_module.count_aidp_kbs_impl.assert_not_called()
-        assert result["value"] == [{"kds_id": "a"}, {"kds_id": "b"}]
-        assert result["total_count"] == 2
+        assert result["value"] == rows
+        assert result["total_count"] == len(rows)
 
     def test_legacy_count_failure_propagates_after_one_list_call(self, aidp_service_module):
         client = _setup_mock_client(aidp_service_module, response=_make_success_response({"value": []}))
@@ -376,17 +371,18 @@ class TestFetchAllAidpKnowledgeBasesImpl:
         client.get.assert_called_once()
         aidp_service_module.count_aidp_kbs_impl.assert_called_once()
 
-    @pytest.mark.parametrize("total", [9, 100, 101, 200])
-    def test_list_total_bounds_requests_even_when_every_page_has_next_link(self, aidp_service_module, total):
+    @pytest.mark.parametrize("page_local", [True, False], ids=["page-count", "global-count"])
+    @pytest.mark.parametrize("total", [9, 100, 101, 200, 235])
+    def test_catalog_follows_full_pages_with_next_link(self, aidp_service_module, page_local, total):
         rows = [{"kds_id": str(index)} for index in range(total)]
-        pages = [
-            _make_success_response({
-                "value": rows[offset:offset + 100],
-                "total_count": total,
-                "next_link": "/wrong-tenant/KnowledgeBases?page=999",
-            })
-            for offset in range(0, total, 100)
-        ]
+        pages = []
+        for offset in range(0, total, 100):
+            items = rows[offset:offset + 100]
+            pages.append(_make_success_response({
+                "value": items,
+                "total_count": len(items) if page_local else total,
+                "next_link": "/wrong-tenant/KnowledgeBases?page=999" if offset + 100 < total else None,
+            }))
         client = _setup_mock_client(aidp_service_module, side_effect=pages)
 
         result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
@@ -397,6 +393,39 @@ class TestFetchAllAidpKnowledgeBasesImpl:
             for page in range(1, len(pages) + 1)
         ]
         aidp_service_module.count_aidp_kbs_impl.assert_not_called()
+
+    @pytest.mark.parametrize("total", [9, 100, 101, 200])
+    def test_stale_next_link_stops_at_first_short_or_empty_page(self, aidp_service_module, total):
+        rows = [{"kds_id": str(index)} for index in range(total)]
+        pages = [
+            _make_success_response({
+                "value": rows[offset:offset + 100],
+                "total_count": total,
+                "next_link": "/always-next",
+            })
+            for offset in range(0, total + 1, 100)
+        ]
+        client = _setup_mock_client(aidp_service_module, side_effect=pages)
+
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+
+        assert result == {"value": rows, "total_count": total, "next_link": None}
+        assert client.get.call_count == total // 100 + 1
+        aidp_service_module.count_aidp_kbs_impl.assert_not_called()
+
+    def test_repeated_full_pages_stop_at_request_limit(self, aidp_service_module):
+        page = _make_success_response({
+            "value": [{"kds_id": str(index)} for index in range(100)],
+            "total_count": 100,
+            "next_link": "/always-next",
+        })
+        client = _setup_mock_client(aidp_service_module, response=page)
+
+        with pytest.raises(AppException) as exc_info:
+            aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+
+        assert exc_info.value.error_code == ErrorCode.AIDP_RESPONSE_ERROR
+        assert client.get.call_count == 1000
 
     @pytest.mark.parametrize("legacy", [False, True])
     @pytest.mark.parametrize("first_page_empty", [False, True])
