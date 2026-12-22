@@ -168,13 +168,17 @@ def test_smolagents_clarification_cannot_bypass_delegation_with_other_actions(re
 
 
 @pytest.mark.parametrize("structured", [False, True])
-def test_smolagents_proposal_is_not_dispatch_and_success_unlocks_followup(structured):
+@pytest.mark.parametrize("task", ["Create a document", "Document the ask_user interface"])
+def test_smolagents_proposal_is_not_dispatch_and_success_unlocks_followup(structured, task):
     agent = smolagent()
     agent._use_structured_outputs_internally = structured
     agent.code_block_tags = ("<code>", "</code>")
-    code = "result = writer(task='Create a document')\nprint(result)"
+    agent.clarification_tool_name = "ask_user"
+    code = f"result = writer(task={task!r})\nprint(result)"
     response = json.dumps({"code": code}) if structured else f"<code>{code}</code>"
-    agent._validate_delegation_output(response, finish_reason="stop")
+    action, parent_preparation = agent._validate_delegation_output(response, finish_reason="stop")
+    assert action.code == code
+    assert not parent_preparation
     assert agent._delegation.pending
     agent._delegation.record_dispatch("writer")
     agent._validate_delegation_output(
