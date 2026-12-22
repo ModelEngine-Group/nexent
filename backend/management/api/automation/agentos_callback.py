@@ -3,9 +3,9 @@
 
 from fastapi import APIRouter, HTTPException, Request
 
-from contracts.agentos import AgentRunReference, ManagementOperation
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from management.api.agentos_request import read_agentos_callback
+from agentos.protocol import AgentRunReference, ManagementOperation
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from management.api.system.agentos_request import read_agentos_callback
 from management.services.automation.agentos_callback import create_automation_proposal
 
 router = APIRouter()

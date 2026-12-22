@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 import asyncio
 import json
 import sys
@@ -18,18 +18,13 @@ from nexent.core.utils.observer import ProcessType
 from pydantic import ValidationError
 
 from contracts.constants.environment import NEXENT_MCP_INTERNAL_TOKEN
-from contracts.conversation import HistoryItem
-from contracts.agent import NL2AgentRunRequest
-from management.services.agent.nl2agent import (
-    Nl2AgentCompletionError,
-    Nl2AgentDraftSaveError,
-    Nl2AgentResourceError,
+from contracts.conversation.messages import HistoryItem
+from contracts.agent.requests import NL2AgentRunRequest
+from tools.nl2agent.draft.validation import Nl2AgentCompletionError, Nl2AgentDraftSaveError
+from tools.nl2agent.resources.recommendation import Nl2AgentResourceError
+from management.services.agent.nl2agent.drafts import (
     _load_internal_uninstalled_resource_catalog,
     _load_installed_resource_catalog,
-    _normalize_skill_config,
-    _normalize_tool_config,
-    _redact_installation_snapshot,
-    _resource_similarity,
     recommend_installed_resources_impl,
     recommend_resources_impl,
     recommend_uninstalled_resources_impl,
@@ -39,8 +34,11 @@ from management.services.agent.nl2agent import (
     search_installed_mcp_tools_by_query,
     validate_agent_generation_complete_impl,
 )
-from management.services.agent.nl2agent_tools import (
-    AgentDraftFields,
+from tools.nl2agent.binding_facts import _normalize_skill_config, _normalize_tool_config
+from tools.nl2agent.installable_catalog import _redact_installation_snapshot
+from tools.nl2agent.resources.ranking import _resource_similarity
+from tools.nl2agent.draft.fields import AgentDraftFields
+from management.services.agent.nl2agent.tools import (
     NL2AGENT_AGENT_ID_HEADER,
     NL2AGENT_CONVERSATION_ID_HEADER,
     NL2AGENT_POLICY_CLARIFICATION_HEADER,
@@ -49,12 +47,11 @@ from management.services.agent.nl2agent_tools import (
     NL2A_MCP_LEGACY_TOOL_NAMES,
     NL2A_MCP_TOOL_NAMES,
     NL2A_WRAPPER_NAME,
-    ResourceCandidate,
-    ResourceRequirement,
     SAVE_AGENT_DRAFT_FIELDS_NAME,
 )
-from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
-from services.nl2agent_prompt_service import build_verified_bound_resources_context
+from contracts.nl2agent.resource_tools import ResourceCandidate, ResourceRequirement
+from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
+from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 
 
 
@@ -63,11 +60,12 @@ from services.nl2agent_prompt_service import build_verified_bound_resources_cont
 
 @pytest.fixture(autouse=True)
 def _empty_tool_denylist(mocker):
-    from management.services.configuration import resource_denylist
+    from permission.authorization.tool_access import ToolDenylist
+    from permission.resources import denylist as resource_denylist
 
     mocker.patch.object(
         resource_denylist, "load_tool_denylist",
-        return_value=resource_denylist.ToolDenylist(frozenset(), frozenset()),
+        return_value=ToolDenylist(frozenset(), frozenset()),
     )
 
 
@@ -85,7 +83,7 @@ def skill_repository(monkeypatch):
     """Provide the listing boundary without initializing repository mutations."""
     from management.services import skill
 
-    module = types.ModuleType("management.services.skill.skill_repository")
+    module = types.ModuleType("management.services.skill.repository")
     module.list_skill_repository_listings_impl = MagicMock()
     monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setattr(skill, "skill_repository", module, raising=False)
@@ -173,6 +171,92 @@ def test_boundary_observer_deduplicates_same_save_receipt():
     assert json.loads(messages[0]["content"]) == state
 
 
+def test_update_agent_draft_changes_only_explicit_fields_and_allows_empty_list(
+    mocker,
+):
+    mocker.patch(
+        "management.services.agent.authorization.query_agent_records_for_nl2agent",
+        return_value=[
+            {
+                "agent_id": 22,
+                "tenant_id": "tenant-a",
+                "version_no": 0,
+                "delete_flag": "N",
+                "created_by": "user-a",
+            }
+        ],
+    )
+    mocker.patch(
+        "management.services.agent.authorization.get_user_role_by_tenant",
+        return_value="MEMBER",
+    )
+    update_fields = mocker.patch(
+        "management.services.agent.nl2agent.drafts.update_agent_draft_fields",
+        return_value=1,
+    )
+
+    result = save_agent_draft_fields_impl(
+        agent_id=22,
+        fields=AgentDraftFields(
+            prompt="Updated duty",
+            example_questions=[],
+        ),
+        tenant_id="tenant-a",
+        user_id="user-a",
+    )
+
+    assert result["created"] is False
+    assert result["updated_fields"] == ["prompt", "example_questions"]
+    update_fields.assert_called_once_with(
+        agent_id=22,
+        tenant_id="tenant-a",
+        fields={"prompt": "Updated duty", "example_questions": []},
+    )
+
+
+def test_update_agent_draft_initializes_generated_name_once(mocker):
+    mocker.patch(
+        "management.services.agent.authorization.query_agent_records_for_nl2agent",
+        return_value=[
+            {
+                "agent_id": 22,
+                "tenant_id": "tenant-a",
+                "version_no": 0,
+                "delete_flag": "N",
+                "created_by": "user-a",
+                "name": None,
+                "display_name": "Research Helper",
+            }
+        ],
+    )
+    mocker.patch(
+        "management.services.agent.authorization.get_user_role_by_tenant",
+        return_value="MEMBER",
+    )
+    mocker.patch(
+        "management.services.agent.nl2agent.drafts.query_all_agent_info_by_tenant_id",
+        return_value=[{"agent_id": 22, "name": None}],
+    )
+    update_fields = mocker.patch(
+        "management.services.agent.nl2agent.drafts.update_agent_draft_fields",
+        return_value=1,
+    )
+
+    result = save_agent_draft_fields_impl(
+        agent_id=22,
+        fields=AgentDraftFields(name="research_assistant"),
+        tenant_id="tenant-a",
+        user_id="user-a",
+    )
+
+    assert result["updated_fields"] == ["name"]
+    update_fields.assert_called_once_with(
+        agent_id=22,
+        tenant_id="tenant-a",
+        fields={"name": "research_assistant"},
+    )
+
+
 def test_workbench_placeholder_can_be_named_from_user_requirements_once(mocker):
     mocker.patch(
         "management.services.agent.authorization.query_agent_records_for_nl2agent",
@@ -187,11 +271,11 @@ def test_workbench_placeholder_can_be_named_from_user_requirements_once(mocker):
         return_value="MEMBER",
     )
     mocker.patch(
-        "management.services.agent.nl2agent.query_all_agent_info_by_tenant_id",
+        "management.services.agent.nl2agent.drafts.query_all_agent_info_by_tenant_id",
         return_value=[{"agent_id": 22, "name": None}],
     )
     update_fields = mocker.patch(
-        "management.services.agent.nl2agent.update_agent_draft_fields", return_value=1,
+        "management.services.agent.nl2agent.drafts.update_agent_draft_fields", return_value=1,
     )
 
     result = save_agent_draft_fields_impl(
@@ -220,7 +304,7 @@ def test_nl2agent_cannot_rename_existing_display_name(mocker):
         "management.services.agent.authorization.get_user_role_by_tenant",
         return_value="MEMBER",
     )
-    update_fields = mocker.patch("management.services.agent.nl2agent.update_agent_draft_fields")
+    update_fields = mocker.patch("management.services.agent.nl2agent.drafts.update_agent_draft_fields")
 
     with pytest.raises(Nl2AgentDraftSaveError) as exc_info:
         save_agent_draft_fields_impl(
@@ -270,11 +354,11 @@ def test_update_agent_draft_rejects_overwrite_or_duplicate_generated_name(
         return_value="MEMBER",
     )
     mocker.patch(
-        "management.services.agent.nl2agent.query_all_agent_info_by_tenant_id",
+        "management.services.agent.nl2agent.drafts.query_all_agent_info_by_tenant_id",
         return_value=existing_agents,
     )
     update_fields = mocker.patch(
-        "management.services.agent.nl2agent.update_agent_draft_fields"
+        "management.services.agent.nl2agent.drafts.update_agent_draft_fields"
     )
 
     with pytest.raises(Nl2AgentDraftSaveError) as exc_info:
@@ -349,7 +433,7 @@ def test_update_agent_draft_rejects_invalid_identity_or_permission(
         return_value=role,
     )
     update_fields = mocker.patch(
-        "management.services.agent.nl2agent.update_agent_draft_fields"
+        "management.services.agent.nl2agent.drafts.update_agent_draft_fields"
     )
 
     with pytest.raises(Nl2AgentDraftSaveError) as exc_info:
@@ -382,7 +466,7 @@ def test_agent_draft_database_failures_are_stable_and_retryable(mocker):
         return_value="MEMBER",
     )
     mocker.patch(
-        "management.services.agent.nl2agent.update_agent_draft_fields",
+        "management.services.agent.nl2agent.drafts.update_agent_draft_fields",
         side_effect=RuntimeError("private database details"),
     )
 
@@ -416,7 +500,7 @@ def test_agent_draft_update_rejects_unexpected_row_count(mocker):
         return_value="MEMBER",
     )
     mocker.patch(
-        "management.services.agent.nl2agent.update_agent_draft_fields",
+        "management.services.agent.nl2agent.drafts.update_agent_draft_fields",
         return_value=0,
     )
 
@@ -445,9 +529,18 @@ def test_agent_draft_fields_reject_empty_null_and_extra_patches(fields):
         AgentDraftFields.model_validate(fields)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [123, True, [], {}],
+)
+def test_agent_draft_fields_reject_non_string_name(name):
+    with pytest.raises(ValidationError):
+        AgentDraftFields(name=name)
+
+
 def test_search_filters_catalog_and_returns_safe_metadata(mocker):
     query_tools = mocker.patch(
-        "management.services.agent.nl2agent.query_all_tools",
+        "management.services.agent.nl2agent.drafts.query_all_tools",
         return_value=[
             {
                 "tool_id": 8,
@@ -495,7 +588,7 @@ def test_search_filters_catalog_and_returns_safe_metadata(mocker):
 
 def test_search_attaches_display_text_to_recommendations(mocker):
     mocker.patch(
-        "management.services.agent.nl2agent.query_all_tools",
+        "management.services.agent.nl2agent.drafts.query_all_tools",
         return_value=[
             {
                 "tool_id": 8,
@@ -507,9 +600,9 @@ def test_search_attaches_display_text_to_recommendations(mocker):
             }
         ],
     )
-    mocker.patch("management.services.agent.nl2agent.fuzz.WRatio", return_value=90)
+    mocker.patch("management.services.agent.nl2agent.drafts.fuzz.WRatio", return_value=90)
     mocker.patch(
-        "management.services.agent.nl2agent.fuzz.token_set_ratio", return_value=90
+        "management.services.agent.nl2agent.drafts.fuzz.token_set_ratio", return_value=90
     )
 
     def fake_attach(tools):
@@ -527,7 +620,7 @@ def test_search_attaches_display_text_to_recommendations(mocker):
 
 def test_search_filters_scores_below_threshold(mocker):
     mocker.patch(
-        "management.services.agent.nl2agent.query_all_tools",
+        "management.services.agent.nl2agent.drafts.query_all_tools",
         return_value=[
             {
                 "tool_id": 1,
@@ -539,9 +632,9 @@ def test_search_filters_scores_below_threshold(mocker):
             }
         ],
     )
-    mocker.patch("management.services.agent.nl2agent.fuzz.WRatio", return_value=44.9)
+    mocker.patch("management.services.agent.nl2agent.drafts.fuzz.WRatio", return_value=44.9)
     mocker.patch(
-        "management.services.agent.nl2agent.fuzz.token_set_ratio",
+        "management.services.agent.nl2agent.drafts.fuzz.token_set_ratio",
         return_value=20,
     )
 
@@ -553,7 +646,7 @@ def test_search_filters_scores_below_threshold(mocker):
 
 def test_search_skips_unsearchable_tools_and_sanitizes_malformed_inputs(mocker):
     mocker.patch(
-        "management.services.agent.nl2agent.query_all_tools",
+        "management.services.agent.nl2agent.drafts.query_all_tools",
         return_value=[
             {
                 "tool_id": 1,
@@ -594,8 +687,8 @@ def test_search_skips_unsearchable_tools_and_sanitizes_malformed_inputs(mocker):
             },
         ],
     )
-    mocker.patch("management.services.agent.nl2agent.fuzz.WRatio", return_value=90)
-    mocker.patch("management.services.agent.nl2agent.fuzz.token_set_ratio", return_value=90)
+    mocker.patch("management.services.agent.nl2agent.drafts.fuzz.WRatio", return_value=90)
+    mocker.patch("management.services.agent.nl2agent.drafts.fuzz.token_set_ratio", return_value=90)
 
     result = search_installed_mcp_tools_by_query(
         "tenant-a",
@@ -713,7 +806,7 @@ async def test_search_installed_resources_covers_visible_tools_and_skills(mocker
         ],
     )
     mocker.patch(
-        "management.services.agent.nl2agent.ENABLE_AIDP_KNOWLEDGE",
+        "management.services.agent.nl2agent.drafts.ENABLE_AIDP_KNOWLEDGE",
         False,
     )
 
@@ -815,7 +908,7 @@ async def test_installed_resource_catalog_filters_knowledge_tools_by_deployment(
         return_value=[],
     )
     mocker.patch(
-        "management.services.agent.nl2agent.ENABLE_AIDP_KNOWLEDGE",
+        "management.services.agent.nl2agent.drafts.ENABLE_AIDP_KNOWLEDGE",
         enable_aidp_knowledge,
     )
 
@@ -910,7 +1003,7 @@ async def test_search_internal_uninstalled_resources_aggregates_sources_and_excl
         ],
     )
     mocker.patch(
-        "management.services.skill.skill_repository.list_skill_repository_listings_impl",
+        "management.services.skill.repository.list_skill_repository_listings_impl",
         return_value={
             "items": [
                 {
@@ -996,7 +1089,7 @@ async def test_recommend_uninstalled_resources_overwrites_snapshot_and_redacts_s
         "default_option_id": "repository",
     }
     mocker.patch(
-        "management.services.agent.nl2agent._load_internal_uninstalled_resource_catalog",
+        "management.services.agent.nl2agent.drafts._load_internal_uninstalled_resource_catalog",
         new=AsyncMock(return_value=[actual]),
     )
     supplied = ResourceCandidate(
@@ -1083,7 +1176,7 @@ async def test_uninstalled_catalog_paginates_and_filters_invalid_entries(mocker,
         ],
     )
     list_skills = mocker.patch(
-        "management.services.skill.skill_repository.list_skill_repository_listings_impl",
+        "management.services.skill.repository.list_skill_repository_listings_impl",
         side_effect=[
             {
                 "items": [
@@ -1172,7 +1265,7 @@ async def test_recommend_uninstalled_resources_rejects_missing_and_mismatched_en
     mocker,
 ):
     load_catalog = mocker.patch(
-        "management.services.agent.nl2agent._load_internal_uninstalled_resource_catalog",
+        "management.services.agent.nl2agent.drafts._load_internal_uninstalled_resource_catalog",
         new=AsyncMock(return_value=[]),
     )
     supplied = ResourceCandidate(
@@ -1228,15 +1321,15 @@ async def test_recommend_resources_dispatches_homogeneous_sources(mocker):
     uninstalled_result = MagicMock()
     catalog = [{"candidate_ref": installed.candidate_ref, "source": installed.source, "name": installed.name}]
     catalog_loader = mocker.patch(
-        "management.services.agent.nl2agent._load_installed_resource_catalog",
+        "management.services.agent.nl2agent.drafts._load_installed_resource_catalog",
         new=AsyncMock(return_value=catalog),
     )
     installed_resolver = mocker.patch(
-        "management.services.agent.nl2agent.recommend_installed_resources_impl",
+        "management.services.agent.nl2agent.drafts.recommend_installed_resources_impl",
         new=AsyncMock(return_value=installed_result),
     )
     uninstalled_resolver = mocker.patch(
-        "management.services.agent.nl2agent.recommend_uninstalled_resources_impl",
+        "management.services.agent.nl2agent.drafts.recommend_uninstalled_resources_impl",
         new=AsyncMock(return_value=uninstalled_result),
     )
 
@@ -1275,7 +1368,7 @@ async def test_recommend_resources_dispatches_homogeneous_sources(mocker):
 @pytest.mark.asyncio
 async def test_recommend_resources_overwrites_model_display_fields(mocker):
     mocker.patch(
-        "management.services.agent.nl2agent._load_installed_resource_catalog",
+        "management.services.agent.nl2agent.drafts._load_installed_resource_catalog",
         new=AsyncMock(
             return_value=[
                 {
@@ -1297,7 +1390,7 @@ async def test_recommend_resources_overwrites_model_display_fields(mocker):
         ),
     )
     query_bound_tools = mocker.patch(
-        "management.services.agent.nl2agent.query_all_enabled_tool_instances",
+        "management.services.agent.nl2agent.drafts.query_all_enabled_tool_instances",
         return_value=[{"tool_id": 7}],
     )
     supplied = ResourceCandidate(
@@ -1335,7 +1428,7 @@ async def test_recommend_resources_overwrites_model_display_fields(mocker):
 @pytest.mark.asyncio
 async def test_recommend_resources_rejects_missing_or_mismatched_catalog_entries(mocker):
     load_catalog = mocker.patch(
-        "management.services.agent.nl2agent._load_installed_resource_catalog",
+        "management.services.agent.nl2agent.drafts._load_installed_resource_catalog",
         new=AsyncMock(return_value=[]),
     )
     supplied = ResourceCandidate(
@@ -1347,7 +1440,7 @@ async def test_recommend_resources_rejects_missing_or_mismatched_catalog_entries
         score=0.9,
     )
     mocker.patch(
-        "management.services.agent.nl2agent.query_all_enabled_tool_instances",
+        "management.services.agent.nl2agent.drafts.query_all_enabled_tool_instances",
         return_value=[],
     )
 
@@ -1382,7 +1475,7 @@ async def test_recommend_resources_rejects_missing_or_mismatched_catalog_entries
 @pytest.mark.asyncio
 async def test_verified_binding_context_rereads_database_without_secret_values(mocker):
     mocker.patch(
-        "management.services.agent.nl2agent.require_agent_draft_edit",
+        "management.services.agent.nl2agent.drafts.require_agent_draft_edit",
         return_value={
             "name": "current_assistant",
             "description": "Current authoritative description",
@@ -1390,7 +1483,7 @@ async def test_verified_binding_context_rereads_database_without_secret_values(m
         },
     )
     mocker.patch(
-        "management.services.agent.nl2agent._load_installed_resource_catalog",
+        "management.services.agent.nl2agent.drafts._load_installed_resource_catalog",
         new=AsyncMock(
             return_value=[
                 {
@@ -1415,11 +1508,11 @@ async def test_verified_binding_context_rereads_database_without_secret_values(m
         ),
     )
     mocker.patch(
-        "management.services.agent.nl2agent.query_all_enabled_tool_instances",
+        "management.services.agent.nl2agent.drafts.query_all_enabled_tool_instances",
         return_value=[{"tool_id": 7, "params": {"api_key": "private-secret"}}],
     )
     mocker.patch(
-        "management.services.agent.nl2agent.query_enabled_skill_instances",
+        "management.services.agent.nl2agent.drafts.query_enabled_skill_instances",
         return_value=[
             {
                 "skill_id": 11,
@@ -1460,11 +1553,11 @@ async def test_validate_agent_generation_complete_uses_database_state(mocker):
         "example_questions": ["What is the weather?"],
     }
     load_draft = mocker.patch(
-        "management.services.agent.nl2agent.require_agent_draft_edit",
+        "management.services.agent.nl2agent.drafts.require_agent_draft_edit",
         return_value=draft,
     )
     resource_context = mocker.patch(
-        "management.services.agent.nl2agent._load_verified_nl2agent_state",
+        "management.services.agent.nl2agent.drafts._load_verified_nl2agent_state",
         side_effect=RuntimeError("Resource catalog unavailable"),
     )
 
@@ -1488,7 +1581,7 @@ async def test_validate_agent_generation_complete_rejects_incomplete_resource_pr
     mocker, prompt,
 ):
     mocker.patch(
-        "management.services.agent.nl2agent.require_agent_draft_edit",
+        "management.services.agent.nl2agent.drafts.require_agent_draft_edit",
         return_value={
             "name": "research_assistant",
             "display_name": "Research Assistant",
@@ -1515,7 +1608,7 @@ async def test_validate_agent_generation_complete_rejects_incomplete_resource_pr
 @pytest.mark.asyncio
 async def test_validate_agent_generation_complete_requires_description(mocker):
     mocker.patch(
-        "management.services.agent.nl2agent.require_agent_draft_edit",
+        "management.services.agent.nl2agent.drafts.require_agent_draft_edit",
         return_value={"name": "draft_assistant", "description": " "},
     )
 
@@ -1533,7 +1626,7 @@ async def test_validate_agent_generation_complete_requires_description(mocker):
 @pytest.mark.asyncio
 async def test_validate_agent_generation_complete_requires_generated_name(mocker):
     mocker.patch(
-        "management.services.agent.nl2agent.require_agent_draft_edit",
+        "management.services.agent.nl2agent.drafts.require_agent_draft_edit",
         return_value={"display_name": "Draft", "description": "Ready"},
     )
 

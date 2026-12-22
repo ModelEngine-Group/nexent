@@ -111,7 +111,7 @@ def test_shared_clients_bound_transport_wait_and_do_not_retry_implicitly():
 
 def test_runtime_constructor_failure_closes_owned_redis_client(mocker):
     from contracts.constants import environment
-    from ops.services.trajectory import runtime
+    from ops.services.trajectory import dependencies as runtime
 
     client = Mock()
     mocker.patch.object(runtime, "_service", None)
@@ -121,7 +121,7 @@ def test_runtime_constructor_failure_closes_owned_redis_client(mocker):
         return_value=(client, Mock()),
     )
     mocker.patch(
-        "infrastructure.trace.trajectory_store.TrajectoryFileStore",
+        "nexent.monitor.trajectory.store.TrajectoryFileStore",
         side_effect=ValueError("private path"),
     )
     with pytest.raises(QueryError, match="trajectory_configuration_invalid"):

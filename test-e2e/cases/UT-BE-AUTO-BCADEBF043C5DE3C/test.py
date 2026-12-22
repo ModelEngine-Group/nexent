@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from management.db.skill import repository as skill_db
 
 

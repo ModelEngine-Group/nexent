@@ -125,12 +125,10 @@ def test_new_ut_follows_the_registered_module_and_unowned_file_fails(tmp_path, m
     [
         (["test/backend/gateway/test_new.py"], {"gateway"}),
         (["test/backend/runtime/test_removed.py", "test/backend/ops/test_added.py"], {"runtime", "ops"}),
-        (
-            ["backend/data_process/api/tasks/routes.py"],
-            {"data-process", "management", "shared-backend", "legacy-api", "legacy-services", "sdk"},
-        ),
+        (["backend/data_process/api/tasks/routes.py"], "full"),
+        (["backend/ops/api/system/configuration.py"], {"ops", "gateway", "shared-backend", "legacy-api", "legacy-services"}),
         ([".github/workflows/codeql.yml"], set()),
-        (["backend/gateway/security.py", "test/backend/data_process/test_worker.py"], "gateway-and-data-process"),
+        (["backend/gateway/security.py", "test/backend/ops/test_system_configurations.py"], "gateway-and-ops"),
         (["backend/contracts/identity.py"], "full"),
         (["test/backend/gateway/test_identity.py", "unknown.py"], "full"),
         (["test/backend/gateway/conftest.py"], "full"),
@@ -143,8 +141,8 @@ def test_impact_rules_cover_narrow_changes_and_fall_back_for_uncertainty(changes
     registry = run_all_test._module_registry(root)
     if expected == "full":
         expected = set(registry["modules"])
-    elif expected == "gateway-and-data-process":
-        expected = set(registry["source_paths"]["backend/gateway"]) | {"data-process"}
+    elif expected == "gateway-and-ops":
+        expected = set(registry["source_paths"]["backend/gateway"]) | {"ops"}
     assert run_all_test._impacted_modules(changes, registry) == expected
 
 

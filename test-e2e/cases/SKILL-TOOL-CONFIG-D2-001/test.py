@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
 from backend.http.server.exception_handlers import register_exception_handlers
-from infrastructure import agent_debug_access
+from permission.authorization import agent_debug as agent_debug_access
 from infrastructure.rdb import account_access, agent_snapshot_records, client as rdb_client
-from management.api.agent import agent as agent_api
+from management.api.agent import configuration as agent_api
 from management.api.skill import skill as skill_api
-from management.api.tool import tool_config as tool_api
+from management.api.tool import configuration as tool_api
 from management.db.agent import repository as agent_db
 from management.db.identity import group as group_db
 from management.db.models import (
@@ -32,7 +32,7 @@ from management.db.models import (
 from management.db.skill import repository as skill_db
 from management.db.tool import repository as tool_db
 from management.services.agent import authorization
-from management.services.configuration import resource_denylist
+from permission.resources import denylist as resource_denylist
 from management.services.skill import service, shared_tool, transfer
 from management.services.tool import discovery
 

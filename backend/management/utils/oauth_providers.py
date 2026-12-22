@@ -3,7 +3,7 @@
 """OAuth provider definitions and configuration lookup helpers."""
 
 from typing import Dict
-from contracts.identity import OAuthProviderDefinition
+from contracts.access.identity import OAuthProviderDefinition
 from contracts.constants.environment import GET_OAUTH_SETTING as get_oauth_setting
 
 GITHUB_PROVIDER = OAuthProviderDefinition(

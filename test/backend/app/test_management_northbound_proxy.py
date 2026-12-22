@@ -18,7 +18,7 @@ from gateway.application import create_gateway_app
 @pytest.mark.asyncio
 async def test_card_uses_verified_public_base_and_revalidates_per_entry(mocker):
     card = mocker.patch(
-        "management.api.northbound.a2a_server_service.get_agent_card",
+        "management.api.northbound.routes.a2a_server_service.get_agent_card",
         side_effect=lambda *, endpoint_id, base_url, use_northbound: {
             "supportedInterfaces": [{"url": f"{base_url}/nb/a2a/{endpoint_id}/v1"}],
         },
@@ -63,7 +63,7 @@ async def test_card_uses_verified_public_base_and_revalidates_per_entry(mocker):
 @pytest.mark.asyncio
 async def test_gateway_forwards_original_northbound_and_a2a_paths_to_management():
     with (
-        patch("management.api.northbound.a2a_server_service.get_agent_card",
+        patch("management.api.northbound.routes.a2a_server_service.get_agent_card",
               return_value={"name": "management-owned-agent", "version": "1.0"}),
         patch.object(fixtures.northbound_base_app_module, "start_system_configuration", new=AsyncMock()),
         patch.object(fixtures.northbound_base_app_module, "stop_system_configuration", new=AsyncMock()),

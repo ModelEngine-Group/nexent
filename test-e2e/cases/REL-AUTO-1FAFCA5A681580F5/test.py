@@ -24,7 +24,7 @@ async def test_runtime_lifespan_graceful_shutdown_order(case, monkeypatch, caplo
     assert case["id"] == CASE_ID
     # The lifecycle installs an owned processor below. Do not initialize the
     # deployment's archive when importing the app in this test process.
-    monkeypatch.setattr("runtime.trajectory.configure_runtime_trajectory", lambda: None)
+    monkeypatch.setattr("runtime.execution.trajectory.configure_runtime_trajectory", lambda: None)
     from runtime.api import application as runtime
     from nexent.core.agents.sandbox.execution import SandboxPoolManager
 
@@ -110,7 +110,7 @@ async def test_runtime_lifespan_graceful_shutdown_order(case, monkeypatch, caplo
 @pytest.mark.asyncio
 async def test_stream_shutdown_cancels_owned_task_and_reports_pending(case, monkeypatch):
     assert case["id"] == CASE_ID
-    from runtime import thread_management
+    from runtime.execution import threads as thread_management
 
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -140,7 +140,7 @@ async def test_stream_shutdown_cancels_owned_task_and_reports_pending(case, monk
 @pytest.mark.asyncio
 async def test_management_owns_scheduler_lifecycle(case, monkeypatch):
     assert case["id"] == CASE_ID
-    from management.api.application import automation_lifespan
+    from management.api.system.application import automation_lifespan
     from management.services.automation.scheduler import agent_automation_scheduler
 
     events = []

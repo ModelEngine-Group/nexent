@@ -11,11 +11,11 @@ import logging
 
 import pytest
 
-from management.services.permission.identity.authentication import get_provider_username
+from management.services.identity.authentication import get_provider_username
 
 _CASE_ID = "UT-BE-AUTO-4CB026964D950965"
 
-_LIST_ACCOUNTS_PATH = "management.services.permission.identity.authentication.list_oauth_accounts_by_user_id"
+_LIST_ACCOUNTS_PATH = "management.services.identity.authentication.list_oauth_accounts_by_user_id"
 
 
 def _patch_accounts(monkeypatch, accounts):

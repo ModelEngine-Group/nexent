@@ -5,19 +5,19 @@ Database operations for group management
 
 from typing import Any, Dict, List, Optional, Set, Union
 
-from contracts.identity import normalize_group_name
+from contracts.access.identity import normalize_group_name
 from infrastructure.rdb import account_access
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
 from management.db.models import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
-from management.services.permission.identity.group_tree import (
+from management.utils.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,
     path_ids,
     path_level,
     subtree_max_depth,
 )
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from sqlalchemy import and_, case, func, or_, text

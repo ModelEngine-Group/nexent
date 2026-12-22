@@ -16,7 +16,7 @@ def test_interrupted_upload_delete_failure_degrades_to_recovery(monkeypatch):
     from infrastructure.object_storage.client import minio_client
     from management.db.knowledge_base import file_lifecycle as lifecycle_db
     from management.db.models import KnowledgeFileLifecycle
-    from management.recovery import (
+    from management.services.system.recovery import (
         UPLOAD_RECOVERY_GRACE_SECONDS,
         fail_interrupted_uploads,
     )

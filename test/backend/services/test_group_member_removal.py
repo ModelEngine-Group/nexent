@@ -31,9 +31,9 @@ from contracts.errors.exceptions import (  # noqa: E402
     UnauthorizedError,
     ValidationError,
 )
-from management.services.permission.identity.groups import remove_group_members  # noqa: E402
+from management.services.identity.groups import remove_group_members  # noqa: E402
 
-SERVICE = "management.services.permission.identity.groups"
+SERVICE = "management.services.identity.groups"
 TENANT = "tenant-a"
 FOREIGN_TENANT = "tenant-b"
 GROUP = 7

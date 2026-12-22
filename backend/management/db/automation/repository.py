@@ -5,35 +5,11 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import desc, func, insert, select, text, update
 
-from infrastructure.rdb.automation_execution import (
-    _owned_tasks as _owned_tasks,
-    cancel_run as cancel_run,
-    create_task as create_task,
-    finish_prepared_run as finish_prepared_run,
-    get_run as get_run,
-    get_task as get_task,
-    get_task_by_conversation as get_task_by_conversation,
-    lease_is_unexpired as lease_is_unexpired,
-    task_run_transaction as task_run_transaction,
-    update_run as update_run,
-    update_task as update_task,
-)
-from infrastructure.rdb.automation_proposal_store import (
-    create_proposal as create_proposal,
-    create_task_from_proposal as create_task_from_proposal,
-    update_proposal_status as update_proposal_status,
-    get_proposal as get_proposal,
-    list_confirmation_proposals as list_confirmation_proposals,
-    get_proposal_by_source_message as get_proposal_by_source_message,
-)
+from infrastructure.rdb.automation_execution import update_task
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
-from infrastructure.rdb.workbench_mounts import (
-    WORKBENCH_EXECUTION_KEY as WORKBENCH_EXECUTION_KEY,
-    workbench_execution_config as workbench_execution_config,
-)
 from management.db.models import AgentAutomationProposal, AgentAutomationRun, AgentAutomationTask
-from management.utils.audit_fields import add_creation_tracking, add_update_tracking
+from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 
 
 def _utcnow() -> datetime:

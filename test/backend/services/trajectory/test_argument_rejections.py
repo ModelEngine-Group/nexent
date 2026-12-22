@@ -2,7 +2,7 @@
 
 import pytest
 
-from infrastructure.trace.trajectory_reader import Text
+from nexent.monitor.trajectory.reader import Text
 from ops.services.trajectory.nodes import build_nodes
 from test.backend.services.trajectory.test_nodes import request, span
 

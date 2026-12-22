@@ -7,7 +7,7 @@ from time import monotonic
 
 import pytest
 
-from infrastructure import memory_embedding_health
+from runtime.agentos.memory import embedding_health as memory_embedding_health
 from nexent.core.gateway.modality.embedding.openai import OpenAICompatibleEmbeddingAdapter
 from nexent.core.gateway.model_context import EmbeddingContext
 from nexent.memory.embedding_model import EmbeddingModelInfo

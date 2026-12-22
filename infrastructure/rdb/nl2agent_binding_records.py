@@ -5,7 +5,7 @@ from contextlib import nullcontext
 
 from sqlalchemy import select
 
-from infrastructure.mcp_visibility import filter_visible_mcp_records
+from permission.authorization.mcp_visibility import filter_visible_mcp_records
 from infrastructure.rdb.account_access import (
     get_user_role_by_tenant,
     query_group_ids_by_user_in_tenant,
@@ -16,8 +16,8 @@ from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
 from infrastructure.official_skill_packages import is_official_tool_skill
-from infrastructure.resource_denylist import load_tool_denylist
-from infrastructure.workbench_skill_execution import can_view_skill
+from permission.authorization.tool_access import load_tool_denylist
+from permission.authorization.workbench_skills import can_view_skill
 
 
 def _instances(session, model, agent_id, tenant_id) -> list[dict]:

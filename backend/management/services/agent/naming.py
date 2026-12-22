@@ -6,18 +6,26 @@ import logging
 
 from nexent.core.agent_names import AGENT_NAME_MAX_LENGTH, validate_agent_name
 
-from contracts.agentos import ChatOptions
+from agentos.protocol import ChatOptions
 from contracts.constants.constants import LANGUAGE
-from management.clients.model import invoke_chat_prompt
+from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.agent.repository import query_all_agent_info_by_tenant_id
-from management.services.agent.prompt import (
-    load_default_generation_prompt,
-)
 from nexent.core.agents.prompt.meta import (
     compose_name_regeneration,
+    load_generation_template,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def load_default_generation_prompt(language: str) -> dict[str, str]:
+    """Load the SDK default resource without tenant storage or private overrides."""
+    selected_language = "en" if language == "en" else "zh"
+    return {
+        key.lower(): value
+        for key, value in load_generation_template(selected_language).items()
+        if isinstance(value, str)
+    }
 
 
 def check_agent_value_duplicate(

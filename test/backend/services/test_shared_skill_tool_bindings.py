@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError, ValidationError
-from contracts.skill import SkillInstanceInfoRequest
-from contracts.tool import ToolInstanceInfoRequest, ToolValidateRequest
+from contracts.agent.skill import SkillInstanceInfoRequest
+from contracts.agent.tool import ToolInstanceInfoRequest, ToolValidateRequest
 from management.db.models import SkillInfo, SkillInstance, ToolInfo, ToolInstance
 from management.services.skill import shared_tool
 
@@ -324,7 +324,7 @@ def test_bulk_tool_options_cannot_target_unselected_or_unrelated_tools(bindings)
     ("analyze_text_file", {"selected_model_id": "a"}, None),
 ])
 def test_shared_options_check_referenced_resources(mocker, name, values, error):
-    mocker.patch("infrastructure.agent_knowledge_scope.filter_accessible_local_indices", return_value=["allowed"])
+    mocker.patch("permission.authorization.knowledge_scope.filter_accessible_local_indices", return_value=["allowed"])
     mocker.patch("infrastructure.rdb.model_records.get_model_by_model_id", return_value={"model_type": "llm"})
     if error:
         with pytest.raises(error):

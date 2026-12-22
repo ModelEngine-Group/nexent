@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.conversation import BranchConversationRequest
+from contracts.conversation.messages import BranchConversationRequest
 from management.db.conversation.repository import _select_branch_turn_rows
 
 

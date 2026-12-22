@@ -6,12 +6,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import AgentRunReference, BackgroundRun
-from contracts.errors.exceptions import AgentBackgroundError, RuntimeServiceUnavailableError
-from infrastructure.agentos_identity import ServicePrincipal
+from contracts.agent.requests import WorkbenchSessionConfig
+from agentos.protocol import AgentRunReference, BackgroundRun
+from contracts.errors.exceptions import AgentBackgroundError
+from agentos.errors import RuntimeServiceUnavailableError
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim
-from management.services.agent import background_compatibility as service, prepared_turn
+from management.services.agent.background import standard as service
+from management.services.agent.prepared import turn as prepared_turn
 
 ACTOR = ServicePrincipal("actor", "tenant")
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
@@ -81,7 +83,7 @@ async def test_unsupported_export_rejects_only_the_unstaged_claim(flow):
 
 @pytest.mark.asyncio
 async def test_lost_start_response_keeps_the_staged_projection_for_recovery(flow):
-    from contracts.errors.exceptions import RuntimeServiceUnavailableError
+    from agentos.errors import RuntimeServiceUnavailableError
 
     flow.client.start_prepared_run.side_effect = RuntimeServiceUnavailableError("unknown acknowledgement")
     with pytest.raises(RuntimeServiceUnavailableError):
@@ -93,7 +95,7 @@ async def test_lost_start_response_keeps_the_staged_projection_for_recovery(flow
 
 @pytest.mark.asyncio
 async def test_definitive_runtime_rejection_releases_only_the_staged_marker(flow):
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
 
     flow.client.start_prepared_run.side_effect = RuntimeUpstreamError(409, b"conflict", {})
     with pytest.raises(RuntimeUpstreamError):
@@ -149,8 +151,8 @@ async def test_preparation_retains_request_settings_and_original_history_boundar
 
 @pytest.mark.asyncio
 async def test_confirmation_conflict_stops_only_the_unbound_run(flow, mocker):
-    from contracts.agentos import AgentStop
-    from management.services.agent import prepared_turn
+    from agentos.protocol import AgentStop
+    from management.services.agent.prepared import turn as prepared_turn
 
     mocker.patch.object(prepared_turn, "_io", side_effect=flow.inline)
     flow.confirm.side_effect = service.store.PreparedTurnConflict

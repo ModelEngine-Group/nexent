@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from configs import model_catalog_loader as loader
+from contracts.model import catalog as loader
 
 GATEWAY = "https://gateway.example.invalid/v1"
 OFFICIAL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -169,8 +169,8 @@ def test_effort_only_profile_keeps_gateway_factory_and_actual_url(catalog):
 
 @pytest.mark.parametrize("enabled", [True, False])
 def test_resolved_gateway_controls_build_generic_sdk_parameters(catalog, enabled):
-    from contracts.model import ReasoningCapability
-    from infrastructure.model_reasoning import normalize_reasoning_params
+    from contracts.model.requests import ReasoningCapability
+    from management.services.model.reasoning import normalize_reasoning_params
     from nexent.core.models.openai_llm import OpenAIModel
 
     capability = ReasoningCapability.model_validate(resolve()).model_dump(mode="json")

@@ -13,7 +13,7 @@ from nexent.core.agents.orchestration.execution import execute_adapter
 from nexent.core.agents.sandbox.execution import SandboxPoolManager
 from nexent.core.model_service.contracts import AssistantMessage, ModelEvent, ToolCall
 from runtime.adapters.nexent.factory import build_run_info
-from runtime.sandbox_runtime import get_coordinator
+from runtime.sandbox.ownership import get_coordinator
 
 
 def probe_jiuwen(prepare_run):

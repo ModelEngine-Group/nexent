@@ -5,7 +5,7 @@
 from types import SimpleNamespace
 
 import pytest
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.consts.aidp_exceptions import (
@@ -14,9 +14,9 @@ from ext_components.aidp.consts.aidp_exceptions import (
 )
 from fastapi.testclient import TestClient
 
-from backend.http.server.app_factory import create_app
-from management.api.northbound_gates import knowledge as gate
-from management.services.permission.identity import dependency as dep
+from web.server.app_factory import create_app
+from management.api.northbound.gates import knowledge as gate
+from management.api.identity import dependency as dep
 
 IDENTITY = AuthenticatedIdentity("user-1", "tenant-1", kind=CredentialKind.API_KEY, token_id=42)
 IMAGE_ID = "142515840_4e779b95-bc61-4d2d-bec4-3405717e1836.png"
@@ -167,7 +167,7 @@ def test_app_exception_non_404_maps_to_502_without_leaking_details(gate_client, 
 
 
 def test_router_is_exposed_as_knowledge_image_download():
-    from management.api.northbound_gates import nb_capability_routers
+    from management.api.northbound.gates import nb_capability_routers
 
     assert gate.nb_knowledge_router in nb_capability_routers()
     route = next(

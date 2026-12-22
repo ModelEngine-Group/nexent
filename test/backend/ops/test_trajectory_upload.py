@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.datastructures import Headers
 
-from ops.api.trajectory_upload import read_archive_form
+from ops.api.trajectory.upload import read_archive_form
 from ops.services.trajectory.primitives import QueryError
 
 

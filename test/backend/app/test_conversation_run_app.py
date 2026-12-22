@@ -16,7 +16,7 @@ def app(mocker):
     mocker.patch.object(conversation_run, "get_current_user_id", return_value=("actor", "tenant"))
     application = FastAPI()
     application.include_router(conversation_run.router)
-    from backend.http.server.exception_handlers import register_exception_handlers
+    from web.server.exception_handlers import register_exception_handlers
 
     register_exception_handlers(application)
     return application
@@ -104,7 +104,7 @@ async def test_public_run_forwards_idempotency_key_only_for_new_conversations(ap
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("path_id", "conversation_id"), [(RUN_ID, None), ("42", 42)])
 async def test_public_stop_dispatches_one_exact_run(app, mocker, path_id, conversation_id):
-    from contracts.agentos import AgentRunState, AgentStop
+    from agentos.protocol import AgentRunState, AgentStop
 
     active = mocker.patch.object(conversation_run, "forward_active_run", return_value=RUN_ID)
     stop = mocker.patch.object(conversation_run, "forward_scoped_stop", return_value=AgentRunState(

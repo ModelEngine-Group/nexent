@@ -6,13 +6,13 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from contracts.agentos import AgentOperation, EvaluationAgentRun, PreparedEvaluationRun
+from agentos.protocol import AgentOperation, EvaluationAgentRun, PreparedEvaluationRun
 from contracts.constants import environment
-from contracts.errors.exceptions import (
-    RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, ValidationError,
-)
-from infrastructure.agentos_identity import ServicePrincipal, verify_call
-from management.services.agent import runtime_client as proxy
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from contracts.errors.exceptions import ValidationError
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import verify_call
+from management.services.agent.runtime import client as proxy
 
 
 @pytest.fixture

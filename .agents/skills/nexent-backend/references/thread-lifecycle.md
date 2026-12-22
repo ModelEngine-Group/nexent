@@ -6,7 +6,7 @@ Use these rules whenever backend or SDK code creates threads, sends blocking wor
 
 - Route, service, and SDK code must submit Nexent-owned thread work through the process-local `ThreadManager`.
 - Do not add direct `threading.Thread`, `ThreadPoolExecutor`, `asyncio.to_thread`, or `run_in_executor(None, ...)` calls outside the thread-manager implementation or an explicitly reviewed allowlist.
-- Application lifespan owns manager startup and shutdown. Locate lane policies in `backend/management/thread_management.py` or `backend/runtime/thread_management.py` and shared primitives in `sdk/nexent/core/concurrency/`. Services receive the manager through dependency injection. SDK entry points accept the manager or explicit runtime configuration.
+- Application lifespan owns manager startup and shutdown. Locate lane policies in `backend/management/thread_management.py` or `backend/runtime/execution/threads.py` and shared primitives in `sdk/nexent/core/concurrency/`. Services receive the manager through dependency injection. SDK entry points accept the manager or explicit runtime configuration.
 - Put each workload in a named lane with a bounded worker count and bounded queue. Describe work with `ManagedTaskSpec`, including `task_name`, `owner`, and available run or attempt identifiers.
 
 ## Admission and queueing
@@ -23,7 +23,7 @@ Use these rules whenever backend or SDK code creates threads, sends blocking wor
 - Resource close callbacks must be thread-safe and idempotent. Cancellation closes registered resources so a worker blocked in network reads can wake up.
 - Every streaming attempt closes its response in `finally` and unregisters its callback. Check cancellation before retrying. A close-induced network exception after cancellation is a cancellation outcome.
 - Configure finite connect, read, write, and pool timeouts. Apply a separate model-concurrency limit when upstream capacity is lower than the runtime worker limit.
-- Treat client disconnect according to ownership. Runtime's ephemeral stream in `runtime/agentos/ephemeral.py` closes its request-owned execution. The persistent producer in `runtime/agentos/prepared_run.py` follows the run lifecycle, and a disconnected subscriber can reattach by event cursor. See [AgentOS](agentos.md) for replay and projection.
+- Treat client disconnect according to ownership. Runtime's ephemeral stream in `runtime/agentos/lifecycle/ephemeral.py` closes its request-owned execution. The persistent producer in `runtime/agentos/prepared/run.py` follows the run lifecycle, and a disconnected subscriber can reattach by event cursor. See [AgentOS](agentos.md) for replay and projection.
 
 ## MCP and A2A
 

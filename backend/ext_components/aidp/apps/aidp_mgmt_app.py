@@ -50,7 +50,7 @@ from starlette.background import BackgroundTask
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from ext_components.aidp.apps.aidp_chunk_routes import aidp_chunk_router
 from ext_components.aidp.apps.aidp_folder_routes import aidp_folder_router
 from ext_components.aidp.apps.aidp_mgmt_common import (
@@ -111,7 +111,7 @@ from management.services.knowledge_base.providers.shared_aidp import (
     delete_aidp_kb_impl,
     get_bound_agents,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.identity.display import enrich_cas_usernames
 
 
 aidp_mgmt_router = APIRouter(prefix="/aidp-mgmt")

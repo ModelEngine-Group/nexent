@@ -42,19 +42,19 @@ def time_context(monkeypatch):
     user_spec.loader.exec_module(user_module)
 
     for name, values in {
-        "contracts.agent": {"AgentRunContext": object},
+        "contracts.agent.requests": {"AgentRunContext": object},
         "nexent.core.agents.context": {"ContextItemInput": object},
         "nexent.core.agents.contracts.context": {"ContextInput": object, "ContextItemInput": object},
         "nexent.monitor": {"AgentRunMetadata": object},
         "management.services.configuration.user.memory": {"build_memory_context": lambda *args, **kwargs: None},
-        "infrastructure.trace.bootstrap": {"monitoring_manager": object()},
-        "management.services.monitor.identity": {"resolve_monitoring_user_email": lambda *args: None},
+        "web.server.monitoring.bootstrap": {"monitoring_manager": object()},
+        "management.services.monitoring.identity": {"resolve_monitoring_user_email": lambda *args: None},
     }.items():
         dependency = types.ModuleType(name)
         dependency.__dict__.update(values)
         monkeypatch.setitem(sys.modules, name, dependency)
 
-    spec = importlib.util.spec_from_file_location("_time_context_test_module", root / "infrastructure/agent_context_inputs.py")
+    spec = importlib.util.spec_from_file_location("_time_context_test_module", root / "sdk/nexent/core/agents/prompt/context_inputs.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -67,7 +67,9 @@ def test_time_marker_uses_page_language_and_is_stripped(time_context, language, 
         "question", "Asia/Shanghai", now=datetime(2026, 9, 28, tzinfo=timezone.utc), language=language,
     )
     assert query.startswith("question\n\n" + marker)
-    assert time_context.strip_current_time_prefix(query) == "question"
+    from nexent.core.agents.prompt.user_context import strip_current_time_prefix
+
+    assert strip_current_time_prefix(query) == "question"
     assert time_context.prepend_current_time(query, "Asia/Shanghai", language=language) == query
 
 
@@ -78,5 +80,7 @@ def test_time_context_keeps_workspace_last_and_strips_runtime_time(time_context,
         request, "Asia/Shanghai", now=datetime(2026, 10, 9, tzinfo=timezone.utc), language=language,
     )
     assert result == f"question\n\n[{marker}: 2026-10-09 08:00:00]\n\nRun workspace: /run/1"
-    assert time_context.strip_current_time_prefix(result) == request
+    from nexent.core.agents.prompt.user_context import strip_current_time_prefix
+
+    assert strip_current_time_prefix(result) == request
     assert time_context.prepend_current_time(result, "Asia/Shanghai", language=language) == result

@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agent_preparation_tools import merge_runtime_tool_records
-from infrastructure.nl2agent_binding_facts import verified_binding_facts, verified_binding_refs
-from infrastructure.nl2agent_catalog import recommendation_catalogs
-from infrastructure.nl2agent_resource_flow import ResourceSources, _authorized_batch_result, _candidate, _candidate_is_bound, coverage_rows
-from infrastructure.nl2agent_semantic_retrieval import resource_revision
+from tools.snapshot.bindings import merge_runtime_tool_records
+from tools.nl2agent.binding_facts import verified_binding_facts, verified_binding_refs
+from tools.nl2agent.catalog import recommendation_catalogs
+from tools.nl2agent.resources.flow import ResourceSources, _authorized_batch_result, _candidate, _candidate_is_bound, coverage_rows
+from tools.nl2agent.resources.semantic_retrieval import resource_revision
 from infrastructure.redis.nl2agent_state import ResourceStateError
 from infrastructure.official_email_skill import email_binding_changes, email_runtime_description, project_email_configuration
 from infrastructure.official_skill_packages import declared_official_tools, read_official_declaration
@@ -133,7 +133,7 @@ async def test_email_recommendation_evidence_survives_reauthorization():
         "resource_revisions": {item["candidate_ref"]: resource_revision(item) for item in authorized},
     }
     scope = Mock(tenant_id=tenant)
-    sources = ResourceSources(AsyncMock(return_value=raw), AsyncMock(return_value=[]), AsyncMock(), AsyncMock())
+    sources = ResourceSources(AsyncMock(), AsyncMock(return_value=raw), AsyncMock(return_value=[]), AsyncMock(), AsyncMock())
     state = {"requirements": {"r1": row}, "batch": {"id": "batch1", "requirements": ["r1"]}}
     result = await _authorized_batch_result(scope, state, sources=sources)
     assert len(result["requirements"][0]["installed_candidates"]) == 2
@@ -159,8 +159,8 @@ async def test_email_recommendation_evidence_survives_reauthorization():
     (["get_email"], [12], False),
 ])
 async def test_recommendation_requires_each_requested_email_operation(operations, selected, ready):
-    from contracts.nl2agent_resource_tools import ResourceCandidate
-    from infrastructure.nl2agent_resource_recommendation import recommend_installed_resources
+    from contracts.nl2agent.resource_tools import ResourceCandidate
+    from tools.nl2agent.resources.recommendation import recommend_installed_resources
     from infrastructure.official_email_skill import EMAIL_OPERATIONS
 
     ref = "skill:2"

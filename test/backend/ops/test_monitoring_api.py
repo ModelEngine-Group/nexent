@@ -10,9 +10,10 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from management.services.permission.identity.session import authenticate
-from ops.api import application, monitoring
-from permissions.models import CurrentUser
+from permission.authentication.session import authenticate
+from ops.api import application
+from ops.api.monitoring import routes as monitoring
+from permission.authorization.models import CurrentUser
 
 
 @pytest.fixture

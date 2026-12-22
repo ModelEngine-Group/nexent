@@ -2,7 +2,7 @@
 from test.common.contract_stubs import install_shared_contract_stub
 from test.common.contract_stubs import install_business_constant_stubs
 from test.backend.management.import_patching import set_import_attribute
-from contracts.errors.exceptions import AppException, AgentRunException, LimitExceededError, MCPConnectionError, MCPNameIllegal, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, MemoryPreparationException, NoInviteCodeException, IncorrectInviteCodeException, OfficeConversionException, UnsupportedFileTypeException, FileTooLargeException, UserRegistrationException, TimeoutException, SignatureValidationError, UnauthorizedError, TokenExpiredError, ValidationError, NotFoundException, MEConnectionException, VoiceServiceException, VoiceConfigException, STTConnectionException, TTSConnectionException, ToolExecutionException, MCPContainerError, DuplicateError, DataMateConnectionError, SkillDuplicateError, SkillException, OAuthProviderError, OAuthLinkError, TaskNotFoundError, UnsupportedOperationError
+from contracts.errors.exceptions import AppException, LimitExceededError, MCPConnectionError, MCPNameIllegal, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, NoInviteCodeException, IncorrectInviteCodeException, OfficeConversionException, UnsupportedFileTypeException, FileTooLargeException, UserRegistrationException, TimeoutException, SignatureValidationError, UnauthorizedError, TokenExpiredError, ValidationError, NotFoundException, VoiceServiceException, VoiceConfigException, STTConnectionException, TTSConnectionException, ToolExecutionException, MCPContainerError, DuplicateError, DataMateConnectionError, SkillDuplicateError, SkillException, OAuthProviderError, OAuthLinkError, TaskNotFoundError, UnsupportedOperationError
 import time
 import sys
 import os
@@ -152,7 +152,6 @@ install_business_constant_stubs(consts_const_mock)
 consts_exceptions_mock = MagicMock()
 for _exc_name in (
     "AppException",
-    "AgentRunException",
     "LimitExceededError",
     "MCPConnectionError",
     "MCPNameIllegal",
@@ -160,7 +159,6 @@ for _exc_name in (
     "McpValidationError",
     "McpNameConflictError",
     "McpPortConflictError",
-    "MemoryPreparationException",
     "NoInviteCodeException",
     "IncorrectInviteCodeException",
     "OfficeConversionException",
@@ -173,7 +171,6 @@ for _exc_name in (
     "TokenExpiredError",
     "ValidationError",
     "NotFoundException",
-    "MEConnectionException",
     "VoiceServiceException",
     "VoiceConfigException",
     "STTConnectionException",
@@ -212,8 +209,8 @@ sys.modules['management.db.identity.account'] = MagicMock()
 sys.modules['management.db.identity.cas_session'] = MagicMock()
 
 # Now import the module under test
-import management.services.permission.identity.session as au
-import management.services.permission.identity.northbound as nb_auth
+import permission.authentication.session as au
+import permission.authentication.northbound as nb_auth
 
 # Ensure exceptions in module under test are real exception classes, not mocks
 au.UnauthorizedError = UnauthorizedError
@@ -227,53 +224,29 @@ au.DEFAULT_USER_ID = "user_id"
 au.DEFAULT_TENANT_ID = "tenant_id"
 
 
-def test_calculate_hmac_signature_stability():
-    sig1 = au.calculate_hmac_signature(
-        "secret", "access", "1234567890", "body")
-    sig2 = au.calculate_hmac_signature(
-        "secret", "access", "1234567890", "body")
-    assert sig1 == sig2
-    assert len(sig1) == 64  # sha256 hex
+def test_generate_test_jwt_and_get_expiry_seconds(monkeypatch):
+    token = au.generate_test_jwt("user-1", expires_in=1234)
+    # Verify the configured lifetime without a debug override.
+    set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
+    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    seconds = au.get_jwt_expiry_seconds(token)
+    assert seconds == 1234
 
 
-def test_extract_aksk_headers_missing():
-    with pytest.raises(UnauthorizedError):
-        nb_auth.extract_aksk_headers({})
+def test_generate_session_jwt_uses_runtime_configured_expiry(monkeypatch):
+    set_import_attribute(monkeypatch, au, "JWT_EXPIRY_SECONDS", 5432)
+    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "JWT_ISSUER", "http://localhost:54321")
 
+    token = au.generate_session_jwt("user-1")
+    claims = au.jwt.decode(
+        token,
+        au.MOCK_JWT_SECRET_KEY,
+        algorithms=["HS256"],
+        audience="authenticated",
+    )
 
-def test_verify_aksk_signature_success(monkeypatch):
-    # Arrange matching ak and computed signature
-    set_import_attribute(monkeypatch, nb_auth, "get_aksk_config", lambda tenant_id: ("ak", "sk"))
-    ts = str(int(time.time()))
-    expected = nb_auth.calculate_hmac_signature("sk", "ak", ts, "body")
-    ok = nb_auth.verify_aksk_signature("ak", ts, expected, "body")
-    assert ok is True
-
-
-def test_verify_aksk_signature_invalid(monkeypatch):
-    set_import_attribute(monkeypatch, nb_auth, "get_aksk_config", lambda tenant_id: ("ak", "sk"))
-    ts = str(int(time.time()))
-    assert nb_auth.verify_aksk_signature("wrong", ts, "sig", "") is False
-
-
-def test_validate_aksk_authentication(monkeypatch):
-    set_import_attribute(monkeypatch, nb_auth, "verify_aksk_signature", lambda a, b, c, d: True)
-    ok = nb_auth.validate_aksk_authentication({
-        "X-Access-Key": "ak",
-        "X-Timestamp": str(int(time.time())),
-        "X-Signature": "sig",
-    }, "body")
-    assert ok is True
-
-
-def test_validate_aksk_authentication_invalid(monkeypatch):
-    set_import_attribute(monkeypatch, nb_auth, "verify_aksk_signature", lambda a, b, c, d: False)
-    with pytest.raises(SignatureValidationError):
-        nb_auth.validate_aksk_authentication({
-            "X-Access-Key": "ak",
-            "X-Timestamp": str(int(time.time())),
-            "X-Signature": "sig",
-        }, "body")
+    assert claims["exp"] - claims["iat"] == 5432
 
 
 def test_internal_runtime_jwt_round_trip(monkeypatch):
@@ -317,6 +290,61 @@ def test_internal_runtime_jwt_rejects_wrong_scope(monkeypatch):
     )
 
     with pytest.raises(UnauthorizedError, match="scope"):
+        au.verify_internal_runtime_jwt(token)
+
+
+@pytest.mark.parametrize(
+    ("claim_name", "claim_value"),
+    [
+        ("iss", "wrong-issuer"),
+        ("aud", "wrong-audience"),
+    ],
+)
+def test_internal_runtime_jwt_rejects_wrong_issuer_or_audience(
+    monkeypatch,
+    claim_name,
+    claim_value,
+):
+    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    now = int(time.time())
+    claims = {
+        "sub": "user-1",
+        "tenant_id": "tenant-1",
+        "scope": au.INTERNAL_RUNTIME_JWT_SCOPE,
+        "iss": au.INTERNAL_RUNTIME_JWT_ISSUER,
+        "aud": au.INTERNAL_RUNTIME_JWT_AUDIENCE,
+        "iat": now,
+        "exp": now + 60,
+    }
+    claims[claim_name] = claim_value
+    token = au.jwt.encode(
+        claims,
+        au.MOCK_JWT_SECRET_KEY,
+        algorithm="HS256",
+    )
+
+    with pytest.raises(UnauthorizedError, match="Invalid internal runtime token"):
+        au.verify_internal_runtime_jwt(token)
+
+
+def test_internal_runtime_jwt_rejects_tampered_signature(monkeypatch):
+    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    now = int(time.time())
+    token = au.jwt.encode(
+        {
+            "sub": "user-1",
+            "tenant_id": "tenant-1",
+            "scope": au.INTERNAL_RUNTIME_JWT_SCOPE,
+            "iss": au.INTERNAL_RUNTIME_JWT_ISSUER,
+            "aud": au.INTERNAL_RUNTIME_JWT_AUDIENCE,
+            "iat": now,
+            "exp": now + 60,
+        },
+        "attacker-secret",
+        algorithm="HS256",
+    )
+
+    with pytest.raises(UnauthorizedError, match="Invalid internal runtime token"):
         au.verify_internal_runtime_jwt(token)
 
 
@@ -401,6 +429,29 @@ def test_verify_internal_runtime_jwt_requires_string_identities(
         au.verify_internal_runtime_jwt("internal-token")
 
 
+def test_get_jwt_expiry_seconds_rejects_forged_far_future_token(monkeypatch):
+    """Expiry seconds must not trust JWT claims from tokens with invalid signatures."""
+    now = int(time.time())
+    forged_token = au.jwt.encode(
+        {
+            "sub": "user-1",
+            "iat": now,
+            "exp": now + 10 * 365 * 24 * 60 * 60,
+            "aud": "nexent-api",
+        },
+        "attacker-secret",
+        algorithm="HS256",
+    )
+
+    set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
+    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+    set_import_attribute(monkeypatch, au, "JWT_EXPIRY_SECONDS", 5432)
+
+    seconds = au.get_jwt_expiry_seconds(forged_token)
+
+    assert seconds == 5432
+
+
 def test_get_jwt_expiry_seconds_uses_debug_override(monkeypatch):
     set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 77)
 
@@ -451,50 +502,50 @@ def test_expiry_does_not_restore_retired_unbounded_sessions(monkeypatch):
     assert int(time.time()) + 60 <= expires <= int(time.time()) + 180
 
 
-def test_extract_user_id_from_jwt_token(monkeypatch):
+def test_decode_jwt_token(monkeypatch):
     set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     token = au.generate_test_jwt("user-xyz", expires_in=3600)
-    uid = au._extract_user_id_from_jwt_token("Bearer " + token)
+    uid = au._decode_jwt_token("Bearer " + token)["sub"]
     assert uid == "user-xyz"
 
 
-def test_extract_user_id_no_jwt_secret_raises(monkeypatch):
+def test_decode_session_user_no_jwt_secret_raises(monkeypatch):
     """Test that missing JWT_SECRET raises UnauthorizedError"""
     set_import_attribute(monkeypatch, au, "JWT_SECRET", "")
     token = au.generate_test_jwt("user-xyz", expires_in=3600)
 
     with pytest.raises(UnauthorizedError, match="JWT verification is not configured"):
-        au._extract_user_id_from_jwt_token("Bearer " + token)
+        au._decode_jwt_token("Bearer " + token)
 
 
-def test_extract_user_id_invalid_signature_raises(monkeypatch):
+def test_decode_session_user_invalid_signature_raises(monkeypatch):
     """Test that token signed with wrong secret raises UnauthorizedError"""
     set_import_attribute(monkeypatch, au, "JWT_SECRET", "wrong-secret")
     token = au.generate_test_jwt("user-xyz", expires_in=3600)
 
     with pytest.raises(UnauthorizedError, match="Invalid or expired"):
-        au._extract_user_id_from_jwt_token("Bearer " + token)
+        au._decode_jwt_token("Bearer " + token)
 
 
-def test_extract_user_id_expired_token_raises(monkeypatch):
+def test_decode_session_user_expired_token_raises(monkeypatch):
     """Test that expired token raises UnauthorizedError (ExpiredSignatureError path)"""
     set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
     # Token expired 1 hour ago
     token = au.generate_test_jwt("user-xyz", expires_in=-3600)
 
     with pytest.raises(UnauthorizedError, match="Token has expired"):
-        au._extract_user_id_from_jwt_token("Bearer " + token)
+        au._decode_jwt_token("Bearer " + token)
 
 
-def test_extract_user_id_malformed_token_raises(monkeypatch):
+def test_decode_session_user_malformed_token_raises(monkeypatch):
     """Test that malformed JWT raises UnauthorizedError (InvalidTokenError path)"""
     set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
 
     with pytest.raises(UnauthorizedError, match="Invalid or expired"):
-        au._extract_user_id_from_jwt_token("Bearer invalid.jwt.here")
+        au._decode_jwt_token("Bearer invalid.jwt.here")
 
 
-def test_extract_user_id_unauthorized_error_re_raised(monkeypatch):
+def test_decode_session_user_unauthorized_error_re_raised(monkeypatch):
     """Test that UnauthorizedError from inner code is re-raised without wrapping"""
     set_import_attribute(monkeypatch, au, "JWT_SECRET", "any-secret")
 
@@ -505,7 +556,26 @@ def test_extract_user_id_unauthorized_error_re_raised(monkeypatch):
     set_import_attribute(monkeypatch, au.jwt, "decode", mock_decode_raises_unauthorized)
 
     with pytest.raises(UnauthorizedError, match="Inner auth error"):
-        au._extract_user_id_from_jwt_token("Bearer fake-token")
+        au._decode_jwt_token("Bearer fake-token")
+
+
+def test_decode_session_user_generic_exception_raises(monkeypatch):
+    """Test that generic Exception during decode raises UnauthorizedError"""
+    set_import_attribute(monkeypatch, au, "JWT_SECRET", au.MOCK_JWT_SECRET_KEY)
+
+    def mock_decode_raises_value_error(*args, **kwargs):
+        raise ValueError("Unexpected decode error")
+
+    # Patch only jwt.decode to preserve real exception classes for except clauses
+    set_import_attribute(monkeypatch, au.jwt, "decode", mock_decode_raises_value_error)
+
+    with pytest.raises(UnauthorizedError, match="Invalid or expired authentication token"):
+        au._decode_jwt_token("Bearer any-token")
+
+
+def test_missing_credentials_have_no_default_identity(monkeypatch):
+    with pytest.raises(UnauthorizedError):
+        au.get_current_user_id(None)
 
 
 def test_get_current_user_id_with_mapping(monkeypatch):
@@ -555,20 +625,18 @@ def test_get_user_language_from_cookie():
 
 
 
-def test_validate_aksk_authentication_unexpected_error(monkeypatch):
-    """Test unexpected error during AK/SK authentication"""
-    def mock_verify_aksk_signature(*args):
-        raise Exception("Unexpected error")
+def test_get_jwt_expiry_seconds_exception(monkeypatch):
+    """Test JWT expiry seconds calculation with exception"""
+    set_import_attribute(monkeypatch, au, "DEBUG_JWT_EXPIRE_SECONDS", 0)
 
-    set_import_attribute(monkeypatch, nb_auth, "verify_aksk_signature",
-                        mock_verify_aksk_signature)
+    # Mock jwt.decode to raise exception
+    set_import_attribute(monkeypatch, au, "jwt", MagicMock())
+    au.jwt.decode.side_effect = Exception("JWT decode failed")
 
-    with pytest.raises(UnauthorizedError, match="Authentication failed"):
-        nb_auth.validate_aksk_authentication({
-            "X-Access-Key": "ak",
-            "X-Timestamp": str(int(time.time())),
-            "X-Signature": "sig",
-        }, "body")
+    set_import_attribute(monkeypatch, au, "JWT_EXPIRY_SECONDS", 5432)
+
+    result = au.get_jwt_expiry_seconds("invalid_token")
+    assert result == 5432
 
 
 def test_get_current_user_id_no_tenant_mapping(monkeypatch):
@@ -586,8 +654,8 @@ def test_get_current_user_id_no_tenant_mapping(monkeypatch):
 def test_get_current_user_id_exception(monkeypatch):
     """Test get_current_user_id with exception"""
 
-    # Mock _extract_user_id_from_jwt_token to raise exception
-    set_import_attribute(monkeypatch, au, "_extract_user_id_from_jwt_token",
+    # Mock _decode_jwt_token to raise exception
+    set_import_attribute(monkeypatch, au, "_decode_jwt_token",
                         lambda token: (_ for _ in ()).throw(Exception("Token parsing failed")))
 
     with pytest.raises(UnauthorizedError, match="Invalid or expired authentication token"):
@@ -597,60 +665,6 @@ def test_get_current_user_id_exception(monkeypatch):
 # ---------------------------------------------------------------------------
 # Bearer Token (API Key) Authentication Tests
 # ---------------------------------------------------------------------------
-
-class TestValidateBearerToken:
-    """Tests for validate_bearer_token function."""
-
-    def test_validate_bearer_token_without_bearer_prefix(self, monkeypatch):
-        """Test Bearer token validation without 'Bearer ' prefix."""
-        mock_token_info = {
-            "token_id": 1,
-            "access_key": "nexent-abc123",
-            "user_id": "user123",
-            "delete_flag": "N"
-        }
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
-
-        is_valid, token_info = nb_auth.validate_bearer_token("nexent-abc123")
-
-        assert is_valid is True
-        assert token_info is not None
-
-    def test_validate_bearer_token_empty_string(self):
-        """Test Bearer token validation with empty string."""
-        is_valid, token_info = nb_auth.validate_bearer_token("")
-
-        assert is_valid is False
-        assert token_info is None
-
-    def test_validate_bearer_token_empty_token(self):
-        """Test Bearer token validation with 'Bearer ' only."""
-        is_valid, token_info = nb_auth.validate_bearer_token("Bearer ")
-
-        assert is_valid is False
-        assert token_info is None
-
-    def test_validate_bearer_token_invalid_token(self, monkeypatch):
-        """Test Bearer token validation with non-existent token."""
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: None)
-
-        is_valid, token_info = nb_auth.validate_bearer_token("Bearer nexent-nonexistent")
-
-        assert is_valid is False
-        assert token_info is None
-
-    def test_validate_bearer_token_exception(self, monkeypatch):
-        """Test Bearer token validation with exception."""
-        def mock_get_token_raises(key):
-            raise Exception("Database error")
-
-        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", mock_get_token_raises)
-
-        is_valid, token_info = nb_auth.validate_bearer_token("Bearer nexent-error")
-
-        assert is_valid is False
-        assert token_info is None
-
 
 class TestGetUserAndTenantByAccessKey:
     """Tests for get_user_and_tenant_by_access_key function."""
@@ -689,6 +703,52 @@ class TestGetUserAndTenantByAccessKey:
         with pytest.raises(nb_auth.UnauthorizedError, match="No active tenant relationship"):
             nb_auth.get_user_and_tenant_by_access_key("nexent-abc123")
 
+    def test_get_user_and_tenant_empty_tenant_id_raises(self, monkeypatch):
+        """Test that UnauthorizedError is raised when tenant_id is empty."""
+        mock_token_info = {
+            "token_id": 1,
+            "access_key": "nexent-abc123",
+            "user_id": "user123",
+            "delete_flag": "N"
+        }
+        mock_user_tenant = {"tenant_id": ""}
+
+        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
+        set_import_attribute(monkeypatch, nb_auth, "get_user_tenant_by_user_id", lambda uid: mock_user_tenant)
+
+        with pytest.raises(nb_auth.UnauthorizedError, match="No active tenant relationship"):
+            nb_auth.get_user_and_tenant_by_access_key("nexent-abc123")
+
+    def test_get_user_and_tenant_empty_access_key(self):
+        """Test with empty access key."""
+        with pytest.raises(UnauthorizedError, match="Invalid access key"):
+            nb_auth.get_user_and_tenant_by_access_key("")
+
+    def test_get_user_and_tenant_none_access_key(self):
+        """Test with None access key."""
+        with pytest.raises(UnauthorizedError, match="Invalid access key"):
+            nb_auth.get_user_and_tenant_by_access_key(None)
+
+    def test_get_user_and_tenant_token_not_found(self, monkeypatch):
+        """Test when token is not found."""
+        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: None)
+
+        with pytest.raises(UnauthorizedError, match="Invalid or inactive access key"):
+            nb_auth.get_user_and_tenant_by_access_key("nexent-nonexistent")
+
+    def test_get_user_and_tenant_deleted_token(self, monkeypatch):
+        """Test when token is deleted."""
+        mock_token_info = {
+            "token_id": 1,
+            "access_key": "nexent-deleted",
+            "user_id": "user123",
+            "delete_flag": "Y"
+        }
+        set_import_attribute(monkeypatch, nb_auth, "get_token_by_access_key", lambda key: mock_token_info)
+
+        with pytest.raises(UnauthorizedError, match="Invalid or inactive access key"):
+            nb_auth.get_user_and_tenant_by_access_key("nexent-deleted")
+
     def test_get_user_and_tenant_no_user_id(self, monkeypatch):
         """Test when token has no user_id."""
         mock_token_info = {
@@ -709,6 +769,10 @@ class TestResolveTenantIdFromUserTenantRecord:
     def setup_method(self):
         au.ASSET_OWNER_ROLE = "ASSET_OWNER"
         au.ASSET_OWNER_TENANT_ID = "asset_owner_tenant_id"
+
+    def test_returns_explicit_tenant_id(self):
+        record = {"tenant_id": "tenant_explicit", "user_role": "USER"}
+        assert au.resolve_tenant_id_from_user_tenant_record(record) == "tenant_explicit"
 
     def test_empty_tenant_asset_owner_role_maps_to_virtual_tenant(self):
         record = {"tenant_id": "", "user_role": "ASSET_OWNER"}
@@ -814,20 +878,6 @@ class TestGetCurrentUserContext:
             au.get_current_user_context("Bearer token")
 
 
-def test_validate_timestamp_rejects_non_numeric_value():
-    assert au.validate_timestamp("not-a-timestamp") is False
-
-
-def test_verify_aksk_signature_returns_false_when_configuration_fails(monkeypatch):
-    set_import_attribute(monkeypatch,
-        nb_auth,
-        "get_aksk_config",
-        lambda tenant_id: (_ for _ in ()).throw(RuntimeError("not configured")),
-    )
-
-    assert nb_auth.verify_aksk_signature("ak", "1", "signature", "body") is False
-
-
 def test_extract_session_id_from_authorization_handles_valid_and_invalid_tokens():
     token = au.jwt.encode({"sid": "session-1"}, "unused", algorithm="HS256")
 
@@ -862,43 +912,12 @@ def test_get_current_user_info_combines_authentication_and_language(monkeypatch)
     assert au.get_current_user_info("Bearer token", object()) == ("user-1", "tenant-1", "en")
 
 
-def test_get_aksk_config_raises_token_expired():
-    """The get_aksk_config stub raises TokenExpiredError when not configured."""
-    with pytest.raises(TokenExpiredError, match="not configured"):
-        nb_auth.get_aksk_config("tenant-1")
-
-
-def test_validate_aksk_authentication_invalid_timestamp(monkeypatch):
-    """Expired AK/SK timestamps raise TokenExpiredError."""
-    old = int(time.time()) - (au.TIMESTAMP_VALIDITY_WINDOW + 10)
-    with pytest.raises(TokenExpiredError, match="Invalid or expired timestamp"):
-        nb_auth.validate_aksk_authentication({
-            "X-Access-Key": "ak",
-            "X-Timestamp": str(old),
-            "X-Signature": "sig",
-        }, "body")
-
-
-def test_validate_aksk_authentication_unexpected_error(monkeypatch):
-    """Unexpected AK/SK auth errors surface as TokenExpiredError."""
-    def boom(*args, **kwargs):
-        raise RuntimeError("boom")
-
-    set_import_attribute(monkeypatch, nb_auth, "validate_timestamp", boom)
-    with pytest.raises(TokenExpiredError, match="Authentication failed"):
-        nb_auth.validate_aksk_authentication({
-            "X-Access-Key": "ak",
-            "X-Timestamp": str(int(time.time())),
-            "X-Signature": "sig",
-        }, "body")
-
-
 @pytest.fixture(autouse=True)
 def active_local_account(monkeypatch):
     # These units exercise the explicitly disabled-boundary session adapter.
-    monkeypatch.setattr("gateway.identity.downstream.enabled", lambda: False)
+    monkeypatch.setattr("permission.identity.downstream.enabled", lambda: False)
     # Credential/account-state integration is proved separately by native auth tests.
     monkeypatch.setattr(au, "JWT_ISSUER", "nexent")
-    from management.services.permission.identity import northbound as northbound_auth
+    from permission.authentication import northbound as northbound_auth
     monkeypatch.setattr(northbound_auth, "require_active_account", lambda uid: {})
     monkeypatch.setattr(au, "require_active_account", lambda user_id: {"user_id": user_id, "token_version": 0})

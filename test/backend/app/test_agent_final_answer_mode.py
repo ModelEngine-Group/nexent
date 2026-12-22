@@ -5,9 +5,11 @@
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest
-from contracts.agentos import CompatibilityConversationRun
-from management.services.agent import conversation_submission, prepared_turn, runtime_client
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import CompatibilityConversationRun
+from web.server import conversation_submission
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 
 
 @pytest.fixture

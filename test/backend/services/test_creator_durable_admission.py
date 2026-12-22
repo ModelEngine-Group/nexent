@@ -10,16 +10,17 @@ from uuid import UUID
 import pytest
 from redis.exceptions import RedisError
 
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AgentRunConcurrencyExceededError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError,
 )
-from infrastructure import agent_stream_channels
+from web.server import stream_channels as agent_stream_channels
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
-from management.services.agent import admission, control
-from management.services.conversation import creator_execution as execution
-from management.services.conversation import creator_runtime as runtime
+from management.services.agent.creator import admission
+from management.services.agent.runtime import ownership as control
+from management.services.conversation.creator import execution as execution
+from management.services.conversation.creator import runtime as runtime
 from nexent.core.concurrency.errors import ThreadManagerDraining, ThreadQueueTimedOut
 
 
@@ -411,7 +412,7 @@ async def test_handler_cancellation_after_handoff_does_not_cancel_producer(creat
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 async def test_creator_route_exposes_retryable_coordination_failure(monkeypatch, kind):
     if kind == "agent":
-        from management.api.agent import creator as route
+        from management.api.agent.creator import routes as route
 
         endpoint = route.nl2agent_run_api
         args = {"http_request": None}

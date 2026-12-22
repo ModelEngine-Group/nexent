@@ -9,7 +9,7 @@ import pytest
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from management.services.evaluation.scoring import _is_all_pass, validate_code_evaluator
+from management.services.evaluation.rules import _is_all_pass, validate_code_evaluator
 
 
 class TestIsAllPass:

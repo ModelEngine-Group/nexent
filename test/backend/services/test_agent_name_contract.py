@@ -2,14 +2,15 @@
 
 """Internal write boundaries share identifier validation before side effects."""
 
+from tools.nl2agent.draft.validation import Nl2AgentCompletionError
 from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
-from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
-from contracts.authentication import AuthenticatedIdentity
-from management.services.agent.nl2agent_tools import AgentDraftFields
+from contracts.agent.requests import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
+from contracts.access.authentication import AuthenticatedIdentity
+from tools.nl2agent.draft.fields import AgentDraftFields
 
 
 @pytest.mark.parametrize("name", ["agent_one", "中文助手", "a" * 100])
@@ -87,7 +88,7 @@ async def test_regeneration_retries_invalid_model_output(mocker):
 ])
 @pytest.mark.asyncio
 async def test_generation_completion_uses_the_same_identifier_contract(mocker, name, valid):
-    from management.services.agent import nl2agent as service
+    from management.services.agent.nl2agent import drafts as service
 
     draft = {
         "name": name, "description": "Ready", "prompt": "Ready", "greeting_message": "Hello",
@@ -99,5 +100,5 @@ async def test_generation_completion_uses_the_same_identifier_contract(mocker, n
             agent_id=1, tenant_id="tenant", user_id="owner",
         ) is None
     else:
-        with pytest.raises(service.Nl2AgentCompletionError, match="draft_fields_incomplete"):
+        with pytest.raises(Nl2AgentCompletionError, match="draft_fields_incomplete"):
             await service.validate_agent_generation_complete_impl(agent_id=1, tenant_id="tenant", user_id="owner")
