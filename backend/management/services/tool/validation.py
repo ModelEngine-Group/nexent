@@ -310,6 +310,13 @@ def _validate_local_tool(
                 "allowed_index_names": allowed_index_names,
                 # Internal access control: restrict results to specific document paths (path_or_urls)
                 "document_paths": instantiation_params.get("document_paths"),
+                "data_process_service": DATA_PROCESS_SERVICE,
+            }
+            tool_instance = tool_class(**params)
+        elif tool_name in ["exa_search", "tavily_search", "linkup_search"]:
+            params = {
+                **instantiation_params,
+                "data_process_service": DATA_PROCESS_SERVICE,
             }
             tool_instance = tool_class(**params)
         elif tool_name in ["dify_search", "datamate_search"]:
