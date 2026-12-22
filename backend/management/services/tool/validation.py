@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 import asyncio
 import importlib
@@ -7,34 +8,43 @@ from contextlib import AsyncExitStack
 from typing import Any, Dict, Optional
 from urllib.parse import urljoin
 
-from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, DATA_PROCESS_SERVICE, LOCAL_MCP_SERVER, NEXENT_MCP_INTERNAL_TOKEN
-from contracts.errors.exceptions import MCPConnectionError, NotFoundException, ToolExecutionException, ValidationError
-from contracts.tool import ToolSourceEnum, ToolValidateRequest
-from infrastructure.object_storage.client import minio_client
+from agentos.protocol import EvaluationAnalysisTool
 from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
-from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names
-from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_server_by_name_and_tenant
-from fastmcp import Client
-from management.services.file.service import validate_urls_access
-from management.services.knowledge_base.service import (
-    ElasticSearchService,
-    get_embedding_model_by_index_name,
-    get_vector_db_core,
+from contracts.constants.environment import (
+    AIDP_API_KEY,
+    AIDP_SERVER_URL,
+    AIDP_TENANT_ID,
+    LOCAL_MCP_SERVER,
+    MCP_REQUEST_TIMEOUT_SECONDS,
+    NEXENT_MCP_INTERNAL_TOKEN,
+    RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
 )
-from management.services.mcp.addressing import get_tenant_local_mcp_server
-from management.services.model.adapter import get_llm_adapter, get_vlm_adapter
-from management.services.model.resolver import get_rerank_model
+from contracts.errors.exceptions import MCPConnectionError, NotFoundException, ToolExecutionException
+from agentos.errors import RuntimeServiceTimeoutError
+from contracts.errors.exceptions import ValidationError
+from contracts.agent.tool import ToolSourceEnum, ToolValidateRequest
+from fastmcp import Client
+from management.db.mcp.remote import (
+    get_mcp_authorization_token_by_name_and_url,
+    get_mcp_custom_headers_by_name_and_url,
+    get_mcp_server_by_name_and_tenant,
+)
+from tools.snapshot.mcp import get_tenant_local_mcp_server
 from management.services.tool.common import (
     logger,
 )
 from management.services.tool.langchain import discover_langchain_modules
 from nexent.core.concurrency import run_blocking
-from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_NAME, AIDP_SEARCH_TOOL_NAMES
+from nexent.core.ext_components.aidp.constants import (
+    AIDP_SEARCH_TOOL_NAME,
+    AIDP_SEARCH_TOOL_NAMES,
+    INDEPENDENT_AIDP_SEARCH_TOOL_NAME,
+)
 from nexent.core.ext_components.aidp.retrieval_config import validate_config
 from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS, parse_knowledge_indices
 from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
+
 
 
 async def _call_mcp_tool(
@@ -254,74 +264,16 @@ def _validate_local_tool(
                 else:
                     instantiation_params[param_name] = param.default
 
-        if tool_name == "knowledge_base_search":
-            index_names = instantiation_params.get("index_names", [])
-            is_multimodal = instantiation_params.pop("multimodal", False)
-            allowed_index_names = None
-            if user_id and tenant_id and index_names:
-                allowed_index_names = ElasticSearchService.filter_accessible_indices(
-                    index_names, user_id=user_id, tenant_id=tenant_id,
-                )
-                if not allowed_index_names:
-                    raise ToolExecutionException("No configured knowledge bases are accessible")
-
-            # Must have embedding model for knowledge base search
-            if not index_names or not tenant_id:
-                raise ToolExecutionException(
-                    "Embedding model is required for knowledge_base_search but index_names or tenant_id is missing"
-                )
-
-            embedding_model, model_id, _ = get_embedding_model_by_index_name(
-                tenant_id, (allowed_index_names or index_names)[0]
-            )
-            if not embedding_model:
-                raise ToolExecutionException(
-                    f"No embedding model found for index '{index_names[0]}'. "
-                    f"Please configure an embedding model for this knowledge base."
-                )
-
-            vdb_core = get_vector_db_core()
-
-            # Get rerank configuration
-            rerank = instantiation_params.get("rerank", False)
-            rerank_model_name = instantiation_params.get("rerank_model_name", "")
-            rerank_model = None
-            if rerank and rerank_model_name:
-                rerank_model = get_rerank_model(
-                    tenant_id=tenant_id, model_name=rerank_model_name
-                )
-
-            # Build display_name to index_name mapping for LLM parameter conversion
-            display_name_to_index_map = {}
-            if index_names:
-                knowledge_name_map = get_knowledge_name_map_by_index_names(
-                    allowed_index_names if allowed_index_names is not None else index_names,
-                    tenant_id=tenant_id,
-                )
-                for idx_name, kb_name in knowledge_name_map.items():
-                    display_name_to_index_map[kb_name] = idx_name
-
-            params = {
-                **instantiation_params,
-                "vdb_core": vdb_core,
-                "embedding_model": embedding_model,
-                "rerank_model": rerank_model,
-                "display_name_to_index_map": display_name_to_index_map,
-                "allowed_index_names": allowed_index_names,
-                # Internal access control: restrict results to specific document paths (path_or_urls)
-                "document_paths": instantiation_params.get("document_paths"),
-            }
-            tool_instance = tool_class(**params)
-        elif tool_name in ["dify_search", "datamate_search"]:
+        if tool_name in ["dify_search", "datamate_search"]:
             # Get rerank configuration for dify and datamate search tools
             rerank = instantiation_params.get("rerank", False)
             rerank_model_name = instantiation_params.get("rerank_model_name", "")
             rerank_model = None
 
             if rerank and rerank_model_name:
-                rerank_model = get_rerank_model(
-                    tenant_id=tenant_id, model_name=rerank_model_name
-                )
+                from management.services.model.runtime_api import resolve_tool_reranker
+
+                rerank_model = resolve_tool_reranker(tenant_id, user_id, rerank_model_name)
 
             params = {
                 **instantiation_params,
@@ -387,65 +339,6 @@ def _validate_local_tool(
                 filtered_params["api_key"] = AIDP_API_KEY
                 filtered_params["tenant_id"] = AIDP_TENANT_ID
             tool_instance = tool_class(**filtered_params)
-        elif tool_name == "analyze_image":
-            if not tenant_id or not user_id:
-                raise ToolExecutionException(
-                    f"Tenant ID and User ID are required for {tool_name} validation"
-                )
-            selected_model_id = instantiation_params.get("selected_model_id")
-            image_to_text_model = get_vlm_adapter(
-                tenant_id, selected_model_id, slot="vlm"
-            )
-            vlm_display_name = getattr(image_to_text_model, "display_name", None)
-            set_monitoring_context(tenant_id=tenant_id)
-            set_monitoring_operation("tool_validation", display_name=vlm_display_name)
-            params = {
-                **instantiation_params,
-                "vlm_model": image_to_text_model,
-                "storage_client": minio_client,
-                "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
-            }
-            tool_instance = tool_class(**params)
-        elif tool_name in ["analyze_audio", "analyze_video"]:
-            if not tenant_id or not user_id:
-                raise ToolExecutionException(
-                    f"Tenant ID and User ID are required for {tool_name} validation"
-                )
-            selected_model_id = instantiation_params.get("selected_model_id")
-            slot = "vlm4" if tool_name == "analyze_audio" else "vlm3"
-            understanding_model = get_vlm_adapter(
-                tenant_id, selected_model_id, slot=slot
-            )
-            model_display_name = getattr(understanding_model, "display_name", None)
-            set_monitoring_context(tenant_id=tenant_id)
-            set_monitoring_operation("tool_validation", display_name=model_display_name)
-            params = {
-                **instantiation_params,
-                "vlm_model": understanding_model,
-                "storage_client": minio_client,
-                "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
-            }
-            tool_instance = tool_class(**params)
-        elif tool_name == "analyze_text_file":
-            if not tenant_id or not user_id:
-                raise ToolExecutionException(
-                    f"Tenant ID and User ID are required for {tool_name} validation"
-                )
-            selected_model_id = instantiation_params.get("selected_model_id")
-            long_text_to_text_model = get_llm_adapter(
-                tenant_id, selected_model_id, modality="llm_long_context"
-            )
-            llm_display_name = getattr(long_text_to_text_model, "display_name", None)
-            set_monitoring_context(tenant_id=tenant_id)
-            set_monitoring_operation("tool_validation", display_name=llm_display_name)
-            params = {
-                **instantiation_params,
-                "llm_model": long_text_to_text_model,
-                "storage_client": minio_client,
-                "data_process_service_url": DATA_PROCESS_SERVICE,
-                "validate_url_access": lambda urls: validate_urls_access(urls, user_id),
-            }
-            tool_instance = tool_class(**params)
         else:
             tool_instance = tool_class(**instantiation_params)
 
@@ -559,6 +452,14 @@ async def validate_tool_impl(
                     tool_name, inputs, usage, tenant_id
                 )
         elif source == ToolSourceEnum.LOCAL.value:
+            if tool_name == "knowledge_base_search":
+                from management.services.tool.knowledge_validation import (
+                    validate_knowledge_tool,
+                )
+                return await validate_knowledge_tool(request, tenant_id, user_id)
+            if tool_name in {kind.value for kind in EvaluationAnalysisTool}:
+                from management.services.tool.analysis_validation import validate_analysis_tool
+                return await validate_analysis_tool(request, tenant_id, user_id)
             if tool_name == "deepseek_search":
                 return await run_blocking(
                     "validate-local-tool", _validate_local_tool,
@@ -582,6 +483,8 @@ async def validate_tool_impl(
         else:
             raise Exception(f"Unsupported tool source: {source}")
 
+    except RuntimeServiceTimeoutError:
+        raise
     except ValidationError:
         raise
     except NotFoundException as e:

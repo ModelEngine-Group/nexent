@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tool_collection.mcp.plan_policy import build_plan
+from tools.mcp.nl2agent.plan_policy import build_plan
 from runtime.agentos.plan_state import PlanningState
 
 

@@ -194,7 +194,7 @@ agent_model_mod.PROTOCOL_HTTP_JSON = "HTTP+JSON"
 agent_model_mod.PROTOCOL_GRPC = "GRPC"
 
 # plan_repo stub
-plan_repo_mod = _sdk_pkg("nexent.core.agents.cores.smolagents.plan_repo")
+plan_repo_mod = _sdk_pkg("infrastructure.redis.plan_repo")
 
 
 class _PlanRepo:
@@ -367,7 +367,7 @@ agents_mod.core_agent = core_agent_module
 assert spec and spec.loader
 sys.modules["nexent.core.agents.contracts.config"] = agent_model_mod
 sys.modules["nexent.core.agents.cores.smolagents.verification"] = verification_mod
-sys.modules["nexent.core.agents.cores.smolagents.plan_repo"] = plan_repo_mod
+sys.modules["infrastructure.redis.plan_repo"] = plan_repo_mod
 sys.modules["nexent.core.agents.cores.smolagents.output_protocol"] = output_protocol_module
 spec.loader.exec_module(core_agent_module)
 

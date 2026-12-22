@@ -9,16 +9,16 @@ from types import SimpleNamespace as Record
 from unittest.mock import MagicMock
 
 import pytest
-from contracts.agentos import PreparedAgentRun
+from agentos.protocol import PreparedAgentRun
 from contracts.constants import environment
 from fastapi import HTTPException
 from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, ShellPolicy
-from runtime.agentos import prepared_evaluation as prepared
+from runtime.agentos.prepared import evaluation as prepared
 from runtime.agentos import shell_files, shell_session
 
-from infrastructure import agent_attachments
-from infrastructure.agent_tool_config import build_plan_tool_configs
-from infrastructure.agentos_identity import ServicePrincipal
+from web.server import agent_attachments
+from nexent.core.agents.orchestration.builtin_tools import build_plan_tool_configs
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import conversation_files as records
 from test.backend.app.test_agentos_prepared_evaluation import (
     evaluation_payload,
@@ -59,7 +59,7 @@ def test_published_conversation_gets_shared_run_workspace(
             SandboxOwner,
             SystemSandboxProfile,
         )
-        from runtime import sandbox_runtime, sandbox_services
+        from runtime.sandbox import dependencies, ownership
 
         image = "registry.invalid/sandbox@sha256:" + "c" * 64
         owner = SandboxOwner("deployment", "test", "runtime", "pod-a", "10.0.0.7", "epoch")
@@ -77,9 +77,9 @@ def test_published_conversation_gets_shared_run_workspace(
         monkeypatch.setattr(environment, "NEXENT_SANDBOX_WORKSPACE_CLAIM", profile.workspace_volume)
         monkeypatch.setattr(environment, "AGENT_WORKSPACE_ROOT", str(tmp_path))
         mocker.patch.object(prepared, "get_coordinator", return_value=coord)
-        mocker.patch.object(sandbox_runtime, "get_coordinator", return_value=coord)
-        mocker.patch.object(sandbox_services, "kubernetes_api", side_effect=AssertionError("eager admission"))
-        sandbox_services.get_sandbox_services.cache_clear()
+        mocker.patch.object(ownership, "get_coordinator", return_value=coord)
+        mocker.patch.object(dependencies, "kubernetes_api", side_effect=AssertionError("eager admission"))
+        dependencies.get_sandbox_services.cache_clear()
     mocker.patch.object(prepared, "resolve_deployed_sandbox", return_value=cfg)
     info = prepared.prepare_run_snapshot(payload, actor)
     try:
@@ -101,6 +101,10 @@ def test_published_conversation_gets_shared_run_workspace(
             assert cfg.docker_workspace().source == "/srv/work"
             assert path.parent.parent == tmp_path
         assert info._sandbox_commands.active(info)
+        # Restricted networking keeps physical networking disabled but grants proxy access.
+        monkeypatch.setattr(info.sandbox_config, "network_proxy", object(), raising=False)
+        assert not info._sandbox_commands.active(info)
+        monkeypatch.setattr(info.sandbox_config, "network_proxy", None)
         monkeypatch.setattr(environment, "NEXENT_SANDBOX_SHELL_GRANTS", "[]")
         assert not info._sandbox_commands.active(info)
         with pytest.raises(PermissionError):
@@ -108,7 +112,7 @@ def test_published_conversation_gets_shared_run_workspace(
     finally:
         prepared.discard_prepared_workspace(info)
         if provider == "kubernetes":
-            sandbox_services.get_sandbox_services.cache_clear()
+            dependencies.get_sandbox_services.cache_clear()
     assert not Path(info.workspace_path).exists()
 
 
@@ -237,7 +241,7 @@ def test_live_history_requires_owner_and_both_completed_messages(mocker):
 
 
 @pytest.mark.parametrize("change", [
-    "image", "fallback", "network", "agent", "extra", "python-core", "policy", "root", "delegation", "tool",
+    "image", "fallback", "network", "proxy", "agent", "extra", "python-core", "policy", "root", "delegation", "tool",
     "incomplete-plan", "foreign-plan", "duplicated-plan", "unrequested-plan",
 ])
 def test_incompatible_deployment_never_grants_execution(monkeypatch, tmp_path, change):
@@ -267,6 +271,8 @@ def test_incompatible_deployment_never_grants_execution(monkeypatch, tmp_path, c
         cfg.failure_policy = "local"
     elif change == "network":
         cfg.network_disabled = False
+    elif change == "proxy":
+        cfg.network_proxy = object()
     elif change == "agent":
         agent.agent_id = 6
     elif change == "extra":

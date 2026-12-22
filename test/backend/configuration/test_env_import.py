@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from infrastructure.system_configuration.env_import import ENV_IMPORT_KEYS
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from deploy.common.bootstrap.environment_values import ENV_IMPORT_KEYS
 from infrastructure.system_configuration.models import RESOURCE_DENYLIST_KEY
 
 
@@ -97,7 +97,7 @@ def _environment(values):
 
 
 def _import(session, environment):
-    from infrastructure.system_configuration.env_import import import_environment_values
+    from deploy.common.bootstrap.environment_values import import_environment_values
 
     with _environment(environment):
         return import_environment_values(session)
@@ -357,7 +357,7 @@ def test_blank_environment_value_is_unset_and_not_reported_as_invalid(caplog):
     ],
 )
 def test_boolean_follows_the_historical_environment_semantics(raw_value, expected):
-    from infrastructure.system_configuration.env_import import environment_value
+    from deploy.common.bootstrap.environment_values import environment_value
 
     with _environment({"LLM_INCLUDE_LOGPROBS": raw_value}):
         assert environment_value("LLM_INCLUDE_LOGPROBS") is expected
@@ -394,7 +394,7 @@ def test_values_are_written_as_json_scalars():
 
 
 def test_insert_uses_a_transaction_create_time_and_a_clock_update_time():
-    from infrastructure.system_configuration.env_import import INSERT_ROW_SQL
+    from deploy.common.bootstrap.environment_values import INSERT_ROW_SQL
 
     assert "transaction_timestamp()" in INSERT_ROW_SQL
     assert "clock_timestamp()" in INSERT_ROW_SQL
@@ -402,7 +402,7 @@ def test_insert_uses_a_transaction_create_time_and_a_clock_update_time():
 
 
 def test_update_bumps_only_the_update_time():
-    from infrastructure.system_configuration.env_import import UPDATE_ROW_SQL
+    from deploy.common.bootstrap.environment_values import UPDATE_ROW_SQL
 
     assert "update_time = clock_timestamp()" in UPDATE_ROW_SQL
     assert "create_time" not in UPDATE_ROW_SQL
@@ -417,7 +417,7 @@ def test_no_write_statement_when_every_row_is_owned_by_the_page():
 
 
 def test_environment_value_returns_the_default_for_an_unset_key():
-    from infrastructure.system_configuration.env_import import environment_value
+    from deploy.common.bootstrap.environment_values import environment_value
 
     with _environment({}):
         assert environment_value("MAX_TENANT_COUNT") == 100

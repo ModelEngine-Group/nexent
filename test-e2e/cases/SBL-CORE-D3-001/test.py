@@ -21,6 +21,7 @@ from nexent.core.agents.resources.provider import AgentResources
 from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.concurrency import LanePolicy, RunCancellationScope, ThreadManager
 from nexent.core.utils.observer import MessageObserver
+from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 from shared.sbl_docker import docker_sandbox as _docker_sandbox
 from shared.sbl_docker import live_kernels
 from smolagents import Model
@@ -110,6 +111,10 @@ def test_smolagents_promotes_trusted_results_without_replaying(docker_sandbox, m
             name="knowledge_base_search", class_name="KnowledgeBaseSearchTool", source="local",
             params={"index_names": ["fixture"]},
         )
+        # A class name alone must not resolve a Runtime-owned implementation.
+        with pytest.raises(ValueError, match="KnowledgeBaseSearchTool not found in local"):
+            factory.create_local_tool(knowledge)
+        knowledge._knowledge_tool_class = KnowledgeBaseSearchTool
         factory.agent = factory.create_single_agent(AgentConfig(
             name="Fixture", description="Docker fixture", model_name="fixture", tools=[source, knowledge],
         ))

@@ -11,14 +11,14 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 BODY = (
     '归档正文😀\\\n"<img src="https://invalid.example/never" onerror="window.archiveExecuted=true">'

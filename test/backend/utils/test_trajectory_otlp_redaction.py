@@ -13,7 +13,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import Link, SpanContext, Status, StatusCode
 
-from infrastructure.trace.trajectory_otlp import span_request
+from nexent.monitor.trajectory.otlp import span_request
 
 
 def test_local_otlp_redacts_urls_in_previews_events_links_resource_scope_and_status():

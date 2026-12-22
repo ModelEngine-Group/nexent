@@ -8,7 +8,7 @@ from contracts.constants.constants import OWNERSHIP_ALL, OWNERSHIP_CREATED, OWNE
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
-from management.db.repository_transactions import current_repository_session, lock_repository_source
+from management.db.repository.transactions import current_repository_session, lock_repository_source
 from management.db.models import AgentInfo, AgentRepository, AgentVersion
 from management.db.identity.group import query_group_ids_by_user
 

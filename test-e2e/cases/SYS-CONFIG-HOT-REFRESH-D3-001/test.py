@@ -16,7 +16,7 @@ from pathlib import Path
 import psycopg2
 import pytest
 import redis
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG, ConfigurationValidationError
+from contracts.system.settings_catalog import DEFAULT_CATALOG, ConfigurationValidationError
 from infrastructure.system_configuration.repository import SystemConfigurationRepository
 from infrastructure.system_configuration.runtime import CONFIGURATION_CHANNEL
 from psycopg2.extensions import parse_dsn

@@ -12,7 +12,7 @@ from contracts.constants import environment
 from fastapi import HTTPException
 from nexent.core.tools.download_from_s3_tool import DownloadFromS3Tool
 
-from infrastructure.agent_attachments import validate_attachment_references
+from web.server.agent_attachments import validate_attachment_references
 from infrastructure.rdb.conversation_files import conversation_files
 
 MAX_FILES = 50

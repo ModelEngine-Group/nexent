@@ -23,7 +23,8 @@ if (!HTMLElement.prototype.scrollTo) {
     xOrOptions?: number | ScrollToOptions,
     y?: number
   ) {
-    this.scrollTop = (typeof xOrOptions === "number" ? y : xOrOptions?.top) ?? 0;
+    this.scrollTop =
+      (typeof xOrOptions === "number" ? y : xOrOptions?.top) ?? 0;
   };
 }
 
@@ -474,14 +475,14 @@ describe("resource identity operations", () => {
     ["cas", "tenantResources.users.searchUsernameOrEmail"],
     ["local", "tenantResources.users.searchPlaceholder"],
   ])(
-    "keeps the username column and search visible in read-only %s mode",
+    "shows username before email and keeps search visible in read-only %s mode",
     (provider, searchKey) => {
       fixtures.provider = provider;
       renderInClient(<UserList tenantId="tenant" readOnly />);
 
-      expect(
-        screen.getByRole("columnheader", { name: "common.username" })
-      ).toBeVisible();
+      const headers = screen.getAllByRole("columnheader");
+      expect(headers[0]).toHaveTextContent("common.username");
+      expect(headers[1]).toHaveTextContent("tenantResources.users.email");
       expect(screen.getByPlaceholderText(searchKey)).toBeVisible();
       expect(screen.getAllByRole("row")).toHaveLength(3);
       expect(screen.getByText("本地用户名")).toBeVisible();
@@ -869,22 +870,19 @@ describe("resource identity operations", () => {
       groupIds: [],
     });
   });
-  it("shows local usernames and emails in separate columns", () => {
+  it("shows local usernames before emails, including when a username is missing", () => {
     fixtures.provider = "local";
     renderInClient(<UserList tenantId="tenant" />);
-    expect(
-      screen.getByRole("columnheader", { name: "common.username" })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("columnheader", { name: "tenantResources.users.email" })
-    ).toBeInTheDocument();
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers[1]).toHaveTextContent("common.username");
+    expect(headers[2]).toHaveTextContent("tenantResources.users.email");
     const [, namedUser, unnamedUser] = screen.getAllByRole("row");
     const namedCells = within(namedUser).getAllByRole("cell");
     const unnamedCells = within(unnamedUser).getAllByRole("cell");
-    expect(namedCells[1]).toHaveTextContent(/^a@test$/);
-    expect(namedCells[2]).toHaveTextContent(/^本地用户名$/);
-    expect(unnamedCells[1]).toHaveTextContent(/^b@test$/);
-    expect(unnamedCells[2]).toHaveTextContent(/^-$/);
+    expect(namedCells[1]).toHaveTextContent(/^本地用户名$/);
+    expect(namedCells[2]).toHaveTextContent(/^a@test$/);
+    expect(unnamedCells[1]).toHaveTextContent(/^-$/);
+    expect(unnamedCells[2]).toHaveTextContent(/^b@test$/);
     expect(screen.queryByText("同名用户")).not.toBeInTheDocument();
     expect(
       screen.getByPlaceholderText("tenantResources.users.searchPlaceholder")

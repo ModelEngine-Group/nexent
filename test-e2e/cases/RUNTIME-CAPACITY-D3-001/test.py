@@ -15,17 +15,18 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from contracts.agentos import AgentOperation
+from agentos.protocol import AgentOperation
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from infrastructure.local_execution_registry import LocalExecutionRegistry
+from agentos.identity import ServicePrincipal, sign_call
+from tools.local.registry import LocalExecutionRegistry
 from infrastructure.redis import agent_events
 from nexent.core.agents.orchestration import entry
 from nexent.core.concurrency import ManagedTaskSpec, ThreadManager
-from runtime.agentos import prepared_run, resume
+from runtime.agentos.prepared import run as prepared_run
+from runtime.agentos.lifecycle import commands as resume
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.agentos.stop_monitor import PreparedRunStops
-from runtime.thread_management import runtime_thread_manager
+from runtime.execution.threads import runtime_thread_manager
 
 pytestmark = [pytest.mark.stage("D3"), pytest.mark.case_id("RUNTIME-CAPACITY-D3-001"), pytest.mark.asyncio]
 ACTOR = ServicePrincipal("capacity-user", "capacity-tenant")
@@ -105,7 +106,7 @@ async def capacity_runtime(patch, mode):
     async def no_sandbox(*args, **kwargs):
         return None
 
-    from runtime.agentos import prepared_evaluation
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
     monitor = PreparedRunStops(leases, 1)
     patch.setattr(prepared_run, "NEXENT_RECOVERY_MODE", mode)
     patch.setattr(environment, "JWT_SECRET", "synthetic-capacity-case")

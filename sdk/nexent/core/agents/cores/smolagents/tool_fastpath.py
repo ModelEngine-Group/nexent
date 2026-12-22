@@ -21,7 +21,6 @@ from nexent.core.agents.sandbox.execution_policy import (
 from nexent.core.agents.sandbox.execution_policy import (
     official_fastpath_tools as official_fastpath_tools,
 )
-from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 
 
 _INTERNAL_VARIABLES = frozenset({"__name__", "_operations_count", "_print_outputs"})
@@ -335,7 +334,7 @@ class DeferredToolExecutor:
         self._delegate_names = frozenset(delegates or {})
         self._allowed_tools.update(delegates or {})
         self.knowledge_search_names = frozenset(
-            name for name, tool in allowed_tools.items() if type(tool) is KnowledgeBaseSearchTool
+            name for name, tool in allowed_tools.items() if type(tool).__name__ == "KnowledgeBaseSearchTool"
         )
         self._require_bound_call = require_bound_call
         self._allow_python = allow_python

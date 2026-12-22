@@ -6,7 +6,7 @@ from collections import deque
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from sqlalchemy import func, select, text
 
-from infrastructure.nl2agent_configuration_fields import ConfigurationError, group_ids
+from tools.nl2agent.configuration_fields import ConfigurationError, group_ids
 from infrastructure.rdb.agent_record import AgentInfo, AgentRelation
 
 

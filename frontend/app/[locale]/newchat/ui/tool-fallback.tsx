@@ -246,6 +246,10 @@ function ToolFallbackSearchContent({
     searchType: item.searchType,
     sourceMetadata: item.sourceMetadata,
     sourceReference: item.sourceReference,
+    fileRef: item.fileRef,
+    imageRef: item.imageRef,
+    legacyImageRef: item.legacyImageRef,
+    sourceLocation: item.sourceLocation,
   }));
   const numberedSources = withCitationDisplayIndices(
     panelSources,

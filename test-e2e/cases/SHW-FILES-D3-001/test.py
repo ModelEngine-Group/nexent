@@ -14,10 +14,10 @@ from nexent.core.agents.sandbox_contracts import SandboxOwner
 from nexent.core.tools.upload_to_s3_tool import UploadToS3Tool
 from runtime.agentos.shell_files import plan_inputs, stage_inputs
 from runtime.agentos.shell_session import grant_for
-from runtime.sandbox_workspace import KubernetesWorkspace
+from runtime.sandbox.workspace import KubernetesWorkspace
 
-from infrastructure import agent_attachments
-from infrastructure.agentos_identity import ServicePrincipal
+from web.server import agent_attachments
+from agentos.identity import ServicePrincipal
 
 
 class Storage:

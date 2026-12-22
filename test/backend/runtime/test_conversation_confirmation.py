@@ -7,10 +7,10 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentRunReference, AgentStop
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import AgentRunReference, AgentStop
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from runtime.agentos import conversation_confirmation as confirmation
+from runtime.agentos.conversation import confirmation
 
 _REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
 _ACTOR = ServicePrincipal("owner", "tenant")

@@ -1,14 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Authoritative state checks behind the private Gateway lookup interface."""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-from gateway.identity.downstream import IdentityError
-from management.services.permission.identity.gateway_lookup import resolve_gateway_identity
+from permission.identity.downstream import IdentityError
+from management.services.identity.gateway_lookup import resolve_gateway_identity
 
 
 @pytest.fixture
@@ -18,11 +17,10 @@ def store(monkeypatch):
     key = {"user_id": "user-1", "token_id": 17, "delete_flag": "N"}
     get_account, get_membership, get_key = MagicMock(return_value=account), MagicMock(return_value=membership), MagicMock(return_value=key)
     cas = MagicMock(return_value=True)
-    for name, values in {
-        "account": {"get_account": get_account}, "user_tenant": {"get_user_tenant_by_user_id": get_membership},
-        "token": {"get_token_by_access_key": get_key}, "cas_session": {"is_cas_session_active": cas},
-    }.items():
-        monkeypatch.setitem(sys.modules, "management.db.identity." + name, SimpleNamespace(**values))
+    monkeypatch.setattr("infrastructure.rdb.account_lookup.get_account", get_account)
+    monkeypatch.setattr("infrastructure.rdb.membership.get_user_tenant_by_user_id", get_membership)
+    monkeypatch.setattr("infrastructure.rdb.session_access.get_token_by_access_key", get_key)
+    monkeypatch.setattr("infrastructure.rdb.session_access.is_cas_session_active", cas)
     return SimpleNamespace(account=account, membership=membership, key=key, cas=cas,
                            get_account=get_account, get_membership=get_membership, get_key=get_key)
 

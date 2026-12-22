@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import Boolean, Column, Integer, MetaData, String, Table, create_engine
 
 from infrastructure.rdb.mcp_execution_records import ToolInfo
-from management.db.configuration.resource_denylist import tool_catalog
+from infrastructure.rdb.denylist_editor import tool_catalog
 
 
 def test_global_catalog_deduplicates_name_source_and_service_but_tenant_keeps_ids():

@@ -9,10 +9,10 @@ from typing import Literal
 from contracts.constants import environment
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.agents.sandbox.config import SandboxLevel, SandboxScope, ShellPolicy
-from nexent.core.agents.sandbox.tool_policy import CommandAccess, ShellAccess
+from nexent.core.agents.sandbox.tool_policy import CommandAccess, ShellAccess, command_network_is_offline
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from infrastructure.agent_tool_config import (
+from nexent.core.agents.orchestration.builtin_tools import (
     AUTOMATION_PROPOSAL_TOOL,
     PLAN_TOOL_NAMES,
     SANDBOX_COMMAND_TOOL,
@@ -57,7 +57,7 @@ def bind_turn(agent, config, actor, run_id, workspace_path, grant, core, storage
     if (environment.NEXENT_SANDBOX_SHELL_POLICY != "restricted"
             or config is None or config.level not in {SandboxLevel.DOCKER, SandboxLevel.KUBERNETES}
             or config.workspace_mode != "bind" or config.failure_policy != "error"
-            or config.network_disabled is not True or config.shell_policy != ShellPolicy.RESTRICTED
+            or not command_network_is_offline(config) or config.shell_policy != ShellPolicy.RESTRICTED
             or config.container_workspace_root != "/mnt/nexent/workdir"
             or config.docker_image != environment.NEXENT_SANDBOX_DOCKER_IMAGE or uid <= 0 or gid <= 0
             or core not in {"jiuwen", "smolagents"}):

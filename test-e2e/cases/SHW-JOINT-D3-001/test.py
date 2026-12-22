@@ -89,8 +89,8 @@ def _jiuwen(info):
 
 
 def check_receipts(info, expected):
-    from infrastructure.agent_output.nexent_output import NexentOutputAdapter
-    from infrastructure.agent_output.stream import AssistantMessageProjection
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
+    from web.server.message_stream import AssistantMessageProjection
 
     adapter = NexentOutputAdapter()
     history = AssistantMessageProjection(persist_units=True)

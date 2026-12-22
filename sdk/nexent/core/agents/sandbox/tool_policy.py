@@ -9,6 +9,11 @@ from typing import Callable
 from nexent.core.agents.sandbox.config import ShellPolicy
 
 
+def command_network_is_offline(config):
+    # Restricted networking disables direct access but still supplies a proxy.
+    return config.network_disabled is True and getattr(config, "network_proxy", None) is None
+
+
 class ShellAccess(Enum):
     READ = "read"
     WRITE = "write"
@@ -35,7 +40,7 @@ class CommandAccess:
         return (info._sandbox_commands is self and info.run_role == "root"
                 and config.task_state is not None and config.task_state.root is info
                 and callable(config.task_verifier) and config.shell_policy == ShellPolicy.RESTRICTED
-                and config.failure_policy == "error" and config.network_disabled is True
+                and config.failure_policy == "error" and command_network_is_offline(config)
                 and len(tools) == 1 and tools[0].source == "builtin"
                 and tools[0].class_name == "RunSandboxCommandTool" and not tools[0].params and not tools[0].metadata
                 and self.verify(info) is True)

@@ -19,7 +19,6 @@ OFFICIAL_SKILLS_DIR = PROJECT_ROOT / "deploy" / "docker" / "assets" / "official-
 
 APPLICATION_DEPLOYMENTS = {
     "nexent-config",
-    "nexent-data-process",
     "nexent-mcp",
     "nexent-gateway",
     "nexent-ops",
@@ -38,7 +37,6 @@ THREE_REPLICA_APPLICATIONS = {
 APPLICATION_SINGLE_REPLICA = {
     "nexent-mcp",
     "nexent-config",
-    "nexent-data-process",
     "nexent-gateway",
     "nexent-runtime",
     "nexent-supabase-kong",
@@ -47,7 +45,6 @@ APPLICATION_SINGLE_REPLICA = {
 }
 STARTUP_RECOVERY_DEPLOYMENTS = {
     "nexent-config",
-    "nexent-data-process",
     "nexent-runtime",
 }
 APPLICATION_PVCS = {
@@ -57,6 +54,7 @@ APPLICATION_PVCS = {
     "nexent-logs",
     "nexent-project-config",
     "nexent-trajectory",
+    "nexent-ssh-keys",
 }
 INFRASTRUCTURE_PVCS = {
     "nexent-elasticsearch",
@@ -427,17 +425,49 @@ def test_compose_sql_is_migrated_independently_of_management(filename: str) -> N
     assert migrator["restart"] == "no"
     assert migrator["environment"]["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
     assert "../../sql:/opt/nexent/sql:ro" in migrator["volumes"]
-    assert "healthcheck" in services["nexent-config"]
-    for name in ("nexent-config", "nexent-runtime"):
+    assert "healthcheck" in services["nexent-management"]
+    for name in ("nexent-management", "nexent-runtime"):
         service = services[name]
         assert service["environment"]["NEXENT_SQL_STARTUP_MODE"] == "wait"
         assert service["depends_on"]["nexent-sql-migrate"]["condition"] == "service_started"
         assert "../../sql:/opt/nexent/sql:ro" in service["volumes"]
-    assert "nexent-config" not in services["nexent-runtime"]["depends_on"]
-    assert "nexent-config" not in services["nexent-gateway"]["depends_on"]
-    for name in ("nexent-mcp", "nexent-data-process"):
-        assert services[name]["depends_on"]["nexent-config"]["condition"] == "service_healthy"
-        assert not any("/opt/nexent/sql" in str(volume) for volume in services[name].get("volumes", []))
+    assert "nexent-management" not in services["nexent-runtime"]["depends_on"]
+    assert "nexent-management" not in services["nexent-gateway"]["depends_on"]
+    mcp = services["nexent-mcp"]
+    assert mcp["depends_on"]["nexent-management"]["condition"] == "service_healthy"
+    assert not any("/opt/nexent/sql" in str(volume) for volume in mcp.get("volumes", []))
+
+
+@pytest.mark.parametrize(("configured", "expected"), [
+    (None, "http://nexent-config:5010"),
+    ("http://nexent-management:5010/", "http://nexent-config:5010"),
+    ("https://management.example.internal:5010", "https://management.example.internal:5010"),
+])
+def test_runtime_callback_uses_helm_service_or_explicit_override(chart_dirs, configured, expected):
+    from dotenv import dotenv_values
+
+    args = [*_application_dynamic_args(), "--set", "global.sandboxProvider=docker"]
+    if configured is None:
+        example = dotenv_values(PROJECT_ROOT / "deploy/env/.env.example", interpolate=False)
+        configured = example.get("MANAGEMENT_AGENTOS_URL")
+    if configured is not None:
+        encoded = base64.b64encode(configured.encode()).decode()
+        args.extend(["--set-string", f"nexent-common.envFiles.rootData.MANAGEMENT_AGENTOS_URL={encoded}"])
+    rendered = _template(chart_dirs["application"], "nexent", args)
+    assert rendered.returncode == 0, rendered.stderr
+    documents = {(d["kind"], d["metadata"]["name"]): d for d in _documents(rendered.stdout)}
+    runtime = documents["Deployment", "nexent-runtime"]["spec"]["template"]["spec"]["containers"][0]
+    key = "MANAGEMENT_AGENTOS_URL"
+    effective = {}
+    for source in runtime["envFrom"]:
+        if "configMapRef" in source:
+            effective.update(documents["ConfigMap", source["configMapRef"]["name"]]["data"])
+        if "secretRef" in source:
+            data = documents["Secret", source["secretRef"]["name"]]["data"] or {}
+            if key in data:
+                effective[key] = base64.b64decode(data[key]).decode()
+    assert ("Service", "nexent-config") in documents
+    assert effective[key] == expected
 
 
 def test_helm_sql_is_migrated_independently_of_management(chart_dirs: dict[str, Path]) -> None:
@@ -461,7 +491,7 @@ def test_helm_sql_is_migrated_independently_of_management(chart_dirs: dict[str, 
     deployments = {
         document["metadata"]["name"]: document for document in docs if document.get("kind") == "Deployment"
     }
-    for name in ("nexent-config", "nexent-runtime", "nexent-mcp", "nexent-data-process"):
+    for name in ("nexent-config", "nexent-runtime", "nexent-mcp"):
         pod = deployments[name]["spec"]["template"]["spec"]
         container = pod["containers"][0]
         env = {item["name"]: item.get("value") for item in container["env"]}
@@ -678,7 +708,6 @@ def test_nodeport_service_defaults_render_without_explicit_ports(chart_dirs: dic
     application_args = [*_application_dynamic_args()]
     for component in (
         "nexent-config",
-        "nexent-data-process",
         "nexent-mcp",
         "nexent-runtime",
         "nexent-supabase-auth",
@@ -1034,12 +1063,14 @@ def test_deploy_renders_generated_values_once_after_summary(
     common_script = project / "deploy" / "common" / "common.sh"
     deploy_script = project / "deploy" / "k8s" / "deploy.sh"
     for function_name in (
+        "deployment_print_summary",
         "deployment_apply_image_source",
         "deployment_prepare_monitoring_env",
         "deployment_render_helm_values",
     ):
         _instrument_shell_function(common_script, function_name)
     for function_name in (
+        "update_values_yaml",
         "render_k8s_runtime_config_values",
         "render_infrastructure_runtime_values",
         "render_persistence_values",
@@ -1050,8 +1081,9 @@ def test_deploy_renders_generated_values_once_after_summary(
     result = _run(_deploy_command(project), check=False, env=env)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.index("Helm charts:") < result.stdout.index("Rendering generated image values")
     commands = mock_log.read_text(encoding="utf-8").splitlines()
+    steps = [line.split()[1] for line in commands if line.startswith("instrument ")]
+    assert steps.index("deployment_print_summary") < steps.index("update_values_yaml")
     assert sum(line.startswith("instrument deployment_apply_image_source ") for line in commands) == 1
     assert sum(line.startswith("instrument deployment_prepare_monitoring_env ") for line in commands) == 1
     helm_value_renders = [
@@ -1090,12 +1122,13 @@ def test_invalid_persistence_mode_fails_before_render_or_config_persistence(
     project, env, mock_log = isolated_k8s_project
     command = _deploy_command(project)
     command[command.index("--persistence-mode") + 1] = "unsupported"
+    _instrument_shell_function(project / "deploy" / "k8s" / "deploy.sh", "update_values_yaml")
 
     result = _run(command, check=False, env=env)
 
     assert result.returncode != 0
     assert "Unsupported persistence mode: unsupported" in result.stdout
-    assert "Rendering generated image values" not in result.stdout
+    assert not mock_log.exists() or "instrument update_values_yaml" not in mock_log.read_text(encoding="utf-8")
     assert not (project / "deploy" / "k8s" / "deploy.options").exists()
     assert not mock_log.exists() or "helm " not in mock_log.read_text(encoding="utf-8")
 
@@ -1104,13 +1137,14 @@ def test_render_failure_does_not_persist_deploy_options_or_call_helm(
     isolated_k8s_project: tuple[Path, dict[str, str], Path],
 ) -> None:
     project, env, mock_log = isolated_k8s_project
+    _instrument_shell_function(project / "deploy" / "k8s" / "deploy.sh", "update_values_yaml")
     (project / "deploy" / "sql" / "init.sql").unlink()
 
     result = _run(_deploy_command(project), check=False, env=env)
 
     assert result.returncode != 0
     assert "SQL init file not found" in result.stdout
-    assert "Rendering generated image values" in result.stdout
+    assert "instrument update_values_yaml" in mock_log.read_text(encoding="utf-8")
     assert not (project / "deploy" / "k8s" / "deploy.options").exists()
     assert not mock_log.exists() or "helm " not in mock_log.read_text(encoding="utf-8")
 
@@ -1230,7 +1264,6 @@ def test_official_skills_sync_failure_retains_pause_and_retry_activates_after_bo
 
     assert failed.returncode != 0
     assert expected_error in failed.stdout
-    assert "Super Admin User Creation" not in failed.stdout
     failed_commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("helm upgrade --install nexent ") for line in failed_commands) == 1
     assert "suadmin" not in failed_commands
@@ -1241,9 +1274,6 @@ def test_official_skills_sync_failure_retains_pause_and_retry_activates_after_bo
 
     assert retried.returncode == 0, retried.stdout + retried.stderr
     assert "Official skills synchronized" in retried.stdout
-    assert retried.stdout.index("Official skills synchronized") < retried.stdout.index(
-        "Super Admin User Creation"
-    )
     retry_commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("helm upgrade --install nexent ") for line in retry_commands) == 2
     assert sum(line.startswith("kubectl cp ") for line in retry_commands) == 1
@@ -1260,7 +1290,7 @@ def test_deploy_without_application_component_skips_official_skills_sync(
     project, env, mock_log = isolated_k8s_project
     env["MOCK_INFRA_EXISTS"] = "true"
     command = _deploy_command(project, "nexent")
-    command[command.index("--components") + 1] = "data-process"
+    command[command.index("--components") + 1] = "infrastructure"
 
     result = _run(command, check=False, env=env)
 

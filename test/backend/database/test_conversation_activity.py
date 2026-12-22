@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.dml import Insert, Update
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
+from contracts.conversation.messages import MessageSource, decode_activity_cursor, encode_activity_cursor
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb import conversation_message_write

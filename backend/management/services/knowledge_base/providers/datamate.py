@@ -8,9 +8,10 @@ This service layer uses the DataMate SDK client to interact with DataMate APIs.
 import logging
 from typing import Dict, List, Any, Optional
 
-from contracts.constants.constants import DATAMATE_URL
-from management.services.configuration.tenant.settings import tenant_config_manager
-from management.db.knowledge_base.repository import upsert_knowledge_record, get_knowledge_info_by_tenant_and_source, delete_knowledge_record
+from management.services.knowledge_base.providers.configuration import datamate_configuration_url
+from management.services.knowledge_base.providers.catalog import (
+    upsert_datamate_record, list_datamate_records, delete_datamate_record,
+)
 from nexent.vector_database.datamate_core import DataMateCore
 from nexent.core.concurrency import run_blocking
 from contracts.constants.environment import MODEL_ENGINE_ENABLED
@@ -57,9 +58,9 @@ async def _create_datamate_knowledge_records(knowledge_base_ids: List[str],
 
             created_record = await run_blocking(
                 "datamate-upsert-knowledge",
-                upsert_knowledge_record,
+                upsert_datamate_record,
                 record_data,
-                lane="control-io",
+                lane="data-process",
                 owner="config",
             )
 
@@ -87,8 +88,7 @@ def _get_datamate_core(tenant_id: str, datamate_url: Optional[str] = None) -> Da
     Returns:
         DataMateCore instance
     """
-    datamate_server_url = datamate_url if datamate_url else tenant_config_manager.get_app_config(
-        DATAMATE_URL, tenant_id=tenant_id)
+    datamate_server_url = datamate_url if datamate_url else datamate_configuration_url(tenant_id)
     if not datamate_server_url:
         raise ValueError(f"DataMate URL not configured for tenant {tenant_id}")
 
@@ -110,12 +110,13 @@ async def fetch_datamate_knowledge_base_file_list(knowledge_base_id: str, tenant
         Dictionary containing file list with status, files array, etc.
     """
     try:
-        core = _get_datamate_core(tenant_id)
+        core = await run_blocking('datamate-configure-client', _get_datamate_core, tenant_id,
+                                  lane='data-process', owner='management.knowledge_base')
         files = await run_blocking(
             "datamate-list-files",
             core.get_documents_detail,
             knowledge_base_id,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 
@@ -148,8 +149,9 @@ async def sync_datamate_knowledge_bases_and_create_records(
         Dictionary containing knowledge bases list and created records.
     """
     # Use provided datamate_url from request, fallback to tenant config
-    effective_datamate_url = datamate_url if datamate_url else tenant_config_manager.get_app_config(
-        DATAMATE_URL, tenant_id=tenant_id)
+    effective_datamate_url = datamate_url if datamate_url else await run_blocking(
+        'datamate-read-url', datamate_configuration_url, tenant_id,
+        lane='data-process', owner='management.knowledge_base')
 
     if not effective_datamate_url:
         logger.warning(
@@ -171,7 +173,7 @@ async def sync_datamate_knowledge_bases_and_create_records(
         knowledge_base_ids = await run_blocking(
             "datamate-list-indices",
             core.get_user_indices,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 
@@ -186,7 +188,7 @@ async def sync_datamate_knowledge_bases_and_create_records(
             "datamate-index-details",
             core.get_indices_detail,
             knowledge_base_ids,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 
@@ -221,10 +223,10 @@ async def sync_datamate_knowledge_bases_and_create_records(
         # Get all existing DataMate records for this tenant
         existing_records = await run_blocking(
             "datamate-existing-records",
-            get_knowledge_info_by_tenant_and_source,
+            list_datamate_records,
             tenant_id,
-            "datamate",
-            lane="control-io",
+            user_id,
+            lane="data-process",
             owner="config",
         )
 
@@ -241,9 +243,9 @@ async def sync_datamate_knowledge_bases_and_create_records(
             try:
                 delete_result = await run_blocking(
                     "datamate-delete-record",
-                    delete_knowledge_record,
-                    {"index_name": index_name, "user_id": user_id},
-                    lane="control-io",
+                    delete_datamate_record,
+                    {"index_name": index_name, "user_id": user_id, "tenant_id": tenant_id},
+                    lane="data-process",
                     owner="config",
                 )
                 if delete_result:
@@ -290,8 +292,9 @@ async def check_datamate_connection(
         return (False, "ModelEngine is disabled")
 
     # Use provided datamate_url from request, fallback to tenant config
-    effective_datamate_url = datamate_url if datamate_url else tenant_config_manager.get_app_config(
-        DATAMATE_URL, tenant_id=tenant_id)
+    effective_datamate_url = datamate_url if datamate_url else await run_blocking(
+        'datamate-read-url', datamate_configuration_url, tenant_id,
+        lane='data-process', owner='management.knowledge_base')
 
     if not effective_datamate_url:
         logger.warning(
@@ -308,7 +311,7 @@ async def check_datamate_connection(
         await run_blocking(
             "datamate-connection-check",
             core.get_user_indices,
-            lane="control-io",
+            lane="data-process",
             owner="config",
         )
 

@@ -13,6 +13,7 @@ import {
   useMemo,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 
 import {
@@ -30,6 +31,10 @@ import { KNOWLEDGE_BASE_ACTION_TYPES } from "@/const/knowledgeBase";
 import { ErrorCode } from "@/const/errorCode";
 import { getKnowledgeResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import {
+  KNOWLEDGE_DELETIONS_QUERY_KEY,
+  KnowledgeDeletionProgress,
+} from "@/components/knowledge-base/KnowledgeDeletionProgress";
 import log from "@/lib/logger";
 import { formatKnowledgeBaseDeleteError } from "@/lib/knowledgeBaseDeleteError";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
@@ -191,6 +196,7 @@ interface DataConfigProps {
 
 function DataConfig({ isActive }: DataConfigProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { message } = App.useApp();
   const { confirm } = useConfirmModal();
   const {
@@ -737,18 +743,25 @@ function DataConfig({ isActive }: DataConfigProps) {
       cancelText: t("common.cancel"),
       danger: true,
       onOk: async () => {
+        const key = `knowledge-delete-${id}`;
+        const pending = t("knowledgeBase.message.deletePending");
         try {
-          await deleteKnowledgeBase(id);
+          const deleted = await deleteKnowledgeBase(id, () => {
+            message.loading({ key, content: pending, duration: 0 });
+            void queryClient.invalidateQueries({ queryKey: KNOWLEDGE_DELETIONS_QUERY_KEY });
+          });
+          if (deleted !== true) {
+            message.info({ key, content: deleted === "blocked" ? t("knowledgeBase.deletion.blocked") : pending });
+            return;
+          }
 
           // Clear preloaded data, force fetch latest data from server
           localStorage.removeItem("preloaded_kb_data");
 
-          // Delay 1 second before refreshing knowledge base list to ensure backend processing is complete
-          setTimeout(async () => {
-            await fetchKnowledgeBases(false, false);
-            message.success(t("knowledgeBase.message.deleteSuccess"));
-          }, 1000);
+          message.success({ key, content: t("knowledgeBase.message.deleteSuccess") });
+          void fetchKnowledgeBases(false, false);
         } catch (error) {
+          message.destroy(key);
           message.error(
             formatKnowledgeBaseDeleteError(
               error,
@@ -963,10 +976,20 @@ function DataConfig({ isActive }: DataConfigProps) {
       danger: true,
       onOk: async () => {
         try {
-          await deleteDocument(kbId, docId, fileId);
-          message.success(t("document.message.deleteSuccess"));
+          const status = await deleteDocument(kbId, docId, fileId);
+          if (status === "pending") {
+            message.info(t("document.message.deletePending"));
+          } else {
+            message.success(t("document.message.deleteSuccess"));
+          }
         } catch (error) {
-          message.error(t("document.message.deleteError"));
+          message.error(
+            t(
+              isApiErrorCode(error, "KNOWLEDGE_DELETION_SOURCE_UNVERIFIED")
+                ? "document.message.deleteSourceUnverified"
+                : "document.message.deleteError"
+            )
+          );
         }
       },
     });
@@ -1281,6 +1304,7 @@ function DataConfig({ isActive }: DataConfigProps) {
         <div className="w-full h-full">
           {!kbState.activeKnowledgeBase ? (
             <>
+              <KnowledgeDeletionProgress onCompleted={() => void fetchKnowledgeBases(false, false)} />
               <KnowledgeBaseList
                 knowledgeBases={kbState.knowledgeBases}
                 activeKnowledgeBase={kbState.activeKnowledgeBase}

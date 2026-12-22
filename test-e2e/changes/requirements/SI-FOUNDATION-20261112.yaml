@@ -36,7 +36,6 @@ change:
     - test/sdk/storage/test_interface_contract.py
     - test/backend/infrastructure/test_storage_catalog.py
     - test/backend/infrastructure/test_redis_key_value.py
-    - test/backend/infrastructure/test_storage_async_access.py
     - test/sdk/storage/test_storage_client_factory.py
     - test/sdk/storage/test_minio.py
     - test/sdk/storage/test_minio_config.py

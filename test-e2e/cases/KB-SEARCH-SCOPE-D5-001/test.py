@@ -5,12 +5,12 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import KnowledgeSearchBinding, ToolBinding
-from infrastructure.agent_model_config import model_record_revision
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_search import knowledge_search_revision
+from agentos.protocol import KnowledgeSearchBinding, ToolBinding
+from tools.snapshot.model_bindings import model_record_revision
+from agentos.identity import ServicePrincipal
+from tools.knowledge.search import knowledge_search_revision
 from nexent.core.agents.resources.tools import ToolResources
-from runtime.agentos import prepared_knowledge
+from runtime.agentos.prepared import knowledge as prepared_knowledge
 
 
 CASE_ID = "KB-SEARCH-SCOPE-D5-001"

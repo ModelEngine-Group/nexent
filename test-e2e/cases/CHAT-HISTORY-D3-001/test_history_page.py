@@ -13,11 +13,11 @@ from sqlalchemy import text
 
 from shared.automation_run_fixture import run_store
 
-from contracts.conversation import encode_history_cursor
+from contracts.conversation.messages import encode_history_cursor
 from gateway.exposure.registry import default_registry
 from management.api.automation import agent_automation
-from management.api.conversation import conversation_management
-from management.db.automation.repository import update_run
+from management.api.conversation import management as conversation_management
+from infrastructure.rdb.automation_execution import update_run
 from management.db.models import ConversationMessage, ConversationRecord, ConversationSourceImage, ConversationSourceSearch
 
 pytestmark = [pytest.mark.case_id("CHAT-HISTORY-D3-001"), pytest.mark.stage("D3")]

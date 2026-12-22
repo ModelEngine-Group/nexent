@@ -19,8 +19,8 @@ from nexent.core.agents.sandbox.run_state import SandboxRunState
 from nexent.core.agents.sandbox.workspace import RunWorkspace
 from nexent.core.utils.observer import MessageObserver
 
-from infrastructure.sandbox_deployment import get_sandbox_minio_client
-from infrastructure.workspace_paths import create_run_workspace
+from runtime.execution.workspace_paths import create_run_workspace
+from runtime.sandbox.deployment import get_sandbox_minio_client
 
 
 def build_run_info(*, language="zh", **prepared_values) -> AgentRunInfo:
@@ -86,7 +86,7 @@ def materialize_run(*, agent_config, workspace_path, workspace_root, sandbox_con
     if (sandbox_config.level == SandboxLevel.DOCKER and sandbox_config.scope == SandboxScope.SYSTEM
             and os.name == "posix"
             and Path(workspace_root).resolve() == Path(environment.AGENT_WORKSPACE_ROOT)):
-        from runtime.sandbox_journal import DockerTaskReferences, SandboxRunJournal
+        from runtime.sandbox.journal import DockerTaskReferences, SandboxRunJournal
 
         control = Path(environment.NEXENT_SANDBOX_WORKSPACE_MOUNT) / ".sandbox-control"
         if not control.is_absolute() or control.resolve().is_relative_to(Path(workspace_root).resolve()):
@@ -98,7 +98,7 @@ def materialize_run(*, agent_config, workspace_path, workspace_root, sandbox_con
     state = SandboxRunState(info)
     sandbox_config = info.sandbox_config = replace(sandbox_config, task_state=state)
     if sandbox_config.level == SandboxLevel.DOCKER:
-        from runtime.sandbox_workspace import prepare_docker_task
+        from runtime.sandbox.workspace import prepare_docker_task
 
         prepare_docker_task(workspace.mapping.host_root, environment.NEXENT_SANDBOX_EXECUTION_GID)
 

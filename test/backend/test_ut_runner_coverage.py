@@ -166,7 +166,7 @@ def test_module_results_accept_relative_coverage_paths(miniature_project):
     with measured.collect():
         runpy.run_path(str(project / "backend" / "decision.py"))["choose"](True, False)
     measured.save()
-    expected = "backend/decision.py"
+    expected = str(Path("backend") / "decision.py")
     assert expected in measured.get_data().measured_files()
 
     output = project / "artifacts" / "ut-module-enabled"
@@ -213,7 +213,7 @@ def test_module_merge_preserves_branch_data_and_rejects_incomplete_results(minia
         run_all_test._write_module_results(output, test_dir, project, [result])
         portable = coverage.CoverageData(basename=str(output / "coverage.data"))
         portable.read()
-        assert "backend/decision.py" in portable.measured_files()
+        assert str(Path("backend") / "decision.py") in portable.measured_files()
 
     planned_modules = run_all_test._module_test_files(project)
     selected = {"enabled": planned_modules["enabled"]}

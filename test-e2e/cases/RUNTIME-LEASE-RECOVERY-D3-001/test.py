@@ -20,7 +20,7 @@ from infrastructure.rdb.agent_execution import (
 )
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.conversation_record import ConversationRecord
-from runtime import recovery
+from runtime.execution import recovery
 from shared.postgres import postgres_url
 
 pytestmark = [pytest.mark.case_id("RUNTIME-LEASE-RECOVERY-D3-001"), pytest.mark.stage("D3")]

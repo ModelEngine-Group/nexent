@@ -3,10 +3,10 @@
 """External Memory provider construction for Management."""
 
 from contracts.constants import environment as consts
-from infrastructure.memory.provider import MemoryExternalProviderService as SharedProviderService
-from management.db.memory import provider_config as memory_provider_config_db
+from plugins.memory.provider import MemoryExternalProviderService as SharedProviderService
+from infrastructure.rdb import memory_provider_config as memory_provider_config_db
 from management.services.memory.providers.configuration import MemoryProviderConfigService
-from management.services.memory.providers.plugins import PluginLoader
+from plugins.memory.loader import PluginLoader
 
 _provider_service: "MemoryExternalProviderService | None" = None
 

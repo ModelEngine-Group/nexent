@@ -5,12 +5,12 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, call
 
 import pytest
-from contracts.agentos import AgentRunReference
-from contracts.automation import CapabilityResolution
-from runtime.agentos import automation_proposals
+from agentos.protocol import AgentRunReference
+from contracts.agent.automation import CapabilityResolution
+from runtime.agentos.automation import proposals as automation_proposals
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext
+from agentos.identity import ServicePrincipal
+from tools.automation.proposal_tool import AutomationToolRuntimeContext
 
 
 @pytest.mark.asyncio

@@ -9,13 +9,13 @@ Runtime's AgentOS creator context builder.
 
 from __future__ import annotations
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.conversation import HistoryItem
-from contracts.agent import NL2AgentRunRequest
+from contracts.conversation.messages import HistoryItem
+from contracts.agent.requests import NL2AgentRunRequest
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.models.capacity_budget import ContextBudgetSnapshot
@@ -65,10 +65,10 @@ def _make_context_budget_snapshot(**overrides):
 @pytest.mark.case_id("AGT-AUTO-01804EF17A1DF51B")
 @pytest.mark.stage("D3")
 async def test_nl2agent_context_budget_resolution_and_fallback(monkeypatch):
-    from contracts.agentos import PreparedAgentCreatorRun
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.protocol import PreparedAgentCreatorRun
+    from agentos.identity import ServicePrincipal
     from nexent.core.agents.contracts.config import ModelConfig
-    from runtime.agentos import prepared_agent_creator as runtime
+    from runtime.agentos.prepared import agent_creator as runtime
 
     snapshot = _make_context_budget_snapshot()
     monkeypatch.setattr(runtime, "_materialize_model", lambda *_: ModelConfig(

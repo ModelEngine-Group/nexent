@@ -30,6 +30,12 @@ import { useMemo } from "react";
 import { getFileExtension } from "@/lib/officePreview";
 import { getSourceAttributes } from "@/lib/source";
 import {
+  getKnowledgeSourceAttributes,
+  knowledgeImageRequest,
+  knowledgeReferenceKey,
+  parseKnowledgePictures,
+} from "@/lib/knowledgeReference";
+import {
   ExportedMessageRepository,
   RuntimeAdapterProvider,
   useAui,
@@ -85,7 +91,7 @@ import {
   buildSearchThumbnailParts,
   buildToolCallPart,
   conversationSourcesRegistry,
-  extractAidpImageKeys,
+  extractSearchImageKeys,
   searchImagesRegistry,
   isReasoningChunkType,
   skillFileUploadsRegistry,
@@ -252,6 +258,7 @@ const toToolSearchItem = (value: unknown) => {
   const sourceFile =
     typeof item.source_file === "string" ? item.source_file : "";
   const imageMetadata = parseImageMetadata(item.text);
+  const knowledgeAttributes = getKnowledgeSourceAttributes(item);
   const resolvedUrl = imageMetadata?.image_url || url;
   const title =
     (typeof item.title === "string" && item.title) ||
@@ -272,11 +279,12 @@ const toToolSearchItem = (value: unknown) => {
     ? {
         url: resolvedUrl,
         title,
-        text: imageMetadata
-          ? undefined
-          : typeof item.text === "string"
-            ? item.text
-            : undefined,
+        text:
+          imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+            ? undefined
+            : typeof item.text === "string"
+              ? item.text
+              : undefined,
         sourceType:
           typeof item.source_type === "string" ? item.source_type : undefined,
         filename: filename || undefined,
@@ -291,9 +299,12 @@ const toToolSearchItem = (value: unknown) => {
           typeof item.object_name === "string" ? item.object_name : undefined,
         citeIndex,
         toolSign,
-        isImage: Boolean(imageMetadata),
+        isImage: Boolean(
+          imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+        ),
         retrievalHighlightTerms: getRetrievalHighlightTerms(item.score_details),
         ...getSourceAttributes(item.search_type, item.score_details),
+        ...knowledgeAttributes,
       }
     : null;
 };
@@ -592,7 +603,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       const runHasFinalAnswer = messageParts.some(
         (part) => part.type === "final_answer"
       );
-      const persistedAnswerImageKeys = extractAidpImageKeys(
+      const persistedAnswerImageKeys = extractSearchImageKeys(
         messageParts.flatMap((part) =>
           (part.type === "final_answer" || part.type === "text") &&
           typeof part.content === "string"
@@ -739,7 +750,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         };
 
         const answerImageKeys = persistedAnswerImageKeys;
-        const persistedSources = Array.isArray(msg.search)
+        const persistedSources: unknown[] = Array.isArray(msg.search)
           ? msg.search.filter(
               (searchItem) =>
                 typeof searchItem === "object" && searchItem !== null
@@ -970,6 +981,47 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           }
 
           if (part.type === "picture_web") {
+            try {
+              for (const picture of parseKnowledgePictures(
+                JSON.parse(part.content)
+              )) {
+                const imageKey = `${picture.toolSign}${picture.citeIndex}`;
+                if (restoredImageKeys.has(imageKey)) continue;
+                const metadata = persistedSources
+                  .map(toToolSearchItem)
+                  .find(
+                    (source) =>
+                      source &&
+                      knowledgeReferenceKey(source) ===
+                        knowledgeReferenceKey(picture) &&
+                      source.citeIndex === picture.citeIndex &&
+                      source.toolSign === picture.toolSign
+                  );
+                const imagePart = {
+                  ...metadata,
+                  ...picture,
+                  type: "source",
+                  sourceType: "file",
+                  url: "",
+                  title: metadata?.title || "",
+                  text: undefined,
+                  isImage: true,
+                  imageKey,
+                };
+                restoredImageKeys.add(imageKey);
+                restoredImages.push(imagePart);
+                attachSearchContentToTool(
+                  content,
+                  imagePart,
+                  part.tool_call_id
+                );
+              }
+            } catch (error) {
+              log.warn(
+                "[history-adapter] Failed to parse knowledge picture references",
+                error
+              );
+            }
             for (const imageUrl of parseSearchImageUrls(part.content)) {
               for (const imagePart of appendHistoricalImage(imageUrl)) {
                 attachSearchContentToTool(

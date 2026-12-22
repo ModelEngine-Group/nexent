@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from contracts.errors.exceptions import ForbiddenError, WorkbenchError
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import legacy_resume
+from agentos.identity import ServicePrincipal
+from runtime.agentos.conversation import legacy_replay as legacy_resume
 
 
 ACTOR = ServicePrincipal("user-a", "tenant-a")

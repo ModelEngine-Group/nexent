@@ -27,6 +27,7 @@ journey("SHW-DETAIL-D4-001", async ({ page, contract }) => {
   ];
   let runs = 0;
   await prepareWorkbench(page, 1, { histories: [row] });
+  await page.route("**/api/tool/list?schema_version=2", route => route.fulfill({ json: [] }));
   await page.route("**/api/conversation/agent_groups**", route => route.fulfill({
     json: { code: 0, data: { items: [], pinned_items: [], included_items: [], next_cursor: null } },
   }));
