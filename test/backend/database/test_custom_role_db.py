@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from contracts.errors.exceptions import NotFoundException
 from management.db.identity import custom_role as dao
 from management.services.identity import custom_roles as service
-from permissions import store
+from permission.authorization import store
 
 
 @pytest.fixture
@@ -92,10 +92,13 @@ def test_member_page_preserves_tenant_and_role_labels(mocker):
     names.all.return_value = [("USER", "User"), ("R1", "Editor")]
     groups = mocker.Mock()
     groups.all.return_value = [("u", 2), ("u", 7)]
-    db.execute.side_effect = [count, page, names, groups]
+    display = mocker.Mock()
+    display.all.return_value = [("u", "Alice")]
+    db.execute.side_effect = [count, page, names, groups, display]
     data = service.list_role_members("ADMIN", "R1", "t", "t", 2, 3, "a@", [2, 5])
     assert data == {"total": 5, "users": [
-        {"user_id": "u", "tenant_id": "t", "email": "a@example.org", "roles": ["USER", "R1"],
+        {"user_id": "u", "tenant_id": "t", "email": "a@example.org", "display_name": "Alice",
+         "roles": ["USER", "R1"],
          "group_ids": [2, 7], "role_names": {"USER": "User", "R1": "Editor"}},
     ]}
     params = db.execute.call_args_list[1].args[0].compile().params.values()
@@ -104,6 +107,8 @@ def test_member_page_preserves_tenant_and_role_labels(mocker):
         assert [2, 5] in call.args[0].compile().params.values()
     membership_params = db.execute.call_args_list[3].args[0].compile().params.values()
     assert "t" in membership_params and ["u"] in membership_params and [2, 5] not in membership_params
+    display_params = db.execute.call_args_list[4].args[0].compile().params.values()
+    assert "t" in display_params and ["u"] in display_params
 
     page.scalars.return_value.all.return_value = []
     count.scalar_one.return_value = 0

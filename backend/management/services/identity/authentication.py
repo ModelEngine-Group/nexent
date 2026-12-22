@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from contracts.constants.constants import (
     ADMIN_INVITE_CODE_TYPE,
+    ASSET_OWNER_ROLE,
     ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL,
     INVITATION_REGISTRATION_DISABLED_DETAIL,
 )

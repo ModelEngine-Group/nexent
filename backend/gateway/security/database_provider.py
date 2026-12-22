@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Gateway identity policy over an infrastructure database snapshot."""
 
+import re
+
 from permission.identity.protocol import IdentityError
 from permission.identity.token_codec import is_local_session_id
 from gateway.security.management_client import IdentityUnavailable

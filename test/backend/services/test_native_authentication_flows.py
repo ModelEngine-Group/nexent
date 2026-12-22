@@ -91,6 +91,7 @@ async def test_current_user_info_exposes_an_available_display_name(mocker, displ
         "tenant_id": "tenant", "user_role": "USER", "user_email": "user@example.com", "display_name": display_name,
     })
     mocker.patch.object(auth, "query_group_ids_by_user", return_value=[])
+    mocker.patch.object(auth, "role_names_for", return_value={})
     session = MagicMock()
     session.scalar.return_value = False
     session.query.return_value.filter.return_value.all.return_value = []

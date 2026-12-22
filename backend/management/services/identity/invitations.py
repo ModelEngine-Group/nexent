@@ -28,6 +28,7 @@ from contracts.errors.exceptions import (
     ValidationError,
 )
 from contracts.access.roles import (
+    CUSTOM_ROLE_PATTERN,
     has_any_role,
     invitation_roles,
     normalize_roles,

@@ -27,7 +27,7 @@ patch('nexent.storage.minio_config.MinIOStorageConfig.validate',
 patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 
-from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError
+from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError
 from management.utils.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,

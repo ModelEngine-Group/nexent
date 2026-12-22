@@ -6,7 +6,7 @@ import pytest
 from contracts.errors.exceptions import ForbiddenError, UnauthorizedError
 from management.services.repository.agent import publishing
 from management.services.repository.mcp import service as mcp_service
-from management.services.skill import skill_repository
+from management.services.skill import repository as skill_repository
 
 
 def _permissions(*points):
