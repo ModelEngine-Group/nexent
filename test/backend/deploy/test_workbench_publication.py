@@ -71,6 +71,7 @@ COMPOSE_DIR=/deployment/compose
 COMPOSE_FILE_SUFFIX=.yml
 prepare_core_service_deployment() { return 0; }
 stop_legacy_workbench_writers() { return 0; }
+retire_data_process_service() { return 0; }
 retire_renamed_management_service() { echo RETIRE; }
 publish_shared_workbench() { echo PUBLISH; return ''' + str(1 if failure else 0) + r'''; }
 container_command() { echo START_CORE; }
@@ -198,7 +199,7 @@ printf 'AFTER_EXCLUDE=%s\n' "$MSYS2_ARG_CONV_EXCL"
     assert f"AFTER_EXCLUDE={existing_exclusion}\n" in result.stdout
 
 
-@pytest.mark.parametrize("failed_stage", ["", "prepare", "stop", "publish"])
+@pytest.mark.parametrize("failed_stage", ["", "prepare", "stop", "cleanup", "publish"])
 def test_docker_upgrade_stops_old_writers_before_migrating(failed_stage):
     result = run_shell(shell_function("docker", "deploy_core_services") + r'''
 DEPLOYMENT_SELECTED_DOCKER_SERVICES="nexent-management nexent-runtime"
@@ -209,15 +210,16 @@ COMPOSE_FILE_SUFFIX=.yml
 failed_stage="''' + failed_stage + r'''"
 prepare_core_service_deployment() { echo EVENT:PREPARE; [ "$failed_stage" != prepare ]; }
 stop_legacy_workbench_writers() { echo EVENT:GUARD; [ "$failed_stage" != stop ]; }
+retire_data_process_service() { echo EVENT:CLEANUP; [ "$failed_stage" != cleanup ]; }
 publish_shared_workbench() { echo EVENT:PUBLISH; [ "$failed_stage" != publish ]; }
 retire_renamed_management_service() { echo EVENT:RETIRE; }
 container_command() { echo EVENT:START; }
 deploy_core_services
 ''')
     events = [line for line in result.stdout.splitlines() if line.startswith("EVENT:")]
-    expected = ["EVENT:PREPARE", "EVENT:GUARD", "EVENT:PUBLISH", "EVENT:RETIRE", "EVENT:START"]
+    expected = ["EVENT:PREPARE", "EVENT:GUARD", "EVENT:CLEANUP", "EVENT:PUBLISH", "EVENT:RETIRE", "EVENT:START"]
     if failed_stage:
-        expected = expected[:{"prepare": 1, "stop": 2, "publish": 3}[failed_stage]]
+        expected = expected[:{"prepare": 1, "stop": 2, "cleanup": 3, "publish": 4}[failed_stage]]
     assert events == expected
     assert result.returncode == (1 if failed_stage else 0), result.stderr
 
@@ -280,6 +282,25 @@ stop_legacy_workbench_writers
     assert [line for line in result.stdout.splitlines() if line.startswith("STOP:")] == (
         ["STOP:stop --time 60 legacy-a legacy-b"] if stopped else []
     )
+
+
+@pytest.mark.parametrize("stage", ["success", "absent", "ps", "stop", "rm"])
+def test_data_process_retirement_is_project_scoped_and_fails_closed(stage):
+    result = run_shell(shell_function("docker", "retire_data_process_service") + r'''
+stage="''' + stage + r'''"
+docker() {
+  echo "$*" >&2
+  [ "$stage" != "$1" ] || return 1
+  if [ "$1" = ps ] && [ "$stage" != absent ]; then printf 'abc\ndef\n'; fi
+}
+retire_data_process_service
+''')
+    commands = [
+        "ps -aq --filter label=com.docker.compose.project=nexent --filter label=com.docker.compose.service=nexent-data-process",
+        "stop --time 30 abc", "rm abc", "stop --time 30 def", "rm def",
+    ]
+    assert result.stderr.splitlines() == commands[:{"absent": 1, "ps": 1, "stop": 2, "rm": 3, "success": 5}[stage]]
+    assert result.returncode == (0 if stage in ("success", "absent") else 1)
 
 
 def test_service_rename_removes_only_old_project_containers_without_volumes():

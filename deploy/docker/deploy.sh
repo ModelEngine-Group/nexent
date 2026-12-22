@@ -1192,6 +1192,19 @@ stop_legacy_workbench_writers() {
   fi
 }
 
+retire_data_process_service() {
+  # Compose up leaves orphaned workers running against shared storage.
+  local matches container
+  matches="$(docker ps -aq \
+    --filter "label=com.docker.compose.project=nexent" \
+    --filter "label=com.docker.compose.service=nexent-data-process")" || return 1
+  while IFS= read -r container; do
+    [ -n "$container" ] || continue
+    docker stop --time 30 "$container" >/dev/null || return 1
+    docker rm "$container" >/dev/null || return 1
+  done <<< "$matches"
+}
+
 retire_renamed_management_service() {
   # A container from the old Compose service can already own the new name.
   local matches container
@@ -1250,6 +1263,9 @@ deploy_core_services() {
   prepare_core_service_deployment "${core_services[@]}" || return 1
   case " ${core_services[*]} " in
     *" nexent-management "*) stop_legacy_workbench_writers || return 1 ;;
+  esac
+  case " $DEPLOYMENT_SELECTED_DOCKER_SERVICES " in
+    *" nexent-management "*|*" nexent-runtime "*) retire_data_process_service || return 1 ;;
   esac
   publish_shared_workbench || return 1
   case " ${core_services[*]} " in

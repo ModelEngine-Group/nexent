@@ -9,6 +9,7 @@ from threading import Lock
 
 from httpx import ConnectError
 from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import ReadTimeout
 
 from agentos.protocol import EmbeddingInvocation
 from agentos.knowledge.protocol import (
@@ -46,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 
 class KnowledgeEmbeddingConnectionError(Exception):
-    """The embedding invocation could not reach its provider."""
+    """The embedding invocation failed to connect or timed out reading the response."""
 
 
 @dataclass(frozen=True)
@@ -212,7 +213,7 @@ class KnowledgeIngestor:
                 )
                 try:
                     result = await self._model(self.models.invoke, invocation, actor, context=context)
-                except (RequestsConnectionError, ConnectError) as error:
+                except (RequestsConnectionError, ReadTimeout, ConnectError) as error:
                     raise KnowledgeEmbeddingConnectionError() from error
                 if normalize_model_revision(result.revision) != normalize_model_revision(expected.revision):
                     raise Conflict()

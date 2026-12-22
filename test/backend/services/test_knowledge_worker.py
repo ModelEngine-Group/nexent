@@ -47,6 +47,7 @@ from nexent.storage.models import (
     WriteReceipt,
 )
 from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import ReadTimeout
 from runtime.knowledge_base.ingestion import dispatch
 from runtime.knowledge_base.jobs import KnowledgeJobs
 from runtime.knowledge_base.ingestion.worker import KnowledgeUploadWorker
@@ -265,8 +266,10 @@ async def test_unknown_upsert_never_publishes_or_marks_writer_ended(setup):
     assert row["processed_chunks"] == 0 and row["total_chunks"] == 1
 
 
-@pytest.mark.parametrize("invalid_dimensions", [False, True])
-async def test_embedding_failure_does_not_stop_next_upload(setup, monkeypatch, caplog, invalid_dimensions):
+@pytest.mark.parametrize(
+    "transport_error", [RequestsConnectionError, ReadTimeout, None], ids=["connection", "read_timeout", "dimensions"]
+)
+async def test_embedding_failure_does_not_stop_next_upload(setup, monkeypatch, caplog, transport_error):
     s = setup
     later = s.request.model_copy(update={"file_id": "b" * 32, "idempotency_key": "later"})
     later_state = await s.db(s.policy.submit, later, context=s.context)
@@ -274,8 +277,9 @@ async def test_embedding_failure_does_not_stop_next_upload(setup, monkeypatch, c
         update={"file_id": request.file_id}
     )
     valid = s.models.invoke.return_value
-    invalid = SimpleNamespace(revision=valid.revision, output=[[1.0]]) if invalid_dimensions else RequestsConnectionError(
-        "private provider URL"
+    invalid = (
+        transport_error("private provider URL")
+        if transport_error else SimpleNamespace(revision=valid.revision, output=[[1.0]])
     )
     s.models.invoke.side_effect = [invalid, valid]
     rows = tuple(
@@ -296,7 +300,7 @@ async def test_embedding_failure_does_not_stop_next_upload(setup, monkeypatch, c
     assert not failed["reconcile_required"] and not failed["processed_chunks"]
     assert completed["status"] == "completed"
     assert s.models.invoke.await_count == 2 and s.vectors.upsert.call_count == 1
-    if not invalid_dimensions:
+    if transport_error:
         assert "knowledge_embedding_connection_failed" in caplog.text
         assert s.state.job_id in caplog.text and "model_id=2" in caplog.text
     assert "private provider URL" not in caplog.text
