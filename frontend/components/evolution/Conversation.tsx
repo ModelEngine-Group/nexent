@@ -58,9 +58,8 @@ import {
   inProgress,
 } from "@/hooks/evolution/useEvolution";
 import { TraceImport } from "./TraceImport";
-import { TaskButtons, TaskBadge } from "./TaskView";
+import { TaskButtons, TaskBadge, TaskView } from "./TaskView";
 import { ReleaseInfo } from "./Evidence";
-import { Artifacts } from "./Artifacts";
 
 interface CurrentConversation {
   id?: number;
@@ -661,14 +660,19 @@ export function Feedback({
                 <ReleaseInfo release={t.release} source={t.source_summary} />
                 <Space wrap>
                   {!previousCandidate && <TaskButtons task={t} />}
-                  {!!t.display_candidate_id && (
+                  {access.center && !t.source_summary?.workbench_version ? (
+                    <Link
+                      href={"/evolution/" + t.task_id}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {e(t.display_candidate_id ? "suggestionReady" : "see")}
+                    </Link>
+                  ) : t.display_candidate_id ? (
                     <Button onClick={() => showArtifact(t.task_id)}>
                       {e("suggestionReady")}
                     </Button>
-                  )}
-                  {access.center && (
-                    <Link href={"/evolution/" + t.task_id}>{e("see")}</Link>
-                  )}
+                  ) : null}
                 </Space>
               </Flex>
             </Card>
@@ -676,7 +680,14 @@ export function Feedback({
         </Flex>
       )}
       {artifact && (
-        <Artifacts id={artifact} onClose={() => showArtifact(undefined)} />
+        <Modal
+          open
+          width={1040}
+          footer={null}
+          onCancel={() => showArtifact(undefined)}
+        >
+          <TaskView id={artifact} />
+        </Modal>
       )}
       {review && source && (
         <TraceImport sources={[source]} onClose={() => showReview(false)} />

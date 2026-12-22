@@ -231,7 +231,7 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
     online = session.get(model, {kind + "_instance_id": bid, "version_no": live}) if live else None
     online_pin = getattr(online, field) if online and online.agent_id == agent and online.tenant_id == tenant else None
     revision = fingerprint([row, live, online_pin, [(v.id, v.shared, v.disabled) for v in visible]])
-    summary = dict(kind=kind, binding_id=bid, name=source.get("origin_name") or source["name"],
+    summary = dict(kind=kind, resource_id=rid, binding_id=bid, name=source.get("origin_name") or source["name"],
                    draft_id=row[field], live_id=online_pin, revision=revision, versions=[
                        dict(id=v.id, number=v.version_no, parent=numbers.get(v.parent_id),
                             references=references.get(v.id, 0) if manager and v.agent_id == agent else None,

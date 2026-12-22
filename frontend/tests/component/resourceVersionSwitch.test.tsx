@@ -122,6 +122,78 @@ it("shows one current version and keeps management actions collapsed", async () 
   expect(screen.getByRole("button", { name: "disable" })).toBeTruthy();
 });
 
+it.each(["skill", "tool"] as const)(
+  "opens only the bound %s even for duplicate names, previews the draft then compares a chosen version",
+  async (kind) => {
+    const binding = {
+      kind,
+      name: "shared-name",
+      binding_id: 17,
+      resource_id: 20,
+      draft_id: 7,
+      live_id: 7,
+      revision: "current",
+      versions: [
+        { id: 7, number: 3, created: "2026-12-22" },
+        { id: 9, number: 2, created: "2026-12-21" },
+      ],
+    };
+    vi.mocked(resourceRequest)
+      .mockReset()
+      .mockResolvedValueOnce({
+        items: [
+          binding,
+          { ...binding, resource_id: 21, binding_id: 18 },
+          {
+            ...binding,
+            kind: kind === "skill" ? "tool" : "skill",
+            binding_id: 19,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        before: { description: "draft rule" },
+        after: { description: "draft rule" },
+        overrides: {},
+        token: "same",
+      })
+      .mockResolvedValueOnce({
+        before: { description: "draft rule" },
+        after: { description: "earlier rule" },
+        overrides: {},
+        token: "swap",
+      });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ResourceVersions
+          agent={49}
+          kind={kind}
+          resourceId={20}
+          name="shared-name"
+        />
+      </QueryClientProvider>
+    );
+    expect(resourceRequest).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: kind + " · shared-name" })
+    );
+    expect(await screen.findByText("draft rule")).toBeVisible();
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    expect(screen.queryByText("apply")).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(await screen.findByText(/v2 · external/));
+    expect(await screen.findByText("earlier rule")).toBeVisible();
+    expect(screen.getByText("draft rule")).toBeVisible();
+    expect(resourceRequest).toHaveBeenLastCalledWith(49, {
+      action: "preview",
+      binding,
+      version: binding.versions[1],
+    });
+    expect(screen.getByRole("button", { name: "apply" })).toBeEnabled();
+    expect(resourceRequest).toHaveBeenCalledTimes(3);
+  }
+);
+
 it("compares pinned versions even when resource counts and presets are unchanged", () => {
   const tool: ToolInstance = {
     agent_id: 46,

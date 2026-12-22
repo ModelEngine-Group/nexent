@@ -12,6 +12,24 @@ from management.db.agent.version import draft_matches
 from management.services.evolution import publication as release
 
 
+@pytest.mark.parametrize("kind", ["skill", "tool"])
+def test_resource_listing_keeps_catalog_identity_separate_from_binding(monkeypatch, kind):
+    from management.services.agent import resource_versions as resources
+
+    model, _, pin = resources.KINDS[kind]
+    binding = model(**{kind + "_id": 37, kind + "_instance_id": 16, pin: 20})
+    session = Mock()
+    session.scalars.side_effect = [Mock(all=Mock(return_value=[])), []]
+    monkeypatch.setattr(resources, "definition", lambda *_: {"name": "same-name"})
+    monkeypatch.setattr(resources, "has_any_role", lambda *_: False)
+    monkeypatch.setattr(resources, "can_view_skill", lambda **_: True)
+    monkeypatch.setattr(resources, "_can_manage_skill_access", lambda *_: False)
+    monkeypatch.setattr(resources, "_can_edit_skill", lambda *_: False)
+    row = resources._review(session, 49, "tenant", "user", kind, binding, None, None, None, set())
+    assert (row["kind"], row["resource_id"], row["binding_id"], row["draft_id"]) == (kind, 37, 16, 20)
+    session.add.assert_not_called()
+
+
 def test_draft_matches_the_entire_current_version_ignoring_only_audit_and_order():
     draft = (dict(prompt="one", current_version_no=8, version_no=0),
              [dict(tool_instance_id=7, description_override=None), dict(tool_instance_id=9)],

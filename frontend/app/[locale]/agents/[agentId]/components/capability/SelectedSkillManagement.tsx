@@ -2,6 +2,7 @@
 
 "use client";
 
+import { ResourceVersions } from "@/components/evolution/ResourceVersions";
 import { SELECTED_RESOURCE_HOVER } from "@/const/selectedResourceStyles";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -262,6 +263,14 @@ export default function SelectedSkillManagement({
                       </span>
                     ))}
                   </div>
+                  {currentAgentId && !isReadOnly && (
+                    <ResourceVersions
+                        agent={currentAgentId}
+                        kind="skill"
+                        resourceId={Number(skill.skill_id)}
+                        name={skill.name}
+                      />
+                  )}
                   <Tooltip title={detailActionLabel}>
                     <Button
                       type="text"

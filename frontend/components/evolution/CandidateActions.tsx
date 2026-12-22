@@ -58,7 +58,7 @@ import {
 } from "./Inputs";
 import { TraceTaskEditor } from "./TraceImport";
 import { TracePicker, sourceName } from "./TracePicker";
-import { Diff, Verification } from "./Evidence";
+import { passRate } from "./Evidence";
 
 const SkillDraftPanel = lazy(
   () => import("@/components/skill/SkillDraftPanel")
@@ -594,8 +594,10 @@ export function CandidateActions({
   const e = useEvolutionText();
   const { message } = App.useApp();
   const [action, setAction] = useState<
-    "approve" | "reject" | "publish" | "revisions" | "validate"
-  >();
+    "approve" | "reject" | "publish" | "revisions" | "validate" | undefined
+  >(() =>
+    resumeSet && c.actions?.includes("validate") ? "validate" : undefined
+  );
   const [value, setValue] = useState(c.delta.after);
   const [note, setNote] = useState("");
   const target = releaseTarget(task, c);
@@ -629,6 +631,11 @@ export function CandidateActions({
   const publishLabel = e(
     target?.kind === "workbench_mount" ? "mount" : "publish"
   );
+  const result =
+    c.validation?.from_baseline ??
+    c.validation?.full ??
+    c.validation?.joint ??
+    c.validation;
   const discard = c.operation === "manual" && c.status === "DRAFT";
   const titles = {
     approve: e("confirmApprove"),
@@ -677,7 +684,7 @@ export function CandidateActions({
             disabled={busy}
             onClick={() => setAction("approve")}
           >
-            {e("approve")} {label}
+            {e("approve")}
           </Button>
         )}
       {canPublish(c, task.approved_candidate_id) && (
@@ -693,7 +700,9 @@ export function CandidateActions({
         <Modal
           open
           centered
-          width={action === "validate" ? 640 : 860}
+          width={
+            action === "revisions" ? 860 : action === "validate" ? 640 : 520
+          }
           title={titles[action] + " · " + label}
           styles={{ body: { maxHeight: "68vh", overflowY: "auto" } }}
           onCancel={cancel}
@@ -791,8 +800,20 @@ export function CandidateActions({
                         " · " +
                         target.expected_version}
                   </strong>
-                  <Verification validation={c.validation} reason={c.reason} />
-                  <Diff changes={c.cumulative_diff} left="B0" right={label} />
+                  <span>
+                    {e("changes")} ·{" "}
+                    {Array.from(
+                      new Set(c.cumulative_diff.map((d) => e(d.component)))
+                    ).join(" / ")}{" "}
+                    ({c.cumulative_diff.length})
+                  </span>
+                  {result?.total ? (
+                    <span>
+                      {e("passRate")} · {passRate(result)} (
+                      {result.after_passed ?? result.passed ?? "—"}/
+                      {result.total})
+                    </span>
+                  ) : null}
                 </>
               )}
               {action !== "publish" && (

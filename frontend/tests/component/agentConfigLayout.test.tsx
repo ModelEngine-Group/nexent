@@ -239,14 +239,14 @@ describe("configuration resource grouping and preserved workflow gates", () => {
     vi.mocked(window.HTMLElement.prototype.scrollIntoView).mockClear();
   });
 
-  it("keeps a single version entry per editable section", () => {
+  it("keeps global version actions out of editable section headers", () => {
     render(agentConfigTree(3));
     for (const [section, label] of [
       ["skills", "skill"],
       ["tools", "tool"],
     ]) {
       const card = within(screen.getByTestId("agent-config-card-" + section));
-      expect(card.getByRole("button", { name: label })).toBeVisible();
+      expect(card.queryByRole("button", { name: label })).toBeNull();
       expect(card.queryByText(/versionContent|liveContent/)).toBeNull();
     }
   });

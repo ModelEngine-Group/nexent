@@ -19,6 +19,7 @@ export interface Release {
 
 export interface ResourceBinding {
   kind: ResourceKind;
+  resource_id: number;
   binding_id: number;
   draft_id: number | null;
   live_id: number | null;

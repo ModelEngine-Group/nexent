@@ -21,7 +21,6 @@ import { TraceActions } from "@/app/observability/components/ReplySelection";
 import { ScopePicker, StartTask } from "@/components/evolution/StartTask";
 import { WorkbenchRefresh } from "@/hooks/evolution/useEvolution";
 import { Verification } from "@/components/evolution/Evidence";
-import { Artifacts } from "@/components/evolution/Artifacts";
 import { TaskBadge, TaskView } from "@/components/evolution/TaskView";
 import {
   Feedback,
@@ -260,7 +259,7 @@ it.each([
   [9, "frozenPartial 4 9"],
   [null, "frozenCount 4"],
 ] as const)(
-  "keeps frozen coverage %s in the drawer and warns only for uncovered cases on the task",
+  "keeps frozen coverage %s in the timeline and warns only for uncovered cases on the task",
   async (total, label) => {
     api.task.mockResolvedValue({
       ...task,
@@ -272,8 +271,9 @@ it.each([
     });
     mount(<TaskView id={5} />);
     await screen.findByText("test");
-    expect(screen.queryByRole("group", { name: "rangeLabel" })).toBeNull();
-    if (total === 9) expect(screen.getByText("frozenOutside 5")).toBeVisible();
+    expect(screen.getByText(/history \(/).closest("details")?.open).toBe(false);
+    if (total === 9)
+      expect(screen.getAllByText("frozenOutside 5")[0]).toBeVisible();
     else expect(screen.queryByText(/frozenOutside/)).toBeNull();
     const check = (container: HTMLElement) => {
       const scope = within(container);
@@ -282,12 +282,8 @@ it.each([
       if (total === 9) expect(scope.getByText("frozenOutside 5")).toBeVisible();
       else expect(scope.queryByText(/frozenOutside/)).toBeNull();
     };
-    fireEvent.click(button("artifacts"));
-    check(
-      await within(await screen.findByRole("dialog")).findByRole("group", {
-        name: "rangeLabel",
-      })
-    );
+    fireEvent.click(screen.getByText(/history \(/));
+    check(screen.getByRole("group", { name: "rangeLabel" }));
   }
 );
 
@@ -310,7 +306,7 @@ const validation = {
   full,
   reason: success,
 };
-it("renders distinct stages once in the drawer and approval dialog, with no warning on success", async () => {
+it("shows validation once and confirms the target without repeating the report", async () => {
   api.canAccessRoute.mockReturnValue(true);
   api.candidate.mockResolvedValue({
     candidate_id: 14,
@@ -324,9 +320,10 @@ it("renders distinct stages once in the drawer and approval dialog, with no warn
     reason: success,
     validation,
   });
-  mount(<Artifacts id={5} onClose={vi.fn()} />);
-  const approve = await screen.findByText("approve C4", {}, { timeout: 6000 });
+  mount(<TaskView id={5} />);
+  const approve = await screen.findByText("approve", {}, { timeout: 6000 });
   expect(screen.getAllByText("report #82")).toHaveLength(1);
+  fireEvent.click(screen.getByText(/history \(/));
   expect(screen.getByText("report #81")).toBeVisible();
   expect(screen.queryByText("validation")).toBeNull();
   expect(screen.getAllByText(success)).toHaveLength(1);
@@ -334,8 +331,9 @@ it("renders distinct stages once in the drawer and approval dialog, with no warn
   fireEvent.click(approve);
   const confirm = await screen.findByText("confirmApprove");
   const modal = within(confirm.closest<HTMLElement>('[role="dialog"]')!);
-  expect(modal.getAllByText("report #82")).toHaveLength(1);
-  await waitFor(() => expect(modal.getByText("report #81")).toBeVisible());
+  expect(modal.queryByText(/report #8/)).toBeNull();
+  await waitFor(() => expect(modal.getByText(/approvalTarget/)).toBeVisible());
+  expect(modal.getByText(/100%/)).toHaveTextContent("3/3");
   expect(modal.queryByText("validation")).toBeNull();
   expect(document.querySelector(".ant-alert-warning")).toBeNull();
 });
@@ -566,12 +564,9 @@ it("preserves the rejected review with its reports and does not restore earlier 
   expect(screen.getAllByText("reviewRejectedAfterPass")).toHaveLength(2);
   expect(screen.getByText("report #82")).toBeVisible();
   expect(screen.queryByText(success)).toBeNull();
-  fireEvent.click(screen.getByText("artifacts"));
-  const drawer = await screen.findByRole("dialog");
-  await within(drawer).findByText("Please confirm the exchange rate");
-  expect(within(drawer).getByText("reviewRejectedAfterPass")).toBeVisible();
-  expect(drawer.querySelector(".ant-alert-success")).toBeNull();
-  expect(within(drawer).queryByText(/approve/)).toBeNull();
+  expect(screen.queryByText("artifacts")).toBeNull();
+  expect(document.querySelector(".ant-alert-success")).toBeNull();
+  expect(screen.queryByText(/approve/)).toBeNull();
   expect(api.candidate).toHaveBeenCalledTimes(1);
 });
 it("keeps the online draft timeline focused on actions and outcomes", async () => {
@@ -621,6 +616,7 @@ it("keeps the online draft timeline focused on actions and outcomes", async () =
     actions: [],
   });
   mount(<TaskView id={5} />);
+  fireEvent.click(await screen.findByText(/history \(/));
   const timeline = await screen.findByRole("list", { name: "history" });
   expect(within(timeline).getByText("identified")).toBeVisible();
   expect(within(timeline).getByText("draft")).toBeVisible();
@@ -629,9 +625,8 @@ it("keeps the online draft timeline focused on actions and outcomes", async () =
     /evidence|internal-trace|shipping fees|long requirements|full draft text/
   );
   expect(within(timeline).queryByText("viewArtifact")).toBeNull();
-  fireEvent.click(screen.getByText("artifacts"));
-  const drawer = await screen.findByRole("dialog");
-  expect(await within(drawer).findByText("full draft text")).toBeVisible();
+  expect(screen.queryByText("artifacts")).toBeNull();
+  expect(await screen.findByText("full draft text")).toBeVisible();
 });
 it("shows completed attempt names and links to each validation report only once", async () => {
   api.canAccessRoute.mockReturnValue(true);
@@ -647,6 +642,7 @@ it("shows completed attempt names and links to each validation report only once"
   });
   api.candidate.mockResolvedValue({
     candidate_id: 14,
+    task_id: 5,
     reason: success,
     cumulative_diff: [changes[3]],
     validation,
@@ -1004,6 +1000,7 @@ it("shows the final diagnosis gaps beside the stop reason even with an earlier s
     ).toHaveTextContent(gap.reason);
   }
   expect(screen.queryByText("old-1")).toBeNull();
+  fireEvent.click(screen.getByText(/history \(/));
   fireEvent.click(screen.getAllByText("full_eval")[0]);
   expect(await screen.findByText("old-1")).toBeVisible();
 });
@@ -1112,7 +1109,7 @@ it.each([
         target_ids: [1],
       },
     });
-    mount(<Artifacts id={5} onClose={vi.fn()} />);
+    mount(<TaskView id={5} />);
     fireEvent.click(await screen.findByText("validate", {}, { timeout: 5000 }));
     const hint = await screen.findByText("validateHint", {}, { timeout: 5000 });
     const dialog = within(hint.closest<HTMLElement>('[role="dialog"]')!);
@@ -1162,11 +1159,11 @@ it("refreshes an open candidate on validation completion without reopening the d
     actions: [],
     content_digest: "sha",
   });
-  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  mount(<TaskView id={5} />);
   await screen.findByText("deduplicate");
-  expect(screen.queryByText("approve C4")).toBeNull();
+  expect(screen.queryByText("approve")).toBeNull();
   expect(
-    await screen.findByText("approve C4", {}, { timeout: 7000 })
+    await screen.findByText("approve", {}, { timeout: 7000 })
   ).toBeVisible();
   expect(api.candidateAction).not.toHaveBeenCalled();
 });
@@ -1194,8 +1191,9 @@ it("shows rates only for complete baseline comparisons and links authorized sour
       from_baseline: { score: 1, after_passed: 2, total: 2 },
     },
   });
-  mount(<Artifacts id={5} onClose={vi.fn()} />);
-  expect(await screen.findByText(/50% → 100%/)).toBeVisible();
+  mount(<TaskView id={5} />);
+  expect(await screen.findByText("50%")).toBeVisible();
+  expect(screen.getByText("100%")).toBeVisible();
   expect(screen.queryByText("partialValidation")).toBeNull();
   expect(screen.getByText(/lookup/)).toBeVisible();
 });
@@ -1212,13 +1210,11 @@ it.each(["DRAFT", "VALIDATED", "APPROVED"])(
       cumulative_diff: [changes[0]],
     });
     mount(<TaskView id={5} />);
-    const artifact = await screen.findByText("artifacts");
+    await screen.findByText("before");
     expect(screen.queryByText("tryCandidate")).toBeNull();
     expect(screen.queryByRole("link", { name: "goChat" })).toBeNull();
-    fireEvent.click(artifact);
-    const panel = within(await screen.findByRole("dialog"));
-    expect(panel.queryByText("trial")).toBeNull();
-    expect(panel.queryByText("tryCandidate")).toBeNull();
+    expect(screen.queryByText("artifacts")).toBeNull();
+    expect(screen.queryByText("trial")).toBeNull();
     expect(api.candidateAction).not.toHaveBeenCalled();
   }
 );
@@ -1239,8 +1235,12 @@ it.each([
     mount(<TaskView id={5} />);
     await screen.findByText("test");
     const link = screen.queryByRole("link", { name: "goChat" });
-    if (href) expect(link).toHaveAttribute("href", href);
-    else expect(link).toBeNull();
+    if (href) {
+      expect(link).toHaveAttribute("href", href);
+      expect(screen.getByText("live v7")).toBeVisible();
+      expect(screen.getByText("published v8")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
+    } else expect(link).toBeNull();
   }
 );
 
@@ -1268,20 +1268,20 @@ it.each([true, false])(
 
 it("never fetches a historical candidate when the display id is absent", async () => {
   api.task.mockResolvedValue({ ...task, display_candidate_id: null });
-  mount(<Artifacts id={5} candidateId={11} onClose={vi.fn()} />);
+  mount(<TaskView id={5} resume={{ candidateId: 11 }} />);
   await screen.findByText("noChange");
   expect(api.candidate).not.toHaveBeenCalled();
 });
 it("ignores historical ids and only approves the designated candidate", async () => {
   api.candidateAction.mockResolvedValue({ status: "APPROVED" });
-  mount(<Artifacts id={5} candidateId={11} onClose={vi.fn()} />);
-  fireEvent.click(await screen.findByText("approve C4"));
+  mount(<TaskView id={5} resume={{ candidateId: 11 }} />);
+  fireEvent.click(await screen.findByText("approve"));
   expect(api.candidate).toHaveBeenCalledTimes(1);
   expect(api.candidate).toHaveBeenCalledWith(14);
   expect(screen.queryByText("bad")).toBeNull();
   fireEvent.click(button("revert"));
   expect(api.candidateAction).not.toHaveBeenCalled();
-  fireEvent.click(button("approve C4"));
+  fireEvent.click(button("approve"));
   fireEvent.click(button("confirmApprove"));
   await waitFor(() => expect(api.candidateAction).toHaveBeenCalledTimes(1));
   expect(api.candidateAction.mock.calls[0]).toMatchObject([
@@ -1291,6 +1291,7 @@ it("ignores historical ids and only approves the designated candidate", async ()
   ]);
 });
 it("opens only the current result from a version without altering the active tool tab", async () => {
+  api.canAccessRoute.mockReturnValue(true);
   const detail = {
     name: "A",
     tools: [
@@ -1307,13 +1308,15 @@ it("opens only the current result from a version without altering the active too
   mount(<VersionContents agentId={3} version={8} tab="tool" detail={detail} />);
   fireEvent.click(button("versionContent"));
   expect(screen.queryByText(/hidden value/)).toBeNull();
-  fireEvent.click(
-    screen.getAllByRole("button", { name: "versionArtifacts" }).at(-1)!
-  );
-  await screen.findByText("approve C4");
-  expect(api.candidate).toHaveBeenCalledWith(14);
-  fireEvent.click(button("close"));
-  await waitFor(() => expect(screen.getByText(/query unit/)).toBeVisible());
+  const link = screen
+    .getAllByRole("link", { name: "versionArtifacts" })
+    .at(-1)!;
+  expect(link).toHaveAttribute("href", "/evolution/5");
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(api.candidate).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getByText(/query unit/)).toBeVisible(), {
+    timeout: 5000,
+  });
   expect(screen.getByRole("tab", { name: /group.tool/ })).toHaveAttribute(
     "aria-selected",
     "true"
@@ -1370,7 +1373,7 @@ it("refreshes the original workbench after a real mount, but never announces a p
   const renderTask = () =>
     mount(
       <WorkbenchRefresh.Provider value={refresh}>
-        <Artifacts id={5} onClose={vi.fn()} />
+        <TaskView id={5} />
       </WorkbenchRefresh.Provider>
     );
   const publish = async () => {
@@ -1476,9 +1479,10 @@ it("shows only the current report, rendering per-case runtime evidence as labell
       ],
     },
   }));
-  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  mount(<TaskView id={5} />);
   expect(await screen.findByText("report #94")).toBeVisible();
   expect(screen.queryByText("report #93")).toBeNull();
+  fireEvent.click(screen.getByText(/history \(/));
   fireEvent.click(screen.getAllByText("evidence").at(-1)!);
   expect(await screen.findByText(/1234/)).toBeVisible();
   expect(screen.getByText("skillNotRead")).toBeVisible();
@@ -1815,7 +1819,9 @@ it("keeps task title links and offers one permission-aware next step", async () 
     ],
   });
   mount(<EvolutionPage />);
-  await screen.findByRole("button", { name: "goReview" }, { timeout: 6000 });
+  expect(
+    await screen.findByRole("link", { name: "goReview" }, { timeout: 6000 })
+  ).toHaveAttribute("href", expect.stringContaining("/evolution/9"));
   expect(screen.getByRole("link", { name: "viewSuggestion" })).toBeVisible();
   const links = screen.getAllByRole("link", {
     name: /^(Empty|Review|Suggestion)$/,
@@ -2344,7 +2350,7 @@ it("passes reviewed trace material and a distinct control to the current candida
     ],
     missing: [],
   });
-  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  mount(<TaskView id={5} />);
   fireEvent.click(await screen.findByText("validate", {}, { timeout: 5000 }));
   const dialog = within(
     (await screen.findByText("validateHint")).closest<HTMLElement>(
@@ -2441,7 +2447,7 @@ it("shows the exact baseline exchange once for legacy English diagnostics", asyn
   expect(screen.getByText("USD=15")).toBeVisible();
   expect(screen.getByText("USD=10,EUR=5")).toBeVisible();
   expect(screen.queryByText("previousRule")).toBeNull();
-  expect(screen.getAllByText("artifacts")).toHaveLength(1);
+  expect(screen.queryByText("artifacts")).toBeNull();
   expect(screen.queryByText("viewArtifact")).toBeNull();
   expect(
     screen.queryByText(
@@ -2501,7 +2507,7 @@ it.each(["restricted", "multiple", "unavailable", "missing", "localized"])(
     expect(await screen.findByText(diagnosis)).toBeVisible();
     expect(screen.queryByText("unrelated")).toBeNull();
     expect(screen.queryByText("artifacts")).toBeNull();
-    fireEvent.click(button("goReview"));
-    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "goReview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
   }
 );

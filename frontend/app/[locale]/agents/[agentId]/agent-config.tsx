@@ -9,7 +9,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ResourceVersions } from "@/components/evolution/ResourceVersions";
 import { VersionContents } from "@/components/evolution/VersionContents";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "next/navigation";
@@ -713,13 +712,7 @@ export default function AgentConfig({
                       containerRef={skillsSectionRef}
                       headerActions={
                         <>
-                          {agentId && !isReadOnly ? (
-                            <ResourceVersions
-                              agent={agentId}
-                              kind="skill"
-                              liveVersion={currentVersionNo}
-                            />
-                          ) : agentId && currentVersionNo ? (
+                          {isReadOnly && agentId && currentVersionNo ? (
                             <VersionContents
                               agentId={agentId}
                               version={currentVersionNo}
@@ -751,13 +744,7 @@ export default function AgentConfig({
                       containerRef={toolsSectionRef}
                       headerActions={
                         <>
-                          {agentId && !isReadOnly ? (
-                            <ResourceVersions
-                              agent={agentId}
-                              kind="tool"
-                              liveVersion={currentVersionNo}
-                            />
-                          ) : agentId && currentVersionNo ? (
+                          {isReadOnly && agentId && currentVersionNo ? (
                             <VersionContents
                               agentId={agentId}
                               version={currentVersionNo}

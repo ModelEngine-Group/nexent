@@ -28,20 +28,30 @@ import {
   useEvolutionMutation,
 } from "@/hooks/evolution/useEvolution";
 import { evolutionService } from "@/services/evolutionService";
-import { changeKey, candidateStep, reviewRejected } from "@/lib/evolution";
+import {
+  artifactKey,
+  changeKey,
+  candidateStep,
+  reviewRejected,
+} from "@/lib/evolution";
 import type {
   EvolutionAttempt,
   EvolutionTask,
   TaskAction,
   TaskRow,
 } from "@/types/evolution";
-import { Artifacts } from "./Artifacts";
+import { CandidateActions, releaseTarget } from "./CandidateActions";
+import { Step } from "./Diagnosis";
+import type { StepReference } from "@/types/evolution";
 import {
   Diff,
   ChangeComparison,
   Report,
   Verification,
   ReleaseInfo,
+  CaseEvidence,
+  EvaluationScope,
+  passRate,
 } from "./Evidence";
 import { StartTask } from "./StartTask";
 
@@ -241,6 +251,37 @@ function OriginalDiagnosis({
   );
 }
 
+function Basis({ origin }: { origin: EvolutionAttempt }) {
+  const e = useEvolutionText();
+  const access = useEvolutionAccess();
+  const [step, show] = useState<StepReference>();
+  if (origin.operation !== "trace_first" || !Array.isArray(origin.evidence))
+    return null;
+  return (
+    <Flex wrap gap={6}>
+      {origin.evidence.map((ref: StepReference, i) => {
+        const label = [
+          e("diagnosis.evidence"),
+          ref.name ?? ref.node_id,
+          ref.agent_version_no && "v" + ref.agent_version_no,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return access.observe && ref.conversation_id && ref.trajectory_id ? (
+          <Button key={i} type="link" onClick={() => show(ref)}>
+            {label}
+          </Button>
+        ) : (
+          <Tag key={i}>{label}</Tag>
+        );
+      })}
+      {step && access.observe && (
+        <Step reference={step} close={() => show(undefined)} />
+      )}
+    </Flex>
+  );
+}
+
 function TaskDetail({
   task: t,
   resume,
@@ -253,13 +294,18 @@ function TaskDetail({
   const preferred = t.display_candidate_id ?? undefined;
   const step = preferred && candidateStep(t);
   const current = useCandidate(preferred, t);
-  const [open, setOpen] = useState<Resume | undefined>(() =>
-    resume?.candidateId && preferred === resume.candidateId ? resume : undefined
-  );
+  const failure = useEvolutionError();
   const [start, setStart] = useState(false);
   const [offline, setOffline] = useState(false);
   const latest = t.attempts.at(-1);
-  const c = current.error ? undefined : current.data;
+  const c =
+    !current.error &&
+    preferred &&
+    current.data?.candidate_id === preferred &&
+    current.data.task_id === t.task_id
+      ? current.data
+      : undefined;
+  const target = c && releaseTarget(t, c);
   const a =
     (preferred
       ? t.attempts.find((a) => a.candidate_id === preferred)
@@ -274,6 +320,12 @@ function TaskDetail({
     t.stop_reason &&
     (t.stop_reason === validation?.reason || t.stop_reason === c?.reason);
   const release = t.release ?? c?.release;
+  const resourceTags = new Map(
+    release?.resource_versions?.map((item) => [
+      item.kind + ":" + item.binding_id,
+      item,
+    ])
+  );
   const version = release?.agent_version_no;
   const destination = c?.approved_target;
   const agentId = destination
@@ -322,7 +374,12 @@ function TaskDetail({
           {!!chat && (
             <Space>
               {!workbench && (
-                <Typography.Text type="secondary">{e("live")}</Typography.Text>
+                <Typography.Text type="secondary">
+                  {e("live")}
+                  {agentId === t.agent_id && t.production_version
+                    ? " v" + t.production_version
+                    : ""}
+                </Typography.Text>
               )}
               <Link
                 href={chat}
@@ -356,21 +413,13 @@ function TaskDetail({
       {t.validation_missing?.map((k) => (
         <Alert key={k} type="info" title={e(k)} />
       ))}
-      {step && (
-        <Alert
-          showIcon
-          type="info"
-          title={e(step + "Hint")}
-          action={
-            <Button type="primary" onClick={() => setOpen({})}>
-              {e(step)}
-            </Button>
-          }
-        />
-      )}
       {!step &&
         !t.review_reason &&
         t.stop_reason &&
+        (!release ||
+          t.status === "FAILED" ||
+          !!latest?.gaps?.length ||
+          !["no_issue", "round_limit"].includes(t.stop_reason)) &&
         (!stopInResults || !!latest?.gaps?.length) && (
           <Alert
             showIcon
@@ -447,61 +496,67 @@ function TaskDetail({
         </Card>
       )}
       {!t.stop_reason && <DiagnosticGaps gaps={a?.gaps} />}
-      <Card
-        title={e("changes")}
-        size="small"
-        loading={current.isLoading}
-        extra={
-          preferred && !step ? (
-            <Button type="link" size="small" onClick={() => setOpen({})}>
-              {e("artifacts")}
-            </Button>
-          ) : null
-        }
-      >
-        {c?.cumulative_diff.length ? (
+      <Card title={e("changes")} size="small" loading={current.isLoading}>
+        {current.error ? (
+          <Alert
+            type="error"
+            title={failure(current.error)}
+            action={
+              <Button onClick={() => current.refetch()}>{e("load")}</Button>
+            }
+          />
+        ) : c?.cumulative_diff.length ? (
           <Collapse
             key={c.candidate_id}
             defaultActiveKey={c.cumulative_diff.map(changeKey)}
             size="small"
-            items={c.cumulative_diff.map((d) => ({
-              key: changeKey(d),
-              label: (
-                <Space wrap>
-                  <strong>{e(d.component)}</strong>
-                  <Typography.Text type="secondary">
-                    {d.name ||
-                      (!d.restricted &&
-                        typeof d.after === "object" &&
-                        d.after?.name) ||
-                      d.field_path}
-                    {d.component.startsWith("tool_") &&
-                      d.component !== "tool_description" &&
-                      d.name &&
-                      " · " + d.field_path}
-                  </Typography.Text>
-                </Space>
-              ),
-              children: (
-                <ChangeComparison
-                  change={d}
-                  left={e("before")}
-                  right={e("after")}
-                />
-              ),
-            }))}
+            items={c.cumulative_diff.map((d) => {
+              const pin = !d.restricted && resourceTags.get(artifactKey(d));
+              return {
+                key: changeKey(d),
+                label: (
+                  <Space wrap>
+                    <strong>{e(d.component)}</strong>
+                    <Typography.Text type="secondary">
+                      {d.name ||
+                        (!d.restricted &&
+                          typeof d.after === "object" &&
+                          d.after?.name) ||
+                        d.field_path}
+                      {d.component.startsWith("tool_") &&
+                        d.component !== "tool_description" &&
+                        d.name &&
+                        " · " + d.field_path}
+                    </Typography.Text>
+                    {pin && (
+                      <Tag>
+                        {pin.previous_no && "v" + pin.previous_no + " → "}v
+                        {pin.version_no}
+                      </Tag>
+                    )}
+                  </Space>
+                ),
+                children: (
+                  <>
+                    {d.origin && !d.restricted && <Basis origin={d.origin} />}
+                    <ChangeComparison
+                      change={d}
+                      left={e("before")}
+                      right={e("after")}
+                    />
+                  </>
+                ),
+              };
+            })}
           />
         ) : (
-          <Typography.Text type="secondary">
-            {e(current.error ? "restricted" : "noChange")}
-          </Typography.Text>
+          <Typography.Text type="secondary">{e("noChange")}</Typography.Text>
         )}
       </Card>
       {!!(
         validation ||
         c?.reason ||
         a?.report_evaluation_id ||
-        release ||
         uncovered > 0
       ) && (
         <Card title={e("effect")} size="small">
@@ -531,177 +586,266 @@ function TaskDetail({
               reason={c?.reason}
               reportId={a?.report_evaluation_id}
             />
-            {release && <ReleaseInfo release={release} source={source} />}
-            <Space wrap>
-              {access.agents && !!agentId && !!version && (
-                <Link href={"/agents/" + agentId + "?versions=1"}>
-                  {e("versions")}
-                </Link>
-              )}
-              {access.observe && !!agentId && !!version && (
-                <Link
-                  href={
-                    "/observability?replies=1&agent_id=" +
-                    agentId +
-                    "&agent_version_no=" +
-                    version
-                  }
-                >
-                  {e("production")}
-                </Link>
-              )}
-              {access.observe && source?.conversation_id && (
-                <Link
-                  href={
-                    "/observability?replies=1&conversation_id=" +
-                    source.conversation_id
-                  }
-                >
-                  {e("traceSource")}
-                </Link>
-              )}
-            </Space>
           </Flex>
         </Card>
       )}
-      <Space wrap size={16}>
-        <strong>{e("history")}</strong>
-        {t.consumed_runs != null &&
-          (t.kind === "offline" || t.consumed_runs > 0) && (
-            <span>
-              {e("consumedRuns")} {t.consumed_runs}
-            </span>
+      {(release || (access.observe && source?.conversation_id)) && (
+        <Flex gap={12} align="center" wrap justify="space-between">
+          {release && (
+            <ReleaseInfo
+              release={{
+                ...release,
+                resource_versions: release.resource_versions?.filter(
+                  (item) =>
+                    !c?.cumulative_diff.some(
+                      (d) =>
+                        artifactKey(d) === item.kind + ":" + item.binding_id
+                    )
+                ),
+              }}
+              source={source}
+            />
           )}
-        {t.kind === "offline" && t.max_agent_runs !== undefined && (
-          <span>
-            {e("budgetLimit")} {t.max_agent_runs ?? e("unlimited")}
-          </span>
-        )}
-      </Space>
-      {step && t.stop_reason && !stopInResults && (
-        <Typography.Text type="secondary">{e(t.stop_reason)}</Typography.Text>
+          <Space wrap>
+            {access.agents && !!agentId && !!version && (
+              <Link href={"/agents/" + agentId + "?versions=1"}>
+                {e("versions")}
+              </Link>
+            )}
+            {access.observe && !!agentId && !!version && (
+              <Link
+                href={
+                  "/observability?replies=1&agent_id=" +
+                  agentId +
+                  "&agent_version_no=" +
+                  version
+                }
+              >
+                {e("production")}
+              </Link>
+            )}
+            {access.observe && source?.conversation_id && (
+              <Link
+                href={
+                  "/observability?replies=1&conversation_id=" +
+                  source.conversation_id
+                }
+              >
+                {e("traceSource")}
+              </Link>
+            )}
+          </Space>
+        </Flex>
       )}
-      <ol
-        aria-label={e("history")}
-        className="divide-y divide-[var(--color-border)] rounded-base border border-[var(--color-border)]"
+      <details
+        key={String(inProgress(t))}
+        open={inProgress(t)}
+        className="rounded-lg border p-3"
       >
-        {t.attempts.map((r, index) => {
-          const running = r === latest && inProgress(t) && !r.result;
-          const identified =
-            r.phase === "DIAGNOSING" &&
-            r.result === "NO_CHANGE" &&
-            !!t.attempts[index + 1]?.candidate_id;
-          const outcome = running
-            ? "running"
-            : identified
-              ? "identified"
-              : r.candidate_status === "DRAFT" && !r.result
-                ? "draft"
-                : r.result === "ACCEPTED" && r.candidate_status === "REJECTED"
-                  ? "reviewRejectedAfterPass"
-                  : r.result?.toLowerCase();
-          const currentStep = !!r.candidate_id && r.candidate_id === preferred;
-          const historicalId = currentStep ? undefined : r.candidate_id;
-          const gaps =
-            access.center &&
-            !(t.stop_reason ? r === latest : r === a) &&
-            r.gaps?.length;
-          const reportId = r.report_evaluation_id;
-          const showReport =
-            access.evaluation &&
-            reportId &&
-            reportId !== a?.report_evaluation_id &&
-            reportId !== validation?.baseline?.report_evaluation_id &&
-            ![validation?.target, validation?.full, validation?.joint].some(
-              (stage) => stage?.report_evaluation_id === reportId
-            );
-          const label = (
-            <Flex wrap align="center" gap={10}>
-              <strong>
-                {index + 1}.{" "}
+        <summary className="cursor-pointer">
+          <Space wrap size={16}>
+            <strong>
+              {e("history")} ({t.attempts.length})
+            </strong>
+            {t.consumed_runs != null &&
+              (t.kind === "offline" || t.consumed_runs > 0) && (
                 <span>
-                  {e(completedPhase[r.phase] ?? r.phase.toLowerCase())}
-                </span>
-              </strong>
-              {r.component && !identified && <span>{e(r.component)}</span>}
-              {!!r.run_count && (
-                <span>
-                  {e("attemptRuns")} {r.run_count}
+                  {e("consumedRuns")} {t.consumed_runs}
                 </span>
               )}
-              {outcome && (
-                <Tag
-                  color={
-                    outcome === "accepted"
-                      ? "success"
-                      : outcome === "rejected"
-                        ? "error"
-                        : "default"
-                  }
-                >
-                  {e(outcome)}
-                </Tag>
-              )}
-              {r.reason &&
-                !identified &&
-                r.result !== "ACCEPTED" &&
-                r.reason !== validation?.reason &&
-                e(r.reason)}
-            </Flex>
-          );
-          return (
-            <li key={r.attempt_id} className="flex items-center gap-3 pr-4">
-              <div className="min-w-0 flex-1">
-                {r.rule_warning &&
-                  r.rule_warning !== validation?.rule_warning && (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      title={e("ruleReview")}
-                      description={r.rule_warning}
-                    />
+            {t.kind === "offline" && t.max_agent_runs !== undefined && (
+              <span>
+                {e("budgetLimit")} {t.max_agent_runs ?? e("unlimited")}
+              </span>
+            )}
+          </Space>
+        </summary>
+        <Flex vertical gap={10} className="mt-3">
+          <EvaluationScope scope={scope} />
+          {!!validation?.evidence?.length && (
+            <Collapse
+              size="small"
+              items={[
+                {
+                  key: "evidence",
+                  label: e("evidence"),
+                  children: <CaseEvidence rows={validation.evidence} />,
+                },
+              ]}
+            />
+          )}
+          {validation?.target && (
+            <Space wrap>
+              <strong>{e("target_eval")}</strong>
+              {e("passRate")} {passRate(validation.target)}
+              <Report id={validation.target.report_evaluation_id} />
+            </Space>
+          )}
+          {(step || release) && t.stop_reason && !stopInResults && (
+            <Typography.Text type="secondary">
+              {e(t.stop_reason)}
+            </Typography.Text>
+          )}
+          <ol
+            aria-label={e("history")}
+            className="divide-y divide-[var(--color-border)] rounded-base border border-[var(--color-border)]"
+          >
+            {t.attempts.map((r, index) => {
+              const running = r === latest && inProgress(t) && !r.result;
+              const identified =
+                r.phase === "DIAGNOSING" &&
+                r.result === "NO_CHANGE" &&
+                !!t.attempts[index + 1]?.candidate_id;
+              const outcome = running
+                ? "running"
+                : identified
+                  ? "identified"
+                  : r.candidate_status === "DRAFT" && !r.result
+                    ? "draft"
+                    : r.result === "ACCEPTED" &&
+                        r.candidate_status === "REJECTED"
+                      ? "reviewRejectedAfterPass"
+                      : r.result?.toLowerCase();
+              const currentStep =
+                !!r.candidate_id && r.candidate_id === preferred;
+              const historicalId = currentStep ? undefined : r.candidate_id;
+              const gaps =
+                access.center &&
+                !(t.stop_reason ? r === latest : r === a) &&
+                r.gaps?.length;
+              const reportId = r.report_evaluation_id;
+              const showReport =
+                access.evaluation &&
+                reportId &&
+                reportId !== a?.report_evaluation_id &&
+                reportId !== validation?.baseline?.report_evaluation_id &&
+                ![validation?.target, validation?.full, validation?.joint].some(
+                  (stage) => stage?.report_evaluation_id === reportId
+                );
+              const label = (
+                <Flex wrap align="center" gap={10}>
+                  <strong>
+                    {index + 1}.{" "}
+                    <span>
+                      {e(completedPhase[r.phase] ?? r.phase.toLowerCase())}
+                    </span>
+                  </strong>
+                  {r.component && !identified && <span>{e(r.component)}</span>}
+                  {!!r.run_count && (
+                    <span>
+                      {e("attemptRuns")} {r.run_count}
+                    </span>
                   )}
-                {historicalId || gaps || r.planner || r.generator ? (
-                  <Collapse
-                    ghost
-                    items={[
-                      {
-                        key: r.attempt_id,
-                        label,
-                        children: (
-                          <Flex vertical gap={8}>
-                            {(r.planner || r.generator) && (
-                              <Space wrap>
-                                {r.planner && <Tag>{e(r.planner)}</Tag>}
-                                {r.generator && <Tag>{e(r.generator)}</Tag>}
-                              </Space>
-                            )}
-                            {!!gaps && <DiagnosticGaps gaps={r.gaps} />}
-                            {historicalId && (
-                              <HistoryDelta id={historicalId} task={t} />
-                            )}
-                          </Flex>
-                        ),
-                      },
-                    ]}
-                  />
-                ) : (
-                  <div className="px-4 py-3">{label}</div>
-                )}
-              </div>
-              {showReport && <Report id={reportId} />}
-            </li>
-          );
-        })}
-      </ol>
-      {open && (
-        <Artifacts
-          id={t.task_id}
-          candidateId={open.candidateId}
-          resumeSet={open.setId}
-          onClose={() => setOpen(undefined)}
-        />
-      )}
+                  {outcome && (
+                    <Tag
+                      color={
+                        outcome === "accepted"
+                          ? "success"
+                          : outcome === "rejected"
+                            ? "error"
+                            : "default"
+                      }
+                    >
+                      {e(outcome)}
+                    </Tag>
+                  )}
+                  {r.reason &&
+                    !identified &&
+                    r.result !== "ACCEPTED" &&
+                    r.reason !== validation?.reason &&
+                    e(r.reason)}
+                </Flex>
+              );
+              return (
+                <li key={r.attempt_id} className="flex items-center gap-3 pr-4">
+                  <div className="min-w-0 flex-1">
+                    {r.rule_warning &&
+                      r.rule_warning !== validation?.rule_warning && (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          title={e("ruleReview")}
+                          description={r.rule_warning}
+                        />
+                      )}
+                    {historicalId || gaps || r.planner || r.generator ? (
+                      <Collapse
+                        ghost
+                        items={[
+                          {
+                            key: r.attempt_id,
+                            label,
+                            children: (
+                              <Flex vertical gap={8}>
+                                {(r.planner || r.generator) && (
+                                  <Space wrap>
+                                    {r.planner && <Tag>{e(r.planner)}</Tag>}
+                                    {r.generator && <Tag>{e(r.generator)}</Tag>}
+                                  </Space>
+                                )}
+                                {!!gaps && <DiagnosticGaps gaps={r.gaps} />}
+                                {historicalId && (
+                                  <HistoryDelta id={historicalId} task={t} />
+                                )}
+                              </Flex>
+                            ),
+                          },
+                        ]}
+                      />
+                    ) : (
+                      <div className="px-4 py-3">{label}</div>
+                    )}
+                  </div>
+                  {showReport && <Report id={reportId} />}
+                </li>
+              );
+            })}
+          </ol>
+        </Flex>
+      </details>
+      {c &&
+        c.actions?.some((action) =>
+          ["approve", "validate", "reject", "revise", "publish"].includes(
+            action
+          )
+        ) &&
+        !release &&
+        !["stale", "published", "mounted", "unbound"].includes(
+          t.display_status
+        ) && (
+          <Flex
+            align="center"
+            justify="space-between"
+            gap={12}
+            wrap
+            className="sticky bottom-0 z-10 border-t bg-white py-3"
+            role="group"
+            aria-label={e("next")}
+          >
+            <span className="text-sm text-gray-600">
+              {target?.kind === "workbench_mount"
+                ? e("workbench_mount") + " #" + target.conversation_id
+                : [
+                    target?.agent_id && target.agent_id !== t.agent_id
+                      ? "#" + target.agent_id
+                      : t.agent_name || "#" + t.agent_id,
+                    (target?.base_version ?? t.base_version) &&
+                      "v" + (target?.base_version ?? t.base_version),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </span>
+            <CandidateActions
+              key={c.candidate_id + ":" + c.status}
+              task={t}
+              candidate={c}
+              label={"C" + (a?.attempt_no ?? c.candidate_id)}
+              resumeSet={
+                resume?.candidateId === preferred ? resume?.setId : undefined
+              }
+            />
+          </Flex>
+        )}
       {start && (
         <StartTask
           seed={{

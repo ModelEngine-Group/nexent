@@ -2,6 +2,7 @@
 
 "use client";
 
+import { ResourceVersionDrawer } from "@/components/evolution/ResourceVersions";
 import { useEffect, useId, useRef, useState } from "react";
 import { App, Button, Checkbox, Input, theme, Tooltip } from "antd";
 import { AlertTriangle, ChevronDown, Search, Settings } from "lucide-react";
@@ -63,6 +64,7 @@ export function SelectedMcpToolGroup({
   const count = tools.filter((tool) => selectedIds.has(String(tool.id))).length;
   const title = t("toolPool.mcpSelectService", { name });
   const searchLabel = t("toolPool.mcpSearchTools");
+  const [versionTool, setVersionTool] = useState<Tool>();
   const editable = !isReadOnly && agentId !== undefined;
   const canCommit = useRef(editable);
   useEffect(() => {
@@ -187,6 +189,16 @@ export function SelectedMcpToolGroup({
       icon={<SelectedToolIcon service />}
       actions={
         <Popover open={open} onOpenChange={changeOpen}>
+          {versionTool && editable && (
+            <ResourceVersionDrawer
+              agent={agentId}
+              kind="tool"
+              resourceId={Number(versionTool.id)}
+              name={versionTool.name}
+              open
+              onClose={() => setVersionTool(undefined)}
+            />
+          )}
           {selectedWarning && (
             <Tooltip title={t(selectedWarning)}>
               <AlertTriangle
@@ -312,6 +324,20 @@ export function SelectedMcpToolGroup({
                           style={{ color: token.colorWarning }}
                         />
                       </Tooltip>
+                    )}
+                    {checked && editable && (
+                      <Button
+                        type="link"
+                        size="small"
+                        disabled={pending}
+                        aria-label={t("resourceVersions.tool") + " · " + tool.name}
+                        onClick={() => {
+                          changeOpen(false);
+                          setVersionTool(tool);
+                        }}
+                      >
+                        {t("resourceVersions.entry")}
+                      </Button>
                     )}
                     {checked && editable && (
                       <Button

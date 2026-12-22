@@ -636,13 +636,13 @@ sys.stdout.buffer.write(output.getvalue())`,
   };
   const selected = async (n: number) =>
     expect(page.getByText(new RegExp("已选 " + n + " 条"))).toBeVisible();
-  const checkOnly = async () => expect(btn(/晋升 C/)).toHaveCount(0);
+  const checkOnly = async () => expect(btn(/^审核通过$/)).toHaveCount(0);
   const open = async (name: string) => {
     const row = page.getByRole("row").filter({ hasText: name });
     await expect(row.getByRole("button", { name: "优化产物" })).toHaveCount(0);
-    await row.getByRole("button", { name: "去审核" }).click();
+    await row.getByRole("link", { name: "去审核" }).click();
   };
-  const tool = () => page.getByRole("dialog").getByText("工具说明",{exact:true}).first();
+  const tool = () => page.getByText("工具说明",{exact:true}).first();
   const preview = () => called("/evolution/tasks/preview").at(-1)?.body;
   const press = async (name: string | RegExp) =>
     btn(name === "导出 Trace" ? /导出 Trace/ : name)
@@ -707,7 +707,7 @@ sys.stdout.buffer.write(output.getvalue())`,
   const expectCoverage = async (partial: boolean, comparing = false) => {
     if (!comparing) {
       await expect(page.getByRole("group", { name: "评测范围", exact: true })).toHaveCount(0);
-      await expect(page.getByText("未覆盖 1 条", { exact: true })).toHaveCount(partial ? 1 : 0);
+      await expect(page.getByText("未覆盖 1 条", { exact: true }).filter({visible:true})).toHaveCount(partial ? 1 : 0);
       const result = page.getByRole("table", { name: "优化效果" });
       await expect(result.getByRole("row").filter({ hasText: "通过率" })).toHaveText(
         partial ? "通过率0%100%+100 个百分点" : "通过率50%100%+50 个百分点");
@@ -716,7 +716,8 @@ sys.stdout.buffer.write(output.getvalue())`,
       await expect(page.getByRole("group", { name: "目标初筛" })).toHaveCount(0);
       return;
     }
-    const host = page.getByRole("dialog");
+    const host = page.locator("details").filter({hasText:"演进过程"}).first();
+    await host.locator("summary").first().click();
     const group = host.getByRole("group", { name: "评测范围", exact: true });
     await expect(group).toContainText(
       partial ? "部分用例（1/2 条）" : "全部用例（2 条）",
@@ -724,9 +725,8 @@ sys.stdout.buffer.write(output.getvalue())`,
     await expect(group).toContainText("重点优化 1 条");
     if (partial) await expect(group).toContainText("未覆盖 1 条");
     else await expect(group).not.toContainText("未覆盖");
-    await expect(
-      host.getByText(partial ? "0/1 → 1/1" : "1/2 → 2/2", { exact: true }),
-    ).toBeVisible();
+    await host.locator("summary").first().click();
+    await expectCoverage(partial);
   };
   const importThenStartFromCenter = async () => {
     await expect(btn("发起离线演进")).toHaveCount(0);
@@ -1141,9 +1141,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(page).toHaveURL(/evolution\/83/);
         await page.reload();
         await expectCoverage(true);
-        await press("去审核");
         await expectCoverage(true, true);
-        await press("关闭");
         await expect(page.getByRole("dialog")).toBeHidden();
         await expectCoverage(true);
         assertions.push("report");
@@ -1158,8 +1156,8 @@ sys.stdout.buffer.write(output.getvalue())`,
           .click();
         await open("月报优先诊断");
         await expectCoverage(false, true);
-        await expect(btn("晋升 C2")).toBeVisible();
-        await press("关闭");
+        await expect(btn("审核通过")).toBeVisible();
+        await press("返回任务列表");
         await expect(page).toHaveURL(/pending_only=true/);
         await page.getByRole("link", { name: "月报优先诊断" }).click();
         await expect(page.getByText(/错误地合并了多币种金额/)).toBeVisible();
@@ -1175,13 +1173,13 @@ sys.stdout.buffer.write(output.getvalue())`,
         await change.click();
         await expect(change).toHaveAttribute("aria-expanded","false");
         await expect(page.getByText("按分返回金额",{exact:true})).toBeHidden();
-        await press("去审核");
+        await change.click();
         await expect(tool()).toBeVisible();
         await expect(btn(/试用候选版本|^试跑$/)).toHaveCount(0);
-        await expect(btn("晋升 C2")).toBeVisible();
+        await expect(btn("审核通过")).toBeVisible();
         await expect(btn(/^C[1-3]|查看修订/)).toHaveCount(0);
-        await expect(page.getByRole("dialog").getByText("业务 Prompt",{exact:true})).toBeVisible();
-        await press("关闭");
+        await expect(page.getByText("业务 Prompt",{exact:true}).first()).toBeVisible();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
         await expect(page).toHaveURL(/evolution\/81/);
         const reportLink = page
           .getByRole("link", { name: /查看评测报告 #912/ })
@@ -1206,7 +1204,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         ).toBeVisible();
         readOnly = true;
         await navigate("/evolution/81");
-        await press("优化产物");
+        await expect(btn("优化产物")).toHaveCount(0);
         await expect(tool()).toBeVisible();
         await checkOnly();
         readOnly = false;
@@ -1214,17 +1212,15 @@ sys.stdout.buffer.write(output.getvalue())`,
       },
       async () => {
         await navigate("/evolution/81");
-        await press("去审核");
-        await expect(btn("晋升 C1")).toHaveCount(0);
-        await press("晋升 C2");
-        await press("返回产物");
+        await expect(btn("审核通过")).toHaveCount(1);
+        await press("审核通过");
+        await press("取消");
         expect(approved.size).toBe(0);
-        await press("晋升 C2");
+        await press("审核通过");
         await confirm();
         await expect(btn("发布新版")).toBeVisible();
         expect(released.size).toBe(0);
         await page.reload();
-        await press("去发布");
         await expect(page.getByRole("link", { name: "去对话", includeHidden: true })).toHaveCount(0);
         await expect(btn("发布新版")).toBeVisible();
         await expect(btn(/^C[1-3]/)).toHaveCount(0);
@@ -1232,12 +1228,11 @@ sys.stdout.buffer.write(output.getvalue())`,
         await confirm();
         await expect.poll(() => released.get(81)).toBe(8);
         await checkOnly();
-        await press("关闭");
         const liveChat = page.getByRole("link", { name: "去对话" });
         await expect(liveChat).toHaveAttribute("href", /newchat\?agent_id=12$/);
         await expect(liveChat).toBeVisible();
         await expect(liveChat).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-        await expect(page.getByText("当前线上版本", { exact: true })).toBeVisible();
+        await expect(page.getByText(/^当前线上版本/)).toBeVisible();
         await page.getByRole("link", { name: "查看线上执行" }).click();
         await expect(page).toHaveURL(/agent_id=12.*agent_version_no=8/);
         assertions.push("release");
@@ -1289,27 +1284,27 @@ sys.stdout.buffer.write(output.getvalue())`,
       async () => {
         await navigate("/evolution");
         await open("退款去重");
-        await expect(btn("晋升 C4")).toBeVisible();
-        const drawer = page.getByRole("dialog");
-        await expect(drawer.getByRole("combobox",{name:"对照版本"})).toHaveCount(0);
-        await expect(drawer.getByRole("link",{name:"查看评测报告 #924"})).toBeVisible();
-        await expect(drawer.getByRole("link",{name:"查看评测报告 #921"})).toHaveCount(0);
-        await expect(drawer).toContainText("按分返回金额");
-        await expect(drawer).toContainText("按退款编号去重");
-        await expect(drawer).not.toContainText("尝试记录");
-        await expect(drawer).not.toContainText("trajectory_id");
-        await expect(drawer).not.toContainText("重复换算");
+        await expect(btn("审核通过")).toBeVisible();
+        const result = page.locator("#root");
+        await expect(result.getByRole("combobox",{name:"对照版本"})).toHaveCount(0);
+        await expect(result.getByRole("link",{name:"查看评测报告 #924"})).toBeVisible();
+        await expect(result.getByRole("link",{name:"查看评测报告 #921"})).toHaveCount(0);
+        await expect(result).toContainText("按分返回金额");
+        await expect(result).toContainText("按退款编号去重");
+        await expect(result).not.toContainText("尝试记录");
+        await expect(result).not.toContainText("trajectory_id");
+        await expect(result).not.toContainText("重复换算");
         await expect(tool()).toBeVisible();
-        await expect(drawer.getByText("技能正文",{exact:true})).toBeVisible();
-        await press("晋升 C4");
+        await expect(result.getByText("技能正文",{exact:true}).first()).toBeVisible();
+        await press("审核通过");
         await confirm();
         await press("发布新版");
         await confirm();
         await expect.poll(() => released.get(82)).toBe(9);
         await page.reload();
-        await page.getByRole("link",{name:"退款去重"}).click();
-        await press("优化产物");
-        await expect(page.getByRole("dialog").getByText("技能正文",{exact:true})).toBeVisible();
+        await expect(page).toHaveURL(/evolution\/82/);
+        await expect(btn("优化产物")).toHaveCount(0);
+        await expect(page.getByText("技能正文",{exact:true}).first()).toBeVisible();
         await checkOnly();
         assertions.push("lineage");
       },

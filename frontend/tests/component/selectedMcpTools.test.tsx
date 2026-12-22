@@ -112,6 +112,16 @@ describe("selected MCP tools", () => {
       .mockImplementation(async (entry) => entry.initParams);
   });
 
+  it("keeps a version-only entry for a previously bound MCP tool outside the picker", () => {
+    state.catalog = [line, pie, bars].map(tool => ({ ...tool, is_user_selectable: false }));
+    state.editedAgent.tools = [line, { ...pie, is_skill_dependency_only: true }];
+    renderManagement();
+    expect(screen.getByRole("button", { name: "tool · line" })).toBeVisible();
+    expect(screen.queryByText("pie")).toBeNull();
+    expect(screen.queryByText("bars")).toBeNull();
+    expect(screen.queryByRole("button", { name: /toolPool.configure|toolPool.remove/ })).toBeNull();
+  });
+
   it("groups selected bindings by service and preserves individual local and legacy rows", () => {
     state.editedAgent.tools[0] = { ...line, usage: undefined };
     renderManagement();
@@ -128,6 +138,12 @@ describe("selected MCP tools", () => {
     expect(dialog.getByRole("checkbox", { name: "line" })).toBeChecked();
     expect(dialog.getByRole("checkbox", { name: "bars" })).not.toBeChecked();
     expect(dialog.getByText("Details for bars")).toBeVisible();
+    expect(
+      dialog.getByRole("button", { name: "resourceVersions.tool · line" })
+    ).toBeVisible();
+    expect(
+      dialog.queryByRole("button", { name: "resourceVersions.tool · bars" })
+    ).toBeNull();
   });
 
   it("adds only matching eligible tools in the current service and keeps existing bindings", async () => {

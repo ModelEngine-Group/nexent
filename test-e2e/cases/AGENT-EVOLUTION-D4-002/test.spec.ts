@@ -592,10 +592,10 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
         await select(label, prompts[i]);
     } else if (!isNew) await select("复现问题用例", prompts[0]);
     await button("验证改进", dialog()).click();
-    await expect(button(/^晋升/)).toBeVisible();
+    await expect(button(/^审核通过$/)).toBeVisible();
   };
   const approve = async () => {
-    await button(/^晋升/).click();
+    await button(/^审核通过$/).click();
     await confirm();
     await expect(button("挂载到工作台")).toBeVisible();
   };
@@ -729,11 +729,11 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
   });
   await contract.step(units[2], async () => {
     await task(103);
-    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
-    await expect(page.locator(".ant-drawer:visible").last()).toContainText(
+    await expect(button("优化产物")).toHaveCount(0);
+    await expect(page.locator("#root")).toContainText(
       "Deduplicate by refund ID.",
     );
-    await expect(button(/^晋升/)).toHaveCount(0);
+    await expect(button(/^审核通过$/)).toHaveCount(0);
     await validate(false);
     expect(writes("/validate")[0].body.target_case_ids).toEqual([1]);
     expect(writes("/validate")[0].body.target.skill_id).toBe(9);
@@ -748,6 +748,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
       .filter({ hasText: "Refund audit B" })
       .last();
     await button("查看改进", card).click();
+    await page.locator("summary").filter({hasText:"演进过程"}).first().click();
     await page.getByText("生效证据", { exact: true }).first().click();
     await expect(
       page.getByText("已读取技能", { exact: true }).first(),
@@ -795,9 +796,9 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
       expect(writes("/105/draft")).toHaveLength(2);
       releaseDraft();
       await button("查看改进", card).click();
-      await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
+    await expect(button("优化产物")).toHaveCount(0);
       for (const view of [conversation, page]) {
-        await expect(view.locator(".ant-drawer:visible").last()).toContainText(
+        await expect(view.locator("body")).toContainText(
           "report-skill",
         );
         expect(draftReaders.has(view)).toBeTruthy();
@@ -807,7 +808,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
       releaseDraft();
       await conversation.close();
     }
-    await button("编辑候选").click();
+    await button("编辑改动").click();
     await dialog()
       .locator('input[value="report-skill"]')
       .fill("monthly-report");
@@ -822,7 +823,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     expect(writes("/revisions")[0].body).not.toHaveProperty("target");
   });
   await contract.step(units[5], async () => {
-    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
+    await expect(button("优化产物")).toHaveCount(0);
     await button("验证改进").click();
     await dialog().getByRole("link", { name: "补充评测用例" }).click();
     await expect(page).toHaveURL(
@@ -830,7 +831,7 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     );
     await button("返回原候选").click();
     await expect(page).toHaveURL(/evolution\/105.*candidate=1052/);
-    await expect(page.locator(".ant-drawer:visible").last()).toContainText(
+    await expect(page.locator("#root")).toContainText(
       "monthly-report",
     );
     await validate(true, true);
@@ -843,33 +844,32 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
       [4],
     ]);
     expect(writes("/validate")).toHaveLength(2);
-    for (const surface of [page.locator("#root"), page.getByRole("dialog")]) {
-      await expect(
-        surface.getByRole("link", { name: "查看我的技能" }),
-      ).toHaveAttribute("href", /resource-space.*skill.*mine/);
-    }
+    await expect(page.getByRole("link", { name: "查看我的技能" })).toHaveAttribute(
+      "href", /resource-space.*skill.*mine/,
+    );
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(bindings).toEqual({ agent: 8, workbench: 2052, other: 8 });
-    await openMySkill(2052, "monthly-report", page.getByRole("dialog"));
+    await openMySkill(2052, "monthly-report");
 
     // Keep a separately validated candidate so the previous report is still
     // available on C1 while C2 must start with no approval or publication.
     const separate = suggestion(115, "auto", "Rename after validation");
     candidate(separate);
     await task(115);
-    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
+    await expect(button("优化产物")).toHaveCount(0);
     await validate(true);
     expect(writes("/1151/validate")[0].body).not.toHaveProperty("case_groups");
-    await button("编辑候选").click();
+    await button("编辑改动").click();
     await dialog().locator('input[value="report-skill"]').fill("renamed-audit");
     await button("保存修改", dialog()).click();
     await expect.poll(() => writes("/1151/revisions").length).toBe(1);
     await page.reload();
     await expect(page.getByText("草稿 · 未验证").first()).toBeVisible();
-    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
-    const drawer = page.locator(".ant-drawer:visible").last();
+    await expect(button("优化产物")).toHaveCount(0);
+    const drawer = page.locator("#root");
     await expect(drawer).toContainText("renamed-audit");
     await expect(button("验证改进", drawer)).toBeVisible();
-    await expect(button(/^晋升/, drawer)).toHaveCount(0);
+    await expect(button(/^审核通过$/, drawer)).toHaveCount(0);
     await expect(button("挂载到工作台", drawer)).toHaveCount(0);
     await button("验证改进", drawer).click();
     await expect(button("验证改进", dialog())).toBeDisabled();
@@ -893,9 +893,9 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     conflict.approved_candidate_id = c.candidate_id;
     conflict.candidate_status = "APPROVED";
     await task(107);
-    await page.getByRole("button",{name:/^(优化产物|去审核|去验证|去发布|去挂载)$/}).click();
+    await expect(button("优化产物")).toHaveCount(0);
     await mount();
-    const drawer = page.locator(".ant-drawer:visible").last();
+    const drawer = page.locator("#root");
     await expect(drawer).toContainText("#2071");
     await expect(drawer).toContainText("工作台配置已变更");
     await expect(

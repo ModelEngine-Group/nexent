@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useAgentList } from "@/hooks/agent/useAgentList";
-import { VersionContents } from "./VersionContents";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -27,16 +26,18 @@ import {
   type Decision,
 } from "@/services/resourceVersionService";
 
+function fieldText(value: ResourceFields[string]) {
+  return typeof value === "string"
+    ? value
+    : Object.entries(value || {})
+        .map(([key, v]) => key + " · " + v)
+        .join("\n");
+}
+
 export function ResourceDifference({ preview }: { preview: Preview }) {
   const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
-  const text = (value: ResourceFields[string]) =>
-    typeof value === "string"
-      ? value
-      : Object.entries(value || {})
-          .map(([key, v]) => key + " · " + v)
-          .join("\n");
   const fields = Object.keys(preview.after).filter(
-    (key) => text(preview.before[key]) !== text(preview.after[key])
+    (key) => fieldText(preview.before[key]) !== fieldText(preview.after[key])
   );
   return (
     <div className="overflow-hidden rounded-lg border">
@@ -50,10 +51,10 @@ export function ResourceDifference({ preview }: { preview: Preview }) {
           <strong className="block px-3 pt-2">{t(key)}</strong>
           <div className="grid grid-cols-2 whitespace-pre-wrap break-words">
             <div className="min-w-0 p-3">
-              {text(preview.before[key]) || "—"}
+              {fieldText(preview.before[key]) || "—"}
             </div>
             <div className="min-w-0 bg-green-50 p-3">
-              {text(preview.after[key]) || "—"}
+              {fieldText(preview.after[key]) || "—"}
             </div>
           </div>
         </div>
@@ -65,15 +66,19 @@ export function ResourceDifference({ preview }: { preview: Preview }) {
 function Picker({
   agent,
   binding,
+  scoped,
   notify,
 }: {
+  scoped: boolean;
   notify: (text: string) => void;
   agent: number;
   binding: ResourceBinding;
 }) {
   const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
   const client = useQueryClient();
-  const [id, select] = useState<number>();
+  const [id, select] = useState<number | undefined>(
+    scoped ? (binding.draft_id ?? undefined) : undefined
+  );
   const [adopt, setAdopt] = useState<string[]>([]);
   const version = (key: number | null | undefined) =>
     binding.versions.find((v) => v.id === key);
@@ -84,6 +89,7 @@ function Picker({
       "resourcePreview",
       agent,
       binding.kind,
+      binding.binding_id,
       binding.revision,
       id,
       target?.shared,
@@ -108,7 +114,7 @@ function Picker({
       }),
     onSuccess: (_, action) => {
       notify(t(action === "apply" ? "saved" : "changed"));
-      select(undefined);
+      select(scoped ? target?.id : undefined);
       setAdopt([]);
       void client.invalidateQueries({ queryKey: ["resourceVersions", agent] });
       void client.invalidateQueries({
@@ -136,7 +142,7 @@ function Picker({
   return (
     <Flex vertical gap={12} className="rounded-lg border p-4">
       <Flex align="center" wrap gap={8}>
-        <strong className="break-all">{binding.name}</strong>
+        {!scoped && <strong className="break-all">{binding.name}</strong>}
         {binding.live_id === binding.draft_id ? (
           <Tag>
             {t("current")} {label(version(binding.draft_id))}
@@ -182,7 +188,7 @@ function Picker({
       )}
       {target && (
         <>
-          {preview.isFetching && <Spin />}
+          {preview.isFetching && !target.disabled && <Spin />}
           {(preview.isError || save.isError) && (
             <Alert type="error" title={t("error")} />
           )}
@@ -191,7 +197,23 @@ function Picker({
           ) : (
             preview.data && (
               <>
-                <ResourceDifference preview={preview.data} />
+                {scoped && target.id === binding.draft_id ? (
+                  <div className="divide-y">
+                    {Object.entries(preview.data.before).map(
+                      ([key, value]) =>
+                        fieldText(value) && (
+                          <div key={key} className="py-2">
+                            <strong>{t(key)}</strong>
+                            <div className="mt-1 whitespace-pre-wrap break-words">
+                              {fieldText(value)}
+                            </div>
+                          </div>
+                        )
+                    )}
+                  </div>
+                ) : (
+                  <ResourceDifference preview={preview.data} />
+                )}
                 {binding.kind === "tool" && target.id !== binding.draft_id && (
                   <span className="text-sm text-gray-500">{t("hint")}</span>
                 )}
@@ -273,7 +295,8 @@ function AgentSelector({ select }: { select: (value: number) => void }) {
 
 type VersionProps = {
   agent?: number;
-  liveVersion?: number;
+  resourceId?: number;
+  name?: string;
   kind?: ResourceKind;
 };
 
@@ -285,15 +308,20 @@ export function ResourceVersions(props: VersionProps) {
       <Button
         size={props.agent ? "small" : "middle"}
         type={props.agent && props.kind ? "link" : "default"}
+        aria-label={
+          props.name ? t(props.kind || "title") + " · " + props.name : undefined
+        }
         onClick={() => setOpen(true)}
       >
-        {t(props.kind || "title")}
+        {t(props.resourceId !== undefined ? "entry" : props.kind || "title")}
       </Button>
-      <ResourceVersionDrawer
-        {...props}
-        open={open}
-        onClose={() => setOpen(false)}
-      />
+      {open && (
+        <ResourceVersionDrawer
+          {...props}
+          open={open}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }
@@ -301,7 +329,8 @@ export function ResourceVersions(props: VersionProps) {
 export function ResourceVersionDrawer({
   agent: fixedAgent,
   kind,
-  liveVersion,
+  resourceId,
+  name,
   open,
   onClose,
 }: VersionProps & { open: boolean; onClose: () => void }) {
@@ -316,7 +345,11 @@ export function ResourceVersionDrawer({
     retry: false,
     gcTime: 0,
   });
-  const rows = list.data?.items.filter((item) => !kind || item.kind === kind);
+  const rows = list.data?.items.filter(
+    (item) =>
+      (!kind || item.kind === kind) &&
+      (resourceId === undefined || item.resource_id === resourceId)
+  );
   return (
     <Drawer
       open={open}
@@ -326,16 +359,7 @@ export function ResourceVersionDrawer({
         setSelected(undefined);
       }}
       destroyOnHidden
-      title={t(kind || "title")}
-      extra={
-        fixedAgent && liveVersion && kind ? (
-          <VersionContents
-            agentId={fixedAgent}
-            version={liveVersion}
-            tab={kind}
-          />
-        ) : null
-      }
+      title={[t(kind || "title"), name].filter(Boolean).join(" · ")}
       size="min(740px, 100vw)"
     >
       <Flex vertical gap={16}>
@@ -366,6 +390,7 @@ export function ResourceVersionDrawer({
             <Picker
               key={[agent, row.kind, row.binding_id, row.revision].join(":")}
               agent={agent}
+              scoped={resourceId !== undefined}
               binding={row}
               notify={notify}
             />

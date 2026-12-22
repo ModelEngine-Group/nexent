@@ -8,7 +8,6 @@ import { useTranslation } from "react-i18next";
 import { Button, Drawer, Empty, Flex, Spin, Tag, message } from "antd";
 import { useAgentVersionList } from "@/hooks/agent/useAgentVersionList";
 import { useAgentStore } from "@/stores/agentStore";
-import { ResourceVersions } from "@/components/evolution/ResourceVersions";
 import { VersionCardItem } from "./versions/agent-version-card";
 import log from "@/lib/logger";
 import AgentVersionCompareModal from "./versions/AgentVersionCompareModal";
@@ -132,7 +131,6 @@ export default function AgentVersionManage({
           <Tag color="blue">
             {t("agent.version.totalVersions", { count: total })}
           </Tag>
-          {currentAgentId && <ResourceVersions agent={currentAgentId} />}
           <Button
             icon={<GitCompare size={16} />}
             disabled={isLoading || compareLoading || agentVersionList.length < 2}

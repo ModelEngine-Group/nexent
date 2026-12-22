@@ -15,6 +15,7 @@ import {
 } from "antd";
 import {
   useEvolutionText,
+  useEvolutionAccess,
   useEvolutionError,
 } from "@/hooks/evolution/useEvolution";
 import { useAgentVersionDetail } from "@/hooks/agent/useAgentVersionDetail";
@@ -22,28 +23,23 @@ import type {
   AgentVersionDetail,
   ToolInstance,
 } from "@/services/agentVersionService";
-import { Artifacts } from "./Artifacts";
+import Link from "next/link";
 
 type Tab = "skill" | "tool";
 type Source = NonNullable<AgentVersionDetail["evolution_source"]>;
 
 function SourceLink({ source }: { source: Source }) {
   const e = useEvolutionText();
-  const [show, setShow] = useState(false);
-  return (
-    <>
-      <Button type="link" size="small" onClick={() => setShow(true)}>
-        {e("versionArtifacts")}
-      </Button>
-      {show && (
-        <Artifacts
-          id={source.task_id}
-          candidateId={source.candidate_id}
-          onClose={() => setShow(false)}
-        />
-      )}
-    </>
-  );
+  const access = useEvolutionAccess();
+  return access.center ? (
+    <Link
+      href={"/evolution/" + source.task_id}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {e("versionArtifacts")}
+    </Link>
+  ) : null;
 }
 
 function Tool({ tool }: { tool: ToolInstance }) {

@@ -1,15 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import {
-  Alert,
-  Card,
-  Collapse,
-  Descriptions,
-  Flex,
-  Tag,
-  Typography,
-  Space,
-} from "antd";
+import { Alert, Card, Descriptions, Flex, Tag, Typography, Space } from "antd";
 import Link from "next/link";
 import { OptimizationResults } from "./OptimizationResults";
 import {
@@ -110,7 +101,12 @@ export function ReleaseInfo({
         />
       )}
       <Space wrap>
-        {release.published_by} {release.published_at}
+        {release.published_at && (
+          <Typography.Text type="secondary">
+            {e("publishedAt")} ·{" "}
+            {new Date(release.published_at).toLocaleString()}
+          </Typography.Text>
+        )}
         {release.workbench_version != null && (
           <Tag color="success">
             {e("workbench_mount")} · v{release.workbench_version}
@@ -119,7 +115,8 @@ export function ReleaseInfo({
         {release.resource_versions?.map((item) => (
           <Tag key={item.kind + item.binding_id}>
             {e("group." + item.kind)} · {item.name} ·{" "}
-            {item.previous_no && "v" + item.previous_no + " → "}v{item.version_no}
+            {item.previous_no && "v" + item.previous_no + " → "}v
+            {item.version_no}
           </Tag>
         ))}
         {skills.map((id) => (
@@ -136,51 +133,6 @@ export function ReleaseInfo({
           </Link>
         )}
       </Space>
-    </Flex>
-  );
-}
-
-export function ValidationDetails({
-  validation: v,
-}: {
-  validation?: Validation;
-}) {
-  const e = useEvolutionText();
-  if (!v?.case_changes?.length && !v?.evidence?.length) return null;
-  return (
-    <Flex vertical gap={8}>
-      {!!v?.case_changes?.length && (
-        <Collapse
-          size="small"
-          items={[
-            {
-              key: "cases",
-              label: e("caseScores"),
-              children: v.case_changes.map((x) => (
-                <div key={x.case_id}>
-                  #{x.case_id} · {x.before ?? "—"} → {x.after ?? "—"}{" "}
-                  <Tag>
-                    {x.passed == null
-                      ? "—"
-                      : e(x.passed ? "passed" : "notPassed")}
-                  </Tag>
-                </div>
-              )),
-            },
-          ]}
-        />
-      )}
-      {!!v?.evidence?.length && (
-        <Collapse
-          items={[
-            {
-              key: "evidence",
-              label: e("evidence"),
-              children: <CaseEvidence rows={v.evidence} />,
-            },
-          ]}
-        />
-      )}
     </Flex>
   );
 }

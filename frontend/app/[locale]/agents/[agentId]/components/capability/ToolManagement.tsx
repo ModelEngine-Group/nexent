@@ -2,6 +2,7 @@
 
 "use client";
 
+import { ResourceVersions } from "@/components/evolution/ResourceVersions";
 import { useState, useCallback, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Tooltip } from "antd";
@@ -315,6 +316,30 @@ export default function ToolManagement({
           data-testid="agent-selected-tool-grid"
           className="grid grid-cols-1 gap-4 @min-[640px]/agent-config:grid-cols-2"
         >
+          {/* Existing MCP bindings may remain versioned after the catalog stops
+              offering them for selection. Keep add/configure/remove restricted. */}
+          {currentAgentId && !isReadOnly && selectedTools
+            .filter((tool) =>
+              tool.source === TOOL_SOURCE_TYPES.MCP &&
+              !tool.is_skill_dependency_only &&
+              !isManagedKnowledgeTool(tool) &&
+              !visibleSelectedTools.includes(tool)
+            )
+            .map((tool) => (
+              <SelectedResourceRow
+                key={tool.id}
+                name={tool.name}
+                icon={<SelectedToolIcon />}
+                actions={
+                  <ResourceVersions
+                    agent={currentAgentId}
+                    kind="tool"
+                    resourceId={Number(tool.id)}
+                    name={tool.name}
+                  />
+                }
+              />
+            ))}
           {selectedRows.map((tool) => {
             const service = getMcpService(tool);
             if (service) {
@@ -398,6 +423,14 @@ export default function ToolManagement({
                         className="mr-2 shrink-0 text-orange-400"
                       />
                     ) : null}
+                    {currentAgentId && !isReadOnly && (
+                      <ResourceVersions
+                        agent={currentAgentId}
+                        kind="tool"
+                        resourceId={Number(tool.id)}
+                        name={tool.name}
+                      />
+                    )}
                     <Tooltip title={t("toolPool.configure")}>
                       <Button
                         type="text"

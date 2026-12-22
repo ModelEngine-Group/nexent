@@ -19,7 +19,6 @@ import {
 } from "antd";
 import { Plus, RefreshCw, Search } from "lucide-react";
 import { TASK_STATES } from "@/const/evolution";
-import { Artifacts } from "@/components/evolution/Artifacts";
 import { candidateStep, taskSource, taskLinkLabel } from "@/lib/evolution";
 import { TaskBadge } from "@/components/evolution/TaskView";
 import { StartTask } from "@/components/evolution/StartTask";
@@ -56,7 +55,6 @@ function Tasks() {
     display_status: search.get("display_status") || undefined,
     pending_only: search.get("pending_only") === "true" || undefined,
   };
-  const [artifact, setArtifact] = useState<number>();
   const [start, setStart] = useState(false);
   const from = encodeURIComponent(search.toString());
   const detailHref = (id: number) =>
@@ -261,25 +259,18 @@ function Tasks() {
               align: "center",
               render: (_, r) => {
                 const step = candidateStep(r);
-                return r.display_candidate_id ? (
-                  <Button type="link" onClick={() => setArtifact(r.task_id)}>
-                    {e(step ?? "artifacts")}
-                  </Button>
-                ) : (
+                return (
                   <Link
                     href={detailHref(r.task_id)}
                     className="inline-flex min-h-8 items-center whitespace-nowrap px-2"
                   >
-                    {e(taskLinkLabel(r))}
+                    {e(step ?? taskLinkLabel(r))}
                   </Link>
                 );
               },
             },
           ]}
         />
-      )}
-      {artifact != null && (
-        <Artifacts id={artifact} onClose={() => setArtifact(undefined)} />
       )}
       {start && <StartTask onClose={() => setStart(false)} />}
     </Flex>
