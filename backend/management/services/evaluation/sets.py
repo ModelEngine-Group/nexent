@@ -10,7 +10,7 @@ from typing import Any
 
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.codes import ErrorCode
-from contracts.constants.constants import MAX_CASES_PER_SET
+from contracts.constants.constants import MAX_CASES_PER_SET, MAX_TURNS_PER_SESSION
 from contracts.evaluation import EvalRunStatus
 from contracts.errors.exceptions import AppException
 from management.db.agent.version import query_version_list
@@ -29,8 +29,6 @@ from nexent.core.agents.prompt.evaluation import (
 
 
 logger = logging.getLogger(__name__)
-
-MAX_TURNS_PER_SESSION = 100
 
 
 def create_evaluation_set_from_cases(

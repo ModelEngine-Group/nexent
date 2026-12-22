@@ -340,6 +340,7 @@ from management.services.evaluation.execution import (
     _execute_single_case,
     _generate_friendly_error_message,
     _group_cases_by_session,
+    _heartbeat_loop,
     _is_llm_related_error,
     _load_all_evaluation_cases,
     _make_background_done_callback,
