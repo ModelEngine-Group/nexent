@@ -271,7 +271,10 @@ def test_uninstall_only_cleans_managed_data_subdirectories(tmp_path):
     legacy = tmp_path / "nexent"
     legacy.mkdir()
     (legacy / "README.md").write_text("checkout")
-    for folder in ("official-skills-zip", "official-agents", "agent-workspace", "unrelated"):
+    managed = {"official-skills-zip", "official-agents", "agent-workspace"}
+    for compose in (REPO / "deploy/docker/compose").glob("docker-compose*.yml"):
+        managed.update(re.findall(r"^\s*-\s+\$\{ROOT_DIR[^}]*\}/([\w.-]+)", compose.read_text(encoding="utf-8"), re.M))
+    for folder in managed | {"unrelated"}:
         (root / folder).mkdir(parents=True)
     source = (REPO / "deploy/docker/uninstall.sh").read_text(encoding="utf-8")
     cleanup = re.search(r"^remove_nexent_data_dirs\(\) \{.*?^\}", source, re.MULTILINE | re.DOTALL)

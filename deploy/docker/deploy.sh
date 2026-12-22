@@ -1123,19 +1123,6 @@ prepare_core_service_deployment() {
     fi
     prepared_images="$prepared_images$image "
   done
-
-  case " $* " in
-    *" nexent-config "*)
-      # Override the SQL entrypoint: this preflight must not modify the database.
-      if ! MSYS2_ARG_CONV_EXCL="${MSYS2_ARG_CONV_EXCL:+$MSYS2_ARG_CONV_EXCL;}/opt/" \
-        deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" \
-        run --rm --no-deps --workdir /opt/backend --entrypoint sh nexent-config \
-        -c 'test -r management/services/agent/system_initialize.py && test -r management/services/agent/system_release.py'; then
-        echo "Error: the backend image cannot initialize/publish Workbench; rebuild the image before deploying." >&2
-        return 1
-      fi
-      ;;
-  esac
 }
 
 stop_legacy_workbench_writers() {
@@ -1892,7 +1879,7 @@ main_deploy() {
       deployment_error "Missing official Skills archives."
       exit 1
     }
-    # Compose also validates the Gateway JWT when checking the Config image.
+    # Compose requires the Gateway JWT during configuration validation.
     generate_auth_keys || exit 1
     deploy_core_services --preflight || exit 1
     upgrade_backup docker || exit 1

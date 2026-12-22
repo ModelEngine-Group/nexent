@@ -306,7 +306,7 @@ bash uninstall.sh docker --delete-volumes true
 bash uninstall.sh docker delete-all
 ```
 
-Choose to keep the volumes if you plan to reuse the data. If you choose to delete the data, the script removes the database, object storage, Skill, and other service directories. The host retains `${ROOT_DIR}/trajectory` and `${ROOT_DIR}/logs`.
+Use `--keep-volumes` to reuse existing data. Choosing to delete data removes the database, object storage, skills and other service directories under `${ROOT_DIR}`, including `logs`, `trajectory`, `memory-provider-plugins` and `nginx` (including certificates and private keys). Back up any files you need first. The root directory and unrelated directories remain in place.
 
 ## 🔌 Port Mapping
 

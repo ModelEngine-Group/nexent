@@ -224,15 +224,16 @@ docker_compose_command="container_command''' + compose_suffix + r'''"
 printf 'AFTER_EXCLUDE=%s\n' "$MSYS2_ARG_CONV_EXCL"
 ''', env=env)
     assert result.returncode == 0, result.stderr
-    received = next(item for line in result.stdout.splitlines() if line.startswith("{")
-                    and "--workdir" in (item := json.loads(line))["args"])
-    args = received["args"]
-    assert args[args.index("--workdir") + 1] == "/opt/backend"
-    expected_entrypoint = "/opt/nexent/scripts/start-backend.sh" if hook == "publish_shared_workbench" else "sh"
-    assert args[args.index("--entrypoint") + 1] == expected_entrypoint
+    args, = [json.loads(line)["args"] for line in result.stdout.splitlines() if line.startswith("{")]
+    expected_exclusion = existing_exclusion
+    if hook == "publish_shared_workbench":
+        assert args[args.index("--workdir") + 1] == "/opt/backend"
+        assert args[args.index("--entrypoint") + 1] == "/opt/nexent/scripts/start-backend.sh"
+        expected_exclusion = (existing_exclusion + ";" if existing_exclusion else "") + "/opt/"
+    else:
+        assert args[-2:] == ["config", "--quiet"]
     assert Path(args[args.index("--env-file") + 1]) == Path(env["HOST_DIRECTORY"]) / ".env"
     assert Path(args[args.index("-f") + 1]) == Path(env["HOST_DIRECTORY"]) / "compose/docker-compose.yml"
-    expected_exclusion = (existing_exclusion + ";" if existing_exclusion else "") + "/opt/"
     assert f"DURING_EXCLUDE={expected_exclusion}\n" in result.stdout
     assert f"AFTER_EXCLUDE={existing_exclusion}\n" in result.stdout
 
@@ -320,8 +321,8 @@ stop_legacy_workbench_writers
     )
 
 
-@pytest.mark.parametrize("failed_stage", ["", "config", "pull", "modules", "local_missing"])
-def test_preflight_prepares_images_and_checks_modules_without_migrating(failed_stage):
+@pytest.mark.parametrize("failed_stage", ["", "config", "pull", "local_missing"])
+def test_preflight_prepares_images_without_starting_containers(failed_stage):
     result = run_shell(shell_function("docker", "prepare_core_service_deployment") + r'''
 docker_compose_command=container_command
 ROOT_ENV_FILE=/deployment/.env
@@ -336,11 +337,7 @@ DEPLOYMENT_IMAGE_SOURCE=general
 [ "$failed_stage" != local_missing ] || DEPLOYMENT_IMAGE_SOURCE=local-latest
 container_command() {
   printf 'COMPOSE:%s\n' "$*"
-  if [[ "$*" == *'config --quiet' ]]; then
-    [ "$failed_stage" != config ]
-  else
-    [ "$failed_stage" != modules ]
-  fi
+  [[ "$*" == *'config --quiet' ]] && [ "$failed_stage" != config ]
 }
 docker() {
   if [ "$1 $2" = 'image inspect' ]; then
@@ -356,20 +353,16 @@ docker() {
 prepare_core_service_deployment nexent-config nexent-runtime nexent-web
 ''')
     assert result.returncode == (1 if failed_stage else 0), result.stderr
-    assert "config --quiet" in result.stdout
-    if failed_stage not in ("config", "pull", "local_missing"):
-        assert "--entrypoint sh nexent-config -c test -r management/services/agent/system_initialize.py" in result.stdout
-        assert "system_release.py" in result.stdout
-    else:
-        assert "--entrypoint" not in result.stdout
-    assert "start-backend.sh" not in result.stdout
+    compose, = [line for line in result.stdout.splitlines() if line.startswith("COMPOSE:")]
+    assert compose.endswith("config --quiet")
+    assert "UNEXPECTED_COMMAND" not in result.stdout
     if failed_stage == "pull":
         assert "PULL:management:test" in result.stdout
     else:
         assert "PULL:" not in result.stdout
 
 
-def test_missing_release_image_is_pulled_before_preflight():
+def test_preflight_pulls_each_missing_image_once_without_starting_containers():
     result = run_shell(shell_function("docker", "prepare_core_service_deployment") + r'''
 docker_compose_command=container_command
 ROOT_ENV_FILE=/deployment/.env
@@ -390,7 +383,8 @@ prepare_core_service_deployment nexent-config nexent-runtime nexent-mcp nexent-o
     assert [line for line in result.stdout.splitlines() if line.startswith("PULL:")] == [
         "PULL:management:test", "PULL:runtime:test", "PULL:ops:test",
     ]
-    assert result.stdout.index("PULL:ops:test") < result.stdout.index("run --rm")
+    assert result.stdout.index("config --quiet") < result.stdout.index("PULL:management:test")
+    assert "run --rm" not in result.stdout
 
 
 def test_web_only_deployment_does_not_stop_or_run_workbench_migration():

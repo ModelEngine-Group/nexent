@@ -257,6 +257,9 @@ class TestConfigAppRouterConfiguration:
         concurrency_module.run_blocking = AsyncMock(side_effect=invoke_blocking)
         migration = types.ModuleType("management.services.model.outlet_migration")
         migration.migrate_legacy_outlets = MagicMock(return_value={"migrated": 2, "failed": 1})
+        review = AsyncMock()
+        monkeypatch.setitem(sys.modules, "management.services.model.migration_review",
+                            types.SimpleNamespace(review_pending_migrations=review))
         monkeypatch.setitem(sys.modules, migration.__name__, migration)
         concurrency_module.set_default_thread_manager = MagicMock()
         concurrency_module.clear_default_thread_manager = MagicMock()
@@ -393,6 +396,7 @@ class TestConfigAppRouterConfiguration:
         shutdown_creators.assert_awaited_once_with(timeout=1)
         assert config_app.app.lifespan is config_app.config_lifespan
         migration.migrate_legacy_outlets.assert_called_once_with()
+        review.assert_awaited_once_with()
         concurrency_module.run_blocking.assert_awaited_once_with(
             "model-outlet-upgrade", migration.migrate_legacy_outlets
         )

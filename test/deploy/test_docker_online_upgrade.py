@@ -90,7 +90,8 @@ esac
     )
     trace = log.read_text()
     assert (result.returncode != 0) == bool(fault), result.stdout + result.stderr
-    assert trace.index("rm legacy-sql-id") < trace.index("run --rm --no-deps")
+    assert trace.index("rm legacy-sql-id") < trace.index("migration psql")
+    assert trace.count("run --rm --no-deps") == (0 if fault == "account" else 1)
     assert trace.count("NEXENT_SQL_STARTUP_MODE=migrate") == (0 if fault == "account" else 1)
     assert trace.count("NEXENT_SQL_SKIP_IF_CURRENT=true") == (0 if fault == "account" else 1)
     assert "run-sql-migrations.sh --migrate" not in trace

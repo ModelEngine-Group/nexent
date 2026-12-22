@@ -306,7 +306,7 @@ bash uninstall.sh docker --delete-volumes true
 bash uninstall.sh docker delete-all
 ```
 
-如果后续需要复用已有数据，请选择保留 volumes。选择删除数据时，脚本会移除数据库、对象存储、Skill 等服务目录。`${ROOT_DIR}/trajectory` 和 `${ROOT_DIR}/logs` 会留在宿主机上。
+如果后续需要复用已有数据，请使用 `--keep-volumes`。选择删除数据时，脚本会清理 `${ROOT_DIR}` 下的数据库、对象存储、技能等服务目录，也会删除 `logs`、`trajectory`、`memory-provider-plugins` 和 `nginx`（含证书和私钥）。请事先备份需要保留的文件。脚本会保留根目录和其他非部署目录。
 
 ## 🔌 端口映射
 

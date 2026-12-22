@@ -26,6 +26,7 @@ change:
     - test/backend/deploy/test_workbench_publication.py
     - test/backend/deploy/test_backend_launchers.py
     behaviors:
+    - Docker 预检只校验 Compose 配置和准备镜像，不创建临时 Config 容器。账号迁移失败时不启动初始化容器。
     - 两种 Docker 端口策略仅由临时 Config 迁移应用 SQL，常驻服务只等待目标版本。仅清理已成功退出的旧迁移服务，保留失败日志并阻止并发迁移。
     - Docker 回退后再次升级时验证 WSL 中转挂载与原目录的设备号和 inode，按镜像 ID 核对保留服务的不同标签，拒绝错挂和不同镜像，采集及备份校验失败时保留具体日志。
     - 覆盖默认目录按平台和实例选择、同秒冲突、显式指定迁移后的恢复点、身份与内容校验、停写顺序、保留未选存储、旧服务清单、Helm 持久卷保留、验收失败重试及重复回退阻断。
@@ -34,4 +35,4 @@ change:
     - 覆盖自动识别、异常和遗留数据拦截、默认与指定备份目录、原配置保留、失败退出及重试边界。
     - 验证源码和离线包跨目录复用配置，保留源文件及 Docker 相对挂载指向，在线模式不自动加载镜像。
     - 验证同一升级流程在两端等待迁移及发布，初始化失败不更新业务，不全局停服。
-    reason: 现有部署 UT 覆盖安装和直升顺序，需补充独立升级的失败隔离，另由 test/deploy/test_k8s_online_upgrade.py 补充跨目录升级备份失败场景，实际服务生命周期和恢复由 D5 验证。
+    reason: 现有部署 UT 覆盖安装和直升顺序，需补充独立升级的失败隔离，另由 test/deploy/test_docker_online_upgrade.py 检查临时容器执行次数，test/deploy/test_k8s_online_upgrade.py 补充跨目录升级备份失败场景，实际服务生命周期和恢复由 D5 验证。
