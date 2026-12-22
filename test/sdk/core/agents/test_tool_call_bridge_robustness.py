@@ -80,6 +80,7 @@ def bridge(adapted_tool):
     bridge._execution_contexts = {}
     bridge._closed = False
     bridge._token = "unit-test-token"
+    bridge._endpoint = None
     bridge.port = 12345
     bridge._request_timeout_seconds = 1
     bridge._logger = logging.getLogger(__name__)
