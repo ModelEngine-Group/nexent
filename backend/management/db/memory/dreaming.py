@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from time import monotonic
 from typing import Any, Dict, Iterator, List, Optional
 
-from sqlalchemy import func, text
+from sqlalchemy import delete, func, text
 from sqlalchemy.exc import DBAPIError
 
 from infrastructure.rdb.client import bound_ambient_session, get_db_session
@@ -363,13 +363,28 @@ def read_draft_batches(run_id: int, stage: int, position: int, limit: int) -> li
         """), {"run_id": run_id, "stage": stage, "position": position, "limit": limit}).mappings()]
 
 
-def save_draft_batch(run_id: int, stage: int, position: int, content: str, evidence_ids: list[int]):
+def save_draft_batch(run_id: int, stage: int, position: int, content: str, evidence_ids: list[int]) -> bool:
     with get_db_session() as session:
-        session.execute(text("""
+        # Hold the audit lock through the batch write and progress update.
+        # A deferred map batch may be saved after the run exhausts its retries.
+        run = session.query(MemoryDreamingAudit.run_id).filter(
+            MemoryDreamingAudit.run_id == run_id, MemoryDreamingAudit.delete_flag == "N",
+            MemoryDreamingAudit.draft.isnot(None), MemoryDreamingAudit.status.in_(("running", "failed")),
+        ).with_for_update().first()
+        if run is None:
+            return False
+        result = session.execute(text("""
             INSERT INTO nexent.memory_dreaming_draft_batch_t (run_id, stage, position, content, evidence_ids)
-            VALUES (:run_id, :stage, :position, :content, :evidence_ids)
+            SELECT :run_id, :stage, :position, :content, CAST(:evidence_ids AS bigint[])
+            WHERE NOT EXISTS (
+                SELECT 1 FROM nexent.memory_dreaming_draft_batch_t
+                WHERE run_id = :run_id AND stage = :stage AND position = :position
+            )
         """), {"run_id": run_id, "stage": stage, "position": position,
                "content": content, "evidence_ids": evidence_ids})
+        if result.rowcount == 0:
+            raise RuntimeError("Dreaming draft batch already exists")
+        return True
 
 
 def clear_draft_batches(run_id: int):
@@ -380,8 +395,8 @@ def clear_draft_batches(run_id: int):
 
 def discard_draft(run_id: int, *, status: str, **values):
     with get_db_session() as session, bound_ambient_session(session):
-        clear_draft_batches(run_id)
         finish_audit(run_id, status=status, draft=None, **values)
+        clear_draft_batches(run_id)
 
 
 def mark_draft_promoted(run_id: int, memory_ids: list[int]) -> int:
@@ -702,10 +717,15 @@ def delete_user_dreaming_history(tenant_id: str, user_id: str) -> None:
             MemoryDreamingSchedule.tenant_id == tenant_id,
             MemoryDreamingSchedule.user_id == user_id,
         ).delete(synchronize_session=False)
-        session.query(MemoryDreamingAudit).filter(
+        runs = session.scalars(delete(MemoryDreamingAudit).where(
             MemoryDreamingAudit.tenant_id == tenant_id,
             MemoryDreamingAudit.user_id == user_id,
-        ).delete(synchronize_session=False)
+        ).returning(MemoryDreamingAudit.run_id)).all()
+        if runs:
+            # A separate statement sees any batch a worker committed while the audit deletion waited.
+            session.execute(text("""
+                DELETE FROM nexent.memory_dreaming_draft_batch_t WHERE run_id = ANY(:run_ids)
+            """), {"run_ids": runs})
         versions = (
             session.query(MemoryLongTermVersion)
             .filter(

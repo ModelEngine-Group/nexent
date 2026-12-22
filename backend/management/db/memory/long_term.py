@@ -233,17 +233,21 @@ def save_draft(tenant_id, scope, subject_id, content, expected_revision, parent_
         draft = get_draft(tenant_id, scope, subject_id)
         if (draft or {}).get("revision") != expected_revision:
             return None
+        revision = uuid4().hex
+        params = {"tenant": tenant_id, "scope": scope, "subject": subject_id,
+                  "content": content, "revision": revision}
         if draft:
             parent_version_id = draft["parent_version_id"]
-        revision = uuid4().hex
-        session.execute(text("""
-            INSERT INTO nexent.memory_long_term_draft_t
-                (tenant_id, scope, subject_id, content, revision, parent_version_id)
-            VALUES (:tenant, :scope, :subject, :content, :revision, :parent)
-            ON CONFLICT (tenant_id, scope, subject_id) DO UPDATE
-                SET content = EXCLUDED.content, revision = EXCLUDED.revision
-        """), {"tenant": tenant_id, "scope": scope, "subject": subject_id,
-               "content": content, "revision": revision, "parent": parent_version_id})
+            session.execute(text(f"""
+                UPDATE nexent.memory_long_term_draft_t
+                SET content = :content, revision = :revision WHERE {_DRAFT_SCOPE}
+            """), params)
+        else:
+            session.execute(text("""
+                INSERT INTO nexent.memory_long_term_draft_t
+                    (tenant_id, scope, subject_id, content, revision, parent_version_id)
+                VALUES (:tenant, :scope, :subject, :content, :revision, :parent)
+            """), {**params, "parent": parent_version_id})
         return {"content": content, "revision": revision, "parent_version_id": parent_version_id}
 
 

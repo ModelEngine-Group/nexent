@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Process and persist one Map or Reduce batch per scheduler lease."""
 
+from contextlib import nullcontext
 from datetime import datetime
 from hashlib import md5
 
@@ -43,16 +44,22 @@ def _checked_sources(tenant_id, user_id, agent_id, items, authorize, *, for_shar
     authorize({row.agent_id for row in sources})
 
 
-def _save_batch(run_id, state, content, evidence_ids):
+def _save_batch(run_id, state, content, evidence_ids, *, deadline=None):
     stage, position = state["stage"], state["position"]
     width = len(state["batches"]) if stage == 0 else (state["width"] + 1) // 2
-    state["position"] += 1
-    if state["position"] == width:
-        state.update(stage=stage + 1, width=width, position=0)
-    with get_db_session() as session, bound_ambient_session(session):
-        jobs.save_draft_batch(run_id, stage, position, content, evidence_ids)
-        jobs.update_audit(run_id, {"draft": state})
+    next_state = {**state, "position": position + 1}
+    if next_state["position"] == width:
+        next_state.update(stage=stage + 1, width=width, position=0)
+    with (
+        get_db_session() as session,
+        bound_ambient_session(session),
+        jobs.bounded_lock_wait(session, deadline) if deadline is not None else nullcontext(),
+    ):
+        if not jobs.save_draft_batch(run_id, stage, position, content, evidence_ids):
+            return {"run_id": run_id, "status": "skipped", "reason": "draft_invalidated"}
+        jobs.update_audit(run_id, {"draft": next_state})
         jobs.requeue(run_id)
+    state.update(next_state)
     return {"run_id": run_id, "status": "queued"}
 
 
@@ -106,8 +113,14 @@ def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize,
 
     if not evidence_ids:
         if not final:
-            return _save_batch(run_id, state, "", [])
-        with get_db_session() as session, bound_ambient_session(session):
+            return _save_batch(run_id, state, "", [], deadline=deadline)
+        with (
+            get_db_session() as session,
+            bound_ambient_session(session),
+            jobs.bounded_lock_wait(session, deadline),
+        ):
+            if not jobs.lock_running_draft(run_id):
+                raise DraftInvalidated("Dreaming history was cleared before completion")
             jobs.clear_draft_batches(run_id)
             jobs.finish_audit(
                 run_id, status="completed", draft=None, reason="processing_deferred",
@@ -194,4 +207,4 @@ def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize,
                              parent_version_id=state["parent_id"], promoted_count=promoted)
         return {"run_id": run_id, "status": "completed", "version": version}
 
-    return _save_batch(run_id, state, markdown, evidence_ids)
+    return _save_batch(run_id, state, markdown, evidence_ids, deadline=deadline)

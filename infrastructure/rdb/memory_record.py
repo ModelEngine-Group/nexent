@@ -64,7 +64,8 @@ class MemoryRecord(TableBase):
     status = Column(String(30), nullable=False, default="active",
                     doc="Status: active | archived | disabled.")
 
-    source_turn_time = Column(String(64), nullable=True, doc="Original turn timestamp with its local UTC offset.")
+    source_turn_time = Column(TIMESTAMP(timezone=True), nullable=True, doc="Original conversation turn instant.")
+    source_turn_local_time = Column(TIMESTAMP(timezone=False), nullable=True, doc="Original turn wall-clock time.")
 
     content = Column(Text, nullable=False, doc="Memory content.")
     concept_tags = Column(ARRAY(Text), nullable=True,

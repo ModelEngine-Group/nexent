@@ -152,8 +152,13 @@ def test_draft_queue_progress_uses_same_job(monkeypatch):
     assert memory_dreaming_db.has_other_draft("t", "u", "a", 8)
     session.execute.return_value.mappings.return_value = [{"content": "summary", "evidence_ids": [10]}]
     assert memory_dreaming_db.read_draft_batches(8, 0, 0, 2)[0]["evidence_ids"] == [10]
-    memory_dreaming_db.save_draft_batch(8, 1, 0, "summary", [10])
+    assert not memory_dreaming_db.save_draft_batch(8, 1, 0, "summary", [10])
+    locked.first.return_value = (8,)
+    assert memory_dreaming_db.save_draft_batch(8, 1, 0, "summary", [10])
     assert session.execute.call_args.args[1]["stage"] == 1
+    session.execute.return_value.rowcount = 0
+    with pytest.raises(RuntimeError, match="already exists"):
+        memory_dreaming_db.save_draft_batch(8, 1, 0, "duplicate", [10])
     query.filter.return_value.update.return_value = 1
     assert memory_dreaming_db.mark_draft_promoted(8, [10]) == 1
     row = MagicMock()

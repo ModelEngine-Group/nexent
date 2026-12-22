@@ -2,10 +2,11 @@
 """Exercise Dreaming checkpoints and carryover on PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -18,8 +19,8 @@ from shared.postgres import apply_product_postgres_env
 apply_product_postgres_env()
 
 from infrastructure.rdb.client import bound_ambient_session, db_client
-from infrastructure.rdb import memory_store
-from infrastructure.rdb.memory_prompt import record_prompt_memory_hits
+from infrastructure.rdb import memory_prompt, memory_store
+from infrastructure.rdb.memory_prompt import read_prompt_memory_hits, record_prompt_memory_hits
 from management.db.memory import record as memory_db
 from management.db.memory import retrieval_hit as recall_db
 from management.db.memory import dreaming as audit_db
@@ -54,6 +55,9 @@ def storage(monkeypatch):
                 MemoryDreamingAudit, MemoryDreamingDecision, MemoryDreamingSchedule, MemoryLongTermVersion,
             ):
                 model.__table__.create(connection)
+            connection.exec_driver_sql("""
+                ALTER TABLE nexent.memory_records_t DROP COLUMN source_turn_time, DROP COLUMN source_turn_local_time
+            """)
             migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_004_memory_checkpoint_and_drafts.sql"
             connection.exec_driver_sql(migration.read_text())
         monkeypatch.setattr(db_client, "session_maker", factory)
@@ -159,6 +163,7 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
     tenant, user, agent = f"timeline-{uuid4().hex}", "owner", "7"
     monkeypatch.setattr(memory_store, "_require_scope", lambda *_: None)
     request = MemorySearchRequest(query="natural light", tenant_id=tenant, user_id=user, agent_id=agent)
+    original_turn = "2026-12-18T00:15:00+08:00"
     with storage.begin() as session:
         old_rows = [
             MemoryRecord(tenant_id=tenant, user_id=user, agent_id=agent, layer="agent", memory_type="short_term",
@@ -172,6 +177,7 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
     def write(recalled_id):
         memory_id, event = memory_store.write_agent_memory(
             tenant, user, int(agent), None, uuid4().hex, "Prefers natural light", "fixture-index",
+            source_turn_time=datetime.fromisoformat(original_turn),
         )
         assert event == "ADD"
         record_prompt_memory_hits(request, [
@@ -188,6 +194,8 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
 
     monkeypatch.setattr(audit_db, "lock_memory_timeline", observe_lock)
     lower = cutoff(tenant, user)
+    # The test runner and Nexent-Test VM may have different wall clocks.
+    monkeypatch.setattr(memory_prompt, "datetime", SimpleNamespace(now=lambda _: lower.replace(tzinfo=timezone.utc)))
     observing.clear()
     with ThreadPoolExecutor(max_workers=2) as pool:
         with storage.begin() as writer, bound_ambient_session(writer):
@@ -219,6 +227,11 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
 
     assert eligible(lower, through) == {before_id, old_before}
     assert eligible(through, upper) == {after_id, old_after}
+    assert read_prompt_memory_hits(request, [before_id, after_id])[before_id]["source_turn_time"] == original_turn
+    records = memory_db.list_memory_records(tenant, user_id=user, memory_ids=[before_id, after_id])
+    assert {row["memory_id"]: row["source_turn_time"] for row in records} == {
+        before_id: original_turn, after_id: None,
+    }
     assert {row["memory_id"] for row in recall_db.aggregate_dreaming_stats(
         tenant, user, agent, since=lower, through=through,
     )} == {old_before}
@@ -252,7 +265,10 @@ def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch, enab
     runner = dreaming.MemoryDreamingService(summarizer=summarize)
     manual = LongTermMemoryService()
     parent = manual.create_manual(tenant, user, "user", "## Preferences\n\nReads in the evening.", None)
-    manual_draft = manual.save_draft(tenant, user, "user", "## Preferences\n\nReads outdoors.", None, parent["version_id"])
+    first_draft = manual.save_draft(tenant, user, "user", "## Preferences\n\nReads outdoors.", None, parent["version_id"])
+    manual_draft = manual.save_draft(
+        tenant, user, "user", "## Preferences\n\nReads in the garden.", first_draft["revision"], parent["version_id"],
+    )
     run_id = audit_db.create_audit(tenant, user, agent, status="queued")
     other_id = audit_db.create_audit(tenant, "other", agent, status="queued")
 
@@ -334,4 +350,31 @@ def test_deleted_dreaming_run_cannot_publish(storage, enabled_dreaming):
     result = runner.run(tenant_id=tenant, user_id=user, agent_id=agent, run_id=run_id)
     assert result["reason"] == "draft_invalidated"
     assert audit_db.list_audits(tenant, user) == []
+    assert audit_db.read_draft_batches(run_id, 0, 0, 1) == []
+    assert not audit_db.save_draft_batch(run_id, 0, 0, "late summary", [])
     assert [row["version_id"] for row in version_db.list_versions(tenant, "user", user)] == [parent["version_id"]]
+
+
+@pytest.mark.case_id("MEM-DREAMING-D3-001")
+@pytest.mark.stage("D3")
+def test_history_deletion_cleans_a_batch_committed_while_waiting(storage):
+    tenant, user = "tenant", "owner"
+    run_id = audit_db.create_audit(tenant, user, "7", status="running")
+    assert audit_db.update_audit(run_id, {"draft": {"stage": 0}})
+    deleting = Event()
+    engine = storage.kw["bind"]
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def observe_delete(_conn, _cursor, statement, _params, _context, _many):
+        if statement.startswith("DELETE FROM") and ".memory_dreaming_audit_t" in statement:
+            deleting.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with storage.begin() as writer, bound_ambient_session(writer):
+            assert audit_db.save_draft_batch(run_id, 0, 0, "in flight", [])
+            future = pool.submit(audit_db.delete_user_dreaming_history, tenant, user)
+            assert deleting.wait(timeout=5)
+            with pytest.raises(TimeoutError):
+                future.result(timeout=0.15)
+        future.result(timeout=5)
+    assert audit_db.read_draft_batches(run_id, 0, 0, 1) == []

@@ -136,8 +136,7 @@ def test_ac037_delete_history_physically_deletes_schedule(monkeypatch):
     memory_dreaming_db.delete_user_dreaming_history("t", "u")
 
     assert session.query.call_args_list[0].args == (MemoryDreamingSchedule,)
-    assert query.delete.call_count == 2
-    assert session.query.call_count == 3
+    query.delete.assert_called_once_with(synchronize_session=False)
 
 
 def test_ac078_schedule_reads_thresholds_and_next_fire(monkeypatch):
@@ -208,21 +207,21 @@ def test_ac078_materialize_due_schedules_enqueues_only_idle_scope(monkeypatch):
 def test_delete_history_retires_dreamed_version_and_restores_latest_manual(monkeypatch):
     session = _mock_session(monkeypatch)
     schedule_query = MagicMock()
-    audit_query = MagicMock()
     version_query = MagicMock()
     manual_old = MagicMock(version_id=1, version_no=1, source="manual", is_active=False, delete_flag="N")
     manual_new = MagicMock(version_id=3, version_no=3, source="manual", is_active=False, delete_flag="N")
     dreamed = MagicMock(version_id=4, version_no=4, source="dreaming", is_active=True, delete_flag="N")
     version_query.filter.return_value.with_for_update.return_value.all.return_value = [manual_old, manual_new, dreamed]
-    session.query.side_effect = [schedule_query, audit_query, version_query]
+    session.query.side_effect = [schedule_query, version_query]
     schedule_query.filter.return_value.delete.return_value = 1
-    audit_query.filter.return_value.delete.return_value = 2
+    session.scalars.return_value.all.return_value = [4, 5]
 
     memory_dreaming_db.delete_user_dreaming_history("t", "u")
 
     assert dreamed.delete_flag == "Y"
     assert dreamed.is_active is False
     assert manual_new.is_active is True
+    assert session.execute.call_args.args[1] == {"run_ids": [4, 5]}
     session.add.assert_not_called()
     session.flush.assert_called_once_with()
 

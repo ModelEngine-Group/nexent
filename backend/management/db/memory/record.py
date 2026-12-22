@@ -23,9 +23,9 @@ from typing import Any, Collection, Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy import String, and_, cast
 
-from infrastructure.rdb.orm import filter_property
 from infrastructure.rdb.client import get_db_session
-from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
+from infrastructure.rdb.memory_timeline import format_source_turn_time, lock_memory_timeline, memory_database_time
+from infrastructure.rdb.orm import filter_property
 from management.db.models import AgentInfo, ConversationRecord, MemoryRecord
 
 
@@ -606,7 +606,9 @@ def _record_to_dict(record: MemoryRecord) -> Dict[str, Any]:
         "memory_type": record.memory_type,
         "status": record.status,
         "content": record.content,
-        "source_turn_time": getattr(record, "source_turn_time", None),
+        "source_turn_time": format_source_turn_time(
+            getattr(record, "source_turn_time", None), getattr(record, "source_turn_local_time", None),
+        ),
         "concept_tags": list(record.concept_tags or []),
         "es_index_name": record.es_index_name,
         "create_time": _isoformat_or_none(record.create_time),

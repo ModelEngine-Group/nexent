@@ -31,9 +31,11 @@ def draft_storage(monkeypatch):
     monkeypatch.setattr(drafts.jobs, "try_scope_lock", lambda *_: nullcontext(True))
     monkeypatch.setattr(drafts.jobs, "bounded_lock_wait", lambda *_: nullcontext())
     monkeypatch.setattr(drafts.jobs, "lock_running_draft", lambda _: True)
-    monkeypatch.setattr(drafts.jobs, "save_draft_batch", lambda _, s, i, content, ids: batches.update({
-        (s, i): {"position": i, "content": content, "evidence_ids": ids},
-    }))
+    def save_batch(_, stage, position, content, ids):
+        batches[stage, position] = {"position": position, "content": content, "evidence_ids": ids}
+        return True
+
+    monkeypatch.setattr(drafts.jobs, "save_draft_batch", save_batch)
     monkeypatch.setattr(drafts.jobs, "read_draft_batches", lambda _, s, i, n: [
         batches[(s, j)] for j in range(i, i+n) if (s, j) in batches
     ])
