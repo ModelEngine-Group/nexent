@@ -5,6 +5,7 @@
 import ast
 import logging
 import json
+import re
 from concurrent.futures import as_completed
 from contextlib import suppress
 from math import isfinite
@@ -613,6 +614,102 @@ def _build_evaluator_prompt(
     )
 
 
+def _balanced_brace_fragment(text: str, start: int) -> str | None:
+    """Return the ``{...}`` fragment starting at ``start`` with balanced braces.
+
+    Tracks string literals and escape characters so braces inside quoted
+    values do not break the scan.  Returns ``None`` when the fragment opened
+    at ``start`` never closes.
+    """
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    return None
+
+
+def _extract_json_object(text: str | None) -> dict[str, Any] | None:
+    """Best-effort extraction of the first JSON object from an LLM reply.
+
+    Judge and analysis models occasionally wrap the requested JSON object in
+    markdown fences or prose despite the prompt instructions.  The reply is
+    accepted in three increasingly tolerant stages, and the first parsed JSON
+    *object* (dict) is returned; arrays and scalars are rejected:
+
+    1. Direct ``json.loads`` of the whole (stripped) reply.
+    2. Each ``` / ```json fenced code block, in order of appearance.
+    3. A brace-balanced scan for the first ``{...}`` fragment that parses.
+
+    Returns ``None`` when no JSON object can be recovered.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    candidate = text.strip()
+    try:
+        data = json.loads(candidate)
+        if isinstance(data, dict):
+            return data
+    except (json.JSONDecodeError, ValueError):
+        pass
+    for match in re.finditer(r"```(?:json)?\s*(.*?)```", text, re.IGNORECASE | re.DOTALL):
+        try:
+            data = json.loads(match.group(1).strip())
+            if isinstance(data, dict):
+                return data
+        except (json.JSONDecodeError, ValueError):
+            continue
+    start = candidate.find("{")
+    while start != -1:
+        fragment = _balanced_brace_fragment(candidate, start)
+        if fragment is not None:
+            try:
+                data = json.loads(fragment)
+                if isinstance(data, dict):
+                    return data
+            except (json.JSONDecodeError, ValueError):
+                pass
+        start = candidate.find("{", start + 1)
+    return None
+
+
+def _evaluator_score_range(ev: dict[str, Any]) -> tuple[float, float]:
+    """Resolve an evaluator's valid score range, defaulting to ``[0.0, 1.0]``.
+
+    Legacy rows may carry ``NULL`` bounds; ``None`` or non-numeric values fall
+    back to the same defaults used when the evaluator is created.
+    """
+
+    def _as_float(value: Any) -> float | None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    range_min = _as_float(ev.get("score_range_min"))
+    range_max = _as_float(ev.get("score_range_max"))
+    return (
+        range_min if range_min is not None else 0.0,
+        range_max if range_max is not None else 1.0,
+    )
+
+
 def _call_one_llm_evaluator(
     eid: int,
     ev: dict[str, Any],
@@ -631,7 +728,12 @@ def _call_one_llm_evaluator(
 ) -> tuple:
     """Call a single LLM evaluator — submitted to the thread pool.
 
-    Returns ``(eid, name, score, reason)``.
+    Returns ``(eid, name, score, reason)``.  ``score`` is ``None`` when the
+    judge evaluation itself failed — no recoverable JSON object, a missing,
+    non-numeric or non-finite ``score``, or a score outside the evaluator's
+    configured range.  The ``reason`` then carries a stable
+    ``"Judge evaluation failed: ..."`` prefix so callers can tell a broken
+    judge apart from a genuinely low score.
     """
     prompt = _build_evaluator_prompt(
         ev,
@@ -649,22 +751,37 @@ def _call_one_llm_evaluator(
         user_id=user_id,
         tenant_id=tenant_id,
     )
-    # Defensive parsing: judge models occasionally return empty or non-JSON
-    # content (e.g. all output inside <think> tags is filtered out). Treat
-    # these as a 0-score evaluator result with an explicit reason instead of
-    # letting json.loads blow up the whole case run.
+    # Defensive parsing: judge models occasionally wrap the requested JSON in
+    # markdown fences or prose, or return content without any usable verdict
+    # (e.g. all output inside think tags is filtered out).  Recover the JSON
+    # object tolerantly, and record a judge-evaluation *failure* (score None)
+    # instead of a fake zero that is indistinguishable from a bad answer.
     if not isinstance(response, str) or not response.strip():
-        return eid, ev["name"], 0.0, "Judge model returned empty response"
+        return eid, ev["name"], None, "Judge evaluation failed: judge model returned an empty response"
+    data = _extract_json_object(response)
+    if data is None:
+        return eid, ev["name"], None, "Judge evaluation failed: no JSON object found in response"
+    if "score" not in data:
+        return eid, ev["name"], None, "Judge evaluation failed: response has no 'score' field"
+    raw_score = data["score"]
+    if isinstance(raw_score, bool):
+        return eid, ev["name"], None, "Judge evaluation failed: 'score' must be a number, not a boolean"
     try:
-        data = json.loads(response)
-    except (json.JSONDecodeError, TypeError) as exc:
-        return eid, ev["name"], 0.0, f"Judge model returned invalid JSON: {exc}"
-    if not isinstance(data, dict):
-        return eid, ev["name"], 0.0, "Judge model response was not a JSON object"
-    try:
-        score = float(data.get("score", 0))
+        score = float(raw_score)
     except (TypeError, ValueError):
-        score = 0.0
+        return eid, ev["name"], None, "Judge evaluation failed: 'score' is not a number"
+    if not isfinite(score):
+        # NaN/Infinity parse cleanly but JSONB cannot persist them; storing one
+        # would crash the case write with a raw SQL error.
+        return eid, ev["name"], None, "Judge evaluation failed: 'score' is not a finite number"
+    range_min, range_max = _evaluator_score_range(ev)
+    if range_min <= range_max and not range_min <= score <= range_max:
+        return (
+            eid,
+            ev["name"],
+            None,
+            f"Judge evaluation failed: score {score} outside evaluator range [{range_min}, {range_max}]",
+        )
     return eid, ev["name"], score, str(data.get("reason", ""))
 
 
@@ -703,7 +820,12 @@ def _run_code_evaluators(
                 actual=actual,
                 runtime_events=runtime_events or [],
             )
-            scores[name] = float(result.get("score", 0))
+            score = float(result.get("score", 0))
+            if not isfinite(score):
+                # JSONB cannot persist NaN/Infinity; surface it as a code
+                # evaluator error instead of crashing the case write.
+                raise ValueError("'score' is not a finite number")
+            scores[name] = score
             reasons[name] = str(result.get("reason", ""))
         except Exception as exc:
             scores[name] = 0.0

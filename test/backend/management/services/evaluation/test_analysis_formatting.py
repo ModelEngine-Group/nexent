@@ -1,5 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from contracts.errors.exceptions import AppException
 from management.services.evaluation import analysis
 
 
@@ -100,3 +106,89 @@ def test_render_analysis_failures_block_clamps():
     ]
     block = analysis._render_analysis_failures_block(exs)
     assert block.count("Case ") == analysis.MAX_FAILURE_EXAMPLES
+
+
+# ---------------------------------------------------------------------------
+# Analysis LLM reply parsing and report-structure validation
+# ---------------------------------------------------------------------------
+
+
+def _valid_report_payload():
+    return {
+        "summary": "整体表现良好",
+        "top_issues": [
+            {"severity": "high", "problem": "知识库检索偏低", "detail": "d", "fix": "f"}
+        ],
+        "suggestions": [{"action": "优化检索 prompt"}],
+    }
+
+
+def test_call_analysis_llm_and_parse_recovers_fenced_json():
+    payload = _valid_report_payload()
+    fenced = "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+    with patch.object(analysis, "invoke_chat_prompt_in_worker", MagicMock(return_value=fenced)):
+        assert analysis._call_analysis_llm_and_parse(
+            {"judge_model_id": 1}, MagicMock(), "t1", user_id="u1"
+        ) == payload
+
+
+def test_call_analysis_llm_and_parse_recovers_prose_wrapped_json():
+    payload = _valid_report_payload()
+    prose = "分析如下：" + json.dumps(payload, ensure_ascii=False) + "，请查收。"
+    with patch.object(analysis, "invoke_chat_prompt_in_worker", MagicMock(return_value=prose)):
+        assert analysis._call_analysis_llm_and_parse(
+            {"judge_model_id": 1}, MagicMock(), "t1", user_id="u1"
+        ) == payload
+
+
+def test_call_analysis_llm_and_parse_no_json_raises():
+    with patch.object(analysis, "invoke_chat_prompt_in_worker", MagicMock(return_value="no json here")):
+        with pytest.raises(AppException):
+            analysis._call_analysis_llm_and_parse(
+                {"judge_model_id": 1}, MagicMock(), "t1", user_id="u1"
+            )
+
+
+def test_validate_analysis_report_payload_accepts_contract_shape():
+    data = _valid_report_payload()
+    assert analysis._validate_analysis_report_payload(data) is data
+
+
+@pytest.mark.parametrize(
+    "bad, expected_fragment",
+    [
+        ("not-a-dict", "must be a JSON object"),
+        ({"top_issues": [], "suggestions": []}, "'summary'"),
+        ({"summary": 123, "top_issues": [], "suggestions": []}, "'summary'"),
+        ({"summary": "  ", "top_issues": [], "suggestions": []}, "'summary'"),
+        ({"summary": "s", "top_issues": "none", "suggestions": []}, "'top_issues' must be a list"),
+        ({"summary": "s", "top_issues": [None], "suggestions": []}, "'top_issues'"),
+        ({"summary": "s", "top_issues": [{"problem": " "}], "suggestions": []}, "'problem'"),
+        ({"summary": "s", "top_issues": [], "suggestions": "none"}, "'suggestions' must be a list"),
+        ({"summary": "s", "top_issues": [], "suggestions": [{"note": "x"}]}, "'action'"),
+    ],
+)
+def test_validate_analysis_report_payload_rejects_malformed(bad, expected_fragment):
+    with pytest.raises(AppException, match=expected_fragment):
+        analysis._validate_analysis_report_payload(bad)
+
+
+def test_generate_analysis_report_impl_rejects_malformed_before_persist():
+    """A report that fails structure validation must raise and never reach
+    the persistence call."""
+    run = {
+        "agent_evaluation_id": 5,
+        "status": "COMPLETED",
+        "analysis_report": None,
+        "evaluator_config": {},
+        "judge_model_id": 1,
+    }
+    persist = MagicMock()
+    malformed = json.dumps({"summary": "s", "top_issues": "bad"})
+    with patch.object(analysis, "get_agent_evaluation", MagicMock(return_value=run)), \
+         patch.object(analysis, "list_agent_evaluation_cases", MagicMock(return_value=[])), \
+         patch.object(analysis, "invoke_chat_prompt_in_worker", MagicMock(return_value=malformed)), \
+         patch.object(analysis, "update_agent_evaluation_analysis_report", persist):
+        with pytest.raises(AppException, match="'top_issues' must be a list"):
+            analysis.generate_analysis_report_impl(5, "t1", user_id="u1")
+    persist.assert_not_called()
