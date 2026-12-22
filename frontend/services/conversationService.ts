@@ -589,13 +589,14 @@ export const conversationService = {
   },
 
   // Stop conversation agent
-  async stop(runId: string | number, generation?: string) {
+  async stop(runId: string | number, generation?: string, signal?: AbortSignal) {
     const url = API_ENDPOINTS.agent.stop(runId);
     const response = await fetch(
       generation ? `${url}?generation=${encodeURIComponent(generation)}` : url,
       {
         method: "GET",
         headers: getAuthHeaders(),
+        signal,
       }
     );
 
