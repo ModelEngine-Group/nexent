@@ -2,6 +2,25 @@
 
 import { Typography } from "antd";
 
+export const aidpTextTooltipStyles = {
+  root: { maxWidth: "min(560px, calc(100vw - 32px))" },
+  container: {
+    maxHeight: "min(360px, 40vh)",
+    overflowY: "auto",
+    overflowWrap: "anywhere",
+    whiteSpace: "pre-wrap",
+    userSelect: "text",
+    overscrollBehavior: "contain",
+  },
+} as const;
+
+export const aidpTextColumn = {
+  ellipsis: { showTitle: false },
+  render: (value?: string | null) => (
+    <AidpOverflowText>{value || "—"}</AidpOverflowText>
+  ),
+};
+
 /** Keep link and table typography while exposing only clipped text on hover. */
 export default function AidpOverflowText({
   children,
@@ -17,9 +36,7 @@ export default function AidpOverflowText({
         tooltip: {
           title: children,
           trigger: focusable ? ["hover", "focus"] : "hover",
-          styles: {
-            container: { overflowWrap: "anywhere", whiteSpace: "pre-wrap" },
-          },
+          styles: aidpTextTooltipStyles,
         },
       }}
       style={{

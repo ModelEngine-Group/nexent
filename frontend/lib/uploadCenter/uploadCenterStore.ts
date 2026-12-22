@@ -76,6 +76,13 @@ export class UploadCenterStore {
     return this.getSummary().canClose;
   }
 
+  private activeSamples() {
+    const { sent, forwarded } = this.snapshot;
+    return this.isActive()
+      ? { sent, forwarded }
+      : { sent: undefined, forwarded: undefined };
+  }
+
   private makeId(prefix: string): string {
     this.idCounter += 1;
     return `${prefix}-${Date.now()}-${this.idCounter}`;
@@ -184,7 +191,7 @@ export class UploadCenterStore {
       ],
       jobs,
       batches: batchMap,
-      sent: this.isActive() ? this.snapshot.sent : undefined,
+      ...this.activeSamples(),
       cancelling: this.snapshot.cancelling,
     };
     this.transports.set(jobId, input.transport);
@@ -253,7 +260,7 @@ export class UploadCenterStore {
       files,
       jobs,
       batches,
-      sent: this.isActive() ? this.snapshot.sent : undefined,
+      ...this.activeSamples(),
     };
     this.queue.push(...newBatchIds);
     this.notify();
@@ -548,10 +555,26 @@ export class UploadCenterStore {
       batch.fileIds,
       (fileId) => updates[fileId] ?? { status: "upload_failed" }
     );
+    const succeeded = batch.fileIds.every((fileId) => success.has(fileId));
+    if (
+      succeeded &&
+      batch.serverForwardsFiles &&
+      batch.totalBytes > 0 &&
+      batch.processingStartedAt !== undefined
+    ) {
+      const { forwarded } = this.snapshot;
+      this.snapshot = {
+        ...this.snapshot,
+        forwarded: {
+          bytes: (forwarded?.bytes ?? 0) + batch.totalBytes,
+          durationMs:
+            (forwarded?.durationMs ?? 0) +
+            Math.max(1, performance.now() - batch.processingStartedAt),
+        },
+      };
+    }
     this.updateBatch(batchId, {
-      status: batch.fileIds.every((fileId) => success.has(fileId))
-        ? "success"
-        : "failed",
+      status: succeeded ? "success" : "failed",
       loadedBytes: batch.totalBytes,
     });
     const directory = batch.directory ?? "";

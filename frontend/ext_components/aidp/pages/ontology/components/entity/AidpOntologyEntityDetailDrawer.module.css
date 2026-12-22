@@ -22,8 +22,8 @@
 .propertyTableRow {
   display: grid;
   grid-template-columns:
-    minmax(88px, 1fr) minmax(88px, 1fr) 84px minmax(84px, 1fr)
-    minmax(84px, 1fr);
+    minmax(116px, 1fr) minmax(132px, 1fr) 84px minmax(112px, 1fr)
+    minmax(112px, 1fr);
   gap: 8px;
   min-width: 0;
   font-size: 14px;
@@ -31,6 +31,7 @@
 }
 
 .propertyTableHeader {
+  white-space: nowrap;
   color: #595959;
 }
 

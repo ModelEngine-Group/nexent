@@ -290,15 +290,13 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
     summary.processingFileIds.size === summary.uploading;
   const canCancel = summary.active > summary.processingFileIds.size;
   const etaText =
-    summary.overdueMinutes !== null
-      ? t("uploadCenter.waitingForServer", { minutes: summary.overdueMinutes })
-      : summary.etaSeconds === null
-        ? t("uploadCenter.etaCalculating")
-        : summary.etaSeconds < 60
-          ? t("uploadCenter.etaLessThanMinute")
-          : t("uploadCenter.etaMinutes", {
-              minutes: Math.ceil(summary.etaSeconds / 60),
-            });
+    summary.etaSeconds === null
+      ? t("uploadCenter.etaCalculating")
+      : summary.etaSeconds < 60
+        ? t("uploadCenter.etaLessThanMinute")
+        : t("uploadCenter.etaMinutes", {
+            minutes: Math.ceil(summary.etaSeconds / 60),
+          });
   const headline =
     panelState === "active"
       ? t("uploadCenter.importingHeadline", {

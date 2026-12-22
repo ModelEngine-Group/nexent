@@ -21,6 +21,9 @@ import {
   TeamOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText, {
+  aidpTextColumn,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
@@ -35,7 +38,6 @@ import type {
 } from "@/ext_components/aidp/shared/types/ontology";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import tableStyles from "@/ext_components/aidp/shared/styles/AidpOntologyTable.module.css";
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import styles from "./AidpOntologyPreviewDrawer.module.css";
 
 interface AidpOntologyPreviewDrawerProps {
@@ -103,7 +105,7 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       title: t("aidpKnowledge.ontologyMetadataFieldName"),
       dataIndex: "field_name",
       key: "field_name",
-      ellipsis: true,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyMetadataFieldType"),
@@ -119,23 +121,22 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       title: t("aidpKnowledge.ontologyEntityColumnDisplayName"),
       key: "name",
       width: 180,
-      ellipsis: true,
-      render: (_value, record) => record.display_name || record.api_name,
+      ...aidpTextColumn,
+      render: (_value, record) =>
+        aidpTextColumn.render(record.display_name || record.api_name),
     },
     {
       title: t("aidpKnowledge.ontologyEntityApiName"),
       dataIndex: "api_name",
       key: "api_name",
       width: 160,
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityParent"),
@@ -151,7 +152,7 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       title: t("aidpKnowledge.ontologyRulesName"),
       dataIndex: "name",
       key: "name",
-      ellipsis: true,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesEnabled"),
@@ -206,7 +207,11 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       width={760}
       onClose={onClose}
       destroyOnHidden
-      title={domain?.name ?? t("aidpKnowledge.ontologyPreviewTitle")}
+      title={
+        <AidpOverflowText focusable>
+          {domain?.name ?? t("aidpKnowledge.ontologyPreviewTitle")}
+        </AidpOverflowText>
+      }
     >
       {domainQuery.isLoading ? (
         <Skeleton active paragraph={{ rows: 6 }} />

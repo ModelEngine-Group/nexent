@@ -13,7 +13,6 @@ import {
   Dropdown,
   Empty,
   Input,
-  Popover,
   Skeleton,
   Switch,
   Table,
@@ -27,7 +26,10 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
+import AidpOverflowText, {
+  aidpTextColumn,
+  aidpTextTooltipStyles,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -271,10 +273,10 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       return <span className={ruleStyles.muted}>—</span>;
     }
     return (
-      <Popover
-        trigger="hover"
-        placement="topLeft"
-        content={
+      <Tooltip
+        trigger={["hover", "focus"]}
+        styles={aidpTextTooltipStyles}
+        title={
           <div className={ruleStyles.conditionList}>
             {conditions.map((condition, index) => (
               <div key={`${condition.field}-${index}`}>
@@ -291,12 +293,12 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
           </div>
         }
       >
-        <span className={ruleStyles.countTrigger}>
+        <span tabIndex={0} className={ruleStyles.countTrigger}>
           {t("aidpKnowledge.ontologyRulesConditionCount", {
             count: conditions.length,
           })}
         </span>
-      </Popover>
+      </Tooltip>
     );
   };
 
@@ -332,8 +334,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
             title: t("aidpKnowledge.ontologyRulesDescription"),
             dataIndex: "description",
             key: "description",
-            ellipsis: true,
-            render: (value: string) => value || "—",
+            ...aidpTextColumn,
           },
         ]
       : []),

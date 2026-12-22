@@ -38,6 +38,9 @@ import {
 } from "@ant-design/icons";
 import { Trash2 } from "lucide-react";
 
+import AidpOverflowText, {
+  aidpTextTooltipStyles,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpKnowledgeBaseItem } from "@/ext_components/aidp/shared/types/knowledge";
 import {
   AIDP_UNKNOWN_VALUE,
@@ -201,7 +204,10 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
           <Tag className="mr-0">{scope.groupPermission}</Tag>
         )}
         {scope.groupNames.length > 0 && (
-          <Tooltip title={scope.groupNames.join("、")}>
+          <Tooltip
+            styles={aidpTextTooltipStyles}
+            title={scope.groupNames.join("、")}
+          >
             <Tag className={`${styles.tableGroup} mr-0`}>
               {t("aidpKnowledge.scopeGroupCount", {
                 count: scope.groupNames.length,
@@ -292,18 +298,17 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
               <span className={styles.cardIcon} aria-hidden="true">
                 <DatabaseOutlined />
               </span>
-              <h3 className={styles.cardTitle} title={kb.kds_name}>
-                {kb.kds_name}
+              <h3 className={styles.cardTitle}>
+                <AidpOverflowText>{kb.kds_name}</AidpOverflowText>
               </h3>
               {renderMoreMenu(kb)}
             </div>
 
-            <p
-              className={styles.cardDescription}
-              title={kb.description || undefined}
-            >
-              {kb.description?.trim() || t("aidpKnowledge.noDescription")}
-            </p>
+            <Tooltip styles={aidpTextTooltipStyles} title={kb.description}>
+              <p className={styles.cardDescription}>
+                {kb.description?.trim() || t("aidpKnowledge.noDescription")}
+              </p>
+            </Tooltip>
           </div>
 
           <div className={styles.cardMetadata}>
@@ -337,7 +342,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
 
   const renderTable = () => {
     const renderText = (value: string | number) => (
-      <Tooltip title={value}>
+      <Tooltip styles={aidpTextTooltipStyles} title={value}>
         <span className={styles.tableCellText}>{value}</span>
       </Tooltip>
     );
@@ -377,7 +382,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
         key: "name",
         fixed: "left",
         render: (_value, kb) => (
-          <Tooltip title={kb.kds_name}>
+          <Tooltip styles={aidpTextTooltipStyles} title={kb.kds_name}>
             <button
               type="button"
               className={`${styles.tableName} max-w-full truncate text-left`}
@@ -398,7 +403,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
           columnWidths.type >= 260 ? (
             renderScope(kb)
           ) : (
-            <Tooltip title={scopeText(kb)}>
+            <Tooltip styles={aidpTextTooltipStyles} title={scopeText(kb)}>
               <span className={styles.tableCellText}>{scopeText(kb)}</span>
             </Tooltip>
           ),
@@ -407,7 +412,6 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
         title: t("aidpKnowledge.columnDescription"),
         dataIndex: "description",
         key: "description",
-        ellipsis: true,
         render: (value: string | undefined) =>
           renderText(value?.trim() || AIDP_UNKNOWN_VALUE),
       }),

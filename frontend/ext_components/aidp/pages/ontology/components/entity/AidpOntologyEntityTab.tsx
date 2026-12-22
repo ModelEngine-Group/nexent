@@ -26,7 +26,9 @@ import {
   TagsOutlined,
 } from "@ant-design/icons";
 
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
+import AidpOverflowText, {
+  aidpTextColumn,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
@@ -315,12 +317,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             dataIndex: "api_name",
             key: "api_name",
             width: 160,
-            ellipsis: { showTitle: false },
-            render: (value: string) => (
-              <Tooltip title={value || undefined} placement="topLeft">
-                <span className={styles.ellipsis}>{value || "—"}</span>
-              </Tooltip>
-            ),
+            ...aidpTextColumn,
           },
         ]
       : []),
@@ -331,12 +328,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             dataIndex: "description",
             key: "description",
             width: 160,
-            ellipsis: { showTitle: false },
-            render: (value: string) => (
-              <Tooltip title={value || undefined} placement="topLeft">
-                <span className={styles.ellipsis}>{value || "—"}</span>
-              </Tooltip>
-            ),
+            ...aidpTextColumn,
           },
         ]
       : []),

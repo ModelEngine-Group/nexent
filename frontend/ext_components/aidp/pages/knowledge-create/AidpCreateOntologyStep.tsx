@@ -15,9 +15,11 @@ import {
   type TableColumnsType,
 } from "antd";
 import { InfoCircleOutlined, SearchOutlined } from "@ant-design/icons";
+import AidpOverflowText, {
+  aidpTextColumn,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useParams } from "next/navigation";
 
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
@@ -101,8 +103,7 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
       title: t("aidpKnowledge.ontologyDomainColumnDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyMetadataColumnCreateTime"),

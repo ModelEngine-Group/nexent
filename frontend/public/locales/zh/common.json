@@ -8263,7 +8263,6 @@
   "uploadCenter.etaMinutes": "预计剩余 {{minutes}} 分钟",
   "uploadCenter.etaLessThanMinute": "预计剩余不到 1 分钟",
   "uploadCenter.etaCalculating": "正在估算剩余时间",
-  "uploadCenter.waitingForServer": "等待服务器响应，已等待 {{minutes}} 分钟",
   "uploadCenter.processing": "处理中",
   "uploadCenter.successHeadline": "导入成功 {{success}}/{{total}}",
   "uploadCenter.failedHeadline": "导入全部失败 {{success}}/{{total}}",

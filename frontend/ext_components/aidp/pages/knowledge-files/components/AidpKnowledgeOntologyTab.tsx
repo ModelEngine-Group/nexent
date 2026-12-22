@@ -19,10 +19,13 @@ import {
 } from "antd";
 import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
 
+import AidpOverflowText, {
+  aidpTextColumn,
+  aidpTextTooltipStyles,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
@@ -43,13 +46,6 @@ interface AidpKnowledgeOntologyTabProps {
   bindingName?: string | null;
   bindingLoading: boolean;
 }
-
-const textColumn = {
-  ellipsis: { showTitle: false },
-  render: (value?: string) => (
-    <AidpOverflowText>{value || "—"}</AidpOverflowText>
-  ),
-};
 
 type ReadonlyView = "metadata" | "entities" | "rules";
 
@@ -109,7 +105,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       dataIndex: "field_name",
       key: "field_name",
       width: 220,
-      ...textColumn,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyMetadataFieldType"),
@@ -127,22 +123,22 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       key: "name",
       width: 160,
       dataIndex: "display_name",
-      ...textColumn,
+      ...aidpTextColumn,
       render: (value: string, record) =>
-        textColumn.render(value || record.api_name),
+        aidpTextColumn.render(value || record.api_name),
     },
     {
       title: t("aidpKnowledge.ontologyEntityApiName"),
       dataIndex: "api_name",
       key: "api_name",
       width: 160,
-      ...textColumn,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityDescription"),
       dataIndex: "description",
       key: "description",
-      ...textColumn,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityParent"),
@@ -175,13 +171,13 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       title: t("aidpKnowledge.ontologyRulesName"),
       dataIndex: "name",
       key: "name",
-      ...textColumn,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesDescription"),
       dataIndex: "description",
       key: "description",
-      ...textColumn,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesEnabled"),
@@ -332,7 +328,10 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           </div>
           <Typography.Paragraph
             className={styles.description}
-            ellipsis={{ rows: 2, tooltip: description }}
+            ellipsis={{
+              rows: 2,
+              tooltip: { title: description, styles: aidpTextTooltipStyles },
+            }}
           >
             {description}
           </Typography.Paragraph>

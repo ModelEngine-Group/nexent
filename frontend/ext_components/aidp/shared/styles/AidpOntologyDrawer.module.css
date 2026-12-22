@@ -28,6 +28,22 @@
   padding: 20px 24px;
 }
 
+.details :global(.ant-descriptions-item-label) {
+  width: 140px;
+  white-space: nowrap;
+}
+
+.details :global(.ant-descriptions-item-content) {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.details :global(.ant-tag) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .form :global(.ant-form-item) {
   margin-bottom: 20px;
 }

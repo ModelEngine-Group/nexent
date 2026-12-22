@@ -33,6 +33,10 @@ import {
   UpOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText, {
+  aidpTextColumn,
+  aidpTextTooltipStyles,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
@@ -301,13 +305,8 @@ const AidpOntologyListPage: React.FC = () => {
       title: t("aidpKnowledge.ontologyDomainColumnDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: { showTitle: false },
+      ...aidpTextColumn,
       responsive: ["md"],
-      render: (description: string) => (
-        <Tooltip title={description || undefined} placement="topLeft">
-          <span className={styles.ellipsis}>{description || "—"}</span>
-        </Tooltip>
-      ),
     }),
     makeColumn("create_time", {
       title: t("aidpKnowledge.ontologyDomainColumnCreateTime"),
@@ -380,8 +379,8 @@ const AidpOntologyListPage: React.FC = () => {
         <span className={styles.cardIcon} aria-hidden="true">
           <ApartmentOutlined />
         </span>
-        <span className={styles.cardTitle} title={domain.name}>
-          {domain.name}
+        <span className={styles.cardTitle}>
+          <AidpOverflowText>{domain.name}</AidpOverflowText>
         </span>
         {canManage && cardMenuItems.length > 0 && (
           <Dropdown
@@ -405,12 +404,9 @@ const AidpOntologyListPage: React.FC = () => {
           </Dropdown>
         )}
       </div>
-      <p
-        className={styles.cardDescription}
-        title={domain.description || undefined}
-      >
-        {domain.description || "—"}
-      </p>
+      <Tooltip styles={aidpTextTooltipStyles} title={domain.description}>
+        <p className={styles.cardDescription}>{domain.description || "—"}</p>
+      </Tooltip>
       <div className={styles.cardFooter}>
         <span className={styles.cardUpdated}>
           <ClockCircleOutlined />

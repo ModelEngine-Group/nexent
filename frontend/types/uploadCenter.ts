@@ -148,6 +148,8 @@ export interface UploadJobRecord {
 export interface UploadCenterSnapshot {
   /** Completed browser sends in this active queue, excluding server wait time. */
   sent?: { bytes: number; durationMs: number };
+  /** Time from browser upload completion to successful server response. */
+  forwarded?: { bytes: number; durationMs: number };
   files: Record<string, UploadFileRecord>;
   fileOrder: string[];
   jobs: Record<string, UploadJobRecord>;

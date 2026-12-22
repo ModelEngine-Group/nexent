@@ -241,7 +241,7 @@ export const AidpMetadataDetailDrawer: React.FC<{
     <Drawer
       rootClassName={drawerStyles.drawer}
       open={!!field}
-      width={560}
+      width={720}
       mask={false}
       onClose={onClose}
       destroyOnHidden
@@ -283,7 +283,13 @@ export const AidpMetadataDetailDrawer: React.FC<{
     >
       {field && (
         <div className={styles.detailBody}>
-          <Descriptions size="small" column={1} bordered items={items} />
+          <Descriptions
+            className={drawerStyles.details}
+            size="small"
+            column={1}
+            bordered
+            items={items}
+          />
         </div>
       )}
     </Drawer>

@@ -504,7 +504,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     importFiles();
     const files = Array.from(
       { length: 51 },
-      (_, index) => new File(["x".repeat(1024)], `file-${index}.txt`),
+      (_, index) => new File(["x".repeat(index === 50 ? 51200 : 1024)], `file-${index}.txt`),
     );
     await chooseFiles(files);
     const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
@@ -518,7 +518,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       const first = UploadTransport.sent[0];
       expect(first.body.getAll("files")).toHaveLength(50);
 
-      // At 1 KiB per 3 seconds, 50 KiB remain to send and 51 KiB to forward.
+      // At 1 KiB per 3 seconds, 99 KiB remain to send and 100 KiB to forward.
       clock.mockReturnValue(3000);
       await act(async () => first.progress(800, 60000));
       expect(
@@ -527,24 +527,32 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       clock.mockReturnValue(4000);
       await act(async () => first.progress(1200, 60000));
       expect(
-        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 6 }))),
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 10 }))),
       ).toBeInTheDocument();
       clock.mockReturnValue(151000);
       await act(async () => first.upload.onload?.());
-      expect(screen.getByText("49%")).toBeInTheDocument();
+      expect(screen.getByText("25%")).toBeInTheDocument();
       expect(screen.getAllByText(t("uploadCenter.processing"))).toHaveLength(50);
       expect(
-        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 3 }))),
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 8 }))),
       ).toBeInTheDocument();
 
       // The server leg advances without a browser progress event.
       clock.mockReturnValue(211000);
       await screen.findByText(
-        headline(0, t("uploadCenter.etaMinutes", { minutes: 2 })),
+        headline(0, t("uploadCenter.etaMinutes", { minutes: 7 })),
         {},
         { timeout: 2500 },
       );
-      expect(screen.getByText("69%")).toBeInTheDocument();
+      expect(screen.getByText("35%")).toBeInTheDocument();
+
+      // The first 50 KiB has waited 240 s instead of 150 s. The queue
+      // includes a 15 s extension, 150 s to send and 240 s to forward.
+      clock.mockReturnValue(391000);
+      await screen.findByText("50%", {}, { timeout: 2500 });
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 7 }))),
+      ).toBeInTheDocument();
 
       const abort = vi.spyOn(first, "abort");
       fireEvent.click(
@@ -557,7 +565,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       fireEvent.click(screen.getByRole("button", { name: /重试上传失败/ }));
       expect(UploadTransport.sent).toHaveLength(1);
 
-      clock.mockReturnValue(221000);
+      // The second batch has the same byte size as the first.
       await act(async () =>
         first.complete({
           summary: { total: 50, success: 50, failed: 0 },
@@ -571,12 +579,17 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       const second = UploadTransport.sent[1];
       expect(second.body.getAll("files")).toEqual([files[50]]);
       expect(
-        screen.getByText(headline(50, t("uploadCenter.etaLessThanMinute"))),
+        screen.getByText(headline(50, t("uploadCenter.etaMinutes", { minutes: 7 }))),
       ).toBeInTheDocument();
       // The browser can finish the request without a final progress event.
-      clock.mockReturnValue(224000);
+      clock.mockReturnValue(541000);
       await act(async () => second.upload.onload?.());
-      expect(screen.getByText("99%")).toBeInTheDocument();
+      expect(screen.getByText("75%")).toBeInTheDocument();
+      expect(
+        screen.getByText(headline(50, t("uploadCenter.etaMinutes", { minutes: 4 }))),
+      ).toBeInTheDocument();
+      clock.mockReturnValue(862000);
+      await screen.findByText("99%", {}, { timeout: 2500 });
       expect(
         screen.getByText(headline(50, t("uploadCenter.etaLessThanMinute"))),
       ).toBeInTheDocument();

@@ -98,14 +98,24 @@ export interface UploadCenterSummary {
   processedBytes: number;
   processingFileIds: Set<string>;
   etaSeconds: number | null;
-  overdueMinutes: number | null;
   percent: number;
   hasActiveFolder: boolean;
   canClose: boolean;
 }
 
 const INITIAL_SAMPLE_MS = 3000;
-const SERVER_WAIT_GRACE_MS = 60_000;
+const FIRST_EXTENSION_MS = 15_000;
+const REPEAT_EXTENSION_MS = 30_000;
+
+// Derive the extension from elapsed time so throttled background tabs catch up.
+const remainingWaitMs = (expectedMs: number, elapsedMs: number) => {
+  const overdue = elapsedMs - expectedMs;
+  if (overdue < 0) return -overdue;
+  if (overdue < FIRST_EXTENSION_MS) return FIRST_EXTENSION_MS - overdue;
+  return (
+    REPEAT_EXTENSION_MS - ((overdue - FIRST_EXTENSION_MS) % REPEAT_EXTENSION_MS)
+  );
+};
 
 /** Only one request sends at a time. Weight samples by browser send time. */
 const queueSpeed = (
@@ -126,7 +136,7 @@ const queueSpeed = (
 };
 
 export const summarizeUploadFiles = (
-  { files, fileOrder, batches, sent }: UploadCenterSnapshot,
+  { files, fileOrder, batches, sent, forwarded }: UploadCenterSnapshot,
   now = performance.now()
 ): UploadCenterSummary => {
   const summary: UploadCenterSummary = {
@@ -143,7 +153,6 @@ export const summarizeUploadFiles = (
     processedBytes: 0,
     processingFileIds: new Set(),
     etaSeconds: null,
-    overdueMinutes: null,
     percent: 0,
     hasActiveFolder: false,
     canClose: false,
@@ -177,41 +186,44 @@ export const summarizeUploadFiles = (
     requests.find((batch) => batch.status === "uploading"),
     now
   );
-  let remainingBytes = 0;
+  const sendMsPerByte = speed > 0 ? 1000 / speed : 0;
+  const serverMsPerByte = forwarded
+    ? forwarded.durationMs / forwarded.bytes
+    : sendMsPerByte;
+  let pendingServerBytes = 0;
+  let pendingMsPerByte = serverMsPerByte;
+  let remainingMs = 0;
   for (const batch of requests) {
-    if (
-      batch.status !== "pending" &&
-      batch.status !== "uploading" &&
-      batch.status !== "processing"
-    )
-      continue;
-
-    // Count two transfers for forwarded files but keep the ring weighted by file size.
     const { totalBytes, loadedBytes, serverForwardsFiles } = batch;
-    let forwarded = 0;
-    if (batch.status === "processing") {
-      for (const id of batch.fileIds) summary.processingFileIds.add(id);
-      if (
-        serverForwardsFiles &&
-        batch.processingStartedAt !== undefined &&
-        speed > 0
-      ) {
-        const waitedMs = Math.max(0, now - batch.processingStartedAt);
-        const expectedMs = (totalBytes * 1000) / speed;
-        forwarded = Math.min(totalBytes, (waitedMs * speed) / 1000);
-        if (waitedMs >= expectedMs + SERVER_WAIT_GRACE_MS) {
-          summary.overdueMinutes = Math.floor(waitedMs / 60_000);
-        }
-      }
+    if (batch.status === "pending" || batch.status === "uploading") {
+      remainingMs += (totalBytes - loadedBytes) * sendMsPerByte;
+      if (serverForwardsFiles) pendingServerBytes += totalBytes;
+      summary.processedBytes += serverForwardsFiles
+        ? loadedBytes / 2
+        : loadedBytes;
+      continue;
     }
-    remainingBytes += totalBytes - loadedBytes;
-    if (serverForwardsFiles) remainingBytes += totalBytes - forwarded;
-    summary.processedBytes += serverForwardsFiles
-      ? (loadedBytes + forwarded) / 2
-      : loadedBytes;
+    if (batch.status !== "processing") continue;
+    for (const id of batch.fileIds) summary.processingFileIds.add(id);
+    if (!serverForwardsFiles) {
+      summary.processedBytes += loadedBytes;
+      continue;
+    }
+
+    const elapsedMs = Math.max(0, now - (batch.processingStartedAt ?? now));
+    const expectedMs = totalBytes * serverMsPerByte;
+    remainingMs += remainingWaitMs(expectedMs, elapsedMs);
+    // This request is still running. Its wait is a lower bound for the
+    // next batches, not a completed sample or a reason to rewind progress.
+    if (totalBytes > 0 && elapsedMs > expectedMs) {
+      pendingMsPerByte = elapsedMs / totalBytes;
+    }
+    const fraction = expectedMs > 0 ? Math.min(1, elapsedMs / expectedMs) : 0;
+    summary.processedBytes += (loadedBytes + totalBytes * fraction) / 2;
   }
   if (speed > 0 && summary.queued + summary.uploading > 0) {
-    summary.etaSeconds = remainingBytes / speed;
+    summary.etaSeconds =
+      (remainingMs + pendingServerBytes * pendingMsPerByte) / 1000;
   }
 
   summary.active = summary.queued + summary.uploading;

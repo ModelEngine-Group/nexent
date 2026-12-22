@@ -18,6 +18,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 
+import { aidpTextTooltipStyles } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpKnowledgeBaseItem } from "@/ext_components/aidp/shared/types/knowledge";
 import type {
   AidpDocumentItem,
@@ -146,7 +147,10 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Tooltip title={detail.kds_name}>
+                  <Tooltip
+                    styles={aidpTextTooltipStyles}
+                    title={detail.kds_name}
+                  >
                     <h1 className="truncate text-lg font-semibold text-gray-800">
                       {detail.kds_name}
                     </h1>
@@ -166,7 +170,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
                 </div>
                 <Tooltip
                   title={detail.description}
-                  styles={{ root: { maxWidth: 480 } }}
+                  styles={aidpTextTooltipStyles}
                 >
                   <p className="mt-1 truncate text-sm leading-6 text-gray-600">
                     {detail.description || t("aidpKnowledge.noDescription")}

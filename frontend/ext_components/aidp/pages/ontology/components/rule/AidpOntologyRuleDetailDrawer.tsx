@@ -80,7 +80,7 @@ const AidpOntologyRuleDetailDrawer: React.FC<
     <Drawer
       rootClassName={drawerStyles.drawer}
       open={open}
-      width={560}
+      width={720}
       onClose={onClose}
       destroyOnHidden
       mask={false}
@@ -116,6 +116,7 @@ const AidpOntologyRuleDetailDrawer: React.FC<
     >
       {rule && (
         <Descriptions
+          className={drawerStyles.details}
           size="small"
           column={1}
           bordered

@@ -352,25 +352,33 @@ export const useAidpFileMenus = (
       title: t("aidpKnowledge.detailCreatedAt"),
       key: "created_at",
       width: 130,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
-        record.kind === "folder"
-          ? "-"
-          : formatDetailDateTime(
+        record.kind === "folder" ? (
+          "-"
+        ) : (
+          <AidpOverflowText>
+            {formatDetailDateTime(
               record.file.created_at || record.file.first_upload_time
-            ),
+            )}
+          </AidpOverflowText>
+        ),
     },
     {
       title: t("aidpKnowledge.detailUpdateTime"),
       key: "updated_at",
       width: 130,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
-        record.kind === "folder"
-          ? "-"
-          : formatDetailDateTime(
+        record.kind === "folder" ? (
+          "-"
+        ) : (
+          <AidpOverflowText>
+            {formatDetailDateTime(
               record.file.updated_at || record.file.update_time
-            ),
+            )}
+          </AidpOverflowText>
+        ),
     },
     {
       title: t("aidpKnowledge.detailFileStatus"),

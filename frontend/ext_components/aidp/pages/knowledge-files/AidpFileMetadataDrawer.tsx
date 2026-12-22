@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, Button, Drawer } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import AidpMetadataEditor, {
   metadataFromRows,
@@ -110,8 +111,8 @@ export const AidpMetadataForm: React.FC<AidpMetadataFormProps> = ({
                   className={styles.batchFileRow}
                   key={`${file.name}-${index}`}
                 >
-                  <span className={styles.batchFileName} title={file.name}>
-                    {file.name}
+                  <span className={styles.batchFileName}>
+                    <AidpOverflowText>{file.name}</AidpOverflowText>
                   </span>
                   {file.type && (
                     <span className={styles.batchFileType}>/{file.type}</span>

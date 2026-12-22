@@ -67,7 +67,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
     <Drawer
       rootClassName={drawerStyles.drawer}
       open={open}
-      width={properties.length ? 760 : 560}
+      width={properties.length ? 880 : 720}
       onClose={onClose}
       destroyOnHidden
       mask={false}
@@ -104,9 +104,9 @@ const AidpOntologyEntityDetailDrawer: React.FC<
       {entity && (
         <>
           <Descriptions
+            className={drawerStyles.details}
             size="small"
             column={1}
-            styles={{ label: { width: 120 } }}
             bordered
             items={[
               {
@@ -186,20 +186,20 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                               <span tabIndex={0}>{property.api_name}</span>
                             </Tooltip>
                           ) : (
-                            <AidpOverflowText>
+                            <AidpOverflowText focusable>
                               {property.display_name || "—"}
                             </AidpOverflowText>
                           )}
-                          <AidpOverflowText>
+                          <AidpOverflowText focusable>
                             {property.api_name || "—"}
                           </AidpOverflowText>
                           <span>
                             {propertyTypeLabel(property.data_type, t)}
                           </span>
-                          <AidpOverflowText>
+                          <AidpOverflowText focusable>
                             {property.value || "—"}
                           </AidpOverflowText>
-                          <AidpOverflowText>
+                          <AidpOverflowText focusable>
                             {property.range || "—"}
                           </AidpOverflowText>
                         </div>

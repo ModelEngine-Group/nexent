@@ -53,6 +53,7 @@
 
 .name {
   margin: 0;
+  overflow-wrap: anywhere;
   color: #191919;
   font-size: 16px;
   font-weight: 600;

@@ -8275,7 +8275,6 @@
   "uploadCenter.etaMinutes": "About {{minutes}} min left",
   "uploadCenter.etaLessThanMinute": "Estimated time left: under 1 min",
   "uploadCenter.etaCalculating": "Estimating time left",
-  "uploadCenter.waitingForServer": "Waiting for server response ({{minutes}} min elapsed)",
   "uploadCenter.processing": "Processing",
   "uploadCenter.successHeadline": "Import complete {{success}}/{{total}}",
   "uploadCenter.failedHeadline": "Import failed {{success}}/{{total}}",
