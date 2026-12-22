@@ -31,6 +31,30 @@ from nexent.core.concurrency import run_blocking
 
 # Reason recorded for every evaluator when the agent produced no final answer.
 
+# Message recorded when a turn is skipped because an earlier turn in the same
+# session failed: continuing would send the next turn a history whose
+# assistant reply is missing.
+_PRIOR_TURN_FAILED_REASON = "Skipped: a previous turn in this session failed"
+
+# Observer event shapes that mark an aborted agent run, one per agent core:
+# - smolagents emits ``{"type": "error", "retryable": false, ...}`` right
+#   before a run aborts (model invocation failure, protocol exhaustion).
+# - jiuwen emits ``{"type": "run_terminal", "status": "failed", "error": ...}``
+#   as the run's terminal event.
+_ERROR_EVENT_TYPE = "error"
+_RUN_TERMINAL_EVENT_TYPE = "run_terminal"
+
+
+class AgentRunTerminalError(Exception):
+    """The agent run aborted before producing an answer.
+
+    Raised when the agent produced no final answer AND its event stream ends
+    with a terminal failure event (a smolagents non-retryable error event, or
+    a jiuwen failed ``run_terminal`` event — model invocation failure, model
+    output protocol exhaustion, sandbox failure). This distinguishes a broken
+    agent execution from an agent that legitimately answered nothing.
+    """
+
 
 def _is_llm_related_error(exc: Exception) -> bool:
     error_str = str(exc).lower()
@@ -83,6 +107,10 @@ def _generate_friendly_error_message(
     # filter never matches "Runtime service returned HTTP 401").
     if isinstance(exc, RuntimeUpstreamError):
         return f"Runtime call failed: {_runtime_upstream_detail(exc)}"
+    if isinstance(exc, AgentRunTerminalError):
+        # The SDK already rendered a user-facing message for this failure;
+        # rephrasing it through the judge model would only blur the cause.
+        return default_msg
     if not model_id or not user_id or not tenant_id or not _is_llm_related_error(exc):
         return default_msg
     try:
@@ -235,6 +263,44 @@ def _summarize_judge_failures(score: Any, reason: Any) -> str:
     return ("Judge evaluation failed: " + "; ".join(failed))[:2000]
 
 
+def _extract_terminal_agent_error(events: list[dict] | None) -> str | None:
+    """Return the terminal agent-run error message from observer events.
+
+    Two event shapes mark an aborted run, one per agent core:
+
+    * smolagents — ``{"type": "error", ..., "retryable": false}`` emitted
+      right before a run aborts (model invocation failures, model output
+      protocol exhaustion, sandbox failures).  Retryable events (MCP step
+      failures) are ignored because the agent loop keeps running after them
+      and may still produce an answer.
+    * jiuwen — ``{"type": "run_terminal", "status": "failed", "error": ...}``
+      emitted as the run's terminal event, carrying a public error payload.
+
+    When the run also produced no final answer, the LAST terminal signal in
+    stream order carries the run's cause.
+    """
+    failure: str | None = None
+    for data in events or []:
+        if not isinstance(data, dict):
+            continue
+        if data.get("type") == _ERROR_EVENT_TYPE and not data.get("retryable"):
+            content = str(data.get("content") or "").strip()
+            code = str(data.get("error_code") or "").strip()
+            failure = (
+                content
+                or (f"Agent run error ({code})" if code else "Agent run error")
+            )
+        elif data.get("type") == _RUN_TERMINAL_EVENT_TYPE and data.get("status") == "failed":
+            error = data.get("error")
+            message = str(error.get("safe_message") or "").strip() if isinstance(error, dict) else ""
+            end_reason = str(data.get("end_reason") or "").strip()
+            failure = (
+                message
+                or (f"Agent run failed ({end_reason})" if end_reason else "Agent run failed")
+            )
+    return failure
+
+
 def _execute_single_case(
     tenant_id: str,
     user_id: str,
@@ -270,9 +336,14 @@ def _execute_single_case(
        column type is JSONB – ``json.dumps(score)`` before would store a
        JSON *string* inside JSONB and break every ``isinstance(score, dict)``
        downstream;  that bug is explicitly documented here to prevent regressions.
-    6. Return ``(average_score, answer_text, events)`` — the average is
+       When the agent produced no answer AND its event stream ends with a
+       non-retryable error event, the case is marked FAILED instead (see
+       ``AgentRunTerminalError``): a broken agent execution must not be
+       recorded as a completed 0-score case.
+    6. Return ``(average_score, answer_text, events, failed)`` — the average is
        consumed by the run-iteration wrapper for multi-turn session history
-       and final overall score.
+       and final overall score; ``failed`` tells that wrapper to stop the
+       session instead of continuing with a missing assistant reply.
 
     Logging strategy: DEBUG logs only for per-case success (INFO-level would
     blow up at 1000+ case runs) and a full exception trace with structured
@@ -315,6 +386,13 @@ def _execute_single_case(
                 ),
             )
         )
+        if not str(answer_text or "").strip():
+            terminal_error = _extract_terminal_agent_error(events)
+            if terminal_error:
+                # The agent run aborted (model failure, protocol exhaustion,
+                # sandbox failure) instead of answering.  Raise so the case is
+                # recorded as FAILED with the cause, not as a 0-score answer.
+                raise AgentRunTerminalError(terminal_error)
         predict = {"answer": answer_text}
         # Threshold map: build from the per-run evaluator cache (delegated to
         # ``_build_evaluator_thresholds`` so the same map can be reused by the
@@ -346,7 +424,9 @@ def _execute_single_case(
                 reason=str(json.dumps(reason) if isinstance(reason, dict) else reason),
                 updated_by=user_id,
             )
-            return 0.0, answer_text, events
+            # The agent DID answer (judge side failed), so the session may
+            # continue: keep the answer for multi-turn history, failed=False.
+            return 0.0, answer_text, events, False
 
         # CRITICAL: do NOT json.dumps(score).  agent_evaluation_case_t.score
         # is JSONB and SQLAlchemy serialises Python dicts for us.  Pre-
@@ -375,7 +455,7 @@ def _execute_single_case(
             len(thresholds),
             len(answer_text or ""),
         )
-        return avg, answer_text, events
+        return avg, answer_text, events, False
 
     except Exception as exc:
         # Structured error log so we can group by tenant / run / case in
@@ -407,7 +487,7 @@ def _execute_single_case(
             error_message=friendly_msg,
             updated_by=user_id,
         )
-        return 0.0, "", []
+        return 0.0, "", [], True
 
 
 def _setup_no_set_and_execute(
@@ -638,26 +718,45 @@ def execute_agent_evaluation_run(
                 session_cases = session_cases[:MAX_TURNS_PER_SESSION]
             session_cases.sort(key=lambda c: c.get("turn_order", 0))
             history: list[dict[str, Any]] = []
+            session_failed = False
             for c in session_cases:
-                case_score, answer_text, _events = _execute_single_case(
-                    tenant_id=tenant_id,
-                    user_id=user_id,
-                    agent_id=agent_id,
-                    agent_version_no=agent_version_no,
-                    case=c,
-                    run=run,
-                    judge_model_id=judge_model_id,
-                    evaluators=evaluators,
-                    judge_system_prompt=judge_system_prompt,
-                    context_window=context_window,
-                    history=history if history else None,
-                )
-                scores.append(case_score)
-                # Build conversation history for subsequent turns in this session
-                inputs = c.get("inputs") or {}
-                query = inputs.get("query", "")
-                history.append({"role": "user", "content": query})
-                history.append({"role": "assistant", "content": answer_text})
+                if session_failed:
+                    # A failed turn leaves the session without its assistant
+                    # reply; running later turns would score the agent against
+                    # broken context.  Mark the remaining turns FAILED and skip
+                    # execution instead of sending history with an empty reply.
+                    update_agent_evaluation_case_result(
+                        agent_evaluation_case_id=c["agent_evaluation_case_id"],
+                        tenant_id=tenant_id,
+                        status=EvalCaseStatus.FAILED,
+                        pass_status=EvalPassStatus.FAIL,
+                        error_message=_PRIOR_TURN_FAILED_REASON,
+                        updated_by=user_id,
+                    )
+                    scores.append(0.0)
+                else:
+                    case_score, answer_text, _events, case_failed = _execute_single_case(
+                        tenant_id=tenant_id,
+                        user_id=user_id,
+                        agent_id=agent_id,
+                        agent_version_no=agent_version_no,
+                        case=c,
+                        run=run,
+                        judge_model_id=judge_model_id,
+                        evaluators=evaluators,
+                        judge_system_prompt=judge_system_prompt,
+                        context_window=context_window,
+                        history=history if history else None,
+                    )
+                    scores.append(case_score)
+                    if case_failed:
+                        session_failed = True
+                    else:
+                        # Build conversation history for subsequent turns in this session
+                        inputs = c.get("inputs") or {}
+                        query = inputs.get("query", "")
+                        history.append({"role": "user", "content": query})
+                        history.append({"role": "assistant", "content": answer_text})
                 done_count += 1
                 update_agent_evaluation_status(
                     agent_evaluation_id=agent_evaluation_id,
