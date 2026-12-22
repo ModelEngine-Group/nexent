@@ -219,7 +219,7 @@ export function LongTermMemoryPanel({
     }
   };
   const controls = (
-    <Space>
+    <Space wrap>
       {selected && !selected.is_active && (
         <Button onClick={activate}>{t("memory.longTerm.activate")}</Button>
       )}
@@ -312,7 +312,7 @@ export function LongTermMemoryPanel({
           })}
         </Text>
       </Modal>
-      <Flex justify="space-between" align="center">
+      <Flex justify="space-between" align="center" gap={8} wrap>
         <div>
           <Title level={4}>{t(`memory.longTerm.${scope}.title`)}</Title>
           <Text type="secondary">

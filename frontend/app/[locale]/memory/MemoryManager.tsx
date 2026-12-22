@@ -785,7 +785,7 @@ export function MemoryManager() {
       {activeTab === "base" && renderBaseSettings()}
       {activeTab === "agent" && renderRecordTable()}
       {(["tenant", "user"] as const).map((scope) => visitedLongTerm[scope] && (
-        <div key={scope} hidden={activeTab !== scope}>
+        <div key={scope} className="long-term-memory-tab" hidden={activeTab !== scope}>
           <LongTermMemoryPanel scope={scope} onDraftSaveStateChange={reportDraftSaveState} />
         </div>
       ))}
