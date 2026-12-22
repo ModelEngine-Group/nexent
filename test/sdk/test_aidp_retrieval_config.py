@@ -216,11 +216,32 @@ def test_numeric_filter_preserves_value(text, expected):
     assert request["conditions"][0]["value"] == expected
 
 
-@pytest.mark.parametrize("text", ["9007199254740993.", "1.234567890123456789", "1e-400", "1e309"])
+@pytest.mark.parametrize("text", [
+    "9007199254740993.", "1.234567890123456789", "1e-400", "1e309", "1e-9999999999999999999",
+])
 def test_numeric_filter_rejects_lossy_conversion(text):
     condition = {"field_name": "count", "field_type": "number", "operator": ">=", "value": text}
     with pytest.raises(ValueError):
         normalize_metadata_filter({"enabled": True, "conditions": [condition]})
+
+
+def test_disabled_filter_omits_inactive_numeric_conditions():
+    condition = {"field_name": "count", "field_type": "number", "operator": "=", "value": "9007199254740993."}
+    config = normalize_metadata_filter({"enabled": False, "conditions": [condition]})
+    assert build_metadata_condition(config) is None
+
+
+def test_numeric_filter_keeps_all_conditions_at_the_limit():
+    conditions = [
+        {"field_name": "count", "field_type": "number", "operator": "=", "value": f"+{i}"}
+        for i in range(21)
+    ]
+    config = {"enabled": True, "match": "any", "conditions": conditions[:20]}
+    payload = build_metadata_condition(normalize_metadata_filter(config))
+    assert payload["logical_operator"] == "or"
+    assert [item["value"] for item in payload["conditions"]] == list(range(20))
+    with pytest.raises(ValueError, match="1-20 conditions"):
+        normalize_metadata_filter({**config, "conditions": conditions})
 
 
 def test_second_precision_metadata_filter_keeps_the_requested_condition():
