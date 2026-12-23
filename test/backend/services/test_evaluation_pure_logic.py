@@ -491,14 +491,28 @@ class TestEvaluationSandboxRunnerEnvelopes:
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX rlimits only")
     def test_apply_resource_limits_sets_kernel_ceiling(self, runner):
-        import resource
+        # Verify in a throwaway child process: applying (and especially
+        # RESTORING) rlimits in the test process itself is impossible — an
+        # unprivileged process can never raise a hard limit it just lowered,
+        # so a setrlimit-based "finally restore" raises ValueError on CI.
+        import json as _json
+        import subprocess as _subprocess
+        from pathlib import Path
 
-        before = resource.getrlimit(resource.RLIMIT_CPU)
-        try:
-            runner._apply_resource_limits({"cpu_seconds": 50})
-            assert resource.getrlimit(resource.RLIMIT_CPU) == (50, 50)
-        finally:
-            resource.setrlimit(resource.RLIMIT_CPU, before)
+        sdk_root = Path(runner.__file__).parents[4]
+        probe = (
+            "import json, resource, sys\n"
+            f"sys.path.insert(0, {str(sdk_root)!r})\n"
+            "from nexent.core.agents.evaluation.evaluation_sandbox_runner"
+            " import _apply_resource_limits\n"
+            '_apply_resource_limits({"cpu_seconds": 2})\n'
+            "print(json.dumps(resource.getrlimit(resource.RLIMIT_CPU)))\n"
+        )
+        completed = _subprocess.run(
+            [sys.executable, "-c", probe], capture_output=True, encoding="utf-8", timeout=60
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert _json.loads(completed.stdout.strip()) == [2, 2]
 
     def test_error_envelope_uses_exception_type(self, runner):
         outcome = runner._error("exec", ValueError("bad"))
