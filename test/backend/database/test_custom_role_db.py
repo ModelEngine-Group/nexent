@@ -23,11 +23,11 @@ def role_db(mocker):
         dao.RolePermission.__table__.create(conn)
         with Session(conn) as db:
             for index, (code, name, tenant, deleted) in enumerate([
-                ("SU", "Root", None, "N"), ("USER", "User", None, "N"), ("ADMIN", "Admin", None, "N"),
+                ("SU", "Root", "", "N"), ("USER", "User", "", "N"), ("ADMIN", "Admin", "", "N"),
                 ("R1", "Team B", "t", "N"), ("R2", "Team A", "t", "N"),
                 ("R3", "Team C", "other", "N"), ("R4", "Team D", "t", "Y"),
             ]):
-                db.add(dao.Role(role_id=code, role_name=name, tenant_id=tenant, is_builtin=tenant is None,
+                db.add(dao.Role(role_id=code, role_name=name, tenant_id=tenant, is_builtin=tenant == "",
                                 delete_flag=deleted, create_time=datetime(2026, 1, index + 1)))
             db.add(dao.RolePermission(role_permission_id=1, user_role="R1", tenant_id="t",
                                       permission_category="RESOURCE", permission_type="kb", permission_subtype="view"))

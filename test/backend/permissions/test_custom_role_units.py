@@ -337,3 +337,43 @@ def test_tab_visibility_combines_only_matching_routes_and_permissions():
     assert effective_hidden_tabs(rows) == []
     rows.append(row("B", "HIDDEN_TAB", "resource.groups"))
     assert effective_hidden_tabs(rows) == ["resource.groups"]
+
+
+def test_save_permissions_completes_catalog_dependencies():
+    """A stored grant must carry the prerequisites its operations check."""
+    session = FakeSession()
+    custom_roles._save_permissions(session, "R10001", "tenant-a", ["agent:edit"], [])
+    resources = {
+        (row.permission_type, row.permission_subtype)
+        for row in session.added if row.permission_category == "RESOURCE"
+    }
+    assert resources == {("agent", "edit"), ("agent", "view"), ("model", "use")}
+
+
+def test_save_permissions_dependency_closure_is_transitive_and_deduplicated():
+    session = FakeSession()
+    custom_roles._save_permissions(
+        session, "R10001", "tenant-a",
+        ["agent_market:create", "agent:edit", "agent:view", " AGENT:EDIT "], [],
+    )
+    resources = {
+        (row.permission_type, row.permission_subtype)
+        for row in session.added if row.permission_category == "RESOURCE"
+    }
+    # agent_market:create -> agent_market:view + agent:view;
+    # agent:edit -> agent:view + model:use.
+    assert resources == {
+        ("agent_market", "create"), ("agent_market", "view"),
+        ("agent", "edit"), ("agent", "view"), ("model", "use"),
+    }
+    assert len([row for row in session.added if row.permission_category == "RESOURCE"]) == 5
+
+
+def test_save_permissions_view_only_grant_stays_unchanged():
+    session = FakeSession()
+    custom_roles._save_permissions(session, "R10001", "tenant-a", ["kb:view", "model:use"], [])
+    resources = {
+        (row.permission_type, row.permission_subtype)
+        for row in session.added if row.permission_category == "RESOURCE"
+    }
+    assert resources == {("kb", "view"), ("model", "use")}

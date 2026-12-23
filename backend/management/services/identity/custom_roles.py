@@ -25,7 +25,7 @@ from infrastructure.rdb.membership import api_only_account, locked_members
 from management.db.identity.models import Role
 from infrastructure.rdb.account_record import RolePermission
 from management.db.identity.roles import write_roles
-from permission.authorization.catalog import MENUS, PERMISSION_POINT_CODES, is_valid_permission
+from permission.authorization.catalog import MENUS, PERMISSION_POINT_CODES, PERMISSION_POINTS, is_valid_permission
 from permission.authorization.catalog.tab_visibility import HIDDEN_TAB, HIDEABLE_TABS
 from permission.authorization.rbac import permissions_for_roles, publish_role_change as refresh_permissions
 from permission.authorization.roles import is_su_or_asset_owner, is_super_admin, is_tenant_admin
@@ -67,11 +67,37 @@ def _split_permission(code: str) -> tuple[str, str] | None:
     return resource, action
 
 
+_POINT_REQUIRES = {point.code: point.requires for point in PERMISSION_POINTS}
+
+
+def _complete_permission_dependencies(permissions: List[str]) -> List[str]:
+    """Close the permission set over the catalog's dependency rules.
+
+    The role editor auto-adds dependencies but lets the user save an
+    incomplete set after a warning. The service is the authoritative gate:
+    a stored grant must always carry the prerequisites its operations are
+    checked against (e.g. agent:edit needs agent:view and model:use),
+    otherwise the role saves yet real operations fail. Both create and
+    update flow through _save_permissions, so one closure covers both.
+    """
+    completed: list[str] = []
+    seen: set[str] = set()
+    pending = [(code or "").strip().lower() for code in permissions]
+    while pending:
+        code = pending.pop(0)
+        if not code or code in seen or not is_valid_permission(code):
+            continue
+        seen.add(code)
+        completed.append(code)
+        pending.extend(_POINT_REQUIRES.get(code, ()))
+    return completed
+
+
 def _save_permissions(session, role_id: str, tenant_id: str, permissions: List[str], menus: List[str],
                       hidden_tabs: Optional[List[str]] = None) -> None:
     session.query(RolePermission).filter(RolePermission.user_role == role_id).delete()
     seen = set()
-    for code in permissions:
+    for code in _complete_permission_dependencies(permissions):
         split = _split_permission(code)
         if split is None or split in seen:
             continue

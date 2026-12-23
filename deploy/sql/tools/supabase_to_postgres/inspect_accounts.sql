@@ -11,7 +11,6 @@ DECLARE
     provider text := 'false';
     api_only text := 'false';
     role_values text := 'ARRAY[]::varchar[]';
-    custom_roles text := 'ARRAY[]::varchar[]';
     valid_roles text;
 BEGIN
     IF legacy THEN
@@ -31,11 +30,7 @@ BEGIN
                       WHERE table_schema='nexent' AND table_name='user_account_t' AND column_name='user_role') THEN
             role_values := 'CASE WHEN nullif(trim(a.user_role),'''') IS NULL THEN ARRAY[]::varchar[] ELSE ARRAY[a.user_role]::varchar[] END';
         END IF;
-        -- The preflight runs both before and after the custom role migration.
-        IF to_regclass('nexent.role_tenant_t') IS NOT NULL THEN
-            custom_roles := 'ARRAY(SELECT r.role_id FROM nexent.role_tenant_t r WHERE r.tenant_id=u.tenant_id AND NOT r.is_builtin AND r.delete_flag=''N'')';
-        END IF;
-        valid_roles := format('(cardinality(%1$s)>0 AND array_position(%1$s,NULL) IS NULL AND %1$s <@ (ARRAY[''SU'',''ADMIN'',''DEV'',''USER'',''OPS'',''ASSET_OWNER'',''SPEED'']::varchar[] || %2$s))',role_values,custom_roles);
+        valid_roles := format('(cardinality(%1$s)>0 AND array_position(%1$s,NULL) IS NULL AND %1$s <@ ARRAY[''SU'',''ADMIN'',''DEV'',''USER'',''OPS'',''ASSET_OWNER'',''SPEED'']::varchar[])',role_values);
         IF to_regclass('nexent.account_migration_exclusion_t') IS NOT NULL THEN
             excluded := 'EXISTS (SELECT 1 FROM nexent.account_migration_exclusion_t e WHERE e.user_id=u.user_id AND e.delete_flag=''N'')';
         END IF;
@@ -43,7 +38,7 @@ BEGIN
             provider := 'EXISTS (SELECT 1 FROM nexent.user_oauth_account_t p WHERE p.user_id=u.user_id AND p.delete_flag=''N'')';
         END IF;
         IF to_regclass('nexent.user_token_info_t') IS NOT NULL THEN
-            api_only := format('(a.user_email IS NULL AND cardinality(%1$s)=1 AND %1$s <@ (ARRAY[''USER'',''DEV'']::varchar[] || %2$s) AND EXISTS (SELECT 1 FROM nexent.user_token_info_t t WHERE t.user_id=u.user_id))',role_values,custom_roles);
+            api_only := format('(a.user_email IS NULL AND %s <@ ARRAY[''USER'',''DEV'']::varchar[] AND EXISTS (SELECT 1 FROM nexent.user_token_info_t t WHERE t.user_id=u.user_id))',role_values);
         END IF;
         EXECUTE format($query$
             SELECT coalesce(json_agg(user_id ORDER BY user_id),'[]'::json) FROM (

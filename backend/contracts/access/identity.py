@@ -74,7 +74,12 @@ class UserUpdateRequest(BaseModel):
 
     username: Optional[str] = Field(None, min_length=1, max_length=50)
     email: Optional[EmailStr] = None
-    role: Optional[str] = Field(None, pattern="^(ADMIN|DEV|USER|OPS)$")
+    role: Optional[str] = Field(
+        None,
+        description="Legacy single-role field; same validation as roles. "
+                    "Kept for old clients: it still refuses to overwrite a "
+                    "multi-role user (use roles for that). Prefer roles.",
+    )
     roles: Optional[List[str]] = None
 
     @model_validator(mode="after")
@@ -83,6 +88,10 @@ class UserUpdateRequest(BaseModel):
             raise ValueError("Use either role or roles, not both")
         if self.roles is not None:
             self.roles = list(normalize_roles(self.roles, ordinary_only=True))
+        if self.role is not None:
+            # One validator for both fields: the legacy field accepts the same
+            # role ids (including tenant custom R<number> roles) as roles.
+            self.role = normalize_roles(self.role, ordinary_only=True)[0]
         return self
 
 

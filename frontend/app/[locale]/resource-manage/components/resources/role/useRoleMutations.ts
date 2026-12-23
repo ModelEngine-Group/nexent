@@ -133,7 +133,9 @@ export function useRoleMutations({
       return;
     }
     // Dependencies are auto-added when a point is checked. If the user later
-    // removes one, keep their edit but warn before saving an incomplete role.
+    // removes one, tell them the backend will complete the set on save —
+    // storing an incomplete grant would let the role save yet fail real
+    // operations (e.g. agent:edit without model:use).
     const missing = missingDependencies(draft.permissions, index);
     if (missing.length > 0) {
       modal.confirm({
@@ -141,7 +143,7 @@ export function useRoleMutations({
         content: t("tenantResources.roles.missingDependencies", {
           dependencies: missing.join("、"),
         }),
-        okText: t("tenantResources.roles.saveAnyway"),
+        okText: t("tenantResources.roles.completeAndSave"),
         cancelText: t("common.cancel"),
         onOk: () => persistRole(name),
       });

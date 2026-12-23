@@ -5,9 +5,11 @@
 BEGIN;
 
 -- 1) Custom role table and its ID sequence.
+-- Built-in roles use the same empty-string tenant marker as role_permission_t
+-- so joins between the two tables never miss rows on NULL vs '' mismatch.
 CREATE TABLE IF NOT EXISTS nexent.role_tenant_t (
     role_id VARCHAR(30) PRIMARY KEY,
-    tenant_id VARCHAR(100),
+    tenant_id VARCHAR(100) NOT NULL DEFAULT '',
     role_name VARCHAR(50) NOT NULL,
     description VARCHAR(200),
     is_builtin BOOLEAN NOT NULL DEFAULT FALSE,
@@ -15,11 +17,13 @@ CREATE TABLE IF NOT EXISTS nexent.role_tenant_t (
     create_time TIMESTAMP(6) WITHOUT TIME ZONE DEFAULT NOW(),
     updated_by VARCHAR(100),
     update_time TIMESTAMP(6) WITHOUT TIME ZONE DEFAULT NOW(),
-    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N'
+    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N',
+    CONSTRAINT ck_role_tenant_t_builtin_tenant
+        CHECK (is_builtin = (tenant_id = ''))
 );
 COMMENT ON TABLE nexent.role_tenant_t IS 'Built-in and tenant-defined roles.';
 COMMENT ON COLUMN nexent.role_tenant_t.role_id IS 'Role ID, primary key: a built-in code (SU, ADMIN, DEV, USER, OPS, ASSET_OWNER) or R<number> for a custom role';
-COMMENT ON COLUMN nexent.role_tenant_t.tenant_id IS 'Owning tenant ID; NULL for built-in roles';
+COMMENT ON COLUMN nexent.role_tenant_t.tenant_id IS 'Owning tenant ID; empty string for built-in roles, same marker as role_permission_t.tenant_id';
 COMMENT ON COLUMN nexent.role_tenant_t.role_name IS 'Role display name, unique among the active roles of one tenant';
 COMMENT ON COLUMN nexent.role_tenant_t.description IS 'What the role is for, shown when the role is assigned';
 COMMENT ON COLUMN nexent.role_tenant_t.is_builtin IS 'Whether the role is built in; built-in roles cannot be edited or deleted';
@@ -35,13 +39,19 @@ CREATE SEQUENCE IF NOT EXISTS nexent.role_tenant_t_custom_role_id_seq START WITH
 
 INSERT INTO nexent.role_tenant_t (role_id, tenant_id, role_name, description, is_builtin, delete_flag)
 VALUES
-    ('SU', NULL, '超级管理员', '平台最高权限，负责租户与全局系统管理', TRUE, 'N'),
-    ('ADMIN', NULL, '管理员', '租户管理员，管理本租户成员、资产与配置', TRUE, 'N'),
-    ('DEV', NULL, '开发者', '开发者，创建与调试智能体、知识库等资产', TRUE, 'N'),
-    ('USER', NULL, '普通用户', '普通用户，使用被授权的智能体与资源', TRUE, 'N'),
-    ('OPS', NULL, '运维人员', '运维人员，查看运维监控与系统运行状态，并可刷新监控数据', TRUE, 'N'),
-    ('ASSET_OWNER', NULL, '资产所有者', '资产所有者，管理自己创建的资产', TRUE, 'N')
+    ('SU', '', '超级管理员', '平台最高权限，负责租户与全局系统管理', TRUE, 'N'),
+    ('ADMIN', '', '管理员', '租户管理员，管理本租户成员、资产与配置', TRUE, 'N'),
+    ('DEV', '', '开发者', '开发者，创建与调试智能体、知识库等资产', TRUE, 'N'),
+    ('USER', '', '普通用户', '普通用户，使用被授权的智能体与资源', TRUE, 'N'),
+    ('OPS', '', '运维人员', '运维人员，查看运维监控与系统运行状态，并可刷新监控数据', TRUE, 'N'),
+    ('ASSET_OWNER', '', '资产所有者', '资产所有者，管理自己创建的资产', TRUE, 'N')
 ON CONFLICT (role_id) DO NOTHING;
+
+-- Deployments that already ran an earlier revision of this migration seeded
+-- built-in roles with NULL; converge them onto the empty-string marker.
+UPDATE nexent.role_tenant_t SET tenant_id = '' WHERE is_builtin AND tenant_id IS NULL;
+ALTER TABLE nexent.role_tenant_t ALTER COLUMN tenant_id SET DEFAULT '';
+ALTER TABLE nexent.role_tenant_t ALTER COLUMN tenant_id SET NOT NULL;
 
 -- 2) Permission points become tenant-aware; resource points are rewritten from the catalog.
 ALTER TABLE nexent.role_permission_t
