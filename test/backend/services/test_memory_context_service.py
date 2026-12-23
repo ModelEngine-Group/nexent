@@ -345,7 +345,7 @@ install_business_constant_stubs(consts_mod)
 
 
 from management.services.memory import context as memory_context_service  # noqa: E402
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG  # noqa: E402
+from contracts.system.settings_catalog import DEFAULT_CATALOG  # noqa: E402
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS  # noqa: E402
 
 

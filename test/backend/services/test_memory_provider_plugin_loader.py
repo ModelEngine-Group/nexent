@@ -45,8 +45,8 @@ sys.modules["nexent.memory"] = memory_pkg
 sys.modules["nexent.memory.providers"] = providers_pkg
 sys.modules["nexent.memory.providers.base"] = providers_base
 
-from infrastructure.memory import plugins as plugin_loader_module
-from infrastructure.memory.plugins import PluginLoader
+from plugins.memory import loader as plugin_loader_module
+from plugins.memory.loader import PluginLoader
 
 
 @pytest.fixture
@@ -151,7 +151,7 @@ def test_builtin_plugin_entry_points_match_manifest_case_exactly():
     builtin_dir = plugin_loader_module.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR
 
     for plugin_dir in builtin_dir.iterdir():
-        if not plugin_dir.is_dir():
+        if not plugin_dir.is_dir() or plugin_dir.name == "__pycache__":
             continue
 
         manifest = plugin_loader_module.yaml.safe_load(

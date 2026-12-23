@@ -12,7 +12,7 @@ from contracts.constants.environment import MAX_KNOWLEDGE_BASES_PER_TENANT, MAX_
 
 def test_knowledge_resource_defaults_match_managed_catalog():
     """Knowledge resource limits expose the managed production defaults."""
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
 
     assert MAX_KNOWLEDGE_BASES_PER_TENANT == 10_000
     assert MAX_KNOWLEDGE_BASES_PER_USER == 10
@@ -57,14 +57,14 @@ def test_knowledge_resource_env_overrides_defaults(variable, value):
 
 def test_ut_be_tlm_034_platform_defaults_match_deployment_example():
     """UT-BE-TLM-034 keeps runtime defaults aligned with the tracked example."""
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
 
     assert RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS == 50
     assert RUNTIME_AGENT_THREAD_MAX_WORKERS == 200
     assert RUNTIME_MCP_TOOL_TIMEOUT_SECONDS == 60
     assert DEFAULT_CATALOG.defaults["RUNTIME_MCP_TOOL_TIMEOUT_SECONDS"] == 60
 
-    from runtime.thread_management import runtime_thread_manager
+    from runtime.execution.threads import runtime_thread_manager
     lanes = {lane.name: lane for lane in runtime_thread_manager.snapshot().lanes}
     from management.thread_management import config_thread_manager
     config_lanes = {lane.name: lane for lane in config_thread_manager.snapshot().lanes}

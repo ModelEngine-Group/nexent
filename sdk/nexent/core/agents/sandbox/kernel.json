@@ -1,0 +1,6 @@
+{
+  "argv": ["/usr/local/bin/python3", "-I", "-S", "-B", "/usr/local/libexec/nexent/task_guard.py", "--kernel", "{connection_file}"],
+  "display_name": "Nexent task",
+  "language": "python",
+  "metadata": {"supported_encryption": ["curve"]}
+}

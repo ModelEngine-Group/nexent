@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 from test.backend.app.test_agentos_prepared_run import ACTOR, payload, runtime  # noqa: F401
 
 

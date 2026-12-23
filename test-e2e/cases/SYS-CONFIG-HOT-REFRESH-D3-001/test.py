@@ -16,7 +16,7 @@ from pathlib import Path
 import psycopg2
 import pytest
 import redis
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG, ConfigurationValidationError
+from contracts.system.settings_catalog import DEFAULT_CATALOG, ConfigurationValidationError
 from infrastructure.system_configuration.repository import SystemConfigurationRepository
 from infrastructure.system_configuration.runtime import CONFIGURATION_CHANNEL
 from psycopg2.extensions import parse_dsn
@@ -526,8 +526,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert initial_config["mcp_tool_timeout_seconds"] == 60
         assert initial_config["automation_default_timeout_seconds"] == 1800
         assert initial_config["automation_min_interval_seconds"] == 5
-        assert initial_config["document_delete_drain_timeout_seconds"] == 30.0
-        assert initial_config["document_delete_retry_interval_seconds"] == 2.0
         assert initial_config["recency_half_life_days"] == 14
         assert initial_config["dreaming_max_age_days"] == 30
         assert (
@@ -556,8 +554,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
                 "DREAMING_SCHEDULER_MAX_CONCURRENCY": 2,
                 "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 123,
                 "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 9,
-                "DOCUMENT_DELETE_DRAIN_TIMEOUT_S": 45.0,
-                "DOCUMENT_DELETE_RETRY_INTERVAL_S": 3.5,
                 "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 120,
                 "MMR_LAMBDA": 0.2,
                 "MMR_CANDIDATE_TOP_K": 12,
@@ -590,8 +586,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert config["dreaming_max_concurrency"] == 2
         assert config["automation_default_timeout_seconds"] == 123
         assert config["automation_min_interval_seconds"] == 9
-        assert config["document_delete_drain_timeout_seconds"] == 45.0
-        assert config["document_delete_retry_interval_seconds"] == 3.5
         assert config["recency_half_life_days"] == 21
         assert config["dreaming_max_age_days"] == 10
         assert (

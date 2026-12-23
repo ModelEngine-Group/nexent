@@ -16,7 +16,7 @@ def _repository():
 
 
 def _validation_error():
-    from infrastructure.system_configuration.catalog import ConfigurationValidationError
+    from contracts.system.settings_catalog import ConfigurationValidationError
 
     return ConfigurationValidationError
 

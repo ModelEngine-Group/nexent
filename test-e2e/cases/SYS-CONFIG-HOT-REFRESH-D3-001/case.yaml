@@ -15,7 +15,7 @@ case:
   preconditions: [An isolated PostgreSQL database, Redis instance and three consumer processes are available with owned cleanup.]
   test_data:
     environment: Managed environment values deliberately differ from SQL seed values.
-    scenarios: [repeat migration, concurrent different-key saves, same-key last commit, lost notification, Redis reconnect, invalid stored row, table lock timeout, document deletion and dreaming policy refresh, visibility and projection refresh]
+    scenarios: [repeat migration, concurrent different-key saves, same-key last commit, lost notification, Redis reconnect, invalid stored row, table lock timeout, dreaming policy refresh, visibility and projection refresh]
   steps:
   - order: 1
     action: Initialize without a mounted installation env file, modify values and rerun migrations concurrently.
@@ -27,8 +27,8 @@ case:
     action: Start independent config/runtime/northbound workers, publish duplicate and stale notifications, drop Redis and ops, then restore dependencies.
     expected: Each worker reads the current full database snapshot independently, retains its last valid value on invalid refresh and reconciles after reconnection or polling.
   - order: 4
-    action: Exercise subsequent tenant/conversation/upload checks, scheduler configs, management and runtime automation limits, document deletion, A2A timeout, northbound TTL, both retrieval pipelines, dreaming policy and visibility/projection switches while changing all 23 newly managed values.
-    expected: New checks use refreshed limits and policy values; scheduler config objects are replaced without restarting; management and runtime pipelines use the same five values; document deletion, automation, northbound, dreaming, visibility and projection consumers all observe the new values; existing resources and in-flight work remain unchanged.
+    action: Exercise subsequent tenant/conversation/upload checks, scheduler configs, management and runtime automation limits, A2A timeout, northbound TTL, both retrieval pipelines, dreaming policy and visibility/projection switches while changing all 23 newly managed values.
+    expected: New checks use refreshed limits and policy values; scheduler config objects are replaced without restarting; management and runtime pipelines use the same five values; automation, northbound, dreaming, visibility and projection consumers all observe the new values; existing resources and in-flight work remain unchanged.
   - order: 5
     action: Hold an exclusive table lock across a refresh, then release it after the configured lock deadline and retry.
     expected: The blocked read fails within the finite lock timeout, the last valid snapshot remains available, and the next refresh succeeds after lock release.

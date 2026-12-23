@@ -20,7 +20,7 @@ def _prompt(language: str, name: str) -> dict:
 
 
 def _tool_text(filename: str, class_name: str, field: str) -> str:
-    owner = ROOT / "backend/tool_collection/mcp" if filename == "plan_tools.py" else TOOLS
+    owner = ROOT / "backend/tools/mcp/nl2agent" if filename == "plan_tools.py" else TOOLS
     tree = ast.parse((owner / filename).read_text(encoding="utf-8"))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name)
     value = next(
@@ -46,13 +46,11 @@ def test_ut_sdk_fps_030_clarification_keeps_only_no_repeat_rule(language, old_cl
 def test_ut_sdk_fps_031_one_complete_code_block_per_step(language):
     role = _prompt(language, "cores/smolagents/chat.yaml")["system_sections"]
     worker = {**role, **_prompt(language, "cores/smolagents/chat.yaml")["worker_sections"]}
-    meta = _prompt(language, "meta/generate_prompt.yaml")["FEW_SHOTS_SYSTEM_PROMPT"]
     for sections in (role, worker):
         text = sections["execution_flow"] + sections["code_norms"]
         assert "<code>" in text
         assert ("多个代码块将被视为同一个代码块" if language == "zh" else "multiple code blocks are treated as one code block") in text.lower()
         assert ("必须相邻" if language == "zh" else "consecutively with whitespace only") not in text
-    assert ("多个代码块将被视为同一个代码块" if language == "zh" else "multiple code blocks are treated as one code block") in meta.lower()
 
 
 @pytest.mark.parametrize(("language", "field"), [("en", "description"), ("zh", "description_zh")])
@@ -69,26 +67,11 @@ def test_ut_sdk_fps_032_parallel_example_is_owned_by_the_code_protocol(language,
 def test_ut_sdk_fps_033_fixed_tool_call_examples_are_structured(language):
     role = _prompt(language, "cores/smolagents/chat.yaml")["system_sections"]
     policy = _prompt(language, "cores/shared/code_clarification.yaml")["call"]
-    examples = _prompt(language, "meta/generate_prompt.yaml")["FEW_SHOTS_SYSTEM_PROMPT"]
     assert re.search(r"<code>\s*tool_name\(", role["code_norms"])
     assert not re.search(r"\b(?:agent_name|assistant_name)\s*\(\s*task\s*=", role["code_norms"])
     assert re.search(r"<code>\s*ask_user\(", policy)
     assert "<code>" not in _prompt(language, "agent/context_sections.yaml")["worker_agents"]["guidance"]
     assert "<code>" in _prompt(language, "cores/smolagents/chat.yaml")["resource_examples"]["subagent"]
-    assert re.search(r"<code>\s*results = parallel_executor\(", examples)
-    assert re.search(r"<code>\s*assistant_name\(", examples)
-
-
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_ut_sdk_fps_034_generated_system_sections_require_second_person(language):
-    generated = _prompt(language, "meta/generate_prompt.yaml")
-    optimized = _prompt(language, "meta/optimize_prompt.yaml")["OPTIMIZE_SYSTEM_PROMPT"]
-    marker = "第二人称" if language == "zh" else "second person"
-    for key in ("DUTY_SYSTEM_PROMPT", "CONSTRAINT_SYSTEM_PROMPT", "FEW_SHOTS_SYSTEM_PROMPT"):
-        assert marker in generated[key]
-    assert marker in optimized
-    display = generated["AGENT_DESCRIPTION_SYSTEM_PROMPT"]
-    assert ("第一人称" if language == "zh" else "first person") in display
 
 
 @pytest.mark.parametrize("filename,class_name,forbidden", [

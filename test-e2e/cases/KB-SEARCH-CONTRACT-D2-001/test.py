@@ -13,7 +13,7 @@ import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.tool import tool_config
+from management.api.tool import configuration as tool_config
 from management.services.skill import service as skills, transfer
 from management.services.tool import configuration
 from nexent.core.tools import idata_search_tool
@@ -34,8 +34,8 @@ def test_catalog_and_validation_accept_both_contracts(mocker):
     mocker.patch.object(tool_config, "get_current_user_id", return_value=("fixture-user", "fixture-tenant"))
     mocker.patch.object(configuration, "query_all_tools", return_value=[definition])
     mocker.patch.object(configuration, "get_user_email_map", return_value={})
-    mocker.patch("management.services.configuration.resource_denylist.load_tool_denylist", return_value=None)
-    mocker.patch("management.services.permission.identity.display.enrich_cas_usernames", side_effect=lambda records, _: records)
+    mocker.patch("permission.resources.denylist.load_tool_denylist", return_value=None)
+    mocker.patch("management.services.identity.display.enrich_cas_usernames", side_effect=lambda records, _: records)
     requests = []
 
     def retrieve(request):

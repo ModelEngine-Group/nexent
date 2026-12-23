@@ -10,8 +10,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, StreamingResponse
 
-from backend.http.server.exception_handlers import register_exception_handlers
-from contracts.agentos import (
+from web.server.exception_handlers import register_exception_handlers
+from agentos.protocol import (
     AgentActiveRun,
     AgentResume,
     AgentRunReference,
@@ -19,18 +19,17 @@ from contracts.agentos import (
     CompatibilityStop,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import (
-    LimitExceededError, NorthboundStopInProgressError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
-)
-from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agentos_identity import ServicePrincipal
+from contracts.errors.exceptions import LimitExceededError, NorthboundStopInProgressError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.northbound.chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import conversation_message_write
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import northbound_ingress
-from runtime.api import northbound_chat
+from runtime.agentos.northbound import ingress as northbound_ingress
+from runtime.api.northbound import chat as northbound_chat
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -425,7 +424,7 @@ async def test_stop_does_not_reconcile_replacement_generation(mocker):
 
 
 def test_northbound_client_idempotency_keys_are_scoped_to_the_caller():
-    from runtime.agentos.northbound_preparation import _reservation_key
+    from runtime.agentos.northbound.preparation import _reservation_key
 
     payload = NorthboundChatPreparation(
         chat=NorthboundChatRequest(agent_name="agent", query="hello"), idempotency_key="submitted",
@@ -469,7 +468,7 @@ async def test_runtime_idempotency_ttl_reads_changed_snapshot(mocker):
 @pytest.mark.parametrize("accepted", [True, False])
 async def test_local_audit_releases_redis_reservation_and_counts_only_accepted_usage(mocker, accepted):
     import asyncio
-    from runtime.agentos import northbound_preparation
+    from runtime.agentos.northbound import preparation as northbound_preparation
 
     release = AsyncMock()
     state = SimpleNamespace(enabled=True, release_idempotency_async=release)

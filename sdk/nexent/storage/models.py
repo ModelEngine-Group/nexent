@@ -1,7 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Neutral values shared by storage consumers and Infrastructure adapters."""
 
+import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from math import isfinite
 from time import monotonic
@@ -12,7 +14,7 @@ from .errors import CapabilityUnsupported, DeadlineExceeded, InvalidInput, Opera
 
 JSONValue: TypeAlias = str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
 Record: TypeAlias = dict[str, JSONValue]
-RecordKey: TypeAlias = str | int
+RecordKey: TypeAlias = str | int | tuple[str | int, ...]
 T = TypeVar("T")
 
 
@@ -153,6 +155,7 @@ class WriteReceipt:
 class DeleteReceipt:
     operation_id: str
     deleted: bool
+    outcome: WriteOutcome = WriteOutcome.CONFIRMED
 
 
 @dataclass(frozen=True)
@@ -233,6 +236,13 @@ class ObjectMetadata:
 
 
 @dataclass(frozen=True)
+class ObjectInventoryEntry:
+    key: str
+    size: int
+    last_modified: datetime
+
+
+@dataclass(frozen=True)
 class ByteRange:
     start: int
     end: int | None = None
@@ -251,11 +261,86 @@ class VectorKey:
 
 
 @dataclass(frozen=True)
+class VectorCollectionInfo:
+    collection: str
+    dimensions: int | None
+    metric: str
+
+
+@dataclass(frozen=True)
+class VectorSummaryField:
+    """Select the first present payload path, without a provider expression."""
+
+    name: str
+    paths: tuple[tuple[str, ...], ...]
+
+    def __post_init__(self):
+        def identifier(value):
+            return isinstance(value, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}', value)
+
+        if (not identifier(self.name) or not isinstance(self.paths, (tuple, list))
+            or not 1 <= len(self.paths) <= 4 or any(not isinstance(path, (tuple, list))
+                or not 1 <= len(path) <= 8 or any(not identifier(part) for part in path) for path in self.paths)):
+            raise InvalidInput()
+        paths = tuple(tuple(path) for path in self.paths)
+        if len(set(paths)) != len(paths):
+            raise InvalidInput()
+        object.__setattr__(self, 'paths', paths)
+
+
+@dataclass(frozen=True)
+class VectorGroupQuery:
+    """Group a scalar payload value and retain bounded representative metadata."""
+
+    by: VectorSummaryField
+    sample_fields: tuple[VectorSummaryField, ...] = ()
+    limit: int = 1000
+
+    def __post_init__(self):
+        if not isinstance(self.sample_fields, (tuple, list)):
+            raise InvalidInput()
+        fields = tuple(self.sample_fields)
+        if (not isinstance(self.by, VectorSummaryField) or len(fields) > 10
+            or any(not isinstance(value, VectorSummaryField) for value in fields)
+            or len({value.name for value in fields}) != len(fields)
+            or type(self.limit) is not int or not 1 <= self.limit <= 1000):
+            raise InvalidInput()
+        object.__setattr__(self, 'sample_fields', fields)
+
+
+@dataclass(frozen=True)
+class VectorGroup:
+    collection: str
+    key: str
+    count: int
+    sample: Record = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class VectorFieldStatistics:
+    name: str
+    distinct_count: int
+    top_values: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class VectorCollectionStatistics:
+    collection: str
+    record_count: int
+    size_bytes: int
+    created_at_ms: int
+    query_count: int
+    cache_hit_count: int
+    summaries: tuple[VectorFieldStatistics, ...] = ()
+
+
+@dataclass(frozen=True)
 class VectorRecord:
     key: VectorKey
     vector: tuple[float, ...]
     payload: Record
     generation: Revision | None = None
+    storage_revision: Revision | None = None
 
 
 @dataclass(frozen=True)
@@ -275,6 +360,8 @@ class SearchHit:
     score_kind: str
     payload: Record
     generation: Revision | None = None
+    highlights: tuple[str, ...] = ()
+    scores: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

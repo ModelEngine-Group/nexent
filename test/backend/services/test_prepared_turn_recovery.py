@@ -10,10 +10,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agentos import AgentRunReference, AgentRunState, AgentStop
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.protocol import AgentRunReference, AgentRunState, AgentStop
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from management.services.agent import prepared_turn as service
+from management.services.agent.prepared import turn as service
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
 
@@ -124,7 +124,7 @@ async def test_expired_journal_closes_the_reserved_turn_without_retrying_project
 
 
 async def test_recovery_sweep_advances_after_a_failed_turn_and_retries_a_failed_page(flow, mocker):
-    from runtime.agentos import conversation_projection
+    from runtime.agentos.conversation import projection as conversation_projection
 
     list_pending = mocker.patch.object(conversation_projection, "_io", side_effect=[
         [flow.turn], RuntimeError("database unavailable"), [],

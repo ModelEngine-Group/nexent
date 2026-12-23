@@ -76,13 +76,13 @@ RANGES = {
 
 
 def _catalog():
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
 
     return DEFAULT_CATALOG
 
 
 def _validation_error():
-    from infrastructure.system_configuration.catalog import ConfigurationValidationError
+    from contracts.system.settings_catalog import ConfigurationValidationError
 
     return ConfigurationValidationError
 

@@ -21,11 +21,9 @@
       "test_runtime_cancel_generation.py"
     ],
     [
-      "test_runtime_config_cancel.py",
       "test_runtime_distributed_admission.py",
       "test_runtime_execution_identity.py",
       "test_runtime_sandbox_options.py",
-      "test_runtime_state_protocol.py",
       "test_sandbox_config.py",
       "test_sandbox_coordination.py",
       "test_sandbox_coordination_boundaries.py"
@@ -36,7 +34,6 @@
       "test_sandbox_owner.py",
       "test_sandbox_recovery.py",
       "test_sandbox_run_lifecycle.py",
-      "test_sandbox_stream_state.py",
       "test_tool_user_context_resolution.py",
       "test_workbench_generation_overlay.py"
     ]
@@ -155,7 +152,6 @@
     [
       "test_agent_prompt_storage.py",
       "test_agent_relation_scope.py",
-      "test_attachment_bytes.py",
       "test_automation_confirmation_transaction.py",
       "test_automation_projection_repository.py",
       "test_automation_source_pin.py",
@@ -322,10 +318,6 @@
       "test_resource_access_scope.py",
       "test_role_assignment.py",
       "test_roles.py"
-    ],
-    [
-      "test_tenant_scope.py",
-      "test_tenant_scope_resolution.py"
     ]
   ],
   "test/backend/services": [
@@ -466,8 +458,7 @@
       "test_evaluation_dispatch.py",
       "test_evaluation_runtime_auth_retry.py",
       "test_execution_coordination.py",
-      "test_execution_replay.py",
-      "test_execution_result_units.py"
+      "test_execution_replay.py"
     ],
     [
       "test_fa_memory_extractor.py",
@@ -476,8 +467,7 @@
       "test_invitation_registration_flag.py",
       "test_invitation_roles.py",
       "test_invited_registration.py",
-      "test_jiuwen_history_boundary.py",
-      "test_knowledge_base_deletion_bindings.py"
+      "test_jiuwen_history_boundary.py"
     ],
     [
       "test_knowledge_base_deletion_preview.py",

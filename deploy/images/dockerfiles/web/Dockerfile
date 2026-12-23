@@ -8,6 +8,7 @@ RUN --mount=type=cache,id=nexent-web-npm-${TARGETARCH},target=/root/.npm,sharing
     if [ -n "$MIRROR" ]; then npm config set registry "$MIRROR"; fi && \
     npm ci --legacy-peer-deps --prefer-offline
 COPY frontend .
+COPY VERSION /opt/VERSION
 ARG MAX_KNOWLEDGE_FILE_SIZE_MB=100
 ENV NEXT_PUBLIC_KNOWLEDGE_BASE_MAX_FILE_SIZE_MB=${MAX_KNOWLEDGE_FILE_SIZE_MB}
 RUN npm run build && \

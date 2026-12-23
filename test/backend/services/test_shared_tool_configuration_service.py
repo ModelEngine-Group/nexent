@@ -2,7 +2,7 @@
 
 import pytest
 
-from contracts.tool import ToolInstanceInfoRequest, ToolValidateRequest
+from contracts.agent.tool import ToolInstanceInfoRequest, ToolValidateRequest
 from management.services.skill import shared_tool
 from management.services.tool import configuration, discovery
 

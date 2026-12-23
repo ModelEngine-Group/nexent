@@ -4,9 +4,11 @@ import { App } from "antd";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { TFunction } from "i18next";
 import { render } from "./resourceDrawerTestUtils";
 import TagDefinitionManagementPanel from "@/components/tag/TagDefinitionManagementPanel";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
+import { getTagSearchPredicates } from "@/lib/systemTagLabels";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { TagDefinition } from "@/types/tagManagement";
 
@@ -104,12 +106,36 @@ const regionDefinition: TagDefinition = {
   values: [],
 };
 
+// The backend generates "custom_" + uuid4().hex for definitions created
+// without an explicit key; this one is a real shape and contains "2".
+const autoKeyedDefinition: TagDefinition = {
+  definition_id: 4,
+  bucket_id: 1,
+  definition_key: "custom_06fc09d297c848b09c328ce8e3043733",
+  definition_name: "Site Risk Agent",
+  selection_mode: "multi_select",
+  sort_order: 4,
+  status: "active",
+  active_value_count: 1,
+  value_capacity: 1000,
+  values: [
+    {
+      value_id: 41,
+      display_value: "high",
+      normalized_value: "high",
+      sort_order: 1,
+      status: "active",
+    },
+  ],
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(tagManagementApi.listDefinitions).mockResolvedValue([
     keywordsDefinition,
     departmentDefinition,
     regionDefinition,
+    autoKeyedDefinition,
   ]);
 });
 
@@ -230,6 +256,57 @@ it("matches a definition by its raw key", async () => {
   await searchFor("department");
 
   await expectVisibleNames(["Department"], ["关键词", "Region"]);
+});
+
+it("does not surface a row whose only match is an auto-generated hex key", async () => {
+  renderPanel();
+  await screen.findByText("关键词");
+
+  // "2" occurs only inside custom_06fc09d297c848b09c328ce8e3043733; the table
+  // never renders that key, so matching it would show a row with no visible
+  // relation to the keyword.
+  await searchFor("2");
+
+  expect(await screen.findByText("没有匹配的标签定义")).toBeInTheDocument();
+  ["Site Risk Agent", "关键词", "Department", "Region"].forEach((name) =>
+    expect(renderedText()).not.toContain(name)
+  );
+});
+
+it("still finds a custom-keyed definition by its display name and values", async () => {
+  renderPanel();
+  await screen.findByText("关键词");
+
+  await searchFor("site");
+  await expectVisibleNames(
+    ["Site Risk Agent"],
+    ["关键词", "Department", "Region"]
+  );
+
+  await searchFor("high");
+  await expectVisibleNames(
+    ["Site Risk Agent"],
+    ["关键词", "Department", "Region"]
+  );
+});
+
+it("keeps auto-generated keys out of the resource filter predicates", () => {
+  const t = ((key: string) => translations[key] ?? key) as unknown as TFunction;
+
+  // A digit that only occurs inside the auto-generated hex key must not turn
+  // every custom-tagged resource into a filter hit.
+  expect(
+    getTagSearchPredicates(
+      [keywordsDefinition, departmentDefinition, autoKeyedDefinition],
+      "2",
+      t
+    )
+  ).toEqual([]);
+
+  // Matching values still produce their predicate.
+  expect(getTagSearchPredicates([autoKeyedDefinition], "high", t)).toEqual([
+    { definition_id: 4, value_ids: [41] },
+  ]);
 });
 
 it("matches a definition by a value display value and by a normalized value", async () => {

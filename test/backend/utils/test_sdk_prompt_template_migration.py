@@ -24,7 +24,7 @@ def test_ut_be_fps_001_backend_prompt_files_are_migrated():
 
 def test_ut_be_fps_002_memory_services_load_sdk_prompt_resources():
     """UT-BE-FPS-002: direct memory consumers retain their original messages."""
-    from management.services.memory.extraction import FaMemoryExtractor
+    from runtime.agentos.memory.extraction import FaMemoryExtractor
     from management.services.memory.dreaming.summarizer import _load_prompt
 
     extractor = FaMemoryExtractor(
@@ -39,7 +39,7 @@ def test_ut_be_fps_002_memory_services_load_sdk_prompt_resources():
 
 def test_ut_be_fps_002_memory_resource_failure_is_not_silenced(mocker):
     """UT-BE-FPS-002: missing SDK resources fail before model invocation."""
-    from management.services.memory.extraction import FaMemoryExtractor
+    from runtime.agentos.memory.extraction import FaMemoryExtractor
     from management.services.memory.dreaming.summarizer import _load_prompt
 
     extractor = FaMemoryExtractor(

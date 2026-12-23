@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from shared.asset_registry import AutomationInfrastructureError
 from shared.candidate_web import candidate_web, docker_host, serve
 from shared.config import load_yaml, service_url

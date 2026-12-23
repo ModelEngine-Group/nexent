@@ -18,7 +18,7 @@ from model_controls.provider import StreamedReply
 from model_controls.runtime import runtime_fixture
 from nexent.core.prompts import load_prompt
 from nexent.skills import SkillManager
-from runtime.agentos import prepared_skill_creator
+from runtime.agentos.prepared import skill_creator as prepared_skill_creator
 
 
 pytestmark = [pytest.mark.case_id("NL2S-ARTIFACT-D3-001"), pytest.mark.stage("D3")]

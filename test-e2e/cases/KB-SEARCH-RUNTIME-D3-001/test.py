@@ -10,7 +10,7 @@ import pytest
 from openjiuwen.core.foundation.tool import LocalFunction, ToolCard
 from smolagents.local_python_executor import LocalPythonExecutor
 
-from infrastructure.agent_preparation_tools import merge_runtime_tool_records
+from tools.snapshot.bindings import merge_runtime_tool_records
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.agents.cores.jiuwen.adapter import _tool_schema
 from nexent.core.agents.resources.tools import ToolResources

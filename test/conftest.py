@@ -55,16 +55,14 @@ del _finder
 _project_package_paths = {
     "agents": os.path.join(_backend_dir, "agents"),
     "consts": os.path.join(_backend_dir, "consts"),
-    "services": os.path.join(_backend_dir, "services"),
     "utils": os.path.join(_backend_dir, "utils"),
     "nexent": os.path.join(_sdk_dir, "nexent"),
     "backend": _backend_dir,
-    "backend.http": os.path.join(_backend_dir, "http"),
-    "backend.http.server": os.path.join(_backend_dir, "http", "server"),
+    "backend.tools": os.path.join(_backend_dir, "tools"),
     "backend.mcp": os.path.join(_backend_dir, "mcp"),
 }
-for _namespace in ("management", "infrastructure", "runtime", "contracts", "data_process", "gateway"):
-    _namespace_path = Path(_repo_dir if _namespace == "infrastructure" else _backend_dir) / _namespace
+for _namespace in ("management", "infrastructure", "web", "runtime", "contracts", "data_process", "gateway", "permission"):
+    _namespace_path = Path(_repo_dir if _namespace in {"infrastructure", "web"} else _backend_dir) / _namespace
     _project_package_paths[_namespace] = str(_namespace_path)
     for _initializer in _namespace_path.rglob("__init__.py"):
         _relative = _initializer.parent.relative_to(_namespace_path)
@@ -103,7 +101,8 @@ def _restore_project_package_metadata() -> None:
         )
         package_module.__spec__.submodule_search_locations = [package_path]
 
-    for module_name, module in list(sys.modules.items()):
+    # Managed workers may import modules while pytest repairs package links.
+    for module_name, module in sys.modules.copy().items():
         parent_name, separator, child_name = module_name.rpartition(".")
         if not separator or parent_name not in _project_package_paths:
             continue
@@ -281,7 +280,7 @@ def mocker():
 @pytest.fixture
 def prepared_evaluation_config_snapshot(monkeypatch):
     """Install the managed configuration snapshot read by prepared evaluation."""
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
     from runtime.agentos import prepared_evaluation
     from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
@@ -372,12 +371,12 @@ def _robust_rmtree(root: Path) -> None:
 def install_supabase_mock():
     """Install a structured supabase package mock into ``sys.modules``.
 
-    ``management.services.permission.identity.session`` imports ``from supabase.lib.client_options
+    ``permission.authentication.session`` imports ``from supabase.lib.client_options
     import SyncClientOptions`` at module load time. Test files that simply
     replace ``sys.modules['supabase']`` with a bare ``MagicMock`` cause that
     import to fail (the mock has no ``.lib.client_options`` attribute),
     which in turn makes every test that transitively imports ``auth_utils``
-    (for example anything that imports ``management.services.permission.identity.users``) fail
+    (for example anything that imports ``management.services.identity.users``) fail
     during collection.
 
     This helper installs a package-like mock that exposes the attributes
@@ -416,7 +415,7 @@ def _supabase_mock():
     Module-level ``sys.modules['supabase']`` overrides in test files
     (e.g. ``sys.modules['supabase'] = MagicMock()``) strip out the
     structured attributes (``lib``, ``lib.client_options``,
-    ``SyncClientOptions``) that ``management.services.permission.identity.session`` resolves at
+    ``SyncClientOptions``) that ``permission.authentication.session`` resolves at
     import time. The module-level install below covers collection, but
     any test that re-mocks ``supabase`` after collection needs the
     structured attributes re-installed before its test body runs.
@@ -426,7 +425,7 @@ def _supabase_mock():
 
 
 # Install a sane supabase mock at collection time so test modules that
-# import ``management.services.permission.identity.session`` (directly or transitively) succeed
+# import ``permission.authentication.session`` (directly or transitively) succeed
 # during pytest's collection phase, before any test fixture has had a
 # chance to run. The ``_supabase_mock`` autouse fixture above re-runs the
 # install before each test body in case individual test modules

@@ -5,11 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure import agent_snapshot_local_tool as local_tool
+from agentos.identity import ServicePrincipal
+from tools.snapshot import local_tool
 from management.services.agent.preparation import tools
 from test.common.local_agent_tools import create_local_tool
-from runtime.agentos import prepared_local_tool
+from runtime.agentos.prepared import local_tool as prepared_local_tool
 from test.backend.app.test_agentos_prepared_local_tool import stored_tool
 
 
@@ -52,7 +52,11 @@ async def test_catalog_system_class_keeps_actual_sdk_state_and_bound_scope(mocke
     else:
         assert actual.workspace_path == old.workspace_path
         assert (actual.user_id, actual.tenant_id) == (old.user_id, old.tenant_id) == ("user-a", "tenant-a")
-        assert actual.minio_client is old.minio_client is client
+        from infrastructure.object_storage.run_files import RunFileStorage
+
+        assert old.minio_client is client
+        assert isinstance(actual.minio_client, RunFileStorage)
+        assert actual.minio_client._actor == ServicePrincipal("user-a", "tenant-a")
         if class_name == "DownloadFromS3Tool":
             assert actual._check_access("attachments/user-a/file") == old._check_access("attachments/user-a/file") is True
             assert actual._check_access("attachments/user-b/file") == old._check_access("attachments/user-b/file") is False

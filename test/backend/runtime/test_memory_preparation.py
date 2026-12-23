@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
-from contracts.agentos import (
+from agentos.protocol import (
     AgentResource,
     ModelBindings,
     PreparedAgentRun,
@@ -10,11 +10,11 @@ from contracts.agentos import (
     RunModelBinding,
 )
 from nexent.memory.models import MemorySearchRequest
-from runtime.agentos import memory_preparation as preparation
+from runtime.agentos.memory import preparation
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.memory_prompt import PromptMemorySettings
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
 ACTOR = ServicePrincipal("actor", "tenant")

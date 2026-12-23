@@ -17,8 +17,8 @@ from pathlib import Path
 import psycopg2
 import pytest
 from psycopg2.extensions import parse_dsn
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from infrastructure.system_configuration.env_import import (
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from deploy.common.bootstrap.environment_values import (
     ENV_IMPORT_KEYS,
     import_environment_values,
 )
@@ -893,7 +893,7 @@ deployment_source_root_env "{project['project_root']}" "{project['project_root']
 ROOT_ENV_FILE="$DEPLOYMENT_ROOT_ENV"
 COMPOSE_DIR="{project['compose_dir']}"
 COMPOSE_FILE_SUFFIX=".yml"
-DEPLOYMENT_SELECTED_DOCKER_SERVICES="nexent-config nexent-runtime"
+DEPLOYMENT_SELECTED_DOCKER_SERVICES="nexent-management nexent-runtime"
 docker_compose_command="docker compose"
 publish_shared_workbench
 """
@@ -1628,7 +1628,7 @@ unset {unset_keys}
 deployment_source_root_env "{project_root}" "{project_root}/docker"
 export PYTHONPATH="{python_path}"
 export NEXENT_CONFIG_DATABASE_APPLICATION_NAME="nexent-old-env-merge"
-exec "{sys.executable}" -m backend.management.cli.import_env_system_config
+exec "{sys.executable}" -m deploy.common.bootstrap.import_env_system_config
 """
     result = subprocess.run(
         ["bash", "-c", script],
@@ -1678,7 +1678,7 @@ def test_real_docker_deploy_publication_imports_before_migrations(engine, tmp_pa
         bin_dir / "python",
         '#!/usr/bin/env bash\n'
         'if [ "${1:-}" = "-m" ] && '
-        '[ "${2:-}" = "backend.management.cli.import_env_system_config" ]; then\n'
+        '[ "${2:-}" = "deploy.common.bootstrap.import_env_system_config" ]; then\n'
         '  printf \'import\\n\' >> "$ORDER_LOG"\n'
         'fi\n'
         'if [ "${1:-}" = "-m" ] && '
@@ -1709,7 +1709,7 @@ deployment_source_root_env "{project_root}" "{project_root}/docker"
 ROOT_ENV_FILE="$DEPLOYMENT_ROOT_ENV"
 COMPOSE_DIR="{REPO_ROOT}/deploy/docker/compose"
 COMPOSE_FILE_SUFFIX=".yml"
-DEPLOYMENT_SELECTED_DOCKER_SERVICES="nexent-config nexent-runtime"
+DEPLOYMENT_SELECTED_DOCKER_SERVICES="nexent-management nexent-runtime"
 docker_compose_command=host_compose_run
 host_compose_run() {{
   local env_file="" workdir="" entrypoint="" arg
@@ -1756,8 +1756,8 @@ publish_shared_workbench
     assert order_log.read_text(encoding="utf-8").splitlines() == [
         "import",
         "migrations:--migrate",
-        "management.services.agent.system_initialize",
-        "management.services.agent.system_release",
+        "management.services.agent.system.initialize",
+        "management.services.agent.system.release",
     ]
     assert _value(engine, "MAX_GROUP_MEMBERS") == 2000
     assert _value(engine, "MAX_TENANT_COUNT") == 500
@@ -2392,7 +2392,7 @@ def test_stalled_database_does_not_hang_the_startup_command(engine):
     environment = _command_environment(application_name)
     environment["MAX_TENANT_COUNT"] = "500"
     program = (
-        "import backend.management.cli.import_env_system_config as module\n"
+        "import deploy.common.bootstrap.import_env_system_config as module\n"
         "module.DATABASE_WAIT_TIMEOUT_SECONDS = 0\n"
         "module.IMPORT_DEADLINE_SECONDS = 1\n"
         "raise SystemExit(module.main())\n"
@@ -2435,7 +2435,7 @@ def test_startup_command_failure_log_hides_connection_secrets(engine):
     environment["NEXENT_POSTGRES_PASSWORD"] = "s3cr3t-do-not-log"
     environment["MAX_TENANT_COUNT"] = "500"
     program = (
-        "import backend.management.cli.import_env_system_config as module\n"
+        "import deploy.common.bootstrap.import_env_system_config as module\n"
         "module.DATABASE_WAIT_TIMEOUT_SECONDS = 1\n"
         "raise SystemExit(module.main())\n"
     )
@@ -2582,7 +2582,7 @@ def test_launcher_continues_when_the_import_command_fails(engine, tmp_path):
 
 def _run_command(environment, program=None):
     command = (
-        [sys.executable, "-m", "backend.management.cli.import_env_system_config"]
+        [sys.executable, "-m", "deploy.common.bootstrap.import_env_system_config"]
         if program is None
         else [sys.executable, "-c", program]
     )

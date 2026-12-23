@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-FOLLOWUP-STOP-20261218
+  change_type: bugfix
+  bug_id: CHAT-FOLLOWUP-STOP-20261218
+  title: Preserve accepted Agent follow-ups when stopped before response headers
+  description: Distinguish a local cancellation from the server rejecting a follow-up.
+  observed_behavior: Stopping an existing Agent conversation immediately after sending restored the accepted message as a draft. Sending again could race the previous run's shutdown.
+  expected_behavior: Keep accepted messages, stop only the submitted run and preserve drafts on rejection. A rapid next send waits only for that conversation.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: First-turn and Workbench tests did not exercise a stopped Agent follow-up before headers arrived.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-065, CHAT-SIDEBAR]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [WB-EXECUTION-RECOVERY-D4-001, CHAT-RUN-STATUS-D4-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Confirm acceptance from headers or a matching receipt, distinguish rejection and detach, and stop the exact run once.
+    - Bound the next send's wait, isolate threads and release the wait on timeout.
+    - Restore text and attachments only for an unsent or rejected message.
+    reason: Adapter tests control response ordering and composer tests verify draft rollback.
+    test_selectors:
+    - frontend/tests/workbench/StreamCancellation.test.ts
+    - frontend/tests/ordinarySend.test.ts
+  notes: >-
+    Reuse the chat-workbench-session-state contract and F-065-RULE-01.
+    Existing history and status journeys are adjacent regressions. Cover the header race in the adapter
+    and verify stopping, sending again and reloading in the deployed browser without changing D4 fixtures.

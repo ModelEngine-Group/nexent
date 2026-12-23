@@ -268,7 +268,7 @@ async def test_dreaming_scheduler_stop(monkeypatch, mock_consts):
 
 
 def test_dreaming_scheduler_replaces_config_without_restart(monkeypatch):
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
     from management.services.memory.dreaming import scheduler as scheduler_module
     from nexent.scheduler import SchedulerConfig
     from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS

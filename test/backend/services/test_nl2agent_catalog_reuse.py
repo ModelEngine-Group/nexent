@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.nl2agent_resources import VerificationCheck
-from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
-from management.services.agent.nl2agent_tools import ResourceCandidate
+from contracts.nl2agent.resources import VerificationCheck
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
+from contracts.nl2agent.resource_tools import ResourceCandidate
 
 
 @pytest.fixture

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from management.services.permission.identity import display as identity
+from management.services.identity import display as identity
 
 
 @pytest.mark.parametrize("kind", ["agent", "skill"])

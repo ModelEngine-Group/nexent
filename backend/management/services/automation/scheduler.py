@@ -6,18 +6,18 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Hashable
 
-from contracts.automation import ScheduleTrigger
+from contracts.agent.automation import ScheduleTrigger
 from contracts.constants import environment
 from contracts.constants.environment import AGENT_AUTOMATION_ENABLED
-from infrastructure.automation_schedule import compute_next_fire_at as compute_next_fire_at
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG, SystemConfigurationSnapshot
+from contracts.system.settings_catalog import DEFAULT_CATALOG, SystemConfigurationSnapshot
 from infrastructure.system_configuration.runtime import (
     ConfigurationNotReadyError,
     add_configuration_listener,
     get_config_snapshot,
 )
+from tools.automation.schedule import compute_next_fire_at
 from management.db.automation import repository as agent_automation_db
-from management.services.agent.runtime_client import _agentos_client
+from management.services.agent.runtime.client import _agentos_client
 from management.services.automation.runner import agent_automation_runner
 from nexent.core.concurrency import run_blocking
 from nexent.scheduler import ClaimedJob, ExecutionLease, LeaseScheduler, SchedulerConfig

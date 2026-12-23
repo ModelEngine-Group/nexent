@@ -12,16 +12,16 @@ from nexent.core.concurrency import run_blocking
 from contracts.constants.environment import ENABLE_UPLOAD_IMAGE
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, UnauthorizedError, TenantResourceLimitError, ForbiddenError
-from contracts.tool import MCPConfigRequest, AddMcpServiceRequest, AddContainerMcpServiceRequest, UpdateMcpServiceRequest, EnableMcpServiceRequest, DisableMcpServiceRequest, HealthcheckMcpServiceRequest, TestMcpConnectionRequest, ListMcpServicesQuery
-from permissions.resource_access import resource_read_tenant
+from contracts.agent.tool import MCPConfigRequest, AddMcpServiceRequest, AddContainerMcpServiceRequest, UpdateMcpServiceRequest, EnableMcpServiceRequest, DisableMcpServiceRequest, HealthcheckMcpServiceRequest, TestMcpConnectionRequest, ListMcpServicesQuery
+from permission.resources.access import resource_read_tenant
 from management.services.mcp.service import get_remote_mcp_server_list, check_mcp_health_and_update_db, delete_mcp_by_container_id, upload_and_start_mcp_image, update_remote_mcp_server_list, attach_mcp_container_permissions, get_mcp_record_by_id, list_mcp_service_tools_by_id, refresh_mcp_service_tool_count, add_container_mcp_service, update_mcp_service, update_mcp_service_enabled, delete_mcp_service, check_mcp_service_health, test_mcp_connection, check_container_port_conflict, suggest_container_port
 from management.services.mcp.registration import add_mcp_service
 from management.services.mcp.service import list_visible_mcp_records
 from management.services.tool.discovery import get_tool_from_remote_mcp_server
 from management.services.tool.display_text import enrich_mcp_tools
 from management.services.mcp.containers import MCPContainerManager
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.session import get_current_user_info
+from web.server.security_audit import record_security_event
+from permission.authentication.session import get_current_user_info
 
 router = APIRouter(prefix="/mcp")
 logger = logging.getLogger("remote_mcp_app")
@@ -333,7 +333,7 @@ async def add_container_mcp_service_stream_endpoint(
             error_event = {
                 "status": "error",
                 "code": ErrorCode.TENANT_RESOURCE_EXCEEDED.value,
-                "message": str(exc),
+                "message": "MCP service limit reached",
                 "details": getattr(exc, "details", None),
             }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
@@ -958,7 +958,10 @@ if ENABLE_UPLOAD_IMAGE:
                 yield f"data: {json.dumps({'status': 'success', 'data': result}, ensure_ascii=False)}\n\n"
             except (MCPNameIllegal, McpValidationError) as exc:
                 logger.warning(f"MCP image upload validation failed: {exc}")
-                yield f"data: {json.dumps({'status': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
+                detail = "Invalid MCP service name" if isinstance(exc, MCPNameIllegal) else "Invalid MCP image or configuration"
+                if isinstance(exc, McpValidationError) and str(exc).startswith("The uploaded archive is not approved"):
+                    detail = "The uploaded archive is not approved"
+                yield f"data: {json.dumps({'status': 'error', 'detail': detail}, ensure_ascii=False)}\n\n"
             except Exception:
                 # Keep internal exception details out of the externally visible SSE
                 # payload; the server log retains the traceback for diagnostics.

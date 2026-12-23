@@ -11,20 +11,19 @@ from pydantic import ValidationError as PayloadValidationError
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
+from agentos.protocol import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
 
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.ind_aidp_images import (
-    IndependentAidpServiceError as IndependentAidpServiceError,
+from agentos.identity import ServicePrincipal
+from tools.local.aidp_images import (
+    IndependentAidpServiceError,
     _decode_image_ref,
     _normalize_image_path,
     _validate_tenant_id,
-    create_ind_aidp_image_url_builder as create_ind_aidp_image_url_builder,
     ind_aidp_skill_revision,
     ind_aidp_workbench_revision,
 )
-from infrastructure.local_tool_execution import catalog_tool_parameters
+from tools.local.execution import catalog_tool_parameters
 from infrastructure.rdb.local_tool_records import read_skill_derived_local_tools
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools, read_workbench_skill_rows
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant
@@ -193,7 +192,7 @@ async def fetch_ind_aidp_image_impl(
     payload = _decode_image_ref(image_ref)
     base_url, api_key, aidp_tenant_id, image_path = await run_blocking(
         "independent-aidp-image-credentials", _resolve_image_credentials, payload, actor,
-        lane="control-io", owner="management",
+        lane="data-process", owner="management",
     )
     cache_control = "no-store" if "workbench" in payload else "private, max-age=3600"
     base_parsed = urlparse(base_url)

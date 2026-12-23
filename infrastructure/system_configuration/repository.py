@@ -3,7 +3,7 @@
 
 from collections import Counter
 
-from infrastructure.system_configuration.catalog import (
+from contracts.system.settings_catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
     ConfigValue,

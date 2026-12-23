@@ -139,6 +139,9 @@ def _impacted_modules(changed_paths: list[str], registry: dict) -> set[str]:
             path.name.startswith("docker-build-push-")
         ):
             continue
+        # Browser component test scripts are separate from Python UT. Other frontend files can be Python UT inputs.
+        if path.is_relative_to("frontend/tests/component") and path.suffix in {".mjs", ".ts", ".tsx"}:
+            continue
 
         affected = set()
         if path.name != "conftest.py":
@@ -179,8 +182,14 @@ def _ci_plan(
         else:
             selected = _impacted_modules(paths, _module_registry(project_root))
             if selected and selected != set(modules):
-                snapshot = json.loads(baseline.read_text(encoding="utf-8")) if baseline else {}
-                if set(snapshot) != set(modules):
+                try:
+                    snapshot = json.loads(baseline.read_text(encoding="utf-8")) if baseline else None
+                except (OSError, ValueError):
+                    snapshot = None
+                if not isinstance(snapshot, dict) or set(snapshot) != set(modules) or any(
+                    not isinstance(sources, list) or not all(isinstance(source, str) for source in sources)
+                    for sources in snapshot.values()
+                ):
                     logger.info("Running full UT because the tested base has no complete per-module snapshot")
                     selected = set(modules)
                 else:

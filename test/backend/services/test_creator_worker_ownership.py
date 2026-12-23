@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from management.services.conversation import creator_runtime as runtime
+from management.services.conversation.creator import runtime as runtime
 
 
 @pytest.fixture

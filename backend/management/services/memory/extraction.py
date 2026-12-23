@@ -5,9 +5,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from contracts.agentos import ChatMessage, ChatOptions
-from infrastructure.memory.extraction import ExtractionResult as ExtractionResult, FaMemoryExtractor as FaMemoryExtractor
-from management.clients.model import invoke_chat_messages
+from agentos.protocol import ChatMessage, ChatOptions
+from management.services.model.runtime_api import invoke_chat_messages
 
 
 @dataclass(frozen=True)

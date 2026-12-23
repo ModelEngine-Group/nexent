@@ -6,22 +6,23 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from contracts.agentos import PreparedConversationScope, TurnModelGeneration
+from agentos.protocol import PreparedConversationScope, TurnModelGeneration
 from contracts.errors.exceptions import RunModelControlsError
-from contracts.tool import ToolParamsRequest
-from infrastructure.agent_model_overrides import (
+from agentos.settings import ToolParamsRequest
+from tools.snapshot.generation import (
     apply_legacy_root_model_overrides,
     apply_turn_model_generation,
     bind_agent_model_profiles,
 )
-from infrastructure.agent_snapshot_input import build_evaluation_input
-from management.db.agent.repository import search_agent_info_by_agent_id
-from management.db.agent.version import query_current_version_no, update_agent_snapshot
-from management.db.model.repository import get_model_by_model_id
+from web.server.agent_attachment_input import build_evaluation_input
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no, search_agent_info_by_agent_id
+from management.db.agent.version import update_agent_snapshot
+from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.agent.preparation.compiler import create_agent_config
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
-from management.services.model.run_bindings import create_model_config_list
-from infrastructure.agent_run_budget import _OPERATOR_OVERRIDE_FIELDS
+from tools.snapshot.model_bindings import load_agent_model_catalog
+from nexent.core.concurrency import run_blocking
+from nexent.core.models.agent_budget import _OPERATOR_OVERRIDE_FIELDS
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.monitor.phase_capture import capture_preparation
 
@@ -38,7 +39,7 @@ def _ensure_agent_reasoning_snapshot(
     version_no: int,
 ) -> None:
     """Backfill reasoning ownership for agents created before Scheme B."""
-    from management.services.agent.reasoning import snapshot_agent_reasoning_config
+    from management.services.agent.preparation.reasoning import snapshot_agent_reasoning_config
 
     try:
         agent_info = search_agent_info_by_agent_id(
@@ -80,7 +81,7 @@ def apply_root_generation_overlay(
     """Add a root-only model alias without changing child Agent aliases."""
     if not generation_config:
         return
-    from management.services.model.run_controls import overlay_root_model
+    from management.services.model.run.controls import overlay_root_model
 
     for model_config in model_list:
         if model_config.cite_name != agent_config.model_name:
@@ -134,7 +135,7 @@ async def create_agent_run_info(
     memory_query_deadline: float | None = None,
 ):
     if override_model_id is not None:
-        from management.services.model.run_controls import validate_selected_record
+        from contracts.model.selection import validate_selected_record
 
         validate_selected_record(
             get_model_by_model_id(override_model_id, tenant_id=tenant_id)
@@ -166,7 +167,9 @@ async def create_agent_run_info(
 
     final_query = query
     model_versions = {}
-    model_list = await create_model_config_list(tenant_id, versions=model_versions)
+    model_list = await run_blocking(
+        "agent-model-catalog", load_agent_model_catalog, tenant_id, versions=model_versions,
+    )
     create_config_kwargs = {
         "agent_id": agent_id,
         "tenant_id": tenant_id,
@@ -261,7 +264,7 @@ async def create_agent_run_info(
 
     # Apply Workbench reasoning settings when no turn overlay is present.
     if turn_generation is None and (reasoning_effort is not None or reasoning_budget_tokens is not None):
-        from management.services.model.run_controls import overlay_root_model
+        from management.services.model.run.controls import overlay_root_model
 
         selected_config = next(
             (m for m in model_list if m.cite_name == agent_config.model_name), None
@@ -277,7 +280,7 @@ async def create_agent_run_info(
         index = model_list.index(selected_config)
         model_list[index] = overlay
 
-    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
+    from tools.snapshot.compiler import compile_snapshot
 
     apply_root_model_preferences(model_list, agent_config, model_parameter_preferences,
         outlet_profiles=outlet_profiles, agent_overrides=model_params_override)
@@ -329,7 +332,7 @@ def apply_root_model_preferences(model_list, agent_config, preferences, *, outle
             return
         original = (outlet_profiles or {}).get(profile.outlet_id)
         if original is not None:
-            from management.services.agent.model_parameters import (
+            from management.services.agent.preparation.model_parameters import (
                 merge_runtime_model_parameters,
             )
 

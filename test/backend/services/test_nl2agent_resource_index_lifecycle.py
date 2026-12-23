@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 from elasticsearch import BadRequestError, NotFoundError
 
-from infrastructure import nl2agent_resource_index as storage
+from infrastructure.vdb import nl2agent_resource_index as storage
 
 
 @pytest.mark.parametrize("factory,constructor", [("create_client", "Elasticsearch"),

@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Northbound run compatibility while planning remains an optional capability."""
 
-from contracts.agent import AgentRequest
-from contracts.agentos import RunInput
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import RunInput
 
 
 def test_run_defaults_to_no_planning_without_new_plan_approval_inputs():

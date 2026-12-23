@@ -2,6 +2,7 @@
 
 """Business operations for fixed tenant tag libraries."""
 
+from infrastructure.rdb.role_permissions import check_role_permission
 import logging
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from management.db.tool.repository import query_tenant_tools_by_ids
 from management.db.skill.repository import get_skills_for_tag_read
 from management.db.knowledge_base.repository import get_knowledge_records_for_tag_read
 from management.services.knowledge_base.permission import resolve_knowledge_base_permissions
-from management.services.permission.asset_owner import resolve_agent_list_permission
+from permission.authorization.agent_debug import resolve_agent_list_permission
 from management.services.tag.resources import (
     DEFAULT_RESOURCE_LIBRARY_CODE,
     DEFAULT_TAG_RESOURCE_ADAPTER_REGISTRY,
@@ -790,20 +791,6 @@ class TagManagementService:
         }
 
     @classmethod
-    def filter_document_ids_by_predicates(
-        cls,
-        tenant_id: str,
-        provider: str,
-        knowledge_base_id: str,
-        predicates: list[dict],
-    ) -> list[str]:
-        from management.services.knowledge_base.tag_projection import filter_document_ids_by_predicates
-
-        return filter_document_ids_by_predicates(
-            tenant_id, provider, knowledge_base_id, predicates
-        )
-
-    @classmethod
     def retry_pending_document_projections(
         cls,
         tenant_id: str | None = None,
@@ -812,3 +799,8 @@ class TagManagementService:
         from management.services.knowledge_base.tag_projection import retry_pending_document_projections
 
         return retry_pending_document_projections(tenant_id=tenant_id, limit=limit)
+
+
+def require_tag_management(role) -> None:
+    if not check_role_permission(role, "RESOURCE", "TAG_LIBRARY", "MANAGE"):
+        raise PermissionError("Tag library management permission is required")

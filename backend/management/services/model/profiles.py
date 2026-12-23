@@ -12,10 +12,7 @@ from nexent.core.model_service.profiles.resolver import load_profile_catalog
 from nexent.core.model_service.registry import model_service_references
 
 
-from nexent.core.model_service.profiles.configuration import _patch_credentials as _patch_credentials
-
-
-from nexent.core.model_service.profiles.configuration import _validate_credential_input as _validate_credential_input
+from nexent.core.model_service.profiles.configuration import _patch_credentials
 
 
 @lru_cache(maxsize=1)
@@ -76,18 +73,6 @@ def list_profile_protocols():
                                        for reference in references["auth"]]}
 
 
-from nexent.core.model_service.profiles.configuration import _select_profile as _select_profile
-
-
-from nexent.core.model_service.profiles.configuration import _validate_request_output_limit as _validate_request_output_limit
-
-
-from nexent.core.model_service.profiles.configuration import _clear_sampling_parameters as _clear_sampling_parameters
-
-
-from nexent.core.model_service.profiles.configuration import _patch_context_limits as _patch_context_limits
-
-
 def build_outlet_draft(request, tenant_id, *, require_revision=False):
     from nexent.core.model_service.profiles.configuration import build_outlet_draft as compile_draft
 
@@ -95,7 +80,7 @@ def build_outlet_draft(request, tenant_id, *, require_revision=False):
 
 
 def preview_model_profile(request, tenant_id):
-    from contracts.model import ModelProfilePreviewRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
 
     data = request.model_dump(exclude_unset=True)
     data["display_name"] = data.get("display_name") or None
@@ -122,8 +107,8 @@ def _backfill_new_outlet(model_id, user_id, tenant_id):
 
 def create_model_outlet(request, user_id, tenant_id):
     """Persist the server-composed snapshot and keep credentials out of the response."""
-    from management.db.model.repository import get_models_by_display_name
-    from management.db.model.outlets import create_resolved_model_record
+    from infrastructure.rdb.model_records import get_models_by_display_name
+    from infrastructure.rdb.outlets import create_resolved_model_record
     from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 
     profile, _ = build_outlet_draft(request, tenant_id, require_revision=True)
@@ -144,7 +129,7 @@ def create_model_outlet(request, user_id, tenant_id):
 
 def get_model_outlet(model_id, tenant_id):
     """Read the saved snapshot without consulting the current TOML catalog."""
-    from management.db.model.outlets import get_resolved_model_record, has_model_outlet_credential
+    from infrastructure.rdb.outlets import get_resolved_model_record, has_model_outlet_credential
 
     profile = get_resolved_model_record(model_id, tenant_id, registered_references=model_service_references())
     if profile is None:
@@ -154,7 +139,7 @@ def get_model_outlet(model_id, tenant_id):
     from nexent.core.model_service.profiles.outlet_controls import ensure_outlet_parameter_rules
 
     profile = ensure_outlet_parameter_rules(profile)
-    from management.db.model.repository import get_model_by_model_id
+    from infrastructure.rdb.model_records import get_model_by_model_id
 
     row = get_model_by_model_id(model_id, tenant_id) or {}
     return {"model_id": model_id, "config_revision": profile.config_revision,
@@ -192,8 +177,8 @@ def apply_outlet_patch(profile, request):
 
 def update_model_outlet(model_id, request, user_id, tenant_id):
     """Update a frozen outlet with CAS; preserve omitted credentials and fields."""
-    from management.db.model.repository import get_models_by_display_name, get_model_by_model_id
-    from management.db.model.outlets import get_resolved_model_record, update_resolved_model_record, has_model_outlet_credential
+    from infrastructure.rdb.model_records import get_models_by_display_name, get_model_by_model_id
+    from infrastructure.rdb.outlets import get_resolved_model_record, update_resolved_model_record, has_model_outlet_credential
 
     refs = model_service_references()
     current = get_resolved_model_record(model_id, tenant_id, registered_references=refs)
@@ -226,7 +211,7 @@ def update_model_outlet(model_id, request, user_id, tenant_id):
 
 
 def _load_validation_outlet(model_id, tenant_id):
-    from management.db.model.repository import get_model_by_model_id
+    from infrastructure.rdb.model_records import get_model_by_model_id
     from nexent.core.model_service.profiles.outlet_storage import decode_resolved_model_profile, ProfileStorageError
 
     row = get_model_by_model_id(model_id, tenant_id=tenant_id)
@@ -260,6 +245,8 @@ async def validate_model_outlet(request, tenant_id, *, is_disconnected=None, per
         profile, _ = await run_blocking("outlet-validation-draft", build_outlet_draft, request.draft, tenant_id)
         key = request.draft.api_key
         headers = getattr(request.draft, "http_headers", {})
+    if profile.identity.tenant_id != tenant_id:
+        raise ValueError("Model profile tenant does not match the authenticated actor")
     if is_disconnected is not None and await is_disconnected():
         import asyncio
         raise asyncio.CancelledError()
@@ -269,7 +256,7 @@ async def validate_model_outlet(request, tenant_id, *, is_disconnected=None, per
         raise asyncio.CancelledError()
     ok, error = result["ok"], result["error"]
     if persist_status and request.outlet_id is not None and request.patch is None:
-        from management.db.model.outlets import update_model_outlet_connectivity
+        from infrastructure.rdb.outlets import update_model_outlet_connectivity
 
         await run_blocking("outlet-validation-status", update_model_outlet_connectivity,
             request.outlet_id, tenant_id, profile.config_revision, "available" if ok else "unavailable")
@@ -302,35 +289,27 @@ async def _probe_with_disconnect(profile, key, headers, is_disconnected, *, user
                 pass
 
 
-async def probe_model_profile(profile, key, *, http_headers=None, user_id=None):
-    """Send the captured policy to the authenticated Runtime probe boundary."""
-    from backend.http.client import create_httpx_client
-    from contracts.agentos import ModelAdministrationOperation
-    from contracts.constants.environment import RUNTIME_SERVICE_URL
-    from contracts.model_administration import ModelProfileProbe
-    from gateway.identity.context import trusted_identity
-    from management.clients.agentos import AgentOSClient
+async def probe_model_profile(profile, key, *, http_headers=None, user_id=None, tenant_id=None):
+    """Probe the captured profile only in the authenticated tenant."""
+    from permission.identity.context import trusted_identity
+    from management.services.model import probe
 
-    tenant_id = profile.identity.tenant_id
-    if user_id is None:
-        identity = trusted_identity()
-        if identity is not None and identity.get("tenant_id") == tenant_id:
-            user_id = identity.get("user_id")
+    identity = trusted_identity()
+    if identity is not None:
+        if identity.get("tenant_id") != profile.identity.tenant_id:
+            raise ValueError("Model profile tenant does not match the authenticated actor")
+        user_id = user_id or identity.get("user_id")
+    if tenant_id is not None and profile.identity.tenant_id != tenant_id:
+        raise ValueError("Model profile tenant does not match the authenticated actor")
     if not user_id:
         raise ValueError("Authenticated actor is required for model connectivity validation")
-    payload = ModelProfileProbe(profile=profile.model_dump(mode="json"), api_key=key,
-                                http_headers=http_headers or {})
-    return await AgentOSClient(RUNTIME_SERVICE_URL, create_httpx_client).model_command(
-        ModelAdministrationOperation.PROFILE_PROBE, payload, user_id, tenant_id,
-    )
-
-
-from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnostic as _probe_diagnostic
+    return await probe.probe_model_profile(profile, key, http_headers=http_headers or {},
+                                           user_id=user_id, tenant_id=profile.identity.tenant_id)
 
 
 def confirm_outlet_migration(model_id, request, user_id, tenant_id):
     """Confirm saved migration metadata under the authenticated tenant."""
-    from management.db.model.outlets import confirm_model_outlet_migration
+    from infrastructure.rdb.outlets import confirm_model_outlet_migration
 
     return confirm_model_outlet_migration(model_id, tenant_id, user_id, request.expected_revision,
         registered_references=model_service_references())

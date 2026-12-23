@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import sys
-from infrastructure import agent_snapshot
+from tools.snapshot import compiler as agent_snapshot
 
 from pathlib import Path
 from runpy import run_path
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
 
@@ -33,9 +33,9 @@ def test_shared_aidp_permissions_import_without_management(monkeypatch):
 @pytest.mark.parametrize("mode", ["allowed", "revoked", "unavailable"])
 async def test_shared_aidp_rechecks_actor_and_configured_scope(mocker, mode):
     from ext_components.aidp.services import aidp_access_service
-    from infrastructure import agent_snapshot_local_tool as local_tool
+    from tools.snapshot import local_tool
     from management.services.agent.preparation import tools
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-signing-key")
     for name in ("AIDP_SERVER_URL", "AIDP_API_KEY", "AIDP_TENANT_ID"):
@@ -92,13 +92,13 @@ async def test_shared_aidp_rechecks_actor_and_configured_scope(mocker, mode):
 async def test_workbench_mounts_tenant_catalog_aidp_with_signed_scope(mocker, mode):
     from fastapi import HTTPException
 
-    from contracts.agent import AgentRequest, WorkbenchSessionConfig
+    from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
     from ext_components.aidp.services import aidp_access_service
     from management.services.agent import workbench
-    from infrastructure import agent_snapshot_local_tool as local_tool
+    from tools.snapshot import local_tool
     from management.services.agent.preparation import tools
     from management.services.knowledge_base import mount, scope
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     mocker.patch.object(environment, "AIDP_SERVER_URL", "https://provider.invalid")
@@ -187,16 +187,16 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     from fastapi import HTTPException
     from pydantic import ValidationError as PayloadValidationError
 
-    from contracts.agent import AgentRequest
-    from contracts.agentos import PreparedConversationScope, PreparedEphemeralRun
+    from contracts.agent.requests import AgentRequest
+    from agentos.protocol import PreparedConversationScope, PreparedEphemeralRun
     from contracts.errors.exceptions import ValidationError
     from ext_components.aidp.services import aidp_access_service
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from infrastructure import agent_snapshot_local_tool as local_tool
+    from tools.snapshot.model_bindings import create_model_config_from_record
+    from tools.snapshot import local_tool
     from management.services.agent.preparation import evaluation_snapshot, tools
     from management.services.knowledge_base import scope
     from nexent.core.agents.contracts.config import AgentConfig
-    from runtime.agentos import prepared_evaluation, prepared_local_tool
+    from runtime.agentos.prepared import evaluation as prepared_evaluation, local_tool as prepared_local_tool
     from test.backend.app.test_agentos_prepared_evaluation import model_record
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
@@ -242,7 +242,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
         accessible_id_set={"kb1", "outside"}, name_to_id={"One": "kb1"}, tenant_name_to_id={},
     ))
     model = model_record(model_id=11)
-    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[model])
     stub_resolved_model_catalog(mocker, model)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model)
     selected = create_model_config_from_record(model)
@@ -250,7 +250,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     root = AgentConfig(
         agent_id=8, version_no=3, name="root", description="", model_name=selected.cite_name, tools=[], worker_agents=[child],
     )
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         root, [selected], "query", None, tenant_id="tenant-a", conversation_id=None if debug else 42, language="zh",
         prepared_conversation=None if debug else PreparedConversationScope(
             conversation_id=42, run_id="a" * 32, native_knowledge=True,
@@ -291,11 +291,11 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     from fastapi import HTTPException
 
-    from infrastructure.local_tool_execution import build_local_tool
+    from tools.local.execution import build_local_tool
     from management.services.agent.preparation import evaluation_snapshot
-    from management.services.agent.preparation.local_tool import export_local_tool
+    from tools.snapshot.local_tool import export_local_tool
     from nexent.core.agents.contracts.config import AgentConfig
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     row = {
         "tool_id": 7, "tool_instance_id": 19, "name": "aidp_search", "class_name": "AidpSearchTool",
@@ -307,7 +307,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
     resource = SimpleNamespace(agent_id=8, version_no=3, origin=origin, tools=[binding])
     actor = ServicePrincipal("user-a", "tenant-a")
     tenant_rows = [row] if tenant_binding else []
-    catalog = mocker.patch("infrastructure.agent_snapshot.read_bound_local_tools", side_effect=lambda *_: tenant_rows.copy())
+    catalog = mocker.patch("tools.snapshot.compiler.read_bound_local_tools", side_effect=lambda *_: tenant_rows.copy())
     export_platform = mocker.patch.object(
         agent_snapshot, "read_workbench_default_aidp_tools", return_value=[row],
     )
@@ -365,10 +365,10 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
 ])
 @pytest.mark.parametrize("platform_binding", [False, True])
 def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform_binding):
-    from infrastructure.local_tool_execution import build_local_tool
-    from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-    from infrastructure import agent_snapshot_local_tool as local_tool
-    from runtime.agentos import prepared_local_tool
+    from tools.local.execution import build_local_tool
+    from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID
+    from tools.snapshot import local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     migrated = {
@@ -386,6 +386,15 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
     }
     tool = build_local_tool(row, "en", None, None)
     tool.params["kds_list"] = ["authorized"]
+    metadata_filter = {
+        "enabled": True, "match": "all",
+        "conditions": [
+            {"field_name": "area", "field_type": "string", "operator": "in", "value": ["A", "B"]},
+            {"field_name": "count", "field_type": "number", "operator": ">=", "value": "0"},
+            {"field_name": "day", "field_type": "date", "operator": "not_empty", "value": None},
+        ],
+    }
+    tool.params["metadata_filter"] = metadata_filter
     tool.metadata = {SCOPED_SHARED_AIDP_CATALOG_ID: row["tool_id"]}
     for module in (local_tool, prepared_local_tool):
         mocker.patch.object(module, "read_shared_aidp_catalog_tool", return_value=None if platform_binding else row)
@@ -395,7 +404,9 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
         tool, 8, 3, "tenant-a", "en", allow_workbench_default_aidp=platform_binding,
     )
     expected = {key: value for key, value in migrated.items() if key != "kwargs"}
-    assert binding.parameters["options"] == {**expected, "kds_list": ["authorized"]}
+    assert binding.parameters["options"] == {
+        **expected, "kds_list": ["authorized"], "metadata_filter": metadata_filter,
+    }
     resource = SimpleNamespace(agent_id=8, version_no=3, origin="SYSTEM", tools=[binding])
     actor = ServicePrincipal("user-a", "tenant-a")
     bind_access = mocker.patch.object(prepared_local_tool, "_bind_shared_aidp_access")
@@ -409,6 +420,19 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
             lookup.assert_called_once_with(7, 8, 3)
         else:
             lookup.assert_not_called()
+
+
+def test_graph_retrieval_accepts_metadata_with_reranking_off():
+    from agentos.protocol import ScopedSharedAidpOptions
+
+    options = ScopedSharedAidpOptions.model_validate({
+        "kds_list": ["kb1"], "search_method": "graph_search", "rerank_method": None,
+        "metadata_filter": {"enabled": True, "match": "all", "conditions": [
+            {"field_name": "rating", "field_type": "number", "operator": ">=", "value": "0"},
+        ]},
+    })
+    assert options.rerank_method is None
+    assert options.metadata_filter.conditions[0].field_name == "rating"
 
 
 @pytest.mark.parametrize("invalid", [
@@ -426,7 +450,7 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
 def test_scoped_shared_aidp_rejects_invalid_retrieval_options(invalid):
     from pydantic import ValidationError
 
-    from contracts.agentos import ScopedSharedAidpOptions
+    from agentos.protocol import ScopedSharedAidpOptions
 
     with pytest.raises(ValidationError):
         ScopedSharedAidpOptions.model_validate({"kds_list": [], **invalid})
@@ -437,7 +461,7 @@ async def test_scoped_aidp_accepts_catalog_localization_only(mocker):
     from contextlib import nullcontext
 
     from management.db.tool import repository
-    from infrastructure import agent_snapshot_local_tool as local_tool
+    from tools.snapshot import local_tool
     from management.services.agent.preparation import tools
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
@@ -474,9 +498,9 @@ async def test_scoped_aidp_accepts_catalog_localization_only(mocker):
 def test_scoped_aidp_rejects_untrusted_catalog_options(mocker, mode):
     from pydantic import ValidationError
 
-    from infrastructure.local_tool_execution import build_local_tool
-    from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
-    from infrastructure import agent_snapshot_local_tool as local_tool
+    from tools.local.execution import build_local_tool
+    from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID
+    from tools.snapshot import local_tool
 
     row = {
         "tool_id": 7, "name": "aidp_search", "class_name": "AidpSearchTool", "source": "local",

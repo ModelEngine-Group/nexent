@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from nexent.scheduler import ClaimedJob, ExecutionLease
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
 

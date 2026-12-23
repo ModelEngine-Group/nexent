@@ -3,7 +3,6 @@ agent_profile_name: |-
   - Name: {{ value }}
 agent_profile_description: "- Description: {{ value }}"
 agent_profile_duty: "- Duty: {{ value }}"
-agent_profile_constraints: "- Constraints: {{ value }}"
 agent_profile_business: "- Business Context: {{ value }}"
 scene: |-
   ## Scene Description
@@ -46,7 +45,6 @@ profile_title: "## Agent Configuration"
 profile_agent: "### Agent: {{ value }}"
 profile_description: "Description: {{ value }}"
 profile_duty: "Duty: {{ value }}"
-profile_constraints: "Constraints: {{ value }}"
 profile_business: "Business Context: {{ value }}"
 profile_list_item: "{{ name }}"
 profile_list_item_described: "{{ name }} ({{ description }})"

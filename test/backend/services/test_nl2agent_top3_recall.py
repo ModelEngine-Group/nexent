@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.constants import environment
-from contracts.configuration import parse_similarity_threshold
-from contracts.nl2agent_resources import RequirementDiscoveryInput, VerificationCheck
-from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
+from contracts.system.configuration import parse_similarity_threshold
+from contracts.nl2agent.resources import RequirementDiscoveryInput, VerificationCheck
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
 
 
 def resource(index, installed=True):
@@ -61,7 +61,7 @@ def test_embedding_threshold_configuration(mocker, value, expected):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("empty", [False, True])
 async def test_hybrid_unique_verification_then_uncovered_without_recall(mocker, empty):
-    from services.nl2agent_state_service import ResourceScope
+    from infrastructure.redis.nl2agent_state import ResourceScope
 
     scope = ResourceScope("tenant", "user", 1, "2", "run")
     saved = {}

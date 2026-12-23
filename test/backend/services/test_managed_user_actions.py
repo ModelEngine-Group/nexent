@@ -8,7 +8,7 @@ import pytest
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, RoleAssignmentConflict
-from management.services.permission.identity import managed_deletion, password_reset
+from management.services.identity import managed_deletion, password_reset
 from management.utils.account_passwords import validate_password_strength
 
 
@@ -117,13 +117,9 @@ def test_deletion_preview_distinguishes_empty_selection_impact_from_unavailable_
 
 @pytest.mark.asyncio
 async def test_personal_kb_failure_does_not_stop_next_cleanup(mocker):
-    mocker.patch.object(managed_deletion, "_load_personal_kbs", return_value=[
-        {"resource_type": "kb", "resource_id": "first", "owner_id": "one"},
-        {"resource_type": "kb", "resource_id": "second", "owner_id": "two"},
-    ])
-    vector_db = mocker.patch.object(managed_deletion, "get_vector_db_core").return_value
-    cleanup = mocker.patch.object(managed_deletion.KnowledgeBaseManagementService, "full_delete_knowledge_base",
+    plans = [object(), object()]
+    cleanup = mocker.patch.object(managed_deletion, "execute_cleanup",
                                   side_effect=[RuntimeError("external delete failed"), None])
-    await managed_deletion._cleanup_personal_kbs("tenant", ["one", "two"])
+    await managed_deletion._execute_plans(plans)
     assert cleanup.await_count == 2
-    cleanup.assert_awaited_with("second", vector_db, "two", keep_agent_references=True)
+    cleanup.assert_awaited_with(plans[1])

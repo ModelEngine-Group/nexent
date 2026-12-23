@@ -29,10 +29,10 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF
 from shared.model_service_profiles import resolved_profile_for_test
 
-from infrastructure.trace.trajectory_bodies import inline_chunks
-from infrastructure.trace.trajectory_io import Directory
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
+from nexent.monitor.trajectory.bodies import inline_chunks
+from nexent.monitor.trajectory.io import Directory
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 
 pytestmark = [pytest.mark.case_id('CHAT-TRAJECTORY-TTFT-D3-001'), pytest.mark.stage('D3')]
 

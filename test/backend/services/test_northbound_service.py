@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
-Tests for management.services.northbound module.
+Tests for management.services.northbound.service module.
 
 This module tests the northbound-facing service layer functions including:
 - Streaming chat (start/stop)
@@ -14,8 +14,11 @@ import sys
 import os
 import types
 from pathlib import Path
-from enum import Enum
 from types import SimpleNamespace
+from agentos.errors import (
+    RuntimeMetadataValidationCode, RuntimeMetadataValidationError, RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError, RuntimeUpstreamError,
+)
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
@@ -35,26 +38,11 @@ class ErrorCode:
     CHAT_MCP_HEADER_ROUTE_NOT_FOUND = "010111"
 
 
-class RuntimeMetadataValidationCode(str, Enum):
-    INVALID_METADATA_TYPE = "INVALID_METADATA_TYPE"
-    METADATA_TOO_LARGE = "METADATA_TOO_LARGE"
-    MCP_HEADER_TYPE_INVALID = "MCP_HEADER_TYPE_INVALID"
-    MCP_HEADER_KEY_FORBIDDEN = "MCP_HEADER_KEY_FORBIDDEN"
-    MCP_HEADER_VALUE_TOO_LARGE = "MCP_HEADER_VALUE_TOO_LARGE"
-    MCP_HEADER_ROUTE_NOT_FOUND = "MCP_HEADER_ROUTE_NOT_FOUND"
-
-
 class AppException(Exception):
     def __init__(self, error_code, message=None, details=None):
         self.error_code = error_code
         self.message = message
         self.details = details or {}
-        super().__init__(message)
-
-
-class RuntimeMetadataValidationError(ValueError):
-    def __init__(self, code, message):
-        self.code = code
         super().__init__(message)
 
 
@@ -68,23 +56,10 @@ class UnauthorizedError(Exception):
 class ConversationNotFoundError(Exception):
     pass
 
-class RuntimeServiceTimeoutError(Exception):
-    pass
-
-class RuntimeServiceUnavailableError(Exception):
-    pass
-
-class RuntimeUpstreamError(Exception):
-    pass
-
-
 consts_exceptions_mod = types.ModuleType("contracts.errors.exceptions")
 consts_exceptions_mod.LimitExceededError = LimitExceededError
 consts_exceptions_mod.UnauthorizedError = UnauthorizedError
 consts_exceptions_mod.ConversationNotFoundError = ConversationNotFoundError
-consts_exceptions_mod.RuntimeServiceTimeoutError = RuntimeServiceTimeoutError
-consts_exceptions_mod.RuntimeServiceUnavailableError = RuntimeServiceUnavailableError
-consts_exceptions_mod.RuntimeUpstreamError = RuntimeUpstreamError
 consts_exceptions_mod.AppException = AppException
 consts_exceptions_mod.RuntimeMetadataValidationError = RuntimeMetadataValidationError
 install_shared_contract_stub(consts_exceptions_mod, 'exceptions')
@@ -141,7 +116,9 @@ sys.modules["database"] = db_package
 
 # Mock token_db
 token_db_mod = types.ModuleType("management.db.identity.token")
-token_db_mod.log_token_usage = MagicMock(return_value=1)
+usage_mod = types.ModuleType("infrastructure.rdb.token_usage")
+usage_mod.log_token_usage = MagicMock(return_value=1)
+sys.modules["infrastructure.rdb.token_usage"] = usage_mod
 token_db_mod.get_latest_usage_metadata = MagicMock(return_value={"query": "test"})
 sys.modules["management.db.identity.token"] = token_db_mod
 
@@ -163,10 +140,11 @@ sys.modules["management.db.knowledge_base.repository"] = knowledge_db_mod
 # Mock attachment_db
 attachment_db_mod = types.ModuleType("management.db.file.attachment")
 attachment_db_mod.build_s3_url = MagicMock(return_value="s3://bucket/file")
-attachment_db_mod.get_file_url = MagicMock(return_value={"success": True, "url": "https://proxy.example/file"})
-attachment_db_mod.get_file_size_from_minio = MagicMock(return_value=0)
-attachment_db_mod._build_mcp_presigned_url = MagicMock(side_effect=lambda url: url)
 sys.modules["management.db.file.attachment"] = attachment_db_mod
+
+file_reads_module = types.ModuleType("infrastructure.object_storage.file_reads")
+file_reads_module.read_attachment_size = MagicMock(return_value=0)
+sys.modules[file_reads_module.__name__] = file_reads_module
 
 # Mock nexent.multi_modal.utils
 nexent_utils_mod = types.ModuleType("nexent.multi_modal.utils")
@@ -182,6 +160,11 @@ class ManagedTaskSpec:
         self.owner = owner
 
 
+async def _run_blocking(_name, target, *args, lane, owner, **kwargs):
+    return target(*args, **kwargs)
+
+
+concurrency_mod.run_blocking = _run_blocking
 concurrency_mod.ManagedTaskSpec = ManagedTaskSpec
 sys.modules["nexent.core.concurrency"] = concurrency_mod
 sys.modules["nexent.multi_modal"] = types.ModuleType("nexent.multi_modal")
@@ -201,16 +184,16 @@ runtime_state_service_mod.runtime_state_service.consume_rate_limit_async = Async
 sys.modules["infrastructure.redis.run_state"] = runtime_state_service_mod
 
 # Mock agent_service
-agent_service_mod = types.ModuleType("management.services.agent.management")
+agent_service_mod = types.ModuleType("management.services.agent.catalog")
 agent_service_mod.get_agent_by_name_impl = MagicMock(return_value={"agent_id": 1, "latest_version_no": 1})
-sys.modules["management.services.agent.management"] = agent_service_mod
+sys.modules["management.services.agent.catalog"] = agent_service_mod
 
 # Mock runtime forwarding service
-runtime_proxy_mod = types.ModuleType("management.services.agent.runtime_client")
+runtime_proxy_mod = types.ModuleType("management.services.agent.runtime.client")
 runtime_proxy_mod.forward_northbound_run = AsyncMock()
 runtime_proxy_mod.forward_conversation_resume = AsyncMock()
 runtime_proxy_mod.forward_agent_stop = AsyncMock(return_value={"message": "stopped"})
-sys.modules["management.services.agent.runtime_client"] = runtime_proxy_mod
+sys.modules["management.services.agent.runtime.client"] = runtime_proxy_mod
 
 thread_lifecycle_mod = types.ModuleType("management.thread_management")
 thread_lifecycle_mod.config_thread_manager = MagicMock()
@@ -251,6 +234,7 @@ knowledge_scope_service_mod.LOCAL_TOOL_CLASS = "KnowledgeBaseSearchTool"
 knowledge_scope_service_mod.AIDP_TOOL_CLASS = "AidpSearchTool"
 knowledge_scope_service_mod.get_agent_knowledge_capabilities = MagicMock()
 sys.modules["management.services.knowledge_base.scope"] = knowledge_scope_service_mod
+sys.modules["permission.authorization.knowledge_scope"] = knowledge_scope_service_mod
 
 vectordatabase_service_mod = types.ModuleType("management.services.knowledge_base.service")
 vectordatabase_service_mod.ElasticSearchService = MagicMock()
@@ -284,7 +268,7 @@ services_package.knowledge_scope_service = knowledge_scope_service_mod
 services_package.vectordatabase_service = vectordatabase_service_mod
 sys.modules["services"] = services_package
 
-# Mock contracts.agent - create stub classes
+# Mock contracts.agent.requests - create stub classes
 class AgentRequestStub:
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
@@ -293,13 +277,14 @@ class AgentRequestStub:
 class ToolParamsRequestStub:
     pass
 
-consts_model_mod = types.ModuleType("contracts.agent")
+consts_model_mod = types.ModuleType("contracts.agent.requests")
 consts_model_mod.AgentRequest = AgentRequestStub
 consts_model_mod.ToolParamsRequest = ToolParamsRequestStub
 install_business_contract_stubs(consts_model_mod)
 
 # Now import the module under test
-from management.services import northbound as ns
+from contracts.file.tickets import InvalidObjectTicket
+from management.services.northbound import service as ns
 
 
 class MockNorthboundContext:
@@ -325,8 +310,8 @@ def reset_test_isolation(monkeypatch):
     ns._RATE_STATE.clear()
     ns.get_conversation_service.reset_mock(side_effect=True)
     ns.get_conversation_service.return_value = {"conversation_id": 123}
-    token_db_mod.log_token_usage.reset_mock(side_effect=True)
-    token_db_mod.log_token_usage.return_value = 1
+    usage_mod.log_token_usage.reset_mock(side_effect=True)
+    usage_mod.log_token_usage.return_value = 1
     agent_version_mod.list_published_agents_impl.reset_mock(side_effect=True)
     agent_version_mod.list_published_agents_impl.return_value = [
         {"agent_id": 1, "name": "test_agent", "description": "Test agent"}
@@ -773,7 +758,7 @@ class TestStartStreamingChat:
                 meta_data={"key": "value"}
             )
 
-            token_db_mod.log_token_usage.assert_called()
+            usage_mod.log_token_usage.assert_called()
 
     async def test_start_streaming_chat_rate_limit_exceeded(self):
         """Test that rate limit exceeded is properly propagated."""
@@ -818,7 +803,7 @@ class TestStartStreamingChat:
     async def test_start_streaming_chat_no_token_id_no_logging(self):
         """Test that token usage is not logged when token_id is 0."""
         ctx = MockNorthboundContext(token_id=0)
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         mock_response = MagicMock()
         mock_response.headers = {}
@@ -839,7 +824,7 @@ class TestStartStreamingChat:
                 query="test query"
             )
 
-            token_db_mod.log_token_usage.assert_not_called()
+            usage_mod.log_token_usage.assert_not_called()
 
     async def test_start_streaming_chat_with_attachments(self):
         """Test streaming chat with attachment normalization."""
@@ -1015,11 +1000,11 @@ class TestStopChat:
     async def test_stop_chat_logs_token_usage(self):
         """Test that token usage is logged when token_id > 0."""
         ctx = MockNorthboundContext(token_id=1)
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         await ns.stop_chat(ctx=ctx, conversation_id=123, meta_data={"test": "data"})
 
-        token_db_mod.log_token_usage.assert_called_once_with(
+        usage_mod.log_token_usage.assert_called_once_with(
             token_id=1,
             call_function_name="stop_chat_stream",
             related_id=123,
@@ -1030,18 +1015,18 @@ class TestStopChat:
     async def test_stop_chat_no_token_id_no_logging(self):
         """Test that token usage is not logged when token_id is 0."""
         ctx = MockNorthboundContext(token_id=0)
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         await ns.stop_chat(ctx=ctx, conversation_id=123)
 
-        token_db_mod.log_token_usage.assert_not_called()
+        usage_mod.log_token_usage.assert_not_called()
 
     @pytest.mark.parametrize(
         "runtime_error",
         [
             RuntimeServiceTimeoutError("timed out"),
             RuntimeServiceUnavailableError("unavailable"),
-            RuntimeUpstreamError("upstream error"),
+            RuntimeUpstreamError(502, b"upstream error", {}),
         ],
     )
     async def test_stop_chat_preserves_runtime_errors(self, runtime_error):
@@ -1176,11 +1161,11 @@ class TestGetConversationHistoryInternal:
         """Test that internal function does not log token usage."""
         ctx = MockNorthboundContext(token_id=1)
         conversation_db_mod.get_conversation_messages.return_value = []
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         await ns.get_conversation_history_internal(ctx=ctx, conversation_id=123)
 
-        token_db_mod.log_token_usage.assert_not_called()
+        usage_mod.log_token_usage.assert_not_called()
 
     async def test_get_conversation_history_internal_minio_files_as_json_string(self):
         """Test that minio_files stored as a JSON string is parsed back into a list.
@@ -1521,7 +1506,7 @@ class TestUpdateConversationTitle:
     async def test_update_conversation_title_logs_token_usage(self):
         """Test that token usage is logged when token_id > 0."""
         ctx = MockNorthboundContext(token_id=1)
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         await ns.update_conversation_title(
             ctx=ctx,
@@ -1530,7 +1515,7 @@ class TestUpdateConversationTitle:
             meta_data={"source": "api"}
         )
 
-        token_db_mod.log_token_usage.assert_called_once_with(
+        usage_mod.log_token_usage.assert_called_once_with(
             token_id=1,
             call_function_name="update_conversation_title",
             related_id=123,
@@ -1652,7 +1637,7 @@ class TestStartStreamingChatErrorHandling:
         mock_response.headers = {}
         mock_response.status_code = 200
         runtime_proxy_mod.forward_northbound_run.return_value = mock_response
-        token_db_mod.log_token_usage.side_effect = Exception("Logging failed")
+        usage_mod.log_token_usage.side_effect = Exception("Logging failed")
 
         async def mock_get_history(*args, **kwargs):
             return {"data": {"history": []}}
@@ -1762,10 +1747,10 @@ class TestStopChatErrorHandling:
     async def test_stop_chat_token_logging_failure(self):
         """Test that token logging failure is handled gracefully."""
         ctx = MockNorthboundContext(token_id=1)
-        token_db_mod.log_token_usage.side_effect = Exception("Logging failed")
+        usage_mod.log_token_usage.side_effect = Exception("Logging failed")
 
         with patch(
-            "management.services.northbound.forward_agent_stop",
+            "management.services.northbound.service.forward_agent_stop",
             new_callable=AsyncMock,
             return_value={"message": "stopped"},
         ):
@@ -1867,7 +1852,7 @@ class TestUpdateConversationTitleErrorHandling:
     async def test_update_conversation_title_token_logging_failure(self):
         """Test that token logging failure is handled gracefully."""
         ctx = MockNorthboundContext(token_id=1)
-        token_db_mod.log_token_usage.side_effect = Exception("Logging failed")
+        usage_mod.log_token_usage.side_effect = Exception("Logging failed")
         # Ensure update_conversation_title_service succeeds
         conv_mgmt_mod.update_conversation_title.side_effect = None
         conv_mgmt_mod.update_conversation_title.return_value = True
@@ -1899,7 +1884,7 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_parse_s3_url_error(self):
         """Test that parse_s3_url ValueError is converted to ValueError."""
-        with patch("infrastructure.northbound_attachments.parse_s3_url", side_effect=ValueError("Parse error")):
+        with patch("web.server.northbound_attachments.parse_s3_url", side_effect=ValueError("Parse error")):
             with pytest.raises(ValueError) as exc_info:
                 ns._normalize_northbound_attachments(
                     ["s3://bucket/file.txt"],
@@ -1910,8 +1895,8 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_permission_error_invalid_url(self):
         """Test that PermissionError with invalid URL is converted to ValueError."""
-        with patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("bucket", "path/file.txt")), \
-                patch("management.services.northbound.validate_urls_access",
+        with patch("web.server.northbound_attachments.parse_s3_url", return_value=("bucket", "path/file.txt")), \
+                patch("management.services.northbound.service.validate_urls_access",
                       side_effect=PermissionError("Invalid S3 URL format: bad")):
             with pytest.raises(ValueError) as exc_info:
                 ns._normalize_northbound_attachments(
@@ -1952,21 +1937,31 @@ class TestNormalizeAttachmentsErrorHandling:
     def test_normalize_attachments_permission_denied(self):
         """Test that a generic PermissionError is re-raised as-is."""
         with patch(
-            "management.services.northbound.validate_urls_access",
+            "management.services.northbound.service.validate_urls_access",
             side_effect=PermissionError("Access denied: You don't have permission to access this file")
-        ):
+        ), patch("web.server.northbound_attachments.read_attachment_size") as read_size:
             with pytest.raises(PermissionError) as exc_info:
                 ns._normalize_northbound_attachments(["s3://bucket/attachments/other/file.txt"], "user123", "tenant123")
             assert "Access denied" in str(exc_info.value)
+        read_size.assert_not_called()
+
+    def test_dict_attachment_issues_only_for_owned_keys(self):
+        own = "attachments/user123/report.pdf"
+        foreign = "attachments/user456/report.pdf"
+        with patch("web.server.northbound_attachments.issue_download_url", return_value="signed-own") as signer:
+            result = ns._normalize_northbound_attachments(
+                [{"object_name": own}, {"object_name": foreign}], "user123", "tenant123",
+            )
+        signer.assert_called_once_with(own)
+        assert result[0]["presigned_url"] == "signed-own"
+        assert "presigned_url" not in result[1]
 
     def test_normalize_attachments_s3_url_success(self):
         """Test successful normalization of an s3:// URL with assertions on collaborator calls."""
-        with patch("management.services.northbound.validate_urls_access") as mock_validate, \
-                patch("management.services.northbound.get_file_url", return_value={
-                    "success": True,
-                    "url": "https://proxy.example/file"
-                }) as mock_get_url, \
-                patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+        with patch("management.services.northbound.service.validate_urls_access") as mock_validate, \
+                patch("web.server.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url, \
+                patch("web.server.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")), \
+                patch("web.server.northbound_attachments.read_attachment_size", return_value=123) as read_size:
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -1979,27 +1974,24 @@ class TestNormalizeAttachmentsErrorHandling:
             "tenant123",
         )
         mock_get_url.assert_called_once_with(
-            object_name="attachments/user123/report.pdf",
-            expires=86400,
+            "attachments/user123/report.pdf",
         )
+        read_size.assert_called_once_with("attachments/user123/report.pdf")
         assert result == [{
             "name": "report.pdf",
             "object_name": "attachments/user123/report.pdf",
             "url": "/nexent/attachments/user123/report.pdf",
             "type": "file",
-            "size": 0,
+            "size": 123,
             "description": "",
             "presigned_url": "https://proxy.example/file",
         }]
 
     def test_normalize_attachments_no_presigned_url(self):
         """Test that presigned_url is omitted when get_file_url returns no url."""
-        with patch("management.services.northbound.validate_urls_access"), \
-                patch("management.services.northbound.get_file_url", return_value={
-                    "success": True,
-                    "url": None
-                }), \
-                patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+        with patch("management.services.northbound.service.validate_urls_access"), \
+                patch("web.server.northbound_attachments.issue_download_url", side_effect=InvalidObjectTicket), \
+                patch("web.server.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -2009,11 +2001,8 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_relative_path(self):
         """Test support for attachments/xxx.md relative path format."""
-        with patch("management.services.northbound.validate_urls_access") as mock_validate, \
-                patch("management.services.northbound.get_file_url", return_value={
-                    "success": True,
-                    "url": "https://proxy.example/file"
-                }) as mock_get_url:
+        with patch("management.services.northbound.service.validate_urls_access") as mock_validate, \
+                patch("web.server.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
             result = ns._normalize_northbound_attachments(
                 ["attachments/user123/report.pdf"],
                 "user123",
@@ -2026,8 +2015,7 @@ class TestNormalizeAttachmentsErrorHandling:
             "tenant123",
         )
         mock_get_url.assert_called_once_with(
-            object_name="attachments/user123/report.pdf",
-            expires=86400,
+            "attachments/user123/report.pdf",
         )
         assert result == [{
             "name": "report.pdf",
@@ -2041,11 +2029,8 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_nexent_path(self):
         """Test support for nexent/xxx.md path format."""
-        with patch("management.services.northbound.validate_urls_access") as mock_validate, \
-                patch("management.services.northbound.get_file_url", return_value={
-                    "success": True,
-                    "url": "https://proxy.example/file"
-                }) as mock_get_url:
+        with patch("management.services.northbound.service.validate_urls_access") as mock_validate, \
+                patch("web.server.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
             result = ns._normalize_northbound_attachments(
                 ["nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -2058,8 +2043,7 @@ class TestNormalizeAttachmentsErrorHandling:
             "tenant123",
         )
         mock_get_url.assert_called_once_with(
-            object_name="nexent/attachments/user123/report.pdf",
-            expires=86400,
+            "nexent/attachments/user123/report.pdf",
         )
         assert result == [{
             "name": "report.pdf",
@@ -2073,11 +2057,8 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_absolute_path(self):
         """Test support for /nexent/xxx.md absolute path format."""
-        with patch("management.services.northbound.validate_urls_access") as mock_validate, \
-                patch("management.services.northbound.get_file_url", return_value={
-                    "success": True,
-                    "url": "https://proxy.example/file"
-                }) as mock_get_url:
+        with patch("management.services.northbound.service.validate_urls_access") as mock_validate, \
+                patch("web.server.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
             result = ns._normalize_northbound_attachments(
                 ["/nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -2090,8 +2071,7 @@ class TestNormalizeAttachmentsErrorHandling:
             "tenant123",
         )
         mock_get_url.assert_called_once_with(
-            object_name="attachments/user123/report.pdf",
-            expires=86400,
+            "attachments/user123/report.pdf",
         )
         assert result == [{
             "name": "report.pdf",
@@ -2185,10 +2165,10 @@ class TestNorthboundFileDescriptorAndUpload:
         mock_file.filename = "report.pdf"
 
         with patch(
-            "management.services.northbound.resolve_minio_upload_folder",
+            "management.services.northbound.service.resolve_minio_upload_folder",
             return_value="attachments/user123"
         ), patch(
-            "management.services.northbound.upload_to_minio",
+            "management.services.northbound.service.upload_to_minio",
             AsyncMock(return_value=[{
                 "success": True,
                 "file_name": "report.pdf",
@@ -2235,10 +2215,10 @@ class TestNorthboundFileDescriptorAndUpload:
         mock_file.filename = "report.pdf"
 
         with patch(
-            "management.services.northbound.resolve_minio_upload_folder",
+            "management.services.northbound.service.resolve_minio_upload_folder",
             return_value="attachments/user123"
         ), patch(
-            "management.services.northbound.upload_to_minio",
+            "management.services.northbound.service.upload_to_minio",
             AsyncMock(return_value=[{
                 "success": False,
                 "file_name": "report.pdf",
@@ -2264,10 +2244,10 @@ class TestNorthboundFileDescriptorAndUpload:
         mock_file2.filename = "image.png"
 
         with patch(
-            "management.services.northbound.resolve_minio_upload_folder",
+            "management.services.northbound.service.resolve_minio_upload_folder",
             return_value="attachments/user123"
         ), patch(
-            "management.services.northbound.upload_to_minio",
+            "management.services.northbound.service.upload_to_minio",
             AsyncMock(return_value=[
                 {
                     "success": True,

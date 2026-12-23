@@ -7,6 +7,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { render } from "./resourceDrawerTestUtils";
 import TagList from "../../app/[locale]/resource-manage/components/resources/TagList";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
+import { ApiError } from "@/services/api";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { TagDefinition, TagLibrary } from "@/types/tagManagement";
 
@@ -26,7 +27,9 @@ vi.mock("@/services/tagManagementService", () => ({
     createDefinition: vi.fn(),
     updateDefinitionStatus: vi.fn(),
     moveDefinitionToTop: vi.fn(),
+    getDefinitionUsage: vi.fn(),
     deleteDefinition: vi.fn(),
+    deleteValue: vi.fn(),
     updateValue: vi.fn(),
   },
 }));
@@ -268,4 +271,234 @@ it("keeps existing modal callers working and resets nested forms on close", asyn
   );
   await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
   expect(await screen.findByText("Department")).toBeInTheDocument();
+});
+
+it("removes unused values before deleting a definition", async () => {
+  const user = userEvent.setup();
+  vi.mocked(tagManagementApi.getDefinitionUsage).mockResolvedValue({
+    definition_id: 10,
+    active_value_count: 1,
+    active_usage_count: 0,
+    value_capacity: 1000,
+  });
+  vi.mocked(tagManagementApi.deleteValue).mockResolvedValue({ success: true });
+  vi.mocked(tagManagementApi.deleteDefinition).mockResolvedValue({
+    success: true,
+  });
+  showTags();
+  const row = (await screen.findByText("Department")).closest("tr")!;
+  await user.click(
+    within(row).getByRole("button", { name: "tagManagement.action.delete" })
+  );
+  // The confirmation discloses that the values go away with the definition.
+  expect(
+    await screen.findByText("tagManagement.confirm.deleteDefinitionWithValues")
+  ).toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.confirm" })
+  );
+  await waitFor(() =>
+    expect(tagManagementApi.deleteValue).toHaveBeenCalledWith(1, 10, 20)
+  );
+  await waitFor(() =>
+    expect(tagManagementApi.deleteDefinition).toHaveBeenCalledWith(1, 10)
+  );
+  expect(
+    vi.mocked(tagManagementApi.deleteValue).mock.invocationCallOrder[0]
+  ).toBeLessThan(
+    vi.mocked(tagManagementApi.deleteDefinition).mock.invocationCallOrder[0]
+  );
+  expect(
+    await screen.findByText("tagManagement.message.definitionDeleted")
+  ).toBeInTheDocument();
+});
+
+it("keeps a definition that is still assigned to resources", async () => {
+  const user = userEvent.setup();
+  vi.mocked(tagManagementApi.getDefinitionUsage).mockResolvedValue({
+    definition_id: 10,
+    active_value_count: 1,
+    active_usage_count: 3,
+    value_capacity: 1000,
+  });
+  showTags();
+  const row = (await screen.findByText("Department")).closest("tr")!;
+  await user.click(
+    within(row).getByRole("button", { name: "tagManagement.action.delete" })
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.confirm" })
+  );
+  expect(
+    await screen.findByText("tagManagement.message.definitionInUse")
+  ).toBeInTheDocument();
+  expect(tagManagementApi.deleteValue).not.toHaveBeenCalled();
+  expect(tagManagementApi.deleteDefinition).not.toHaveBeenCalled();
+  expect(screen.getByText("Department")).toBeInTheDocument();
+});
+
+it("maps a backend definition conflict payload to a localized message", async () => {
+  const user = userEvent.setup();
+  // A stale list with no loaded values cannot cascade, so the backend
+  // rejects the definition delete and the panel must not dump raw JSON.
+  vi.mocked(tagManagementApi.getDefinitionUsage).mockResolvedValue({
+    definition_id: 10,
+    active_value_count: 0,
+    active_usage_count: 0,
+    value_capacity: 1000,
+  });
+  vi.mocked(tagManagementApi.deleteValue).mockResolvedValue({ success: true });
+  vi.mocked(tagManagementApi.deleteDefinition).mockRejectedValue(
+    new ApiError(409, "Request failed: 409", null, {
+      message: {
+        message:
+          "Cannot delete a tag definition with values or active assignments",
+        details: {
+          definition_id: 10,
+          active_value_count: 1,
+          active_usage_count: 2,
+        },
+      },
+    })
+  );
+  showTags();
+  const row = (await screen.findByText("Department")).closest("tr")!;
+  await user.click(
+    within(row).getByRole("button", { name: "tagManagement.action.delete" })
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.confirm" })
+  );
+  expect(
+    await screen.findByText("tagManagement.message.definitionInUse")
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText(/Cannot delete a tag definition/)
+  ).not.toBeInTheDocument();
+});
+
+it("maps a definition conflict raised by leftover values to a values hint", async () => {
+  const user = userEvent.setup();
+  // The stale list cannot cascade an unseen value, so the backend 409 fires
+  // with zero assignments; the toast must guide a refresh instead of asking
+  // the user to remove assignments that do not exist.
+  vi.mocked(tagManagementApi.getDefinitionUsage).mockResolvedValue({
+    definition_id: 10,
+    active_value_count: 0,
+    active_usage_count: 0,
+    value_capacity: 1000,
+  });
+  vi.mocked(tagManagementApi.deleteValue).mockResolvedValue({ success: true });
+  vi.mocked(tagManagementApi.deleteDefinition).mockRejectedValue(
+    new ApiError(409, "Request failed: 409", null, {
+      message: {
+        message:
+          "Cannot delete a tag definition with values or active assignments",
+        details: {
+          definition_id: 10,
+          active_value_count: 1,
+          active_usage_count: 0,
+        },
+      },
+    })
+  );
+  showTags();
+  const row = (await screen.findByText("Department")).closest("tr")!;
+  await user.click(
+    within(row).getByRole("button", { name: "tagManagement.action.delete" })
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.confirm" })
+  );
+  expect(
+    await screen.findByText("tagManagement.message.definitionHasValues")
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText(/tagManagement.message.definitionInUse/)
+  ).not.toBeInTheDocument();
+});
+
+it("maps a backend value conflict payload to a localized message", async () => {
+  const user = userEvent.setup();
+  vi.mocked(tagManagementApi.deleteValue).mockRejectedValue(
+    new ApiError(409, "Request failed: 409", null, {
+      message: {
+        message: "Cannot delete a tag value that is in use",
+        details: { value_id: 20, active_usage_count: 2 },
+      },
+    })
+  );
+  showTags();
+  await screen.findByText("Department");
+  await user.click(screen.getByRole("button", { name: "Expand row" }));
+  const valueRow = screen.getByText("Finance").closest("tr")!;
+  await user.click(
+    within(valueRow).getByRole("button", {
+      name: "tagManagement.action.delete",
+    })
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.confirm" })
+  );
+  expect(
+    await screen.findByText("tagManagement.message.valueInUse")
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText(/Cannot delete a tag value/)
+  ).not.toBeInTheDocument();
+});
+
+it("maps a stale definition 404 to a localized message", async () => {
+  const user = userEvent.setup();
+  vi.mocked(tagManagementApi.getDefinitionUsage).mockResolvedValue({
+    definition_id: 10,
+    active_value_count: 0,
+    active_usage_count: 0,
+    value_capacity: 1000,
+  });
+  vi.mocked(tagManagementApi.deleteValue).mockResolvedValue({ success: true });
+  vi.mocked(tagManagementApi.deleteDefinition).mockRejectedValue(
+    new ApiError(404, "Tag definition not found", null, {
+      message: "Tag definition not found",
+    })
+  );
+  showTags();
+  const row = (await screen.findByText("Department")).closest("tr")!;
+  await user.click(
+    within(row).getByRole("button", { name: "tagManagement.action.delete" })
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.confirm" })
+  );
+  expect(
+    await screen.findByText("tagManagement.message.definitionNotFound")
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText("Tag definition not found")
+  ).not.toBeInTheDocument();
+});
+
+it("maps a stale value 404 to a localized message", async () => {
+  const user = userEvent.setup();
+  vi.mocked(tagManagementApi.deleteValue).mockRejectedValue(
+    new ApiError(404, "Tag value not found", null, {
+      message: "Tag value not found",
+    })
+  );
+  showTags();
+  await screen.findByText("Department");
+  await user.click(screen.getByRole("button", { name: "Expand row" }));
+  const valueRow = screen.getByText("Finance").closest("tr")!;
+  await user.click(
+    within(valueRow).getByRole("button", {
+      name: "tagManagement.action.delete",
+    })
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.confirm" })
+  );
+  expect(
+    await screen.findByText("tagManagement.message.valueNotFound")
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Tag value not found")).not.toBeInTheDocument();
 });

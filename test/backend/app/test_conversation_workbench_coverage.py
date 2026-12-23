@@ -9,7 +9,7 @@ from test.backend.app import test_conversation_management_app as legacy
 
 
 conversation_app = __import__(
-    "management.api.conversation.conversation_management",
+    "management.api.conversation.management",
     fromlist=["update_conversation_workbench_config_endpoint"],
 )
 

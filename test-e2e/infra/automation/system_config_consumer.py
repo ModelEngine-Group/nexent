@@ -58,7 +58,7 @@ def _config_probe_state():
 def _automation_management_probe():
     from datetime import datetime, timedelta, timezone
 
-    from contracts.automation import (
+    from contracts.agent.automation import (
         AutomationTaskCreateRequest,
         CapabilityResolution,
         ScheduleMode,
@@ -66,8 +66,8 @@ def _automation_management_probe():
         ScheduleTrigger,
     )
     from contracts.errors.exceptions import AutomationScheduleInvalidError
-    from infrastructure.automation_confirmation import build_task_record
-    from infrastructure.automation_schedule import validate_schedule_policy
+    from tools.automation.confirmation import build_task_record
+    from tools.automation.schedule import validate_schedule_policy
 
     now = datetime.now(timezone.utc)
     trigger = ScheduleTrigger(
@@ -99,61 +99,6 @@ def _automation_management_probe():
         None,
     )
     return task["timeout_seconds"], min_interval_seconds
-
-
-async def _document_delete_probe():
-    from management.services.knowledge_base import deletion as deletion_module
-    from management.services.knowledge_base.service import ElasticSearchService
-
-    drain_call = AsyncMock(return_value=False)
-    with patch.object(deletion_module, "run_blocking", drain_call):
-        result = await ElasticSearchService._finalize_document_delete(
-            index_name="kb",
-            path_or_url="knowledge_base/probe.txt",
-            scope="full",
-            vdb_core=SimpleNamespace(),
-            lifecycle_record={
-                "file_id": "drain-probe",
-                "object_name": "knowledge_base/probe.txt",
-                "status": "DELETE_REQUESTED",
-            },
-        )
-    if result["status"] != "pending":
-        raise AssertionError(f"unexpected drain result: {result}")
-    drain_timeout = drain_call.await_args.kwargs["timeout_seconds"]
-
-    sleeps = []
-
-    async def fake_sleep(delay):
-        sleeps.append(delay)
-
-    finalize = AsyncMock(
-        side_effect=[{"status": "pending"}, {"status": "success"}]
-    )
-    with (
-        patch.object(ElasticSearchService, "_finalize_document_delete", finalize),
-        patch.object(
-            deletion_module,
-            "asyncio",
-            SimpleNamespace(
-                sleep=fake_sleep,
-                CancelledError=asyncio.CancelledError,
-            ),
-        ),
-    ):
-        await ElasticSearchService._retry_document_delete(
-            index_name="kb",
-            path_or_url="knowledge_base/probe.txt",
-            scope="full",
-            vdb_core=SimpleNamespace(),
-            lifecycle_record={
-                "file_id": f"retry-probe-{os.getpid()}",
-                "object_name": "knowledge_base/probe.txt",
-            },
-        )
-    if not sleeps:
-        raise AssertionError("retry probe did not sleep")
-    return drain_timeout, sleeps[0]
 
 
 def _dreaming_probe():
@@ -318,8 +263,8 @@ async def _tag_projection_probe():
 
 async def _config_probe():
     from contracts.errors.exceptions import AppException, TenantResourceLimitError
-    from management.api.evaluation import evaluation_set
-    from management.services.agent.a2a.http_client import A2AHttpClient
+    from management.api.evaluation import set as evaluation_set
+    from management.services.a2a.http_client import A2AHttpClient
     from management.db.identity import user_tenant
 
     probes = _config_probe_state()
@@ -345,10 +290,6 @@ async def _config_probe():
         automation_min_interval_seconds,
     ) = _automation_management_probe()
     (
-        document_delete_drain_timeout_seconds,
-        document_delete_retry_interval_seconds,
-    ) = await _document_delete_probe()
-    (
         dreaming_max_age_days,
         recency_half_life_days,
         dreaming_summarization_backoff_base_seconds,
@@ -373,8 +314,6 @@ async def _config_probe():
         "dreaming_max_concurrency": dreaming.max_concurrency,
         "automation_default_timeout_seconds": automation_default_timeout_seconds,
         "automation_min_interval_seconds": automation_min_interval_seconds,
-        "document_delete_drain_timeout_seconds": document_delete_drain_timeout_seconds,
-        "document_delete_retry_interval_seconds": document_delete_retry_interval_seconds,
         "recency_half_life_days": recency_half_life_days,
         "dreaming_max_age_days": dreaming_max_age_days,
         "dreaming_summarization_backoff_base_seconds": (
@@ -394,7 +333,7 @@ async def _config_probe():
 async def _northbound_probe():
     from contracts.errors.exceptions import AppException
     from management.db.conversation import repository
-    from management.services import northbound
+    from management.services.northbound import service as northbound
     from infrastructure.redis.run_state import runtime_state_service
 
     session = _BusinessSession()
@@ -422,15 +361,15 @@ async def _northbound_probe():
 async def _runtime_probe():
     from datetime import datetime, timezone
 
-    from contracts.automation import ScheduleTrigger
+    from contracts.agent.automation import ScheduleTrigger
     from contracts.errors.exceptions import AutomationScheduleInvalidError
-    from infrastructure.agent_tool_config import build_parallel_executor_tool_config
     from infrastructure.system_configuration.runtime import get_config_snapshot
-    from nexent.scheduler import ScheduleMode, ScheduleRuleType
-    from runtime.agentos import automation_completion
-    from runtime.agentos import memory_preparation
-    from runtime.agentos import northbound_preparation
+    from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
     from nexent.core.tools.parallel_executor import ParallelExecutorTool
+    from nexent.scheduler import ScheduleMode, ScheduleRuleType
+    from runtime.agentos.automation import completion as automation_completion
+    from runtime.agentos.memory import preparation as memory_preparation
+    from runtime.agentos.northbound import preparation as northbound_preparation
 
     parallel_config = build_parallel_executor_tool_config(
         get_config_snapshot().get("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS")
@@ -444,7 +383,7 @@ async def _runtime_probe():
         interval_seconds=1,
     )
     try:
-        from infrastructure.automation_schedule import validate_schedule_policy
+        from tools.automation.schedule import validate_schedule_policy
 
         validate_schedule_policy(trigger, datetime.now(timezone.utc))
     except AutomationScheduleInvalidError as error:

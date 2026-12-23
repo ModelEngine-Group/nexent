@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.agentos import PreparedAgentCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
-from runtime.agentos import prepared_agent_creator as runtime
+from agentos.protocol import PreparedAgentCreatorRun
+from agentos.identity import ServicePrincipal
+from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY
+from runtime.agentos.prepared import agent_creator as runtime
 
 
 def test_callback_catalog_preserves_all_local_tools_and_receipts(mocker):
@@ -155,11 +155,11 @@ def test_authorized_resource_card_pauses_full_generation_and_clears_pending_acti
 
 @pytest.mark.asyncio
 async def test_signed_resource_tool_uses_persisted_conversation_scope(mocker):
-    from contracts.agentos import NL2AgentToolCall
+    from agentos.protocol import NL2AgentToolCall
     from fastmcp.tools.tool import ToolResult
-    from management.services.agent import nl2agent_callback as callback
-    from management.services.agent import nl2agent_tools as tools
-    from tool_collection.mcp import nl2agent_resource_tools as resources
+    from management.services.agent.nl2agent import callback as callback
+    from management.services.agent.nl2agent import tools as tools
+    from backend.tools.mcp.nl2agent import resources as resources
 
     scope = tools.NL2AgentToolScope(7, "owner", "tenant", False, "a" * 32, "9")
     mocker.patch.object(callback, "_load_grant", return_value=scope)

@@ -2,16 +2,17 @@
 
 """Generation facts and their revision share one set of binding reads."""
 
+from tools.nl2agent import prompt_workflow as nl2agent_prompt_workflow
 import json
 from copy import deepcopy
 from unittest.mock import AsyncMock
 
 import pytest
 
-from services import nl2agent_prompt_service as prompts
-from management.services.agent import nl2agent as service
-from services.nl2agent_state_service import ResourceScope
-from tool_collection.mcp import nl2agent_resource_tools as tools
+from management.services.agent.nl2agent import prompt_service as prompts
+from management.services.agent.nl2agent import drafts as service
+from infrastructure.redis.nl2agent_state import ResourceScope
+from backend.tools.mcp.nl2agent import resources as tools
 
 
 @pytest.fixture
@@ -57,7 +58,7 @@ async def test_one_read_per_binding_kind_and_no_private_model_data(bindings, ent
         assert "binding_revision" not in context
         assert "tool-secret" not in json.dumps(context)
         assert "skill-secret" not in json.dumps(context)
-    expected = prompts.revision({"facts": facts, "instances": [
+    expected = nl2agent_prompt_workflow.revision({"facts": facts, "instances": [
         ["skill", 2, 11, skill_rows[0]["config_values"], skill_rows[0]["config_schemas"]],
         ["tool", 1, 7, tool_rows[0]["params"]],
     ]})

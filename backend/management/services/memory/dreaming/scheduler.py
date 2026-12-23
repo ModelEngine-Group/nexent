@@ -6,7 +6,7 @@ import logging
 from typing import Any, Dict, Hashable
 
 from contracts.constants.environment import DREAMING_SCHEDULER_ENABLED
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG, SystemConfigurationSnapshot
+from contracts.system.settings_catalog import DEFAULT_CATALOG, SystemConfigurationSnapshot
 from infrastructure.system_configuration.runtime import (
     ConfigurationNotReadyError,
     add_configuration_listener,

@@ -2,7 +2,7 @@
 """Pending plan previews must not confirm a native terminal answer."""
 import pytest
 
-from infrastructure.agent_output.nexent_output import NexentOutputAdapter
+from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.jiuwen.events import JiuwenEventAdapter
 from runtime.agentos.planning import PlanningRun

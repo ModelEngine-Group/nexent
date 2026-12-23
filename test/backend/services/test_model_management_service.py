@@ -17,7 +17,7 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 
-# Stub external modules required by contracts.agent before importing services
+# Stub external modules required by contracts.agent.requests before importing services
 if "nexent" not in sys.modules:
     sys.modules["nexent"] = mock.MagicMock()
 if "nexent.core" not in sys.modules:
@@ -75,8 +75,8 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 if "database" in sys.modules:
     setattr(sys.modules["database"], "client", database_client_mod)
 
-# Stub contracts.agent to avoid deep dependencies
-consts_model_mod = types.ModuleType("contracts.agent")
+# Stub contracts.agent.requests to avoid deep dependencies
+consts_model_mod = types.ModuleType("contracts.agent.requests")
 
 
 class _EnumItem:
@@ -110,7 +110,7 @@ class _ProcessParams:
 
 
 def _infer_model_type_from_name(model_name: str) -> str:
-    """Mock implementation mirroring the real contracts.model._infer_model_type_from_name."""
+    """Mock implementation mirroring the real contracts.model.requests._infer_model_type_from_name."""
     if not model_name:
         return "llm"
     name = model_name.lower()
@@ -194,6 +194,8 @@ consts_const_mod.ES_HOST = "http://localhost:9200"
 consts_const_mod.ES_API_KEY = ""
 consts_const_mod.ES_USERNAME = ""
 consts_const_mod.ES_PASSWORD = ""
+consts_const_mod.MODEL_CATALOG_JSON_PATH = ""
+consts_const_mod.MODELS_DEV_CATALOG_JSON_PATH = ""
 sys.modules["contracts.constants.environment"] = consts_const_mod
 install_business_constant_stubs(consts_const_mod)
 
@@ -228,8 +230,8 @@ consts_provider_mod.TOKENPONY_BASE_URL = "https://api.tokenpony.cn/v1/"
 consts_provider_mod.MODEL_ENGINE_URL_MARKER = "open/router"
 install_shared_contract_stub(consts_provider_mod, 'provider')
 
-# Stub runtime.model.provider used by service
-services_provider_mod = types.ModuleType("runtime.model.provider")
+# Stub management.services.model.provider used by service
+services_provider_mod = types.ModuleType("management.services.model.provider")
 
 
 async def _prepare_model_dict(**kwargs):
@@ -250,10 +252,10 @@ services_provider_mod.prepare_model_dict = _prepare_model_dict
 services_provider_mod.merge_existing_model_attributes = _merge_existing_model_attributes
 services_provider_mod.merge_existing_model_tokens = _merge_existing_model_tokens
 services_provider_mod.get_provider_models = _get_provider_models
-sys.modules["runtime.model.provider"] = services_provider_mod
+sys.modules["management.services.model.provider"] = services_provider_mod
 
-# Stub runtime.model.health used by service
-services_health_mod = types.ModuleType("runtime.model.health")
+# Stub management.services.model.health used by service
+services_health_mod = types.ModuleType("management.services.model.health")
 
 
 async def _embedding_dimension_check(model_config):
@@ -287,8 +289,7 @@ services_health_mod.embedding_dimension_check = _embedding_dimension_check
 services_health_mod._infer_model_factory = _infer_model_factory
 services_health_mod._normalize_embedding_url = _normalize_embedding_url
 services_health_mod._embedding_url_candidates = _embedding_url_candidates
-sys.modules["management.services.model.adapter"] = mock.MagicMock()
-sys.modules["infrastructure.model_adapter"] = sys.modules["management.services.model.adapter"]
+sys.modules["nexent.core.model_service.adapters.factory"] = mock.MagicMock()
 
 # Stub parent utils package and memory helpers used by service imports. Some
 # test modules replace `utils` with a plain mock during collection, so keep this
@@ -301,8 +302,8 @@ utils_memory_mod = types.ModuleType("utils.memory_utils")
 utils_memory_mod.build_memory_config = lambda *args, **kwargs: {}
 sys.modules["utils.memory_utils"] = utils_memory_mod
 
-# Stub management.services.model.names used by service
-utils_name_mod = types.ModuleType("management.services.model.names")
+# Stub contracts.model.names used by service
+utils_name_mod = types.ModuleType("contracts.model.names")
 utils_name_mod.get_model_name_from_config = lambda cfg: (
     f"{cfg['model_repo']}/{cfg['model_name']}" if cfg.get("model_repo")
     else cfg.get("model_name", cfg.get("modelName", ""))
@@ -311,10 +312,6 @@ utils_name_mod.get_model_name_from_config = lambda cfg: (
 
 def _add_repo_to_name(model_repo, model_name):
     return f"{model_repo}/{model_name}" if model_repo else model_name
-
-
-def _split_display_name(model_name: str):
-    return model_name.split("/")[-1]
 
 
 def _split_repo_name(model_name: str):
@@ -330,14 +327,14 @@ def _sort_models_by_id(model_list):
 
 
 utils_name_mod.add_repo_to_name = _add_repo_to_name
-utils_name_mod.split_display_name = _split_display_name
 utils_name_mod.split_repo_name = _split_repo_name
 utils_name_mod.sort_models_by_id = _sort_models_by_id
-sys.modules["management.services.model.names"] = utils_name_mod
+utils_name_mod._embedding_url_candidates = _embedding_url_candidates
+sys.modules["contracts.model.names"] = utils_name_mod
 
-# Stub management.services.file.upload so file_management_service can be imported
+# Stub management.services.file.upload.utils so file_management_service can be imported
 # by other tests in the same pytest process without pulling auth/database deps.
-utils_file_mgmt_mod = types.ModuleType("management.services.file.upload")
+utils_file_mgmt_mod = types.ModuleType("management.services.file.upload.utils")
 
 
 async def _save_upload_file(*args, **kwargs):
@@ -345,12 +342,12 @@ async def _save_upload_file(*args, **kwargs):
 
 
 utils_file_mgmt_mod.save_upload_file = _save_upload_file
-sys.modules["management.services.file.upload"] = utils_file_mgmt_mod
+sys.modules["management.services.file.upload.utils"] = utils_file_mgmt_mod
 
-# Stub management.db.model.repository to avoid importing heavy DB client
+# Stub infrastructure.rdb.model_records to avoid importing heavy DB client
 database_mod = types.ModuleType("database")
 database_mod.__path__ = []
-db_mm_mod = types.ModuleType("management.db.model.repository")
+db_mm_mod = types.ModuleType("infrastructure.rdb.model_records")
 db_attachment_mod = types.ModuleType("management.db.file.attachment")
 
 
@@ -395,7 +392,7 @@ db_mm_mod.get_models_by_tenant_factory_type = _get_models_by_tenant_factory_type
 
 
 def _get_model_by_model_id(model_id: int, tenant_id: str):
-    # Minimal model config stub for management.services.model.names.get_model_name_from_config usage
+    # Minimal model config stub for contracts.model.names.get_model_name_from_config usage
     return {
         "model_id": model_id,
         "model_repo": "openai",
@@ -409,9 +406,10 @@ def _get_model_by_model_id(model_id: int, tenant_id: str):
 db_mm_mod.get_model_by_model_id = _get_model_by_model_id
 db_mm_mod.update_model_record = _noop
 db_mm_mod.get_created_model_ids = lambda *args: set()
+db_mm_mod.deactivate_tenant_models = _noop
 sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
 sys.modules["database"] = database_mod
-sys.modules["management.db.model.repository"] = db_mm_mod
+sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
 for _attachment_func in [
     "copy_file",
     "delete_file",
@@ -491,8 +489,8 @@ async def _clear_model_memories(**kwargs):
 nexent_memory_mod.clear_model_memories = _clear_model_memories
 sys.modules["nexent.memory.memory_service"] = nexent_memory_mod
 
-# Stub management.services.permission.identity.tenants required by list_models_for_admin BEFORE any imports
-services_tenant_mod = types.ModuleType("management.services.permission.identity.tenants")
+# Stub management.services.identity.tenants required by list_models_for_admin BEFORE any imports
+services_tenant_mod = types.ModuleType("management.services.identity.tenants")
 
 
 def _get_tenant_info(tenant_id):
@@ -504,7 +502,7 @@ def _get_tenant_info(tenant_id):
 
 
 services_tenant_mod.get_tenant_info = _get_tenant_info
-sys.modules["management.services.permission.identity.tenants"] = services_tenant_mod
+sys.modules["management.services.identity.tenants"] = services_tenant_mod
 
 
 def _add_repo_to_name(model_repo, model_name):
@@ -516,7 +514,7 @@ def _add_repo_to_name(model_repo, model_name):
 def isolate_embedding_probe():
     """Keep real URL resolution while isolating external dimension requests."""
     with mock.patch(
-        "runtime.model.probe.embedding_dimension_check",
+        "management.services.model.probe.embedding_dimension_check",
         new=mock.AsyncMock(return_value=0),
     ):
         yield
@@ -526,10 +524,10 @@ def import_svc(module="management", *, isolate_storage=True):
     """Import service under MinioClient patch to avoid real initialization."""
     minio_client_mock = mock.MagicMock()
     sys.modules["database"] = database_mod
-    sys.modules["management.db.model.repository"] = db_mm_mod
+    sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
     setattr(database_mod, "model_management_db", db_mm_mod)
     sys.modules.pop("management.services.model.management", None)
-    sys.modules.pop("runtime.model.registry", None)
+    sys.modules.pop("management.services.model.registry", None)
     # Keep the new pure SDK default resolver real inside the isolated SDK shell.
     sampling_spec = importlib.util.spec_from_file_location(
         "nexent.core.sampling",
@@ -540,7 +538,7 @@ def import_svc(module="management", *, isolate_storage=True):
     sys.modules["nexent.core.sampling"] = sampling_module
     sys.modules["nexent.core.models.sampling"] = sampling_module
     if module == "commands":
-        sys.modules["contracts.constants.environment"].RUNTIME_SERVICE_URL = "http://runtime"
+        sys.modules["management.services.model.health"] = services_health_mod
         concurrency = types.ModuleType("nexent.core.concurrency")
 
         async def run_blocking(task, fn, *args, lane, owner, **kwargs):
@@ -550,9 +548,9 @@ def import_svc(module="management", *, isolate_storage=True):
         sys.modules["nexent.core.concurrency"] = concurrency
     with mock.patch("infrastructure.object_storage.client.MinioClient", return_value=minio_client_mock):
         path = {
-            "registry": "runtime.model.registry",
+            "registry": "management.services.model.registry",
             "commands": "management.services.model.commands",
-            "reasoning": "infrastructure.model_reasoning",
+            "reasoning": "management.services.model.reasoning",
         }.get(module, "management.services.model." + module)
         svc = importlib.import_module(path)
         if module == "registry":
@@ -593,6 +591,100 @@ def test_reasoning_capability_enrichment_only_applies_to_chat_models():
         provider_hint="deepseek",
     )
     assert model["reasoning_capability"] == capability
+
+
+def test_discovered_model_reasoning_enrichment_skips_non_llm_and_empty_ids():
+    svc = import_svc("reasoning")
+
+    embedding = {"model_type": "embedding", "id": "embed"}
+    svc._enrich_discovered_model_reasoning_capability(
+        embedding, "https://example.com/v1", "custom"
+    )
+    assert "reasoning_capability" not in embedding
+
+    empty = {"model_type": "llm", "id": ""}
+    svc._enrich_discovered_model_reasoning_capability(
+        empty, "https://example.com/v1", "custom"
+    )
+    assert "reasoning_capability" not in empty
+
+
+def test_apply_model_reasoning_default_handles_disabled_and_supported_profiles():
+    svc = import_svc("reasoning")
+
+    disabled = {
+        "model_type": "llm",
+        "extra_params": {"enable_thinking": False, "reasoning_effort": "high", "custom": 1},
+    }
+    svc._apply_model_reasoning_default(disabled, "openai")
+    assert disabled["extra_params"] == {"enable_thinking": False, "custom": 1}
+
+    supported = {
+        "model_type": "llm",
+        "model_repo": "openai",
+        "model_name": "o3",
+        "extra_params": {"enable_thinking": True, "reasoning_effort": "low"},
+    }
+    with mock.patch.object(
+        svc,
+        "resolve_reasoning_capability",
+        return_value={"status": "supported", "levels": ["low", "high"], "default": "high"},
+    ):
+        svc._apply_model_reasoning_default(supported, "openai")
+    assert supported["extra_params"]["reasoning_effort"] == "low"
+
+    unsupported = {
+        "model_type": "llm",
+        "model_repo": "custom",
+        "model_name": "reasoner",
+        "extra_params": {"enable_thinking": True, "reasoning_effort": "high"},
+    }
+    with mock.patch.object(
+        svc, "resolve_reasoning_capability", return_value={"status": "unsupported"}
+    ):
+        svc._apply_model_reasoning_default(unsupported, "custom")
+    assert unsupported["extra_params"]["reasoning_effort"] == "high"
+
+
+def test_apply_model_reasoning_default_preserves_auto_effort():
+    svc = import_svc("reasoning")
+    model = {
+        "model_type": "llm",
+        "model_repo": "openai",
+        "model_name": "o3",
+        "extra_params": {"enable_thinking": True, "reasoning_effort": "auto"},
+    }
+    with mock.patch.object(
+        svc,
+        "resolve_reasoning_capability",
+        return_value={"status": "supported", "levels": ["low", "high"]},
+    ):
+        svc._apply_model_reasoning_default(model, "openai")
+
+    assert model["extra_params"]["reasoning_effort"] == "auto"
+
+
+@pytest.mark.parametrize(
+    "capability",
+    [
+        None,
+        {"status": "unsupported", "levels": [], "default": None},
+        {"status": "supported", "levels": [], "default": None},
+        {"status": "supported", "levels": ["high"], "default": "low"},
+    ],
+)
+def test_apply_model_reasoning_default_uses_a_safe_default_for_unknown_profiles(capability):
+    svc = import_svc("reasoning")
+    model = {
+        "model_type": "llm",
+        "model_repo": "custom",
+        "model_name": "custom-reasoner",
+        "extra_params": {"enable_thinking": True},
+    }
+    with mock.patch.object(svc, "resolve_reasoning_capability", return_value=capability):
+        svc._apply_model_reasoning_default(model, "custom")
+
+    assert model["extra_params"]["reasoning_effort"] == "auto"
 
 
 @pytest.mark.asyncio
@@ -649,6 +741,26 @@ async def test_create_model_for_tenant_open_router_disables_ssl():
         assert create_args["ssl_verify"] is False
         # model_factory should be set to modelengine when open/router URL is used
         assert create_args["model_factory"] == "modelengine"
+
+
+@pytest.mark.asyncio
+async def test_create_model_for_tenant_conflict_raises():
+    svc = import_svc("registry")
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[{"model_id": "exists", "model_type": "llm"}]):
+        user_id = "u1"
+        tenant_id = "t1"
+        model_data = {
+            "model_name": "huggingface/llama",
+            "display_name": "dup",
+            "base_url": "http://localhost:8000",
+            "model_type": "llm",
+        }
+
+        with pytest.raises(ValueError) as exc:
+            await svc.create_model_for_tenant(user_id, tenant_id, model_data)
+        # ValueError propagates so the API layer can map it to 409.
+        assert "already in use" in str(exc.value)
 
 
 @pytest.mark.asyncio
@@ -722,12 +834,88 @@ async def test_create_model_for_tenant_blocks_duplicate_within_same_multimodal_s
 
 
 @pytest.mark.asyncio
+async def test_create_model_for_tenant_multi_embedding_creates_two_records():
+    svc = import_svc("registry")
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("openai", "clip")):
+
+        user_id = "u1"
+        tenant_id = "t1"
+        model_data = {
+            "model_name": "openai/clip",
+            "display_name": None,
+            "base_url": "https://api.openai.com",
+            "model_type": "multi_embedding",
+        }
+
+        await svc.create_model_for_tenant(user_id, tenant_id, model_data)
+        # Should create two records: multi_embedding and its embedding variant
+        assert mock_create.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_create_model_for_tenant_embedding_sets_dimension():
+    svc = import_svc("registry")
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=1536)) as mock_dim, \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("openai", "text-embedding-ada-002")):
+
+        user_id = "u1"
+        tenant_id = "t1"
+        model_data = {
+            "model_name": "openai/text-embedding-ada-002",
+            "display_name": None,
+            "base_url": "https://api.openai.com",
+            "model_type": "embedding",
+        }
+
+        await svc.create_model_for_tenant(user_id, tenant_id, model_data)
+
+        mock_dim.assert_awaited()
+        # Ensure we created exactly one record (non-multimodal)
+        assert mock_create.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_create_model_for_tenant_embedding_sets_default_chunk_batch():
+    """chunk_batch defaults to 10 when not provided for embedding models."""
+    svc = import_svc("registry")
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=512)) as mock_dim, \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("openai", "text-embedding-3-small")):
+
+        user_id = "u1"
+        tenant_id = "t1"
+        model_data = {
+            "model_name": "openai/text-embedding-3-small",
+            "display_name": None,
+            "base_url": "https://api.openai.com",
+            "model_type": "embedding",
+            "chunk_batch": None,  # Explicitly unset to exercise defaulting
+        }
+
+        await svc.create_model_for_tenant(user_id, tenant_id, model_data)
+
+        mock_dim.assert_awaited_once()
+        assert mock_create.call_count == 1
+        # chunk_batch should be defaulted before persistence
+        create_args = mock_create.call_args[0][0]
+        assert create_args["chunk_batch"] == 10
+
+
+@pytest.mark.asyncio
 async def test_create_model_for_tenant_multi_embedding_sets_default_chunk_batch():
     """chunk_batch defaults to 10 when not provided for multi_embedding models (covers line 79)."""
     svc = import_svc("registry")
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=512)) as mock_dim, \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=512)) as mock_dim, \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("openai", "clip")):
 
@@ -778,6 +966,32 @@ async def test_create_provider_models_for_tenant_success():
 
 
 @pytest.mark.asyncio
+async def test_create_provider_models_attaches_models_dev_reasoning_capability():
+    svc = import_svc("registry")
+
+    req = {
+        "provider": "zhipu",
+        "model_type": "llm",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4/",
+    }
+    models = [{"id": "glm-5.3"}]
+    capability = {
+        "status": "supported",
+        "control": "effort",
+        "levels": ["low", "high", "max"],
+        "source": "models_dev",
+    }
+
+    with mock.patch.object(svc, "get_provider_models", new=mock.AsyncMock(return_value=models)), \
+            mock.patch.object(svc, "merge_existing_model_attributes", return_value=models), \
+            mock.patch("management.services.model.reasoning.resolve_reasoning_capability", return_value=capability), \
+            mock.patch.object(svc, "sort_models_by_id", side_effect=lambda m: m):
+        out = await svc.create_provider_models_for_tenant("t1", req)
+
+    assert out[0]["reasoning_capability"] == capability
+
+
+@pytest.mark.asyncio
 async def test_create_provider_models_for_tenant_exception():
     svc = import_svc("registry")
 
@@ -810,6 +1024,57 @@ async def test_provider_catalog_error_preserves_upstream_status(status_code):
     assert raised.value.upstream_status == (status_code or 502)
     assert raised.value.message == "authentication_failed: Provider denied access"
     persist.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_batch_create_models_for_tenant_dashscope_provider():
+    """Test batch_create_models_for_tenant with DASHSCOPE provider uses DASHSCOPE_BASE_URL."""
+    svc = import_svc("registry")
+
+    batch_payload = {
+        "provider": "dashscope",
+        "type": "llm",
+        "models": [{"id": "qwen/qwen-turbo", "max_tokens": 8192}],
+        "api_key": "dash-key",
+    }
+
+    with mock.patch.object(svc, "get_models_by_tenant_factory_type", return_value=[]), \
+            mock.patch.object(svc, "delete_model_record"), \
+            mock.patch.object(svc, "split_repo_name", return_value=("qwen", "qwen-turbo")), \
+            mock.patch.object(svc, "add_repo_to_name", return_value="qwen/qwen-turbo"), \
+            mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch.object(svc, "prepare_model_dict", new=mock.AsyncMock(return_value={"model_id": 1})), \
+            mock.patch.object(svc, "create_model_record", return_value=True):
+
+        await svc.batch_create_models_for_tenant("u1", "t1", batch_payload)
+
+        call_args = svc.prepare_model_dict.call_args
+        assert call_args[1]["model_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/"
+
+
+@pytest.mark.asyncio
+async def test_batch_create_models_for_tenant_dashscope_stt_uses_realtime_url():
+    """DashScope STT batch creation must use the realtime websocket URL."""
+    svc = import_svc("registry")
+
+    batch_payload = {
+        "provider": "dashscope",
+        "type": "stt",
+        "models": [{"id": "qwen3-asr-flash-realtime"}],
+        "api_key": "dash-key",
+    }
+
+    with mock.patch.object(svc, "get_models_by_tenant_factory_type", return_value=[]), \
+            mock.patch.object(svc, "delete_model_record"), \
+            mock.patch.object(svc, "split_repo_name", return_value=("", "qwen3-asr-flash-realtime")), \
+            mock.patch.object(svc, "add_repo_to_name", return_value="qwen3-asr-flash-realtime"), \
+            mock.patch.object(svc, "prepare_model_dict", new=mock.AsyncMock(return_value={"model_id": 1})), \
+            mock.patch.object(svc, "create_model_record", return_value=True):
+
+        await svc.batch_create_models_for_tenant("u1", "t1", batch_payload)
+
+        call_args = svc.prepare_model_dict.call_args
+        assert call_args[1]["model_url"] == "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
 
 
 @pytest.mark.asyncio
@@ -864,6 +1129,41 @@ async def test_batch_create_models_for_tenant_tokenpony_provider():
 
 
 @pytest.mark.asyncio
+async def test_batch_create_models_for_tenant_other_provider():
+    """Test batch_create_models_for_tenant with non-Silicon/ModelEngine provider (covers lines 138-140)"""
+    svc = import_svc("registry")
+
+    batch_payload = {
+        "provider": "openai",  # Not Silicon or ModelEngine
+        "type": "llm",
+        "models": [
+            {"id": "openai/gpt-4", "max_tokens": 4096},
+        ],
+        "api_key": "k",
+    }
+
+    # Add MODELENGINE to ProviderEnum if it doesn't exist
+    if not hasattr(svc.ProviderEnum, 'MODELENGINE'):
+        modelengine_item = _EnumItem("modelengine")
+        svc.ProviderEnum.MODELENGINE = modelengine_item
+
+    with mock.patch.object(svc, "get_models_by_tenant_factory_type", return_value=[]), \
+            mock.patch.object(svc, "delete_model_record"), \
+            mock.patch.object(svc, "split_repo_name", return_value=("openai", "gpt-4")), \
+            mock.patch.object(svc, "add_repo_to_name", return_value="openai/gpt-4"), \
+            mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch.object(svc, "prepare_model_dict", new=mock.AsyncMock(return_value={"model_id": 1})), \
+            mock.patch.object(svc, "create_model_record", return_value=True):
+
+        await svc.batch_create_models_for_tenant("u1", "t1", batch_payload)
+
+        # Verify prepare_model_dict was called with empty model_url for non-Silicon/ModelEngine provider
+        call_args = svc.prepare_model_dict.call_args
+        # Should be empty for other providers
+        assert call_args[1]["model_url"] == ""
+
+
+@pytest.mark.asyncio
 async def test_batch_create_models_for_tenant_flow():
     svc = import_svc("registry")
 
@@ -896,6 +1196,29 @@ async def test_batch_create_models_for_tenant_flow():
             "keep-id", {"max_tokens": 4096}, "u1", "t1")
         mock_prep.assert_awaited()
         mock_create.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_batch_create_models_uses_requested_type_for_each_model():
+    svc = import_svc("registry")
+
+    batch_payload = {
+        "provider": "silicon",
+        "type": "vlm",
+        "models": [
+            {"id": "Qwen/Qwen2.5-VL-72B-Instruct", "model_type": "llm", "max_tokens": 4096},
+        ],
+        "api_key": "k",
+    }
+
+    with mock.patch.object(svc, "get_models_by_tenant_factory_type", return_value=[]), \
+            mock.patch.object(svc, "prepare_model_dict", new=mock.AsyncMock(return_value={"prepared": True})) as mock_prep, \
+            mock.patch.object(svc, "create_model_record"):
+
+        await svc.batch_create_models_for_tenant("u1", "t1", batch_payload)
+
+        prepared_model = mock_prep.call_args.kwargs["model"]
+        assert prepared_model["model_type"] == "vlm"
 
 
 @pytest.mark.asyncio
@@ -983,6 +1306,34 @@ async def test_list_provider_models_for_tenant_exception():
         with pytest.raises(Exception) as exc:
             await svc.list_provider_models_for_tenant("t1", "p", "llm")
         assert "Failed to list provider models" in str(exc.value)
+
+
+async def test_update_single_model_for_tenant_success_single_model():
+    """Update succeeds for a single non-embedding model with no display_name change."""
+    svc = import_svc("registry")
+
+    existing_models = [
+        {"model_id": 1, "model_type": "llm", "display_name": "name"},
+    ]
+    model_data = {
+        "model_id": 1,
+        "display_name": "name",
+        "description": "updated",
+        "model_type": "llm",
+    }
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=existing_models) as mock_get, \
+            mock.patch.object(svc, "update_model_record") as mock_update:
+        await svc.update_single_model_for_tenant("u1", "t1", "name", model_data)
+
+        mock_get.assert_called_once_with("name", "t1")
+        # update_model_record should be called without model_id in the payload
+        mock_update.assert_called_once_with(
+            1,
+            {"display_name": "name", "description": "updated", "model_type": "llm"},
+            "u1",
+            "t1",
+        )
 
 
 async def test_update_single_model_for_tenant_splits_repo_prefix_from_model_name():
@@ -1217,6 +1568,46 @@ async def test_delete_model_for_tenant_embedding_deletes_both():
         assert mock_delete.call_count == 2
 
 
+@pytest.mark.asyncio
+async def test_delete_model_for_tenant_cleanup_inner_exception(caplog):
+    """Inner exceptions during cleanup must be logged but must not abort the delete."""
+    svc = import_svc("registry")
+
+    models = [
+        {"model_id": "id-emb", "model_type": "embedding",
+            "model_repo": "r", "model_name": "n", "max_tokens": 1},
+        {"model_id": "id-multi", "model_type": "multi_embedding",
+            "model_repo": "r", "model_name": "n", "max_tokens": 1},
+    ]
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=models), \
+            mock.patch.object(svc, "delete_model_record") as mock_delete:
+
+        with caplog.at_level(logging.WARNING):
+            await svc.delete_model_for_tenant("u1", "t1", "name")
+
+        # Both records must still be deleted even if internal helpers errored
+        assert mock_delete.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_delete_model_for_tenant_cleanup_outer_exception(caplog):
+    """Outer exceptions during cleanup must be logged but must not abort the delete."""
+    svc = import_svc("registry")
+
+    models = [
+        {"model_id": "id-emb", "model_type": "embedding"},
+        {"model_id": "id-multi", "model_type": "multi_embedding"},
+    ]
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=models), \
+            mock.patch.object(svc, "delete_model_record") as mock_delete:
+
+        with caplog.at_level(logging.WARNING):
+            await svc.delete_model_for_tenant("u1", "t1", "name")
+
+        # The delete must still complete both records
+        assert mock_delete.call_count == 2
+
+
 async def test_delete_model_for_tenant_non_embedding():
     """Non-embedding model deletes a single record."""
     svc = import_svc("registry")
@@ -1309,6 +1700,39 @@ async def test_list_llm_models_for_tenant_exception():
         assert "Failed to retrieve model list" in str(exc.value)
 
 
+async def test_list_llm_models_for_tenant_normalizes_connect_status():
+    """Test list_llm_models_for_tenant normalizes connect_status values."""
+    svc = import_svc()
+
+    records = [
+        {
+            "model_id": "llm1",
+            "model_repo": "huggingface",
+            "model_name": "llama-2",
+            "display_name": "LLaMA 2",
+            "connect_status": None  # Should be normalized to "not_detected"
+        },
+        {
+            "model_id": "llm2",
+            "model_repo": "openai",
+            "model_name": "gpt-4",
+            "display_name": "GPT-4",
+            "connect_status": "operational"
+        }
+    ]
+
+    with mock.patch.object(svc, "get_model_records", return_value=records), \
+            mock.patch.object(svc, "add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
+            mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
+
+        result = await svc.list_llm_models_for_tenant("t1")
+
+        assert len(result) == 2
+        # Normalized from None
+        assert result[0]["connect_status"] == "not_detected"
+        assert result[1]["connect_status"] == "operational"
+
+
 async def test_list_models_for_tenant_type_mapping():
     """Test list_models_for_tenant maps model_type from 'chat' to 'llm' (covers line 310)"""
     svc = import_svc()
@@ -1335,7 +1759,7 @@ async def test_list_models_for_tenant_type_mapping():
     with mock.patch.object(svc, "get_model_records", return_value=records), \
             mock.patch.object(svc, "add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"), \
-            mock.patch("infrastructure.model_reasoning.resolve_reasoning_capability", return_value=None):
+            mock.patch("management.services.model.reasoning.resolve_reasoning_capability", return_value=None):
 
         result = await svc.list_models_for_tenant("t1")
 
@@ -1346,6 +1770,38 @@ async def test_list_models_for_tenant_type_mapping():
         # Second model should remain "llm"
         assert result[1]["model_type"] == "llm"
         assert result[1]["model_id"] == "llm2"
+
+
+async def test_list_llm_models_for_tenant_handles_missing_repo():
+    """Test list_llm_models_for_tenant handles models without repo."""
+    svc = import_svc()
+
+    records = [
+        {
+            "model_id": "llm1",
+            "model_repo": "",  # Empty repo
+            "model_name": "local-model",
+            "display_name": "Local Model",
+            "connect_status": "operational"
+        },
+        {
+            "model_id": "llm2",
+            "model_repo": None,  # None repo
+            "model_name": "another-model",
+            "display_name": "Another Model",
+            "connect_status": "operational"
+        }
+    ]
+
+    with mock.patch.object(svc, "get_model_records", return_value=records), \
+            mock.patch.object(svc, "add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
+            mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
+
+        result = await svc.list_llm_models_for_tenant("t1")
+
+        assert len(result) == 2
+        assert result[0]["model_name"] == "local-model"  # No repo prefix
+        assert result[1]["model_name"] == "another-model"  # No repo prefix
 
 
 # Tests for list_models_for_admin
@@ -1373,6 +1829,40 @@ async def test_list_models_for_admin_success():
         assert out["models"][0]["model_name"] == "huggingface/llama"
 
 
+async def test_list_models_for_admin_with_pagination():
+    """Test list_models_for_tenant handles pagination correctly."""
+    svc = import_svc()
+
+    # Create 25 records to test pagination
+    records = [
+        {"model_repo": "openai", "model_name": f"gpt-{i}", "connect_status": "operational", "model_type": "llm"}
+        for i in range(25)
+    ]
+
+    with mock.patch.object(svc, "get_model_records", return_value=records), \
+            mock.patch("nexent.core.model_service.compatibility.model_names.add_repo_to_name", side_effect=_add_repo_to_name), \
+            mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
+        # Page 1, page_size 10
+        out = await svc.list_models_for_admin("t1", page=1, page_size=10)
+        assert out["page"] == 1
+        assert out["page_size"] == 10
+        assert out["total"] == 25
+        assert out["total_pages"] == 3
+        assert len(out["models"]) == 10
+        assert out["models"][0]["model_name"] == "openai/gpt-0"
+
+        # Page 2
+        out = await svc.list_models_for_admin("t1", page=2, page_size=10)
+        assert out["page"] == 2
+        assert len(out["models"]) == 10
+
+        # Page 3 (last page)
+        out = await svc.list_models_for_admin("t1", page=3, page_size=10)
+        assert out["page"] == 3
+        assert out["total_pages"] == 3
+        assert len(out["models"]) == 5
+
+
 async def test_list_models_for_admin_with_model_type_filter():
     """Test list_models_for_tenant filters by model_type."""
     svc = import_svc()
@@ -1383,7 +1873,7 @@ async def test_list_models_for_admin_with_model_type_filter():
     ]
 
     with mock.patch.object(svc, "get_model_records", return_value=records) as mock_get_records, \
-            mock.patch("management.services.model.names.add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
+            mock.patch("nexent.core.model_service.compatibility.model_names.add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
         # Filter by llm
         out = await svc.list_models_for_admin("t1", model_type="llm")
@@ -1450,7 +1940,7 @@ async def test_create_model_for_tenant_embedding_dimension_none():
     svc = import_svc("registry")
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=None)), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=None)), \
             mock.patch.object(svc, "split_repo_name", return_value=("openai", "text-embedding-ada-002")):
 
         model_data = {
@@ -1498,6 +1988,29 @@ async def test_batch_create_models_for_tenant_modelengine_provider():
         assert call_args[1]["model_url"] == ""
 
 
+async def test_update_single_model_for_tenant_api_key_sets_ssl_verify():
+    """Test that providing api_key in model_data auto-sets ssl_verify (covers lines 305-308)."""
+    svc = import_svc("registry")
+
+    existing_models = [
+        {"model_id": 1, "model_type": "llm", "display_name": "name"},
+    ]
+    model_data = {
+        "model_id": 1,
+        "display_name": "name",
+        "api_key": "my-secret-key",
+    }
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=existing_models), \
+            mock.patch.object(svc, "update_model_record") as mock_update:
+
+        await svc.update_single_model_for_tenant("u1", "t1", "name", model_data)
+
+        # ssl_verify should be set to True since api_key is non-empty
+        update_call = mock_update.call_args
+        assert update_call[0][1]["ssl_verify"] is True
+
+
 async def test_update_single_model_for_tenant_empty_api_key_sets_ssl_verify_false():
     """Test that empty api_key in model_data sets ssl_verify to False (covers lines 305-308)."""
     svc = import_svc("registry")
@@ -1509,6 +2022,41 @@ async def test_update_single_model_for_tenant_empty_api_key_sets_ssl_verify_fals
         "model_id": 1,
         "display_name": "name",
         "api_key": "",
+    }
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=existing_models), \
+            mock.patch.object(svc, "update_model_record") as mock_update:
+
+        await svc.update_single_model_for_tenant("u1", "t1", "name", model_data)
+
+        update_call = mock_update.call_args
+        assert update_call[0][1]["ssl_verify"] is False
+
+
+async def test_update_single_model_for_tenant_open_router_url_keeps_ssl_verify_false():
+    """Editing a ModelEngine model must not flip ssl_verify to True.
+
+    ModelEngine endpoints serve self-signed certificates, so their records
+    are created with ssl_verify=False. The edit dialog prefills the real
+    api_key and always submits it; without the open/router exemption the
+    update path would silently flip ssl_verify to True and break
+    connectivity. Mirrors the create-path exemption in
+    create_model_for_tenant.
+    """
+    svc = import_svc("registry")
+
+    existing_models = [
+        {
+            "model_id": 1,
+            "model_type": "llm",
+            "display_name": "name",
+            "base_url": "https://modelengine.example.com/open/router/v1",
+        },
+    ]
+    model_data = {
+        "model_id": 1,
+        "display_name": "name",
+        "api_key": "my-secret-key",
     }
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=existing_models), \
@@ -1594,6 +2142,31 @@ async def test_delete_model_for_tenant_generic_exception():
 
 
 @pytest.mark.asyncio
+async def test_create_model_for_tenant_embedding_with_api_key_sets_ssl_verify_true():
+    """Test that non-empty api_key and no open/router URL sets ssl_verify=True (covers line 73)."""
+    svc = import_svc("registry")
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=1536)), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("openai", "text-embedding-ada-002")):
+
+        model_data = {
+            "model_name": "openai/text-embedding-ada-002",
+            "display_name": None,
+            "base_url": "https://api.openai.com",
+            "model_type": "embedding",
+            "api_key": "sk-my-secret-key",
+        }
+
+        await svc.create_model_for_tenant("u1", "t1", model_data)
+
+        assert mock_create.call_count == 1
+        create_args = mock_create.call_args[0][0]
+        assert create_args["ssl_verify"] is True
+
+
+@pytest.mark.asyncio
 async def test_batch_create_models_for_tenant_update_branch_persists_operator_capacity():
     """Re-confirming a batch with operator-marked capacity updates W1/W2 columns.
 
@@ -1649,6 +2222,65 @@ async def test_batch_create_models_for_tenant_update_branch_persists_operator_ca
         assert called_update_data["default_output_reserve_tokens"] == 4096
         assert called_update_data["tokenizer_family"] == "qwen"
         assert called_update_data["capacity_source"] == "operator"
+
+
+@pytest.mark.asyncio
+async def test_batch_create_models_for_tenant_update_branch_skips_provider_candidate_capacity():
+    """Provider-discovered hints must not auto-overwrite an existing row.
+
+    Even when the catalog response contains rich inference_metadata, those
+    values stay tagged capacity_source="provider_candidate" until the
+    operator accepts them. Refreshing the provider list must not
+    silently rewrite a row's operator-set capacity (or its NULLs) with
+    catalog hints.
+    """
+    svc = import_svc("registry")
+
+    existing_row = {
+        "model_id": 7,
+        "model_repo": "dashscope",
+        "model_name": "glm-5.1",
+        "max_tokens": 8192,
+        "context_window_tokens": None,
+        "max_output_tokens": None,
+        "capacity_source": None,
+    }
+
+    batch_payload = {
+        "provider": "dashscope",
+        "type": "llm",
+        "models": [
+            {
+                "id": "dashscope/glm-5.1",
+                "max_tokens": 8192,
+                "context_window_tokens": 128000,
+                "max_output_tokens": 8192,
+                "tokenizer_family": "qwen",
+                "capacity_source": "provider_candidate",
+            }
+        ],
+        "api_key": "dash-key",
+    }
+
+    with mock.patch.object(svc, "get_models_by_tenant_factory_type", return_value=[existing_row]), \
+            mock.patch.object(svc, "delete_model_record"), \
+            mock.patch.object(svc, "split_repo_name", return_value=("dashscope", "glm-5.1")), \
+            mock.patch.object(svc, "add_repo_to_name", return_value="dashscope/glm-5.1"), \
+            mock.patch.object(svc, "update_model_record") as mock_update, \
+            mock.patch.object(svc, "create_model_record"):
+
+        await svc.batch_create_models_for_tenant("u1", "t1", batch_payload)
+
+        # max_tokens didn't change between existing (8192) and incoming
+        # (8192), so no update is needed at all. If the implementation
+        # were treating provider_candidate as authoritative, update would
+        # fire with the W2 fields.
+        if mock_update.called:
+            _, called_update_data, *_ = mock_update.call_args[0]
+            assert "context_window_tokens" not in called_update_data
+            assert "max_output_tokens" not in called_update_data
+            assert "tokenizer_family" not in called_update_data
+            assert called_update_data.get("capacity_source") != "provider_candidate"
 
 
 def test_get_capacity_coverage_filters_bare_llm_vlm_rows():
@@ -1963,6 +2595,72 @@ def _existing_embedding_record(base_url, model_type="embedding"):
 
 
 @pytest.mark.asyncio
+async def test_cmt_embedding_persists_normalized_endpoint_url():
+    """create_model_for_tenant: a bare base URL is stored with /embeddings appended."""
+    svc = import_svc("registry")
+
+    mock_dim = mock.AsyncMock(return_value=768)
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
+            mock.patch.object(svc, "_infer_model_factory", return_value=None):
+
+        await svc.create_model_for_tenant("u1", "t1", _emb_model_data("https://api.jina.ai/v1"))
+
+        # The /embeddings candidate answers first, so it is the only one probed.
+        assert mock_dim.call_count == 1
+        assert mock_dim.call_args[0][0]["base_url"] == "https://api.jina.ai/v1/embeddings"
+        created = mock_create.call_args[0][0]
+        assert created["base_url"] == "https://api.jina.ai/v1/embeddings"
+        assert created["max_tokens"] == 768
+
+
+@pytest.mark.asyncio
+async def test_cmt_embedding_falls_back_to_bare_url_when_endpoint_fails():
+    """create_model_for_tenant: providers serving the bare URL are stored as given."""
+    svc = import_svc("registry")
+
+    # First candidate (/embeddings) fails, second candidate (bare URL) succeeds.
+    mock_dim = mock.AsyncMock(side_effect=[None, 768])
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
+            mock.patch.object(svc, "_infer_model_factory", return_value=None):
+
+        await svc.create_model_for_tenant("u1", "t1", _emb_model_data("http://proxy.local:8794/embed"))
+
+        assert mock_dim.call_count == 2
+        assert mock_dim.call_args_list[0][0][0]["base_url"] == "http://proxy.local:8794/embed/embeddings"
+        assert mock_dim.call_args_list[1][0][0]["base_url"] == "http://proxy.local:8794/embed"
+        created = mock_create.call_args[0][0]
+        assert created["base_url"] == "http://proxy.local:8794/embed"
+        assert created["max_tokens"] == 768
+
+
+@pytest.mark.asyncio
+async def test_cmt_embedding_prefers_endpoint_when_both_candidates_work():
+    """create_model_for_tenant: the tie-break is deterministic, /embeddings wins."""
+    svc = import_svc("registry")
+
+    mock_dim = mock.AsyncMock(return_value=768)
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
+            mock.patch.object(svc, "_infer_model_factory", return_value=None):
+
+        await svc.create_model_for_tenant("u1", "t1", _emb_model_data("https://gw.internal/v1"))
+
+        assert mock_dim.call_count == 1
+        assert mock_create.call_args[0][0]["base_url"] == "https://gw.internal/v1/embeddings"
+
+
+@pytest.mark.asyncio
 async def test_cmt_embedding_url_already_has_embeddings_probes_once():
     """create_model_for_tenant: an already-complete endpoint URL yields one candidate."""
     svc = import_svc("registry")
@@ -1970,7 +2668,7 @@ async def test_cmt_embedding_url_already_has_embeddings_probes_once():
     mock_dim = mock.AsyncMock(return_value=512)
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value=None):
@@ -1979,6 +2677,112 @@ async def test_cmt_embedding_url_already_has_embeddings_probes_once():
 
         assert mock_dim.call_count == 1
         assert mock_create.call_args[0][0]["base_url"] == "https://api.openai.com/v1/embeddings"
+
+
+@pytest.mark.asyncio
+async def test_cmt_embedding_all_candidates_fail_raises():
+    """create_model_for_tenant: no candidate answering raises."""
+    svc = import_svc("registry")
+
+    mock_dim = mock.AsyncMock(return_value=None)
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
+            mock.patch.object(svc, "_infer_model_factory", return_value=None):
+
+        with pytest.raises(Exception) as exc:
+            await svc.create_model_for_tenant("u1", "t1", _emb_model_data("https://api.openai.com/v1"))
+
+        assert "Failed to get embedding dimension" in str(exc.value)
+        assert mock_dim.call_count == 2
+        mock_create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cmt_multi_embedding_persists_resolved_url_on_both_records():
+    """create_model_for_tenant: multi_embedding writes the resolved URL to both records."""
+    svc = import_svc("registry")
+
+    mock_dim = mock.AsyncMock(return_value=2048)
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("", "clip-emb")), \
+            mock.patch.object(svc, "_infer_model_factory", return_value=None):
+
+        model_data = _emb_model_data("https://api.siliconflow.cn/v1", "multi_embedding")
+        model_data["model_name"] = "clip-emb"
+        model_data["display_name"] = "Clip Emb"
+        await svc.create_model_for_tenant("u1", "t1", model_data)
+
+        assert mock_create.call_count == 2
+        for call in mock_create.call_args_list:
+            assert call[0][0]["base_url"] == "https://api.siliconflow.cn/v1/embeddings"
+            assert call[0][0]["max_tokens"] == 2048
+
+
+@pytest.mark.asyncio
+async def test_cmt_embedding_infers_factory_from_resolved_url():
+    """create_model_for_tenant: model_factory is inferred from the persisted URL."""
+    svc = import_svc("registry")
+
+    mock_dim = mock.AsyncMock(return_value=1536)
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
+            mock.patch.object(svc, "_infer_model_factory", return_value="dashscope") as mock_infer:
+
+        await svc.create_model_for_tenant("u1", "t1", _emb_model_data("https://dashscope.aliyuncs.com/v1"))
+
+        assert mock_infer.call_count == 1
+        assert mock_infer.call_args[0][1] == "https://dashscope.aliyuncs.com/v1/embeddings"
+        assert mock_create.call_args[0][0]["model_factory"] == "dashscope"
+
+
+@pytest.mark.asyncio
+async def test_cmt_embedding_localhost_replaced_before_url_resolution():
+    """create_model_for_tenant: localhost is rewritten before candidates are probed."""
+    svc = import_svc("registry")
+
+    mock_dim = mock.AsyncMock(return_value=1024)
+
+    with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "create_model_record") as mock_create, \
+            mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
+            mock.patch.object(svc, "_infer_model_factory", return_value=None):
+
+        await svc.create_model_for_tenant("u1", "t1", _emb_model_data("http://localhost:11434/v1"))
+
+        assert mock_dim.call_args[0][0]["base_url"] == "http://host.docker.internal:11434/v1/embeddings"
+        assert mock_create.call_args[0][0]["base_url"] == "http://host.docker.internal:11434/v1/embeddings"
+
+
+@pytest.mark.asyncio
+async def test_usm_embedding_reprobes_changed_base_url():
+    """update_single_model_for_tenant: a changed URL is resolved before persisting."""
+    svc = import_svc("registry")
+
+    mock_dim = mock.AsyncMock(return_value=768)
+
+    with mock.patch.object(svc, "get_models_by_display_name",
+                           return_value=_existing_embedding_record("https://old.example/v1/embeddings")), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "update_model_record") as mock_update:
+
+        await svc.update_single_model_for_tenant(
+            "u1", "t1", "Test Emb", {"base_url": "https://api.jina.ai/v1"})
+
+        assert mock_dim.call_count == 1
+        update_data = mock_update.call_args[0][1]
+        assert update_data["base_url"] == "https://api.jina.ai/v1/embeddings"
+        # Dimension is deliberately left untouched by the update path.
+        assert "max_tokens" not in update_data
 
 
 @pytest.mark.asyncio
@@ -1991,7 +2795,7 @@ async def test_usm_embedding_skips_probe_when_url_unchanged():
 
     with mock.patch.object(svc, "get_models_by_display_name",
                            return_value=_existing_embedding_record(stored)), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "update_model_record") as mock_update:
 
         await svc.update_single_model_for_tenant("u1", "t1", "Test Emb", {"base_url": stored})
@@ -2009,7 +2813,7 @@ async def test_usm_embedding_raises_when_new_url_unreachable():
 
     with mock.patch.object(svc, "get_models_by_display_name",
                            return_value=_existing_embedding_record("https://old.example/v1/embeddings")), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "update_model_record") as mock_update:
 
         with pytest.raises(ValueError) as exc:
@@ -2021,6 +2825,25 @@ async def test_usm_embedding_raises_when_new_url_unreachable():
 
 
 @pytest.mark.asyncio
+async def test_usm_non_embedding_base_url_is_not_resolved():
+    """update_single_model_for_tenant: LLM URLs keep their root form."""
+    svc = import_svc("registry")
+
+    mock_dim = mock.AsyncMock(return_value=768)
+
+    with mock.patch.object(svc, "get_models_by_display_name",
+                           return_value=_existing_embedding_record("https://api.openai.com/v1", "llm")), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch.object(svc, "update_model_record") as mock_update:
+
+        await svc.update_single_model_for_tenant(
+            "u1", "t1", "Test Emb", {"base_url": "https://api.openai.com/v1"})
+
+        assert mock_dim.call_count == 0
+        assert mock_update.call_args[0][1]["base_url"] == "https://api.openai.com/v1"
+
+
+@pytest.mark.asyncio
 async def test_usm_embedding_localhost_replaced_before_url_resolution():
     """update_single_model_for_tenant: localhost is rewritten before candidates are probed."""
     svc = import_svc("registry")
@@ -2029,7 +2852,7 @@ async def test_usm_embedding_localhost_replaced_before_url_resolution():
 
     with mock.patch.object(svc, "get_models_by_display_name",
                            return_value=_existing_embedding_record("https://old.example/v1/embeddings")), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "update_model_record") as mock_update:
 
         await svc.update_single_model_for_tenant(
@@ -2092,6 +2915,34 @@ def _run_backfill(svc, existing_rows, existing_config, live_model_ids=None, upda
     return result, inserted, updated
 
 
+def test_backfill_fills_empty_slots_with_best_candidate():
+    svc = import_svc()
+    rows = [
+        _model_row(1, "llm", "small-ctx", context=32000),
+        _model_row(2, "llm", "big-ctx", context=1048576),
+        _model_row(3, "embedding", "bge-m3"),
+    ]
+    result, inserted, _ = _run_backfill(svc, rows, {})
+
+    assert {e["config_key"] for e in result} == {"LLM_ID", "EMBEDDING_ID"}
+    # The larger-context llm wins over the smaller one.
+    llm_entry = next(e for e in result if e["config_key"] == "LLM_ID")
+    assert llm_entry["model_id"] == 2
+    assert {d["config_key"] for d in inserted} == {"LLM_ID", "EMBEDDING_ID"}
+
+
+def test_backfill_prefers_available_models():
+    svc = import_svc()
+    rows = [
+        _model_row(1, "rerank", "unavailable-rerank", connect_status="unavailable"),
+        _model_row(2, "rerank", "available-rerank"),
+    ]
+    result, _, _ = _run_backfill(svc, rows, {})
+
+    rerank_entry = next(e for e in result if e["config_key"] == "RERANK_ID")
+    assert rerank_entry["model_id"] == 2
+
+
 def test_backfill_never_touches_configured_slots():
     svc = import_svc()
     rows = [_model_row(1, "llm", "llm-one", context=32000),
@@ -2110,6 +2961,65 @@ def test_backfill_never_touches_configured_slots():
     assert all(cid != 100 for cid, _ in updated)
 
 
+def test_backfill_never_touches_occupied_auto_slots():
+    """An occupied slot is never touched -- whether the user picked the model
+    or an earlier backfill did. Adding models later (even better ones) must
+    not move an existing default; batches finalize once with the whole
+    batch's models instead of swapping row by row."""
+    svc = import_svc()
+    rows = [
+        _model_row(1, "llm", "auto-picked", context=262144),
+        _model_row(2, "llm", "larger-context", context=1048576),
+    ]
+    # Auto-configured row: user_id empty (backfill-written), pointing at the
+    # smaller model. A better model exists (and was just created) -- the slot
+    # must stay frozen.
+    result, inserted, updated = _run_backfill(
+        svc, rows,
+        {"LLM_ID": {"config_value": "1", "tenant_config_id": 100, "user_id": None}},
+        live_model_ids={1, 2},
+        new_model_ids={2})
+
+    assert result == []
+    assert inserted == []
+    assert updated == []
+
+
+def test_backfill_keeps_auto_slot_when_occupant_still_best():
+    """An auto-configured slot whose occupant already ranks first is left
+    alone (no redundant update)."""
+    svc = import_svc()
+    rows = [
+        _model_row(1, "llm", "small-ctx", context=32000),
+        _model_row(2, "llm", "big-ctx", context=1048576),
+    ]
+    result, inserted, updated = _run_backfill(
+        svc, rows,
+        {"LLM_ID": {"config_value": "2", "tenant_config_id": 100, "user_id": None}},
+        live_model_ids={1, 2})
+
+    assert result == []
+    assert inserted == []
+    assert updated == []
+
+
+def test_backfill_handles_db_helper_empty_dict_for_missing_row():
+    """Regression: get_single_config_info returns {} (not None) when the slot
+    has no row -- the empty dict must be treated as never-configured, not as a
+    dangling row (KeyError on tenant_config_id in earlier builds)."""
+    svc = import_svc()
+    rows = [_model_row(1, "llm", "llm-one")]
+    # Simulate the real helper: every missing key yields {}.
+    result, inserted, updated = _run_backfill(
+        svc, rows,
+        existing_config={},  # default .get(key, {}) -> {} for every slot
+    )
+
+    assert {e["config_key"] for e in result} == {"LLM_ID"}
+    assert len(inserted) == 1
+    assert updated == []
+
+
 def test_backfill_repairs_dangling_config_rows():
     """A config row whose model was deleted counts as empty and is repaired
     in place (update, not another insert)."""
@@ -2125,6 +3035,15 @@ def test_backfill_repairs_dangling_config_rows():
     # The stale row is updated, not appended to.
     assert (42, "5") in updated
     assert all(d["config_key"] != "LLM_ID" for d in inserted)
+
+
+def test_backfill_skips_slots_without_candidates():
+    svc = import_svc()
+    rows = [_model_row(1, "llm", "only-llm")]
+    result, inserted, _ = _run_backfill(svc, rows, {})
+
+    assert {e["config_key"] for e in result} == {"LLM_ID"}
+    assert len(inserted) == 1
 
 
 def test_backfill_survives_insert_failure():
@@ -2150,11 +3069,27 @@ def test_create_model_for_tenant_returns_backfill_result():
         "model_repo": "",
     }
     backfill_result = [{"config_key": "LLM_ID", "model_id": 7, "display_name": "m1", "model_type": "llm"}]
-    with mock.patch.object(svc, "_command", new=mock.AsyncMock(return_value=[7])), \
+    with mock.patch.object(svc.registry, "create_model_for_tenant", new=mock.AsyncMock(return_value=[7])), \
             mock.patch.object(svc, "_backfill_default_model_slots", return_value=backfill_result):
         result = __import__("asyncio").run(
             svc.create_model_for_tenant("u1", "t1", model_data))
     assert result == {"auto_configured_defaults": backfill_result}
+
+
+def test_backfill_empty_slot_only_considers_new_models():
+    """An empty slot (never configured or deliberately cleared) is filled
+    only from the models created in the current call -- an older, larger
+    model the user passed over must not be resurrected."""
+    svc = import_svc()
+    rows = [
+        _model_row(1, "llm", "old-giant", context=1048576),
+        _model_row(2, "llm", "new-small", context=32000),
+    ]
+    result, inserted, _ = _run_backfill(
+        svc, rows, existing_config={}, new_model_ids={2})
+
+    llm_entry = next(e for e in result if e["config_key"] == "LLM_ID")
+    assert llm_entry["model_id"] == 2
 
 
 def test_backfill_empty_slot_stays_empty_without_new_candidates():
@@ -2173,3 +3108,121 @@ def test_backfill_empty_slot_stays_empty_without_new_candidates():
     assert all(e["config_key"] != "LLM_ID" for e in result)
     assert all(d["config_key"] != "LLM_ID" for d in inserted)
     assert any(e["config_key"] == "EMBEDDING_ID" for e in result)
+
+
+def test_backfill_legacy_callers_without_new_ids_keep_all_candidates():
+    """Callers that omit new_model_ids (legacy path) keep the old
+    best-of-all behaviour for empty slots."""
+    svc = import_svc()
+    rows = [
+        _model_row(1, "llm", "old-giant", context=1048576),
+        _model_row(2, "llm", "new-small", context=32000),
+    ]
+    result, _, _ = _run_backfill(svc, rows, existing_config={})
+
+    llm_entry = next(e for e in result if e["config_key"] == "LLM_ID")
+    assert llm_entry["model_id"] == 1
+
+
+def test_backfill_batch_finalize_picks_best_of_batch():
+    """The batch finalize path passes the whole batch as new_model_ids: empty
+    slots get the best model of the batch in ONE decision (no per-row
+    claiming, no swaps)."""
+    svc = import_svc()
+    rows = [
+        _model_row(1, "llm", "first-created", context=262144),
+        _model_row(2, "llm", "larger-context", context=1048576),
+    ]
+    result, inserted, _ = _run_backfill(
+        svc, rows, existing_config={}, new_model_ids={1, 2})
+
+    llm_entry = next(e for e in result if e["config_key"] == "LLM_ID")
+    assert llm_entry["model_id"] == 2
+
+
+def test_create_model_for_tenant_respects_skip_default_backfill():
+    """Rows flagged skip_default_backfill create without running the slot
+    backfill (the batch dialog finalizes once after its loop)."""
+    import asyncio
+
+    svc = import_svc("commands")
+    model_data = {
+        "display_name": "m1", "model_name": "m1", "model_type": "llm",
+        "api_key": "k", "base_url": "http://x", "connect_status": "available",
+        "model_repo": "",
+    }
+    backfill_result = []
+    with mock.patch.object(svc.registry, "create_model_for_tenant", new=mock.AsyncMock(return_value=[7])), \
+            mock.patch.object(svc, "_backfill_default_model_slots", return_value=backfill_result) as mock_backfill:
+        result = asyncio.run(svc.create_model_for_tenant(
+            "u1", "t1", model_data, skip_default_backfill=True))
+    assert result == {"auto_configured_defaults": []}
+    mock_backfill.assert_not_called()
+
+
+def test_backfill_old_models_never_resurrect_for_empty_slot():
+    """Even on the legacy all-candidates path an empty slot is only filled
+    when the pool is provided; with new_model_ids the old giant the user
+    passed over never resurfaces (covered by the new-only tests). This test
+    pins the freeze semantics for occupied slots across sessions."""
+    svc = import_svc()
+    rows = [
+        _model_row(1, "llm", "old-giant", context=2097152),
+        _model_row(2, "llm", "settled-occupant", context=262144),
+        _model_row(3, "llm", "new-model", context=32000),
+    ]
+    # Occupied slot (auto row) pointing at model 2; an old giant and a new
+    # model exist. Nothing may move the slot.
+    result, inserted, updated = _run_backfill(
+        svc, rows,
+        {"LLM_ID": {"config_value": "2", "tenant_config_id": 100, "user_id": None}},
+        live_model_ids={1, 2, 3},
+        new_model_ids={3})
+
+    assert result == []
+    assert updated == []
+
+
+def test_backfill_swap_pool_never_resurrects_old_models():
+    """Even with a fresh occupant, the swap only considers the occupant and
+    the newly created models -- an older, larger model the user passed over
+    must not resurface through the swap path."""
+    from datetime import datetime, timedelta
+
+    now = datetime(2026, 9, 30, 12, 0, 0)
+    svc = import_svc()
+    rows = [
+        _model_row(1, "llm", "old-giant", context=2097152,
+                   created=now - timedelta(days=30)),
+        _model_row(2, "llm", "fresh-occupant", context=262144,
+                   created=now - timedelta(seconds=30)),
+        _model_row(3, "llm", "new-model", context=32000, created=now),
+    ]
+    result, inserted, updated = _run_backfill(
+        svc, rows,
+        {"LLM_ID": {"config_value": "2", "tenant_config_id": 100, "user_id": None}},
+        live_model_ids={1, 2, 3},
+        new_model_ids={3})
+
+    # The old giant (1M) is not in the swap pool, and the new model (32K)
+    # does not beat the fresh occupant (256K): nothing changes.
+    assert result == []
+    assert updated == []
+
+
+def test_saved_outlet_enrichment_uses_projection_without_legacy_normalization(monkeypatch):
+    svc = import_svc("reasoning")
+    projection_module = types.ModuleType("management.services.model.outlet.projection")
+    projection_module.project_saved_outlet = mock.Mock(return_value={
+        "extra_params": {"enable_thinking": False}, "migration_status": "migrated",
+        "migration_review_required": True})
+    monkeypatch.setitem(sys.modules, "management.services.model.outlet.projection", projection_module)
+    model = {"model_type": "llm", "profile_schema_version": 1,
+             "extra_params": {"parameter_values": {}, "api_parameters": []}}
+    with mock.patch.object(svc, "resolve_reasoning_capability") as old_lookup, \
+            mock.patch.object(svc, "normalize_reasoning_params") as old_normalize:
+        svc._enrich_model_reasoning_capability(model)
+    old_lookup.assert_not_called()
+    old_normalize.assert_not_called()
+    assert model["extra_params"] == {"enable_thinking": False}
+    assert model["migration_review_required"] is True

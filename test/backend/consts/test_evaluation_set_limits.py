@@ -31,7 +31,7 @@ def _run_const_import(environment: dict[str, str]):
 
 
 def test_evaluation_set_file_size_defaults_match_managed_catalog():
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
 
     environment = os.environ.copy()
     environment.pop(VARIABLE, None)

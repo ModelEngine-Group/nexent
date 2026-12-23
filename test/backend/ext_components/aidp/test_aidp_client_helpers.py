@@ -52,8 +52,11 @@ def test_request_json_success_and_empty(client):
     module, http = client
     http.request.return_value = _response(200, json_body={"ok": True})
     assert module._request_aidp_json("http://aidp.example", "key", "GET", "/x", context="op") == {"ok": True}
+    factory = module.http_client_manager.get_sync_client
+    assert factory.call_args.kwargs["timeout"] == 30.0
     http.request.return_value = _response(204)
-    assert module._request_aidp_json("http://aidp.example", "key", "GET", "/x", context="op") == {}
+    assert module._request_aidp_json("http://aidp.example", "key", "GET", "/x", context="op", timeout=75.0) == {}
+    assert factory.call_args.kwargs["timeout"] == 75.0
 
 
 def test_request_json_error_paths(client):

@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-QUEUED-STOP-20261221
+  change_type: bugfix
+  bug_id: CHAT-QUEUED-STOP-20261221
+  title: Keep first-turn model preferences on stop and wait for Workbench shutdown
+  description: Preserve validated model choices on the queued conversation and serialize rapid sends after a local stop.
+  observed_behavior: Reloading an early stopped first turn lost the model. A rapid Workbench follow-up could race cancellation and require resubmission.
+  expected_behavior: The saved conversation retains verified choices. Only the next ordinary send in that conversation waits for the stopped run.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: Deferred admission tests completed the first turn before reload. Stop tests released the next send on acknowledgement alone.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-MODEL-CONTROLS, WB-CONTROLS, F-065]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-MODEL-CONTROLS-D4-004, WB-EXECUTION-RECOVERY-D4-001, CHAT-RUN-STATUS-D4-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Persist verified selections and sampling parameters at enqueue without confirming unrelated resources or changing replay.
+    - Wait only in the stopped conversation, including late ID binding, and restore only an unsent draft.
+    - Cancelling a waiting send must not resume the preceding stopped run or change its displayed status.
+    reason: Control admission and stop timing at the adapter and persistence boundaries.
+    test_selectors:
+    - test/backend/runtime/test_first_conversation.py
+    - test/backend/runtime/test_first_turn_cancellation.py
+    - frontend/tests/workbench/StreamCancellation.test.ts
+    - frontend/tests/workbench/ExecutionStreamState.test.ts
+  notes: >-
+    Reuse model-controls and chat-workbench-session-state. The existing cases cover adjacent
+    model selection, execution recovery and status behavior. Verify early-stop reload, selected
+    model on the next reply and rapid follow-up in a deployed browser against persisted records.
+    The existing mock journeys do not prove the database write.

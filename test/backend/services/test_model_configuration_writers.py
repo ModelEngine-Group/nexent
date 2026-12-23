@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from contracts.errors.exceptions import ModelOutletValidationError
-from runtime.model import configuration as service
+from management.services.model import configuration as service
 
 
 @pytest.fixture(autouse=True)

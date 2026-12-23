@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: AGENTOS-PACKAGE-20261214
+  change_type: refactor
+  title: Publish host-independent AgentOS transport and contracts
+  description: Bind host settings at the edges and test signed HTTP in both directions.
+  affected_features:
+    existing: [AOS-TRANSPORT, AOS-MODEL, DPR-KNOWLEDGE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AOS-TRANSPORT-D3-001, AOS-MODEL-D3-001, DPR-KB-HTTP-D3-001]
+    added: []
+    modified: [AOS-TRANSPORT-D3-001, DPR-KB-HTTP-D3-001]
+    retired: []
+  feature_contract_changed: false
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Enforce import isolation and compatibility of existing payloads and exceptions.
+    - Check package delivery for service images and prevent peer imports.
+    test_selectors:
+    - test/backend/infrastructure/test_agentos_package.py
+    - test/backend/infrastructure/test_agentos_knowledge_client.py
+    - test/backend/services/test_agentos_stream_deadline.py
+    reason: The package boundary requires static dependency checks in addition to signed HTTP.
+  notes: The protocol stays on v1. Keep the existing model independence and transport cases.

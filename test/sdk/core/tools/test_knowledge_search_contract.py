@@ -9,7 +9,7 @@ from nexent.core.utils.tools_common_message import accept_legacy_knowledge_argum
 @pytest.mark.parametrize(
     "tool_name",
     [
-        "KnowledgeBaseSearchTool", "AidpSearchTool", "IndependentAidpSearchTool",
+        "AidpSearchTool", "IndependentAidpSearchTool",
         "DataMateSearchTool", "DifySearchTool", "IdataSearchTool", "HaotianSearchTool",
         "RAGFlowSearchTool",
     ],

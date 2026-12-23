@@ -6,7 +6,7 @@ import logging
 from typing import Any
 
 from contracts.errors.codes import ErrorCode
-from contracts.evaluation import EvalRunStatus
+from contracts.evaluation.requests import EvalRunStatus
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import get_db_session
 
