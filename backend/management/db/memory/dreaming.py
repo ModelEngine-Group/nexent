@@ -327,12 +327,12 @@ def requeue(run_id: int, *, retry_reason: str | None = None, retries: int = 6) -
         """), {"run_id": run_id, "reason": retry_reason, "retries": retries}).scalar_one_or_none() or "skipped"
 
 
-def read_run_state(run_id: int) -> tuple[str, dict | None] | None:
+def read_run_state(run_id: int) -> tuple[str, dict | None, str | None] | None:
     with get_db_session() as session:
-        row = session.query(MemoryDreamingAudit.status, MemoryDreamingAudit.draft).filter_by(
+        row = session.query(MemoryDreamingAudit.status, MemoryDreamingAudit.draft, MemoryDreamingAudit.create_time).filter_by(
             run_id=run_id, delete_flag="N",
         ).first()
-        return (row.status, row.draft) if row else None
+        return (row.status, row.draft, _utc_isoformat(row.create_time)) if row else None
 
 
 def has_other_draft(tenant_id: str, user_id: str, agent_id: str, run_id: int) -> bool:

@@ -431,8 +431,7 @@ def test_vector_search_filters_stale_hits_and_uses_current_records(service):
         {"memory_id": "4", "score": 0.8, "content": "enriched", "metadata": {"x": 1}},
     ]
     memory_retrieval_service.read_prompt_memory_hits.return_value = {
-        4: {"content": "Latest content", "memory_type": "short_term", "status": "active", "concept_tags": ["x"],
-            "source_turn_time": "2026-12-18T23:50:00+08:00"},
+        4: {"content": "Latest content", "memory_type": "short_term", "status": "active", "concept_tags": ["x"]},
     }
     request = memory_retrieval_service.MemorySearchRequest(
         tenant_id="tn", user_id="u1", agent_id="a1", conversation_id="c1",
@@ -451,7 +450,6 @@ def test_vector_search_filters_stale_hits_and_uses_current_records(service):
     assert results[0].layer == memory_retrieval_service.MemoryLayer.AGENT
     assert results[0].metadata == {
         "x": 1, "memory_type": "short_term", "status": "active", "concept_tags": ["x"],
-        "source_turn_time": "2026-12-18T23:50:00+08:00",
     }
     memory_retrieval_service.read_prompt_memory_hits.assert_called_once_with(
         request, [3, 4], allow_any_agent=True,

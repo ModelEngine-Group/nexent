@@ -11,7 +11,6 @@ from typing import Callable, Iterable, List, Optional
 
 from pydantic import BaseModel, Field
 
-from ..source_time import source_time_label
 from .models import DreamingDecision
 
 
@@ -26,7 +25,6 @@ class DreamingMemoryUnit(BaseModel):
     is_intermediate_summary: bool = False
     source_agent_id: Optional[str] = None
     source_conversation_id: Optional[str] = None
-    source_turn_time: Optional[str] = None
     source_created_at: Optional[datetime] = None
     source_updated_at: Optional[datetime] = None
     score: float = 0.0
@@ -45,6 +43,7 @@ class DreamingSummarizationRequest(BaseModel):
     attempt: int
     run_id: Optional[int] = None
     agent_id: Optional[str] = None
+    task_created_at: str | None = None
     validation_feedback: List[str] = Field(default_factory=list)
     deadline: float | None = Field(default=None, exclude=True)
 
@@ -103,7 +102,6 @@ def units_from_decisions(
             source_agent_id=decision.candidate.agent_id,
             source_conversation_id=decision.candidate.conversation_id,
             source_created_at=decision.candidate.source_created_at,
-            source_turn_time=decision.candidate.source_turn_time,
             source_updated_at=decision.candidate.source_updated_at,
             score=decision.score,
             recall_count=decision.metrics.signal_count,
@@ -126,6 +124,7 @@ def build_user_memory_summary(
     backoff_base_seconds: float = 1.0,
     length_tolerance_percent: int = 0,
     deadline: float | None = None,
+    task_created_at: str | None = None,
 ) -> DreamingVersionBuildResult:
     """Build RAW and bounded published content without mutating parent data."""
     if not 0 <= length_tolerance_percent <= 100:
@@ -156,8 +155,6 @@ def build_user_memory_summary(
     if summarizer is not None:
         required_evidence = {evidence_id for unit in units for evidence_id in unit.evidence_ids}
         required_literals = _critical_literals(raw_content)
-        source_dates = _calendar_dates(raw_content)
-        has_source_time = any(unit.source_turn_time for unit in new_units)
         for unit in units:
             if unit.strong_constraint:
                 required_literals.update(_constraint_literals(unit.content))
@@ -180,6 +177,7 @@ def build_user_memory_summary(
                         attempt=attempt,
                         run_id=run_id,
                         agent_id=agent_id,
+                        task_created_at=task_created_at,
                         validation_feedback=feedback,
                         deadline=deadline,
                     )
@@ -205,11 +203,6 @@ def build_user_memory_summary(
                 required_literals=required_literals,
                 max_chars=accepted_max_chars,
             )
-            summary_dates = _calendar_dates(output.markdown)
-            if source_dates - summary_dates:
-                feedback.append("missing_event_dates:" + ",".join(sorted(source_dates - summary_dates)))
-            if not has_source_time and summary_dates - source_dates:
-                feedback.append("unsupported_event_dates:" + ",".join(sorted(summary_dates - source_dates)))
             if not feedback:
                 summarization_audit.append(
                     {
@@ -288,13 +281,8 @@ def _render_evidence(units: Iterable[DreamingMemoryUnit]) -> str:
     blocks = []
     for index, unit in enumerate(units, start=1):
         evidence_id = f"E{index:04d}"
-        blocks.append(f"### {evidence_id}\n\n{render_source_unit(unit)}")
+        blocks.append(f"### {evidence_id}\n\n{unit.content}")
     return "\n\n".join(blocks)
-
-
-def render_source_unit(unit: DreamingMemoryUnit) -> str:
-    label = source_time_label(unit.source_turn_time)
-    return f"{label}\n\n{unit.content}" if label else unit.content
 
 
 def _section_heading(line: str) -> Optional[str]:
@@ -372,18 +360,6 @@ def _validate_summary(
     return feedback
 
 
-def _calendar_dates(content: str) -> set[str]:
-    """Capture dates in evidence text, with time precision when supplied."""
-    return {
-        "T".join(match.groups()) if match.group(2) else match.group(1)
-        for match in re.finditer(
-            r"(?<![A-Za-z0-9_-])(\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)"
-            r"(?:[T ](\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?))?(?![A-Za-z0-9_-])",
-            content,
-        )
-    }
-
-
 def _critical_literals(content: str) -> set[str]:
     """Return globally high-value identifiers that summarization must preserve."""
     patterns = (
@@ -393,7 +369,7 @@ def _critical_literals(content: str) -> set[str]:
         r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
     )
     literals = {match.group(0) for pattern in patterns for match in re.finditer(pattern, content)}
-    for match in re.finditer(r"(?<![\w])([A-Za-z0-9][A-Za-z0-9._:/-]*)(?![\w])", content):
+    for match in re.finditer(r"(?<![\w.\-:/])([A-Za-z0-9]*[A-Za-z][A-Za-z0-9._:/-]*)(?![\w])", content):
         literal = match.group(1)
         has_alpha = any(character.isalpha() for character in literal)
         has_digit = any(character.isdigit() for character in literal)

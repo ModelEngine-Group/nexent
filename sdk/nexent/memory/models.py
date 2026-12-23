@@ -8,7 +8,6 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from .source_time import source_time_label
 
 
 class MemoryLayer(str, Enum):
@@ -186,9 +185,7 @@ class MemorySearchContext(BaseModel):
         if self.agent_short_term:
             sections.append("#### Agent Short-term Memory")
             for mem in self.agent_short_term:
-                label = source_time_label(mem.metadata.get("source_turn_time"))
-                prefix = f"({label}) " if label else ""
-                sections.append(f"- {prefix}{mem.content}")
+                sections.append(f"- {mem.content}")
         if self.external:
             sections.append("#### External Memory")
             for mem in self.external: sections.append(f"- {mem.content}")

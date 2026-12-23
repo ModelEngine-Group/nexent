@@ -14,7 +14,7 @@ from sqlalchemy import and_, or_, select
 
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.memory_record import MemoryRecord
-from infrastructure.rdb.memory_timeline import format_source_turn_time, lock_memory_timeline, memory_database_time
+from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
 from infrastructure.rdb.memory_retrieval_models import (
     MemoryLongTermVersion,
     MemoryRetrievalHit,
@@ -95,7 +95,6 @@ def read_prompt_memory_hits(
         records = session.scalars(query).all()
         return {record.memory_id: {
             "content": record.content,
-            "source_turn_time": format_source_turn_time(record.source_turn_time, record.source_turn_local_time),
             "status": record.status,
             "memory_type": record.memory_type,
             "concept_tags": record.concept_tags or [],

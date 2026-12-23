@@ -18,7 +18,7 @@ def mock_automatic_memory_policy(monkeypatch):
     package = "management.services.memory.dreaming.service"
     from management.services.memory.dreaming import service as dreaming
     monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_cutoff", lambda *_, **__: dreaming._utcnow())
-    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_run_state", lambda *_: ("running", None))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_run_state", lambda *_: ("running", None, "2026-12-18T00:15:00Z"))
     monkeypatch.setattr(dreaming.memory_dreaming_db, "has_other_draft", lambda *_: False)
     monkeypatch.setattr(dreaming, "get_db_session", lambda: nullcontext(object()))
     monkeypatch.setattr(f"{package}.dreaming_allowed", lambda *_: True)

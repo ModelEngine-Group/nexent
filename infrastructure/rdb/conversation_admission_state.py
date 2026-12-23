@@ -365,8 +365,9 @@ def _retry_user_turn(session, conversation_id, user_id, message_id, message_inde
     resolved_id, resolved_index = resolve_conversation_retry_user(
         session, conversation_id, user_id, message_id, message_index, query, files,
     )
-    source = session.get(ConversationMessage, resolved_id).message_source or MessageSource.CHAT
-    return SavedUserTurn(resolved_id, resolved_index, source)
+    message = session.get(ConversationMessage, resolved_id)
+    turn_time = message.create_time.replace(tzinfo=timezone.utc, microsecond=0) if message.create_time else None
+    return SavedUserTurn(resolved_id, resolved_index, message.message_source or MessageSource.CHAT, turn_time)
 
 
 def read_retry_user_turn(conversation_id, user_id, tenant_id, message_id, message_index, query, files) -> SavedUserTurn:

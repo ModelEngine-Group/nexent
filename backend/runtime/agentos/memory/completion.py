@@ -5,7 +5,6 @@ import asyncio
 import logging
 
 from dataclasses import dataclass
-from datetime import datetime
 
 from agentos.protocol import AgentMemoryStore, AgentMemoryStored, ChatInvocation, ChatMessage, ChatOptions
 from contracts.constants.environment import MEMORY_WRITE_TIMEOUT_SECONDS
@@ -49,9 +48,8 @@ class RuntimeMemoryExtractionModel:
 
 
 def build_memory_service_for_fa_extraction(
-    *, agent_version_no: int, source_turn_time: str | None = None,
+    *, agent_version_no: int,
 ) -> MemoryService:
-    original_turn = datetime.fromisoformat(source_turn_time) if source_turn_time else None
 
     async def store(payload):
         actor = ServicePrincipal(payload["user_id"], payload["tenant_id"])
@@ -59,7 +57,6 @@ def build_memory_service_for_fa_extraction(
             agent_id=int(payload["agent_id"]), agent_version_no=agent_version_no,
             conversation_id=int(payload["conversation_id"]), content=payload["content"],
             idempotency_key=payload["idempotency_key"], embedding=payload.get("embedding"),
-            source_turn_time=original_turn,
         )
         deadline = memory_write_deadline()
         receipt = await get_memory_store_service().store(request, actor, deadline=deadline)
@@ -103,7 +100,7 @@ async def _extract_answer(job, source, span, deadline: float):
     extractor = FaMemoryExtractor(
         tenant_id=source.tenant_id, user_id=source.user_id, agent_id=str(job.agent_id),
         conversation_id=str(source.conversation_id), memory_service=build_memory_service_for_fa_extraction(
-            agent_version_no=source.agent_version_no, source_turn_time=source.turn_time,
+            agent_version_no=source.agent_version_no,
         ),
     )
     async def select_model():
@@ -140,7 +137,7 @@ async def _extract_answer(job, source, span, deadline: float):
     if oversized and (extractor.model_client is not None or await select_model()):
         # Leave time to checkpoint the repaired items and attempt their writes.
         cutoff = deadline - 2 * MEMORY_WRITE_TIMEOUT_SECONDS
-        repaired = list(dict.fromkeys(await extractor.shorten_items(oversized, deadline=cutoff)))
+        repaired = list(dict.fromkeys(await extractor.shorten_items(oversized, deadline=cutoff, turn_time=source.turn_time)))
         repaired = [item for item in repaired if item not in accepted]
         if not await _io("memory-completion-checkpoint", queue.checkpoint, job, accepted + repaired):
             memory_facts(span, outcome="lease_lost")

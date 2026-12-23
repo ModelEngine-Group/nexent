@@ -29,7 +29,7 @@ def test_scheduled_run_persists_plan_and_resumes_it(monkeypatch):
     now = datetime(2026, 12, 21, 12)
     runner = dreaming.MemoryDreamingService()
     monkeypatch.setattr(dreaming, "get_db_session", lambda: nullcontext(object()))
-    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_run_state", lambda _: ("running", None))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_run_state", lambda _: ("running", None, "2026-12-18T00:15:00Z"))
     monkeypatch.setattr(dreaming.memory_dreaming_db, "has_other_draft", lambda *_: False)
     monkeypatch.setattr(dreaming.memory_dreaming_db, "requeue", lambda _, **kw: "queued")
     monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: None)
@@ -48,7 +48,7 @@ def test_scheduled_run_persists_plan_and_resumes_it(monkeypatch):
     state = dreaming.memory_dreaming_db.update_audit.call_args.args[1]["draft"]
     assert state["batches"][0][0][0] == 7
     dreaming.memory_dreaming_db.finish_audit.assert_not_called()
-    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_run_state", lambda _: ("running", state))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_run_state", lambda _: ("running", state, "2026-12-18T00:15:00Z"))
 
     def continue_draft(**kwargs):
         kwargs["authorize"]({"1"})
@@ -78,8 +78,9 @@ def test_scheduled_run_keeps_checkpoint_on_incomplete_work(monkeypatch, failure,
     monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock",
                         lambda *_: nullcontext(failure != "scope_lock"))
     monkeypatch.setattr(dreaming.memory_dreaming_db, "has_other_draft", lambda *_: failure == "other_draft")
+    state = {"stage": 1} if failure in {"reduce_timeout", "changed_source", "source_disabled"} else None
     monkeypatch.setattr(dreaming.memory_dreaming_db, "read_run_state",
-                        lambda _: ("running", {"stage": 1} if failure in {"reduce_timeout", "changed_source", "source_disabled"} else None))
+                        lambda _: ("running", state, "2026-12-18T00:15:00Z"))
     monkeypatch.setattr(dreaming.memory_dreaming_db, "requeue", lambda _, **kw: status)
     discard = MagicMock()
     monkeypatch.setattr(dreaming.memory_dreaming_db, "discard_draft", discard)

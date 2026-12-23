@@ -76,10 +76,14 @@ class FaMemoryExtractor:
         if not shorten:
             return items
         accepted = [item for item in items if len(item) <= AGENT_MEMORY_MAX_CHARS]
-        revised = await self.shorten_items([item for item in items if len(item) > AGENT_MEMORY_MAX_CHARS])
+        revised = await self.shorten_items(
+            [item for item in items if len(item) > AGENT_MEMORY_MAX_CHARS], turn_time=turn_time,
+        )
         return accepted + revised
 
-    async def shorten_items(self, items: list[str], *, deadline: float | None = None) -> list[str]:
+    async def shorten_items(
+        self, items: list[str], *, deadline: float | None = None, turn_time: str | None = None,
+    ) -> list[str]:
         loop = asyncio.get_running_loop()
         cutoff = loop.time() + PROVIDER_REQUEST_TIMEOUT_SECONDS
         if deadline is not None:
@@ -89,7 +93,9 @@ class FaMemoryExtractor:
         for item in items:
             if loop.time() >= cutoff:
                 break
-            retry = template["retry"].format(content=item, max_chars=AGENT_MEMORY_TARGET_CHARS)
+            retry = template["retry"].format(
+                content=item, max_chars=AGENT_MEMORY_TARGET_CHARS, turn_time=turn_time or "unknown",
+            )
             try:
                 async with asyncio.timeout_at(cutoff):
                     revised = self._parse_items(await self.model_client.chat([

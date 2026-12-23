@@ -171,7 +171,6 @@ class SearchMemoryTool(Tool):
         # Lazy import: avoids forcing the heavy retrieval stack onto callers
         # that explicitly use the direct ``memory_service`` mode.
         from ...memory.models import MemoryLayer
-        from ...memory.source_time import source_time_label
 
         layer_labels = {
             MemoryLayer.TENANT: "Tenant Long-term Memory",
@@ -203,11 +202,8 @@ class SearchMemoryTool(Tool):
             for i, item in enumerate(items, start=1):
                 score = getattr(item, "score", None)
                 score_str = f"{score:.2f}" if isinstance(score, (int, float)) else "n/a"
-                metadata = getattr(item, "metadata", None) or {}
-                time_label = source_time_label(metadata.get("source_turn_time"))
                 parts.append(
                     f"[{i}] (score: {score_str}, source: {getattr(item, 'source', 'n/a')}) "
-                    f"{f'({time_label}) ' if time_label and label == layer_labels[MemoryLayer.AGENT] else ''}"
                     f"{getattr(item, 'content', '')}"
                 )
         return "\n".join(parts)

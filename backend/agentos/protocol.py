@@ -1023,7 +1023,6 @@ class AgentMemoryStore(RunSpecModel):
     conversation_id: PositiveInt | None = None
     content: str = Field(min_length=1, max_length=65536)
     idempotency_key: str = Field(min_length=1, max_length=128)
-    source_turn_time: AwareDatetime | None = None
     embedding: list[FiniteFloat] | None = Field(default=None, min_length=1, max_length=8192)
 
 

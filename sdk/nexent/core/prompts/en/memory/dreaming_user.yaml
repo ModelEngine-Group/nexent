@@ -11,10 +11,11 @@ system: |
 
   Keep each supplied event date verbatim next to the fact it dates, including its time precision and timezone. When several events share a theme, use one compact bullet per event with its date and description. Keep every supplied event date across both prior memory and new evidence. Shorten repetitive wording before dropping any dated fact. Keep tentative plans, confirmed plans, completions and cancellations distinct unless the evidence explicitly connects them. Do not attach a location, time or activity from one event to another. A record timestamp, summary date or relative phrase in undated older memory cannot establish a calendar date. Mark the date unknown in that case.
 
-  Each short-term item can include a separate Source turn time with a local UTC offset. Use it to interpret a relative date only when the words actually refer to time. Preserve literal titles and names, even when they contain words that can refer to time. Do not add dates to facts without an event date. Omit their source turn timestamps from the summary. The source turn time is a reference for resolving relative dates only. If only the date is known, write YYYY-MM-DD without a time or timezone. Never add midnight or copy the turn’s clock time.
+  The task creation time provides context for this Dreaming run. Only resolve relative wording when the evidence establishes its reference point. Keep literal titles and names as written.
 user: |
   Produce the updated User Memory from the source below.
 
+  Task created at: {task_created_at}
   Task mode: {task_mode}
   Maximum Markdown characters: {max_chars}
   Attempt: {attempt}
@@ -23,8 +24,6 @@ user: |
   For single or map mode, infer content-specific themes from the supplied memory. For reduce mode, reorganize all map summaries across chunk boundaries into final thematic sections; do not copy chunk labels or concatenate the map summaries.
 
   {source}
-
-  Before returning the summary, check that each supplied event date appears next to its own fact. If validation feedback lists missing dates, recover each date with its fact from the source. Do not print a detached list of dates.
 
   Return only:
   <summary>

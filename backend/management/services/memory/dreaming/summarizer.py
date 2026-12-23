@@ -21,7 +21,6 @@ from nexent.memory.dreaming import (
     DreamingSummarizationOutput,
     DreamingSummarizationRequest,
 )
-from nexent.memory.dreaming.version_builder import render_source_unit
 from nexent.monitor import (
     AgentRunMetadata,
     agent_monitoring_context,
@@ -216,7 +215,7 @@ class TenantDreamingSummarizer:
                     start = end
             blocks.extend(
                 format_dreaming_source("source_evidence", {
-                    "unit_id": unit.unit_id, "content": render_source_unit(unit.model_copy(update={"content": part})),
+                    "unit_id": unit.unit_id, "content": part,
                 })
                 for part in parts
             )
@@ -256,6 +255,7 @@ class TenantDreamingSummarizer:
             }[operation],
                 "max_chars": request.max_chars,
                 "attempt": request.attempt,
+                "task_created_at": request.task_created_at or "unknown",
                 "validation_feedback": ", ".join(request.validation_feedback) or "none",
                 "source": source,
             }, template_override=self.prompt,

@@ -2,7 +2,7 @@
 """Stage a public conversation using Runtime-owned snapshots and admission."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import uuid4
 
@@ -383,11 +383,12 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
         turn_time = None
         if request.retry_user_message_id is not None and saved_user is not None:
             turn_time = saved_user.memory_turn_time
-        elif payload.timezone:
+        else:
             try:
-                turn_time = datetime.now(ZoneInfo(payload.timezone)).replace(microsecond=0)
+                zone = ZoneInfo(payload.timezone) if payload.timezone else timezone.utc
             except (ValueError, ZoneInfoNotFoundError):
-                pass
+                zone = timezone.utc
+            turn_time = datetime.now(zone).replace(microsecond=0)
         prepared = await _io(
             "prepared-turn-snapshot", _compile_turn, payload, request, reference, actor,
             conversation=conversation, boundary=boundary, confirmation=confirmation, northbound=northbound, now=turn_time,
@@ -401,9 +402,6 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
         user_turn, opening_events = _turn_record(request, prepared, snapshot, conversation, confirmation)
         if turn_time is not None:
             user_turn["memory_turn_time"] = turn_time.isoformat(timespec="seconds")
-            snapshot = snapshot.model_copy(update={
-                "input": snapshot.input.model_copy(update={"source_turn_time": turn_time}),
-            })
         if payload.metrics_started_ns is not None:
             user_turn["metrics_started_ns"] = payload.metrics_started_ns
         initial_title = (DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE) if created else None

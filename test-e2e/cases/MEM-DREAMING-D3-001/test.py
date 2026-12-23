@@ -20,7 +20,7 @@ apply_product_postgres_env()
 
 from infrastructure.rdb.client import bound_ambient_session, db_client
 from infrastructure.rdb import memory_prompt, memory_store
-from infrastructure.rdb.memory_prompt import read_prompt_memory_hits, record_prompt_memory_hits
+from infrastructure.rdb.memory_prompt import record_prompt_memory_hits
 from management.db.memory import record as memory_db
 from management.db.memory import retrieval_hit as recall_db
 from management.db.memory import dreaming as audit_db
@@ -55,9 +55,6 @@ def storage(monkeypatch):
                 MemoryDreamingAudit, MemoryDreamingDecision, MemoryDreamingSchedule, MemoryLongTermVersion,
             ):
                 model.__table__.create(connection)
-            connection.exec_driver_sql("""
-                ALTER TABLE nexent.memory_records_t DROP COLUMN source_turn_time, DROP COLUMN source_turn_local_time
-            """)
             migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_004_memory_checkpoint_and_drafts.sql"
             connection.exec_driver_sql(migration.read_text())
         monkeypatch.setattr(db_client, "session_maker", factory)
@@ -163,7 +160,6 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
     tenant, user, agent = f"timeline-{uuid4().hex}", "owner", "7"
     monkeypatch.setattr(memory_store, "_require_scope", lambda *_: None)
     request = MemorySearchRequest(query="natural light", tenant_id=tenant, user_id=user, agent_id=agent)
-    original_turn = "2026-12-18T00:15:00+08:00"
     with storage.begin() as session:
         old_rows = [
             MemoryRecord(tenant_id=tenant, user_id=user, agent_id=agent, layer="agent", memory_type="short_term",
@@ -177,7 +173,6 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
     def write(recalled_id):
         memory_id, event = memory_store.write_agent_memory(
             tenant, user, int(agent), None, uuid4().hex, "Prefers natural light", "fixture-index",
-            source_turn_time=datetime.fromisoformat(original_turn),
         )
         assert event == "ADD"
         record_prompt_memory_hits(request, [
@@ -227,11 +222,6 @@ def _assert_concurrent_inserts_respect_cutoff(storage, monkeypatch, cutoff):
 
     assert eligible(lower, through) == {before_id, old_before}
     assert eligible(through, upper) == {after_id, old_after}
-    assert read_prompt_memory_hits(request, [before_id, after_id])[before_id]["source_turn_time"] == original_turn
-    records = memory_db.list_memory_records(tenant, user_id=user, memory_ids=[before_id, after_id])
-    assert {row["memory_id"]: row["source_turn_time"] for row in records} == {
-        before_id: original_turn, after_id: None,
-    }
     assert {row["memory_id"] for row in recall_db.aggregate_dreaming_stats(
         tenant, user, agent, since=lower, through=through,
     )} == {old_before}
@@ -256,8 +246,10 @@ def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch, enab
     legacy = "用户喜欢记录每周散步路线。" * 450
     legacy_id = seed(legacy)
     assert None not in ids and legacy_id
+    model_task_times = []
 
     def summarize(request):
+        model_task_times.append(request.task_created_at)
         if any(unit.content == legacy for unit in request.units):
             raise TimeoutError("Controlled timeout")
         return _summarize(request)
@@ -311,7 +303,9 @@ def test_scheduler_requeues_and_publishes_one_version(storage, monkeypatch, enab
     assert len(version_db.list_versions(tenant, "user", user)) == 2
     cutoff, deferred = audit_db.read_evidence_checkpoint(tenant, user, agent)
     assert cutoff is not None and deferred == {legacy_id}
-    assert audit_db.read_run_state(run_id) == ("completed", None)
+    status, draft, created_at = audit_db.read_run_state(run_id)
+    assert (status, draft) == ("completed", None)
+    assert created_at and model_task_times and set(model_task_times) == {created_at}
     assert manual.get_draft(tenant, user, "user") == manual_draft
     assert manual.get_draft(tenant, "other", "user") is None
     with pytest.raises(LongTermMemoryConflict):

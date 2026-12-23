@@ -69,7 +69,7 @@ def defer_map_batch(run_id, state):
 
 
 def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize, authorize,
-            oversized):
+            oversized, task_created_at):
     """Checkpoint a single operation, or activate the final reduced document atomically."""
     parent = long_term.get_active(tenant_id, "user", user_id)
     if (parent or {}).get("version_id") != state["parent_id"]:
@@ -94,7 +94,7 @@ def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize,
         evidence_ids = list(expected)
         units = [DreamingMemoryUnit(
             unit_id=f"short-term:{key}", content=by_id[key]["content"], evidence_ids=[str(key)],
-            is_new=True, source_turn_time=by_id[key].get("source_turn_time"),
+            is_new=True,
         ) for key in evidence_ids]
     else:
         inputs = jobs.read_draft_batches(run_id, stage - 1, position * 2, 1 if final else 2)
@@ -147,7 +147,7 @@ def advance(*, run_id, tenant_id, user_id, agent_id, state, deadline, summarize,
                 max_chars=config["long_term_max_chars"], max_attempts=config["summarization_max_attempts"],
                 length_tolerance_percent=config["long_term_length_tolerance_percent"],
                 prior_source=parent["source"] if parent_units else "none",
-                run_id=run_id, agent_id=agent_id, deadline=deadline,
+                run_id=run_id, agent_id=agent_id, deadline=deadline, task_created_at=task_created_at,
             )
             if (outcome.mechanical_truncation or outcome.omitted_evidence_ids
                     or (stage == 0 and len(units) == 1 and oversized(units[0].content)

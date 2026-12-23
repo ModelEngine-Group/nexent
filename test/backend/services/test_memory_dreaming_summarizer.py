@@ -145,12 +145,15 @@ def test_ac058_large_input_map_reduce_is_bounded_parallel_and_ordered(monkeypatc
     active = maximum = 0
     reduce_prompt = ""
     task_modes = []
+    task_times = []
+    created_at = "2026-12-18T00:15:00Z"
 
     class Model:
         def __call__(self, messages, *, timeout, _retry_empty_response):
             nonlocal active, maximum, reduce_prompt
             prompt = messages[1]["content"]
             task_modes.append(next(line for line in prompt.splitlines() if line.startswith("Task mode:")))
+            task_times.append(next(line for line in prompt.splitlines() if line.startswith("Task created at:")))
             with lock:
                 active += 1
                 maximum = max(maximum, active)
@@ -175,7 +178,7 @@ def test_ac058_large_input_map_reduce_is_bounded_parallel_and_ordered(monkeypatc
     units = [DreamingMemoryUnit(unit_id=str(i), content=text * 20, is_new=True)
              for i, text in enumerate(("alpha", "beta", "charlie"), 1)]
     try:
-        result = _summarizer(Model(), limit=100)(_request(units))
+        result = _summarizer(Model(), limit=100)(_request(units).model_copy(update={"task_created_at": created_at}))
     finally:
         import asyncio
 
@@ -185,6 +188,7 @@ def test_ac058_large_input_map_reduce_is_bounded_parallel_and_ordered(monkeypatc
     assert maximum <= 3
     assert task_modes.count("Task mode: map") == 3
     assert task_modes.count("Task mode: reduce") == 1
+    assert task_times == [f"Task created at: {created_at}"] * 4
     assert reduce_prompt.index("## Map Summary 1") < reduce_prompt.index("## Map Summary 2") < reduce_prompt.index("## Map Summary 3")
     assert reduce_prompt.index("- A") < reduce_prompt.index("- B") < reduce_prompt.index("C", reduce_prompt.index("- B"))
     assert result.markdown.endswith("- final")
@@ -227,13 +231,12 @@ def test_provider_error_uses_timeout_only_for_timeout_category(managed_model_lan
         _summarizer(model)(_request([]))
 
 
-def test_legacy_memory_is_split_without_losing_content_or_source_time():
+def test_legacy_memory_is_split_without_losing_content():
     unit = DreamingMemoryUnit(
         unit_id="legacy", content=("一条独立事实。 " * 400), is_new=True,
-        source_turn_time="2026-12-18T16:54:14+08:00",
     )
     chunks = TenantDreamingSummarizer._chunk_units(_request([unit]), 2000, split_oversized=True)
-    parts = [chunk.split("Source turn time: 2026-12-18T16:54:14+08:00\n\n")[1] for chunk in chunks]
+    parts = [chunk.split("\n\n", 1)[1] for chunk in chunks]
 
     assert len(parts) > 1
     assert all(len(part) <= 1000 for part in parts)

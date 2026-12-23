@@ -3,7 +3,6 @@
 """Order Memory inserts and Dreaming cutoffs within a user scope."""
 
 import json
-from datetime import datetime, timezone
 
 from sqlalchemy import func, text
 
@@ -21,13 +20,3 @@ def lock_memory_timeline(session, tenant_id: str, user_id: str, *, shared: bool 
 def memory_database_time():
     """Use the database wall clock after the lock, in the schema's naive UTC format."""
     return func.timezone("UTC", func.clock_timestamp())
-
-
-def format_source_turn_time(turn_time: datetime | None, local_time: datetime | None) -> str | None:
-    """Recover the original offset because PostgreSQL only retains the instant in timestamptz."""
-    if turn_time is None:
-        return None
-    if local_time is None:
-        return turn_time.isoformat()
-    utc_time = turn_time.astimezone(timezone.utc).replace(tzinfo=None)
-    return local_time.replace(tzinfo=timezone(local_time - utc_time)).isoformat()

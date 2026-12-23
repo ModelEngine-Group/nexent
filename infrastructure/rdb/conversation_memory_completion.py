@@ -2,7 +2,7 @@
 """Projection-owned queue for prepared conversation Memory completion."""
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import timedelta, timezone
 from uuid import uuid4
 from typing import Any, Dict, List
 
@@ -137,7 +137,10 @@ def read_source(job: MemoryJob) -> MemorySource | None:
     conversation = ConversationRecord
     execution = AgentExecution
     with get_db_session() as session:
-        row = session.execute(select(receipt.tenant_id, receipt.created_by, message, execution.resource_versions).join(
+        row = session.execute(select(
+            receipt.tenant_id, receipt.created_by, message, execution.resource_versions,
+            execution.create_time.label("run_created_at"),
+        ).join(
             message, message.message_id == receipt.message_id,
         ).join(conversation, conversation.conversation_id == message.conversation_id).join(execution, (
             (execution.run_id == receipt.run_id) & (execution.conversation_id == conversation.conversation_id)
@@ -175,9 +178,12 @@ def read_source(job: MemoryJob) -> MemorySource | None:
         query = omitted_query if omitted_query is not None else session.scalar(prompt.limit(1))
         if query is None:
             return None
+        turn_time = context.get("memory_turn_time")
+        if turn_time is None and row.run_created_at is not None:
+            turn_time = row.run_created_at.replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
         return MemorySource(
             row.tenant_id, row.created_by, assistant.conversation_id, assistant.message_id,
-            assistant.message_content or "", query, row.resource_versions["agent_version_no"], context.get("memory_turn_time"),
+            assistant.message_content or "", query, row.resource_versions["agent_version_no"], turn_time,
         )
 
 

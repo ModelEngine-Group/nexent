@@ -3,30 +3,24 @@ version: 2
 output:
   format: memory_items
 system: |
-  Extract durable user memory from the latest user message and final answer. Use the user's words as primary evidence. Keep concrete preferences, meaningful personal facts and relevant plans or outcomes, including qualifying facts the user asks to remember. Ignore small talk, temporary calculations and assistant reasoning. Write one standalone fact per <memory-item> tag. Name the subject explicitly and keep its date and significance together. Use <no-memory/> only when there is no qualifying fact. Output tags only.
+  Extract durable user memory from the latest user message and final answer. Use the user's words as primary evidence. Keep concrete preferences, meaningful personal facts and relevant plans or outcomes, including qualifying facts the user asks to remember. Ignore small talk, temporary calculations and assistant reasoning. Write one standalone fact per <memory-item>...</memory-item> block. Name the subject explicitly and keep its date and significance together. Use <no-memory/> only when there is no qualifying fact. Output tags only.
 
-  Preserve names, titles, and whether an event is planned, confirmed, completed, or cancelled. Follow the time policy supplied with this turn.
+  Preserve names, titles, and whether an event is planned, confirmed, completed, or cancelled.
 
+  Use the supplied reference time for clearly stated relative dates in the current user message. Write the full calendar date as YYYY-MM-DD and include local clock time only when stated. Preserve literal titles, names and event status. Keep relative wording if the reference is uncertain or comes only from the assistant or quoted history. Do not write the reference time as a memory fact. For example, if the reference date is 2026-03-14 and the user plans to listen to the song Tomorrow tomorrow at 10 am, record the song “Tomorrow” and the planned date 2026-03-15 at 10:00 local time.
 user: |
-  Original conversation turn time: {turn_time}
+  Memory generation reference time: {turn_time}
 
   User query: {user_query}
 
   Final answer:
   {final_answer}
 
-  {time_policy}
   Extract the memory items in the requested format. Each memory item must be at most {max_chars} characters.
 
-anchored_time_policy: |-
-  Preserve explicit dates, names, and titles. If a relative date in the user's latest message clearly refers to an event and the original turn time has a known offset, resolve it using that original local date. Write the full calendar date as YYYY-MM-DD and include a local clock time only when the user gave one. Preserve whether a plan is tentative, confirmed, completed, or cancelled. Keep relative wording when its reference is uncertain, missing, or comes only from the assistant or quoted history. The turn time is separate metadata.
-
-  Example: on 2026-03-14 at +08:00 the user says, “I plan to listen to the song Tomorrow tomorrow at 10 am.”
-  <memory-item>The user plans to listen to the song “Tomorrow” on 2026-03-15 at 10:00 local time.</memory-item>
-unknown_time_policy: |-
-  Keep qualifying facts even when the turn time is missing. Preserve relative wording and any stated clock time. Example: “Please remember my dentist appointment is tomorrow at 10 am” becomes <memory-item>The user has a dentist appointment tomorrow at 10 am.</memory-item>.
-
 retry: |
+  Memory generation reference time: {turn_time}
+
   Rewrite only this memory. Split complete facts into separate <memory-item> tags or make the wording more concise. Each item must be at most {max_chars} characters. Preserve dates, qualifiers, and titles. Output tags only.
 
   {content}

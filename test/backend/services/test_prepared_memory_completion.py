@@ -133,8 +133,7 @@ async def test_fa_facade_forwards_executed_version_to_backend(monkeypatch, versi
     deliver = AsyncMock()
     monkeypatch.setattr(completion, "get_memory_store_service", lambda: SimpleNamespace(store=store))
     monkeypatch.setattr(completion, "notify_memory_stored", deliver)
-    time = "2026-12-31T23:50:00+08:00" if version else None
-    service = completion.build_memory_service_for_fa_extraction(agent_version_no=version, source_turn_time=time)
+    service = completion.build_memory_service_for_fa_extraction(agent_version_no=version)
 
     result = await service.store_memory(
         content="memo", tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42",
@@ -143,7 +142,6 @@ async def test_fa_facade_forwards_executed_version_to_backend(monkeypatch, versi
     assert result.memory_id == "19"
     payload, actor = store.await_args.args
     assert (payload.agent_id, payload.agent_version_no, payload.content) == (7, version, "memo")
-    assert (payload.source_turn_time.isoformat() if payload.source_turn_time else None) == time
     assert actor == ServicePrincipal("user", "tenant")
     assert deliver.await_args.args[0].agent_version_no == version
 
@@ -232,25 +230,24 @@ async def test_fa_deduplication_uses_normalized_content(monkeypatch, first_conte
     store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=19, event="ADD"))
     monkeypatch.setattr(completion, "get_memory_store_service", lambda: SimpleNamespace(store=store))
     monkeypatch.setattr(completion, "notify_memory_stored", AsyncMock())
-    for content, time in ((first_content, "2026-12-17T20:00:00+08:00"),
-                          (later_content, "2026-12-18T20:00:00+08:00")):
-        service = completion.build_memory_service_for_fa_extraction(
-            agent_version_no=1, source_turn_time=time,
-        )
+    service = completion.build_memory_service_for_fa_extraction(agent_version_no=1)
+    for content in (first_content, later_content):
         await service.store_memory(content=content, tenant_id="tenant", user_id="user",
                                    agent_id="7", conversation_id="42")
     first, later = [call.args[0] for call in store.await_args_list]
     assert (first.idempotency_key == later.idempotency_key) is same_fact
-    assert first.source_turn_time != later.source_turn_time
 
 
 @pytest.mark.asyncio
 async def test_completion_saves_accepted_items_before_attempting_shortening(worker):
     oversized = "x" * 1051
     worker.extractor.select_items.return_value = ["accepted", oversized]
+    turn_time = "2026-12-18T00:15:00+08:00"
+    worker.read.return_value = replace(SOURCE, turn_time=turn_time)
 
-    async def shorten(items, *, deadline):
+    async def shorten(items, *, deadline, turn_time):
         assert items == [oversized]
+        assert turn_time == "2026-12-18T00:15:00+08:00"
         assert 0 < deadline - asyncio.get_running_loop().time() < 240
         worker.extractor.store_item.assert_awaited_once_with("accepted")
         worker.checkpoint.assert_called_once_with(JOB, ["accepted", oversized])
@@ -275,5 +272,9 @@ async def test_shortening_uses_one_deadline_and_drops_unfinished_items():
     extractor = FaMemoryExtractor(
         tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42", model_client=model,
     )
-    assert await extractor.shorten_items(["x" * 1051, "y" * 1051], deadline=monotonic() + 0.02) == []
+    turn_time = "2026-12-18T00:15:00+08:00"
+    assert await extractor.shorten_items(
+        ["x" * 1051, "y" * 1051], deadline=monotonic() + 0.02, turn_time=turn_time,
+    ) == []
     model.chat.assert_awaited_once()
+    assert turn_time in model.chat.await_args.args[0][1]["content"]

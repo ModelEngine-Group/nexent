@@ -32,6 +32,7 @@ def leased(database, receipt_table, mocker):
         session.add(AgentExecution(
             run_id=RUN_ID, conversation_id=42, tenant_id="tenant", status="completed",
             resource_versions={"agent_id": 7, "agent_version_no": 1},
+            create_time=datetime(2026, 12, 18, 0, 15),
             created_by="actor", updated_by="actor", delete_flag="N",
         ))
         session.add(queue.MemoryCompletion(
@@ -62,7 +63,7 @@ def test_owned_completion_uses_original_input_only(leased, case):
     )
     source = queue.read_source(job)
     if case in {"chat", "automation"}:
-        assert source == queue.MemorySource("tenant", "actor", 42, 61, "finished", "hello", 1)
+        assert source == queue.MemorySource("tenant", "actor", 42, 61, "finished", "hello", 1, "2026-12-18T00:15:00+00:00")
     else:
         assert source is None
 

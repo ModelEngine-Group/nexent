@@ -76,6 +76,7 @@ def draft_storage(monkeypatch):
 
     def step(summarizer=summarize):
         result = drafts.advance(run_id=1, tenant_id="t", user_id="u", agent_id="7", state=state,
+                                task_created_at="2026-12-18T00:15:00Z",
                                 deadline=monotonic() + 30, summarize=summarizer,
                                 authorize=lambda sources: None, oversized=lambda _: False)
         # Subsequent execution starts from the persisted snapshot.

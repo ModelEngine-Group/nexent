@@ -151,7 +151,7 @@ async def test_runtime_retry_stages_original_user_and_returns_its_message_header
     assert staged.snapshot.input.query == (
         "hello\n\n[Current time: 2026-12-21 23:55:00]" if original_time else "hello"
     )
-    assert staged.snapshot.input.source_turn_time == original_time
+    assert staged.snapshot.input.source_turn_time is None
     assert stage.call_args.args[4] == 0
     assert stage.call_args.args[5]["metrics_started_ns"] == 12345
     assert stage.call_args.args[5].get("memory_turn_time") == (original_time.isoformat() if original_time else None)

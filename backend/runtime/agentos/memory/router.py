@@ -131,7 +131,6 @@ class AgentMemoryStoreService:
         index_name = model.get_index_name()
         memory_id, event = await control("memory-write-record", partial(
             write_agent_memory, agent_version_no=payload.agent_version_no,
-            source_turn_time=payload.source_turn_time,
         ), *scope, payload.content, index_name, store_deadline=deadline)
         indexed = False
         # Leave time to return the committed SQL receipt before the outer deadline.

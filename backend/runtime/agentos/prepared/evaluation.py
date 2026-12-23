@@ -179,7 +179,7 @@ def _materialize_agent(
     resource, actor, workspace_path, workspace_run_id, model_aliases, used_aliases, mcp,
     *, language, sandbox_enabled, root_alias=None, publish_skill_artifacts=False, public_reference=None,
     root_only_alias=None, allow_scoped_aidp=False, native_knowledge=False, memory_conversation_id=None,
-    workbench_version=None, allow_debug_planning=False, workbench_debug_run_id=None, source_turn_time=None,
+    workbench_version=None, allow_debug_planning=False, workbench_debug_run_id=None,
 ):
     if any((
         resource.mcp_server_refs, resource.knowledge_base_refs,
@@ -215,9 +215,7 @@ def _materialize_agent(
     except AgentValidationError as exc:
         raise HTTPException(status_code=409, detail={"code": "AGENTOS_SKILL_TOOL_REVISION_MISMATCH"}) from exc
     local_tools.update(materialize_automation_tool(resource, actor, public_reference))
-    memory_tools, pre_run_tool_events = materialize_memory(
-        resource, actor, memory_conversation_id, source_turn_time=source_turn_time,
-    )
+    memory_tools, pre_run_tool_events = materialize_memory(resource, actor, memory_conversation_id)
     local_tools.update(memory_tools)
     if plan_bindings:
         local_tools.update({tool.name: tool for tool in build_plan_tool_configs()})
@@ -277,7 +275,7 @@ def _materialize_agent(
                 child, actor, workspace_path, workspace_run_id, model_aliases, used_aliases, mcp,
                 language=language, sandbox_enabled=sandbox_enabled, publish_skill_artifacts=publish_skill_artifacts,
                 root_only_alias=root_only_alias, native_knowledge=native_knowledge,
-                memory_conversation_id=memory_conversation_id, source_turn_time=source_turn_time,
+                memory_conversation_id=memory_conversation_id,
             )
             for child in resource.subagents
         ],
@@ -448,7 +446,6 @@ def prepare_run_snapshot(
                 ) if isinstance(payload, PreparedAgentRun) else None,
                 memory_conversation_id=payload.conversation_id if isinstance(payload, PreparedAgentRun) else None,
                 workbench_version=workbench_version, allow_debug_planning=debug,
-                source_turn_time=payload.input.source_turn_time,
                 workbench_debug_run_id=payload.run_id if workbench_debug else None,
             )
             apply_agent_core_policy(agent_config, NEXENT_AGENT_CORE)

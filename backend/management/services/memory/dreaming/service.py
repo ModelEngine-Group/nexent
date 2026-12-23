@@ -249,6 +249,7 @@ class MemoryDreamingService:
                         run_id=run_id, tenant_id=tenant_id, user_id=user_id, agent_id=agent_id,
                         state=state, deadline=deadline, authorize=authorize,
                         summarize=self.summarizer or self._tenant_summarizer(tenant_id, user_id),
+                        task_created_at=current[2],
                         oversized=lambda content: is_oversized_evidence(content, estimate_tokens_text(content) + 24),
                     )
                 if memory_dreaming_db.has_other_draft(tenant_id, user_id, agent_id, run_id):
