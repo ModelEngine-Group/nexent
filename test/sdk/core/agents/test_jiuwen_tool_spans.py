@@ -238,6 +238,23 @@ def test_local_tool_bodies_are_redacted_and_excluded_from_remote_export(adapter,
     assert all(secret not in str(span.attributes) for secret in ('input-secret', 'output-secret'))
 
 
+def test_sandbox_write_redacts_actual_tool_event_and_trace(adapter, spans, mocker):
+    manager, exporter = spans
+    manager._config = SimpleNamespace(capture_local_traces=True)
+    call = mocker.patch.object(adapter.events, "tool_call", wraps=adapter.events.tool_call)
+    arguments = {
+        "command": "write_file", "args": ["outputs/report"], "content": "body-not-for-traces", "mode": "create",
+    }
+    with adapter._observe_tool("run_sandbox_command", arguments):
+        adapter._resource_result({"status": "success", "mutation": "committed"})
+    assert arguments["content"] == "body-not-for-traces"
+    assert call.call_args.args[1] == {"command": "write_file", "args": ["outputs/report"], "mode": "create"}
+    tools = [s for s in exporter.get_finished_spans() if s.attributes.get("openinference.span.kind") == "TOOL"]
+    assert len(tools) == 1
+    assert "body-not-for-traces" not in str(tools[0].attributes)
+    assert "body-not-for-traces" not in str(tools[0].events)
+
+
 @pytest.mark.parametrize("local", [False, True])
 @pytest.mark.parametrize("target, reason, expected", [
     ("missing", "目录不存在", FileNotFoundError),

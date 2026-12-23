@@ -290,26 +290,49 @@ function RunsTab() {
   }, [runs, fetchRuns]);
 
   // Shared create-run POST used by both eval modes (no_set / with_set).
+  // Error bodies come in several shapes — backend AppException JSON
+  // ({code, message}), FastAPI validation 422 ({detail: [{loc, msg}, ...]})
+  // and non-JSON gateway failures — and every one of them must degrade to a
+  // displayable string: rendering the raw 422 detail array as a message child
+  // used to crash the whole page (React #31).
   const submitEvaluation = async (payload: any) => {
-    const r = await fetch(API_ENDPOINTS.agentEvaluations.create, {
-      method: "POST",
-      headers: {
-        ...getAuthHeaders(),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    const d = await r.json();
-    if (r.ok) {
-      const createdRun = d.data || d;
-      setRuns((prev) =>
-        shouldShowCreatedEvaluationTask(filterAgentIds, payload.agent_id)
-          ? [createdRun, ...prev]
-          : prev
+    try {
+      const r = await fetch(API_ENDPOINTS.agentEvaluations.create, {
+        method: "POST",
+        headers: {
+          ...getAuthHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      const d = await r.json().catch(() => null);
+      if (r.ok && d) {
+        const createdRun = d.data || d;
+        setRuns((prev) =>
+          shouldShowCreatedEvaluationTask(filterAgentIds, payload.agent_id)
+            ? [createdRun, ...prev]
+            : prev
+        );
+        setDrawer(false);
+        return;
+      }
+      const arrayDetail = Array.isArray(d?.detail)
+        ? d.detail
+            .map(
+              (e: { loc?: Array<string | number>; msg?: string }) =>
+                `${e.loc?.join(".") || ""}: ${e.msg}`
+            )
+            .join("; ")
+        : null;
+      message.error(
+        d?.code
+          ? getI18nErrorMessage(d.code, t)
+          : typeof d?.detail === "string"
+            ? d.detail
+            : d?.message || arrayDetail || t("agentEvaluation.createFailed")
       );
-      setDrawer(false);
-    } else {
-      message.error(d?.detail || t("agentEvaluation.createFailed"));
+    } catch {
+      message.error(t("agentEvaluation.createFailed"));
     }
   };
 
@@ -794,8 +817,11 @@ function RunsTab() {
                       size="small"
                       min={1}
                       max={50}
+                      precision={0}
                       value={queryCount}
-                      onChange={(v) => setQueryCount(v || 10)}
+                      onChange={(v) =>
+                        setQueryCount(v == null ? 10 : Math.round(v))
+                      }
                       style={{ width: 80 }}
                     />
                     <Text className="text-xs" type="secondary">
@@ -889,6 +915,17 @@ function RunsTab() {
                     setErrors(errs);
                     return;
                   }
+                  let genCount: number | null = null;
+                  if (evalMode === "no_set") {
+                    // Belt-and-braces integer/range check before submit — the
+                    // input already restricts typing, but a stale state must
+                    // not reach the API as a non-integer (422).
+                    genCount = Math.round(Number(queryCount));
+                    if (!(genCount >= 1 && genCount <= 50)) {
+                      message.warning(t("errorCode.160205"));
+                      return;
+                    }
+                  }
                   setCreating(true);
                   try {
                     if (evalMode === "no_set") {
@@ -897,7 +934,7 @@ function RunsTab() {
                         agent_version_no: sAVer,
                         judge_model_id: sM,
                         evaluator_ids: sE,
-                        query_count: queryCount,
+                        query_count: genCount,
                       };
                       await submitEvaluation(b);
                     } else {

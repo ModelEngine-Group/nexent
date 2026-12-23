@@ -1,0 +1,99 @@
+schema_version: '1.0'
+change:
+  change_id: EVAL-SET-QUOTA-TENANT-ISOLATION-20261221
+  change_type: bugfix
+  bug_id: EVAL-SET-QUOTA-TENANT-ISOLATION-20261221
+  title: Exclude hidden virtual sets from the evaluation-set quota and gate set writes by tenant
+  description: Make the 50-set quota count only user-visible sets, enforce it on every
+    set-creation path (create, upload, generate-cases), and verify set ownership before
+    any case write or set deletion so one tenant can no longer write into or silently
+    "delete" another tenant's evaluation set.
+  observed_behavior: count_evaluation_sets counted every evaluation_set_t row for the
+    tenant, including the hidden sets materialized by no-set runs (verified on the local
+    stack — 50 sets in DB, 43 hidden, 7 visible; creating a normal set then failed
+    with 429 Evaluation set limit reached). Quota enforcement existed only on the POST
+    /evaluation-sets endpoint — the upload and generate-cases-async creation paths
+    bypassed it. add-case, case update, batch delete and the generate-cases target-set
+    resolution never verified set ownership, so another tenant's user could insert
+    rows into the owner's set (written with the caller's tenant_id) and corrupt the
+    owner's case_count; deleting a foreign set returned HTTP 200 while
+    hard_delete_evaluation_set matched zero rows and deleted nothing.
+  expected_behavior: The quota count applies the exact visibility criteria used by the
+    set list (shared predicate), so hidden no-set virtual sets never consume the quota;
+    the limit error (COMMON_RATE_LIMIT_EXCEEDED, 429) is raised inside the service layer
+    on all three creation paths; every case write and set deletion first verifies the
+    set exists for the caller's tenant and fails with COMMON_RESOURCE_NOT_FOUND (404)
+    otherwise, including generate-cases-async with a target_set_id (rejected before any
+    generation task is scheduled) and deletion of a nonexistent or foreign set (404
+    instead of a silent success). No-set virtual set materialization stays quota-exempt
+    by design.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: No traditional UT asserted the criteria used by count_evaluation_sets,
+      the quota behavior of the upload/generate paths, or cross-tenant write and delete
+      behaviour; the only quota test mocked the count at the API layer.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-EVAL-SET-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - The quota count applies the same hidden-set visibility criteria as the list
+      endpoint (rendered criteria equality plus the virtual-set marker and legacy
+      name prefixes).
+    - create-empty and create-from-cases raise COMMON_RATE_LIMIT_EXCEEDED once the
+      visible count reaches the limit, on both the create and upload paths, and
+      create nothing below the limit.
+    - add-case, case update, batch delete and set deletion fail with
+      COMMON_RESOURCE_NOT_FOUND when the set does not belong to the caller's tenant,
+      without inserting, fetching or hard-deleting anything; an owned set still
+      proceeds normally.
+    - The create endpoint maps the service-raised quota error to HTTP 429.
+    - generate-cases-async with a foreign target_set_id answers 404 and schedules no
+      generation work.
+    test_selectors:
+    - test/backend/database/test_evaluation_set_db.py::TestCountEvaluationSets::test_uses_visibility_criteria_shared_with_list
+    - test/backend/services/test_evaluation_set_service.py::TestEvaluationSetQuota::test_create_empty_rejected_at_limit
+    - test/backend/services/test_evaluation_set_service.py::TestEvaluationSetQuota::test_create_from_cases_rejected_at_limit
+    - test/backend/services/test_evaluation_set_service.py::TestEvaluationSetQuota::test_create_allowed_below_limit
+    - test/backend/services/test_evaluation_set_service.py::TestSetOwnershipGate::test_add_case_rejects_foreign_set
+    - test/backend/services/test_evaluation_set_service.py::TestSetOwnershipGate::test_update_case_rejects_foreign_set
+    - test/backend/services/test_evaluation_set_service.py::TestSetOwnershipGate::test_batch_delete_rejects_foreign_set
+    - test/backend/services/test_evaluation_set_service.py::TestSetOwnershipGate::test_delete_set_rejects_foreign_set
+    - test/backend/services/test_evaluation_set_service.py::TestSetOwnershipGate::test_owned_set_add_case_proceeds
+    - test/backend/app/test_evaluation_set_app.py::TestCreateValidation::test_429_when_limit_reached
+    - test/backend/app/test_evaluation_set_app.py::TestGenerateCasesAsync::test_target_set_not_owned_404
+    reason: The only existing quota test asserted the API-layer check that was removed;
+      no assertion covered the count criteria, the bypassing creation paths, or any
+      cross-tenant write/delete behaviour.
+  notes: >-
+    Found in the 2026-12-21 full audit of the agent-evaluation page (develop
+    e3b2ade58, reproduced on the local deployed stack; evidence machine-local
+    under D:\nexent-test-home\reports\2026-12-21-eval-audit). The sibling SPEC
+    checkout is absent, so no lightweight design.md was written; this record
+    carries the reproduction, fix scope and UT evidence. Implementation:
+    shared visibility predicate and quota-aware count in
+    backend/management/db/evaluation/sets.py (_visible_set_filters),
+    service-layer quota check plus ownership gate in
+    backend/management/services/evaluation/sets.py
+    (_check_evaluation_set_quota, _ensure_evaluation_set_owned), API-layer
+    deduplication and the generate-cases ownership gate in
+    backend/management/api/evaluation/evaluation_set.py
+    (_resolve_target_set). Delete-of-missing-set semantics changed from
+    silent 200 to 404, which is the intended fix for the false-success
+    defect; DELETE on an existing own set is unchanged. Per-file test
+    isolation note: running test_evaluation_set_db.py,
+    test_evaluation_set_service.py and test_evaluation_set_app.py in one
+    process fails from pre-existing stub pollution on pristine develop;
+    the project runner executes files separately and all affected files
+    pass individually (31+106+47 tests, plus 15+46+5+38 in neighbouring
+    evaluation files).

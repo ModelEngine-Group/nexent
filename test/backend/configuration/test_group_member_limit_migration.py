@@ -14,16 +14,34 @@ import pytest
 
 from contracts.system.settings_catalog import DEFAULT_CATALOG, ConfigurationValidationError
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
-from test.backend.configuration.test_migration import LATER_SEEDS, SEED_ROW, _migration
+from test.backend.configuration.test_migration import (
+    BATCH2_MIGRATION,
+    LATER_SEEDS,
+    SEED_ROW,
+    _migration,
+)
 
 MIGRATIONS = Path(__file__).resolve().parents[3] / "deploy/sql/migrations"
 MEMBER_LIMIT_MIGRATION = MIGRATIONS / LATER_SEEDS["MAX_GROUP_MEMBERS"]
+BATCH2_MIGRATION_PATH = MIGRATIONS / BATCH2_MIGRATION
 KEY = "MAX_GROUP_MEMBERS"
 RETIRED_KEY = "MAX_SUPER_ADMIN_COUNT"
 _RETIRED_KEY = (
     "UPDATE nexent.sys_configuration_t SET delete_flag = 'Y' "
     f"WHERE configuration_key = '{RETIRED_KEY}';"
 )
+_GROUP_TABLES_SQL = """
+CREATE TABLE nexent.tenant_group_info_t (
+    group_id INTEGER PRIMARY KEY,
+    tenant_id VARCHAR(100),
+    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N'
+);
+CREATE TABLE nexent.tenant_group_user_t (
+    group_id INTEGER,
+    user_id VARCHAR(100),
+    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N'
+);
+"""
 
 
 def _seeds(sql):
@@ -107,6 +125,7 @@ def test_member_limit_seed_on_postgresql():
             # deploy/sql/init.sql creates the schema before any version migration runs.
             apply(engine, "CREATE SCHEMA nexent;")
             apply(engine, _migration())
+            apply(engine, _GROUP_TABLES_SQL)
             # The bundle later retires the super-administrator key with an
             # UPDATE like this one; its section is not replayed because the
             # rest of it rewrites role permissions of other tables.
@@ -115,6 +134,7 @@ def test_member_limit_seed_on_postgresql():
                 load(engine)
 
             apply(engine, _migration_text())
+            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
             snapshot = load(engine)
             assert snapshot.get(KEY) == 1000
             assert snapshot.to_dict() == EXPECTED_DEFAULTS
@@ -149,5 +169,112 @@ def test_member_limit_seed_on_postgresql():
                 load(engine)
             apply(engine, _migration_text())
             assert load(engine).get(KEY) == 1000
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_POSTGRES_INTEGRATION") != "1",
+    reason="set RUN_POSTGRES_INTEGRATION=1 with local PostgreSQL env",
+)
+def test_batch_two_seed_on_postgresql():
+    """Seed all batch-two keys once without overwriting active saved values."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+
+    from infrastructure.system_configuration.repository import SystemConfigurationRepository
+    from test.backend.database.postgres_scratch import scratch_database
+
+    batch_keys = set(LATER_SEEDS) - {"MAX_GROUP_MEMBERS"}
+    key = "A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS"
+    assert len(batch_keys) == 19
+
+    def apply(engine, sql):
+        connection = engine.raw_connection()
+        try:
+            connection.cursor().execute(sql)
+        finally:
+            connection.close()
+
+    def load(engine):
+        with Session(engine) as session:
+            return SystemConfigurationRepository().load_snapshot(session)
+
+    def count(engine):
+        with engine.connect() as connection:
+            return connection.execute(
+                text(
+                    "SELECT count(*), count(DISTINCT configuration_key) "
+                    "FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
+                )
+            ).one()
+
+    with scratch_database("nexent_config_batch2_seed") as settings:
+        engine = create_engine(
+            "postgresql+psycopg2://",
+            connect_args=settings,
+            isolation_level="AUTOCOMMIT",
+        )
+        try:
+            apply(engine, "CREATE SCHEMA nexent;")
+            apply(engine, _migration())
+            apply(engine, _RETIRED_KEY)
+            apply(engine, _GROUP_TABLES_SQL)
+            apply(engine, _migration_text())
+
+            with pytest.raises(
+                ConfigurationValidationError, match="Missing required configuration keys"
+            ):
+                load(engine)
+
+            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            snapshot = load(engine)
+            assert snapshot.to_dict() == EXPECTED_DEFAULTS
+            assert count(engine) == (38, 38)
+
+            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            assert count(engine) == (38, 38)
+
+            with engine.connect() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE nexent.sys_configuration_t "
+                        "SET configuration_value = '1800'::jsonb "
+                        "WHERE configuration_key = :key AND delete_flag = 'N'"
+                    ),
+                    {"key": key},
+                )
+            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            assert load(engine).get(key) == 1800.0
+
+            with engine.connect() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE nexent.sys_configuration_t SET delete_flag = 'Y' "
+                        "WHERE configuration_key = :key AND delete_flag = 'N'"
+                    ),
+                    {"key": key},
+                )
+            with pytest.raises(
+                ConfigurationValidationError, match="Missing required configuration keys"
+            ):
+                load(engine)
+            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            with pytest.raises(
+                ConfigurationValidationError, match="Missing required configuration keys"
+            ):
+                load(engine)
+            assert count(engine) == (37, 37)
+            with engine.connect() as connection:
+                stored = connection.execute(
+                    text(
+                        "SELECT configuration_value, delete_flag "
+                        "FROM nexent.sys_configuration_t "
+                        "WHERE configuration_key = :key AND delete_flag = 'Y'"
+                    ),
+                    {"key": key},
+                ).one()
+            assert float(stored[0]) == 1800.0
+            assert stored[1] == "Y"
         finally:
             engine.dispose()

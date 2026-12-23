@@ -8,8 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.dialects import postgresql
 
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.conversation.messages import (
     decode_agent_conversation_cursor,
     decode_agent_group_cursor,
@@ -342,3 +344,57 @@ def test_cursor_rejects_naive_timestamp(kind):
             decode_agent_group_cursor(cursor, "")
         else:
             decode_agent_conversation_cursor(cursor, "agent:7", "")
+
+
+@pytest.mark.parametrize("draft_display", [None, "", "   "])
+def test_group_name_recovers_deleted_display_name_from_snapshot(draft_display):
+    engine = create_engine("sqlite://")
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("ATTACH DATABASE ':memory:' AS nexent"))
+            connection.execute(text(
+                "CREATE TABLE nexent.ag_tenant_agent_t "
+                "(agent_id INTEGER, version_no INTEGER, tenant_id TEXT, "
+                "display_name TEXT, name TEXT)"
+            ))
+            connection.execute(text(
+                "INSERT INTO nexent.ag_tenant_agent_t VALUES "
+                "(7, 0, 'tenant', :display, 'owned-browser-plan'), "
+                "(7, 1, 'tenant', '\u53d1\u5e03\u534f\u8c03\u52a9\u624b', 'owned-browser-plan'), "
+                "(7, 2, 'foreign', 'Foreign Agent', 'foreign')"
+            ), {"display": draft_display})
+            assert connection.scalar(select(db._agent_group_name(7, "tenant"))) == "\u53d1\u5e03\u534f\u8c03\u52a9\u624b"
+            assert connection.scalar(select(db._agent_group_name(99, "tenant"))) is None
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([(0, "tenant", "Draft"), (1, "tenant", "Snapshot")], "Draft"),
+        ([(0, "tenant", None), (1, "tenant", "Older"), (2, "tenant", "Latest"),
+          (3, "tenant", " ")], "Latest"),
+        ([(0, "tenant", None), (1, "foreign", "Foreign")], "internal"),
+        ([(0, "tenant", ""), (1, "tenant", None)], "internal"),
+        ([(0, "tenant", "Local"), (0, ASSET_OWNER_TENANT_ID, "Shared")], "Local"),
+    ],
+)
+def test_group_name_preserves_display_priority_and_tenant_isolation(rows, expected):
+    engine = create_engine("sqlite://")
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("ATTACH DATABASE ':memory:' AS nexent"))
+            connection.execute(text(
+                "CREATE TABLE nexent.ag_tenant_agent_t "
+                "(agent_id INTEGER, version_no INTEGER, tenant_id TEXT, "
+                "display_name TEXT, name TEXT)"
+            ))
+            for version, tenant, display in rows:
+                connection.execute(text(
+                    "INSERT INTO nexent.ag_tenant_agent_t VALUES "
+                    "(7, :version, :tenant, :display, 'internal')"
+                ), {"version": version, "tenant": tenant, "display": display})
+            assert connection.scalar(select(db._agent_group_name(7, "tenant"))) == expected
+    finally:
+        engine.dispose()

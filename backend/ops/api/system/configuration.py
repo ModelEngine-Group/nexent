@@ -3,12 +3,15 @@
 
 import logging
 from http import HTTPStatus
+from typing import Annotated
 
 from contracts.system.configuration import (
+    SandboxAllowlistChange,
+    SandboxAllowlistUpdate,
     SystemConfigurationChangesRequest,
     SystemConfigurationRecommendationRequest,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from contracts.access.denylist import GlobalDenylistUpdate
 from permission.resources.denylist import DenylistConflict, read_denylist, update_denylist
@@ -22,8 +25,12 @@ from ops.services.system.authorization import (
     authorize_operations,
 )
 from ops.services.system.configuration import (
+    SandboxAllowlistConflict,
+    SandboxAllowlistInvalid,
     list_system_configurations,
+    read_sandbox_allowlist,
     run_system_configuration_io,
+    save_sandbox_allowlist,
     save_system_configurations,
 )
 from permission.authorization.models import CurrentUser
@@ -93,6 +100,56 @@ async def get_configurations(
             "Configuration database is unavailable",
         )
     return {"items": items, "total": len(items)}
+
+
+def _read_authorized_allowlist(user, **paging):
+    authorize_operations(user)
+    return read_sandbox_allowlist(**paging)
+
+
+def _save_authorized_allowlist(user, payload):
+    actor = authorize_configuration_write(user)
+    return save_sandbox_allowlist(payload, actor=actor)
+
+
+@router.get("/sandbox_network_allowlist")
+async def get_sandbox_allowlist(
+    request: Request, user: Annotated[CurrentUser, Depends(authenticate)],
+    page: Annotated[int | None, Query(ge=1, le=1000)] = None,
+    page_size: Annotated[int | None, Query(ge=1, le=100)] = None,
+):
+    # Unpaged callers retain the original full-policy response.
+    paging = {} if page is None and page_size is None else {"page": page or 1, "page_size": page_size or 10}
+    try:
+        return await run_system_configuration_io(
+            request.app.state.thread_manager, _read_authorized_allowlist, user, **paging,
+        )
+    except HTTPException as error:
+        return _authorization_error(error)
+    except Exception:  # noqa: BLE001 - return a safe dependency error
+        logger.error("Sandbox allowlist query failed")
+        return _error(HTTPStatus.SERVICE_UNAVAILABLE, "ALLOWLIST_UNAVAILABLE", "Sandbox allowlist is unavailable")
+
+
+@router.put("/sandbox_network_allowlist")
+async def put_sandbox_allowlist(
+    payload: SandboxAllowlistUpdate | SandboxAllowlistChange,
+    request: Request, user: Annotated[CurrentUser, Depends(authenticate)],
+):
+    try:
+        return await run_system_configuration_io(
+            request.app.state.thread_manager, _save_authorized_allowlist, user, payload,
+        )
+    except HTTPException as error:
+        return _authorization_error(error)
+    except SandboxAllowlistInvalid as error:
+        return _error(HTTPStatus.UNPROCESSABLE_ENTITY, str(error), "Invalid sandbox allowlist change")
+    except SandboxAllowlistConflict:
+        return _error(HTTPStatus.CONFLICT, "ALLOWLIST_VERSION_CONFLICT",
+                      "The sandbox allowlist changed. Reload before saving.")
+    except Exception:  # noqa: BLE001 - return a safe dependency error
+        logger.error("Sandbox allowlist save failed")
+        return _error(HTTPStatus.SERVICE_UNAVAILABLE, "ALLOWLIST_UNAVAILABLE", "Sandbox allowlist is unavailable")
 
 
 @router.patch("")

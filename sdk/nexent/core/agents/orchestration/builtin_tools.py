@@ -8,6 +8,15 @@ from nexent.core.agents.prompt import get_builtin_tool_descriptions
 from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 from nexent.core.tools.parallel_executor import ParallelExecutorTool
 
+SANDBOX_COMMAND_TOOL = "run_sandbox_command"
+
+
+def build_sandbox_command_tool_config() -> ToolConfig:
+    """Only the fixed registration crosses the snapshot boundary."""
+    return ToolConfig(
+        name=SANDBOX_COMMAND_TOOL, class_name="RunSandboxCommandTool", source="builtin", usage="builtin",
+    )
+
 
 def build_parallel_executor_tool_config(default_timeout_seconds: int | float) -> ToolConfig:
     return ToolConfig(

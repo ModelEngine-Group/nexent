@@ -64,6 +64,7 @@ spec:
       enableServiceLinks: false
 {{- if eq (default "docker" $global.sandboxProvider) "kubernetes" }}
       serviceAccountName: nexent-runtime-sandbox
+      automountServiceAccountToken: false
 {{- end }}
 {{- if $kubernetesSandbox }}
       initContainers:
@@ -151,6 +152,12 @@ spec:
                   fieldPath: status.podIP
             - name: NEXENT_RUNTIME_CONTAINER_NAME
               value: "nexent-runtime"
+{{- if $global.sandboxShellGrants }}
+            - name: NEXENT_SANDBOX_SHELL_POLICY
+              value: "restricted"
+            - name: NEXENT_SANDBOX_SHELL_GRANTS
+              value: {{ $global.sandboxShellGrants | mustToJson | quote }}
+{{- end }}
             - name: NEXENT_SANDBOX_WORKSPACE_CLAIM
               value: {{ default "nexent-workspace" $workspaceStorage.existingClaim | quote }}
             - name: NEXENT_SANDBOX_WORKSPACE_MOUNT
@@ -188,6 +195,11 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 5
           volumeMounts:
+{{- if eq (default "docker" $global.sandboxProvider) "kubernetes" }}
+            - name: sandbox-controller-identity
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+{{- end }}
             - name: nexent-sql-files
               mountPath: /opt/nexent/sql
               readOnly: true
@@ -214,6 +226,26 @@ spec:
               memory: {{ .Values.resources.backend.limits.memory }}
               cpu: {{ .Values.resources.backend.limits.cpu }}
       volumes:
+{{- if eq (default "docker" $global.sandboxProvider) "kubernetes" }}
+        - name: sandbox-controller-identity
+          projected:
+            # 0400 keeps the controller token private to the root Runtime identity.
+            defaultMode: 256
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+{{- end }}
 {{ include "nexent.sqlManifestVolume" $global | indent 8 }}
         - name: nexent-workspace
           persistentVolumeClaim:

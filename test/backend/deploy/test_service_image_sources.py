@@ -177,13 +177,16 @@ def test_main_image_refreshes_apt_indexes_once_per_package_group():
     common_base = dockerfile.split("FROM base AS backend-common\n", 1)[1].split("\nFROM ", 1)[0]
     management_base = dockerfile.split("FROM backend-common AS management-base\n", 1)[1].split("\nFROM ", 1)[0]
 
-    assert dockerfile.count("apt-get update") == dockerfile.count("apt-get install") == 2
+    runtime = dockerfile.split("FROM backend-common AS runtime\n", 1)[1].split("\nFROM ", 1)[0]
+    assert dockerfile.count("apt-get update") == dockerfile.count("apt-get install") == 3
+    assert "squid" not in base + common_base + management_base
     assert 'Acquire::Retries "5";' in base
     assert "FROM management-base AS management\n" in dockerfile
     assert "FROM backend-common AS runtime\n" in dockerfile
     assert "COPY " not in common_base + management_base
     package_groups = (
-        (base, {"curl", "tzdata", "postgresql-client"}),
+        (base, {"curl", "tzdata", "postgresql-client", "sysstat"}),
+        (runtime, {"squid", "util-linux"}),
         (management_base, {"fontconfig", "fonts-noto-cjk", "libreoffice-writer"}),
     )
     for stage, packages in package_groups:

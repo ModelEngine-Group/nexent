@@ -224,6 +224,20 @@ def test_trial_skips_judges_when_agent_has_no_final_answer(mocker):
     judge.assert_not_called()
 
 
+def test_trial_scoring_passes_configured_code_timeout(mocker):
+    """The trial must honour the deployment timeout, not the SDK default."""
+    mocker.patch.object(scoring, "read_published_trial_evaluators", return_value={5: {"name": "judge"}})
+    mocker.patch.object(
+        scoring, "compose_auxiliary_prompt", return_value=SimpleNamespace(system="sys")
+    )
+    capture = mocker.patch.object(scoring, "_score_with_evaluators", return_value=({}, {}))
+    # Non-default value: the assertion would miss a fallback to 60.0.
+    mocker.patch.object(scoring, "EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS", 33.0)
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, query="question", judge_model_id=9)
+    scoring._score_trial(trial, EvaluationAgentResult(answer="answer", events=[]), [5], ACTOR)
+    assert capture.call_args.kwargs["code_timeout_seconds"] == 33.0
+
+
 def test_trial_judge_uses_runtime_model_and_actor(mocker):
     model = mocker.patch.object(scoring, "ModelService").return_value
     model.invoke = AsyncMock(return_value=SimpleNamespace(

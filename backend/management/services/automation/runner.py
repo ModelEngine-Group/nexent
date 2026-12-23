@@ -15,7 +15,6 @@ from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.agent.automation import AutomationRunStatus, ProjectedRun
 from agentos.ingress.automation import AutomationPreparedSource
-from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError,
@@ -27,6 +26,7 @@ from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailable
 from tools.automation.execution import finish_legacy_run, finish_prepared_projection, finish_prepared_run_state
 from tools.automation.schedule import advance_scheduled_task
 from infrastructure.rdb.automation_agent_identity import bound_agent_deleted as _bound_agent_deleted
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation
@@ -48,6 +48,12 @@ logger = logging.getLogger("agent_automation.runner")
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _default_timeout_seconds() -> float:
+    return float(
+        get_config_snapshot().get("AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS")
+    )
 
 
 def _parse_dt(value: Any) -> datetime:
@@ -80,7 +86,7 @@ class AgentAutomationRunner:
         run, task, admitted = await self._begin_task(task, trigger_type, scheduled_fire_at, lease_owner)
         if not admitted:
             return run
-        timeout_seconds = float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS)
+        timeout_seconds = float(task.get("timeout_seconds") or _default_timeout_seconds())
         self._local_runs.add(run["run_id"])
         try:
             return await asyncio.wait_for(
@@ -329,7 +335,7 @@ class AgentAutomationRunner:
     ) -> tuple[dict, PreparedAgentRun | None, float]:
         if run["status"] != AutomationRunStatus.RUNNING.value:
             return run, None, 0.0
-        timeout = max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
+        timeout = max(1.0, float(task.get("timeout_seconds") or _default_timeout_seconds()))
         deadline = asyncio.get_running_loop().time() + timeout
         try:
             options = {"source": source} if source is not None else {}
@@ -377,7 +383,7 @@ class AgentAutomationRunner:
         if task is None:
             raise AutomationNotFoundError("Automation task not found.")
         if request.outcome == "timeout":
-            timeout = max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
+            timeout = max(1.0, float(task.get("timeout_seconds") or _default_timeout_seconds()))
             return self._timeout_run(run, task, timeout)
         if request.outcome == "skipped":
             return self._skip_active_run(run, task)
@@ -501,7 +507,7 @@ class AgentAutomationRunner:
         reference = AgentRunReference(run_id=run["runtime_run_id"], conversation_id=run["conversation_id"])
         lookup = AgentRunLookup(**reference.model_dump())
         client = _agentos_client()
-        timeout = float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS)
+        timeout = float(task.get("timeout_seconds") or _default_timeout_seconds())
         expired = (_utcnow() - _parse_dt(run["started_at"])).total_seconds() >= timeout
         stopped = run["status"] in {AutomationRunStatus.CANCELED.value, AutomationRunStatus.TIMEOUT.value}
         try:

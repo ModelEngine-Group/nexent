@@ -35,7 +35,7 @@ def build_run_info(*, language="zh", **prepared_values) -> AgentRunInfo:
     return AgentRunInfo(**prepared_values)
 
 
-def materialize_run(*, agent_config, workspace_path, workspace_root, sandbox_config, **values) -> AgentRunInfo:
+def materialize_run(*, agent_config, workspace_path, workspace_root, sandbox_config, command_access=None, **values) -> AgentRunInfo:
     """Attach the sandbox workspace and output storage to the SDK run."""
     if isinstance(sandbox_config, SandboxConfig) and (
         sandbox_config.task_verifier is not None or sandbox_config.task_state is not None
@@ -75,7 +75,7 @@ def materialize_run(*, agent_config, workspace_path, workspace_root, sandbox_con
     )
     if not isinstance(sandbox_config, SandboxConfig):
         return info
-    if (sandbox_config.scope != SandboxScope.SYSTEM
+    if ((sandbox_config.scope != SandboxScope.SYSTEM and command_access is None)
             or sandbox_config.level not in (SandboxLevel.DOCKER, SandboxLevel.KUBERNETES)
             or sandbox_config.workspace_mode != "bind"
             or sandbox_config.container_workspace_root != "/mnt/nexent/workdir"):
@@ -83,7 +83,8 @@ def materialize_run(*, agent_config, workspace_path, workspace_root, sandbox_con
     workspace = _task_workspace(info)
     if workspace is None:
         raise PermissionError("Missing verified shared task workspace")
-    if (sandbox_config.level == SandboxLevel.DOCKER and os.name == "posix"
+    if (sandbox_config.level == SandboxLevel.DOCKER and sandbox_config.scope == SandboxScope.SYSTEM
+            and os.name == "posix"
             and Path(workspace_root).resolve() == Path(environment.AGENT_WORKSPACE_ROOT)):
         from runtime.sandbox.journal import DockerTaskReferences, SandboxRunJournal
 
@@ -112,9 +113,14 @@ def materialize_run(*, agent_config, workspace_path, workspace_root, sandbox_con
                     workspace.tenant_id, workspace.user_id, workspace.run_id)
                 or not info.workspace_path or Path(info.workspace_path) != workspace.mapping.host_root):
             raise PermissionError("Shared task ownership changed")
+        if command_access is not None and (
+            info._sandbox_commands is not command_access or not command_access.active(info)
+        ):
+            raise PermissionError("Published command access changed")
         workspace.validate_mapping(sandbox_config)
         return workspace.mapping
 
+    info._sandbox_commands = command_access
     sandbox_config.task_verifier = verify_task
     return info
 

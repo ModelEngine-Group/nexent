@@ -1,0 +1,42 @@
+schema_version: '1.0'
+stage: D2
+module: RUNTIME-SANDBOX
+case:
+  case_id: NSC-ALLOWLIST-D2-001
+  feature_id: NSC-NETWORK
+  business_rule_ids: [NSC-NETWORK-R5]
+  title: Sandbox allowlist API authorizes versioned changes and reports pending application
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Use the actual Ops router with controlled persistence to verify the global allowlist HTTP contract.
+  preconditions: [The in-process Ops application has an isolated configuration persistence substitute.]
+  test_data:
+    actors: [SU with read and write grants, ordinary user]
+    network_modes: [restricted]
+  steps:
+    - order: 1
+      action: Read pages and submit row operations and legacy replacements with a non-administrator and with the authorized administrator.
+      expected: Non-administrator access is rejected without configuration I/O. Authorized requests forward the requested page, index and version. Invalid page bounds fail validation.
+    - order: 2
+      action: Submit a canonicalizable rule, a duplicate and an obsolete expected version.
+      expected: A valid rule is saved with the updated desired version. Duplicate input is rejected and obsolete version returns conflict.
+  expected_results:
+    - Saved configuration reports pending application.
+    - Invalid or stale requests leave the previous configuration untouched.
+  forbidden_side_effects:
+    - A denied request must neither read nor update the authoritative setting.
+    - A saved response must never claim that the rule is already active in Runtime.
+  contract:
+    protocol: HTTP JSON through the actual Ops router
+    method: GET and PUT
+    endpoint: /system_configurations/sandbox_network_allowlist
+    request_expectations: [SU and operations grants, expected version, typed address and port pairs]
+    response_expectations: [200 read or saved, 403 denied, 409 conflict, 422 invalid input]
+  acceptance:
+    - id: AC-01
+      description: Only an authorized administrator can read or save, and saving never certifies Runtime application.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1, 2]

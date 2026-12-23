@@ -2,6 +2,8 @@
 
 """Bind the shared scoring engine to Management's evaluation workers."""
 
+from contracts.constants.environment import EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS
+
 from nexent.core.agents.evaluation import scoring
 from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from management.thread_management import config_thread_manager
@@ -20,5 +22,6 @@ def _submit_judge(fn, *args, **kwargs):
 
 def _score_with_evaluators(*args, **kwargs):
     return scoring._score_with_evaluators(
-        *args, submit_judge=_submit_judge, call_judge=_call_one_llm_evaluator, **kwargs,
+        *args, submit_judge=_submit_judge, call_judge=_call_one_llm_evaluator,
+        code_timeout_seconds=EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS, **kwargs,
     )

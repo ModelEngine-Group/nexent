@@ -154,6 +154,8 @@ services:
     image: ${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:latest}
     container_name: nexent-runtime
     restart: always
+    sysctls:
+      net.ipv4.ip_forward: "0"
     ports:
       - "5014:5014" # Runtime service port
     volumes:

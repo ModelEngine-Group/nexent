@@ -2,6 +2,7 @@
 
 "use client";
 
+import { attachSandboxExecution } from "@/lib/sandboxExecution";
 import {
   collectTrace,
   type RetrievalTrace,
@@ -1002,6 +1003,7 @@ export function buildToolCallPart(chunk: SseChunk): any {
     argsText,
     unit_index: chunk.unit_index,
     tool_call_id: chunk.tool_call_id,
+    invocation_id: chunk.invocation_id,
     provider_call_id: chunk.provider_call_id,
   };
 }
@@ -3359,6 +3361,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           }
           // Attach execution logs to their originating tool call. Ignore
           // uncorrelated logs so internal data is never rendered as chat text.
+          if (chunk.type === "sandbox_execution") {
+            if (attachSandboxExecution(contentParts, chunk)) {
+              yield buildStreamResult(contentParts);
+            }
+            continue;
+          }
           if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);
@@ -3872,6 +3880,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           } else if (chunk.type === "aidp_trace_graph") {
             appendTrace(chunk);
             yield buildStreamResult(contentParts);
+          } else if (chunk.type === "sandbox_execution") {
+            if (attachSandboxExecution(contentParts, chunk)) {
+              yield buildStreamResult(contentParts);
+            }
           } else if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);

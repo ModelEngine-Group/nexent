@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "revision": "generated-782-rows",
   "routes": [
     {
       "method": "GET",
@@ -6192,6 +6191,28 @@
     },
     {
       "method": "GET",
+      "path": "/api/system_configurations/sandbox_network_allowlist",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/system/configuration.py",
+      "route_id": "sandbox-network-allowlist-ops-get",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/system_configurations/sandbox_network_allowlist",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/system/configuration.py",
+      "route_id": "sandbox-network-allowlist-ops-put",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/tag-libraries",
       "transport": "http",
       "target": "management",
@@ -8682,5 +8703,6 @@
         "session"
       ]
     }
-  ]
+  ],
+  "revision": "generated-784-rows"
 }

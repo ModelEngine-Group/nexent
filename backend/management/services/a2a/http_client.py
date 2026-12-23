@@ -7,13 +7,10 @@ import logging
 from typing import Any, AsyncIterator, Dict, Optional
 import aiohttp
 
-from contracts.constants.environment import A2A_AGENT_INVOCATION_TIMEOUT_SECONDS
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 logger = logging.getLogger(__name__)
 
-# Default timeout for A2A requests, driven by A2A_AGENT_INVOCATION_TIMEOUT_SECONDS
-# (defaults to 15 minutes)
-DEFAULT_TIMEOUT = A2A_AGENT_INVOCATION_TIMEOUT_SECONDS
 # Shorter timeout for lightweight requests like agent-card (10 seconds)
 AGENT_CARD_TIMEOUT = 10.0
 # Retry settings
@@ -39,10 +36,14 @@ class A2AHttpClient:
 
     def __init__(
         self,
-        timeout: float = DEFAULT_TIMEOUT,
+        timeout: float | None = None,
         max_retries: int = DEFAULT_MAX_RETRIES,
         ssl_verify: bool = True,
     ):
+        if timeout is None:
+            timeout = float(
+                get_config_snapshot().get("A2A_AGENT_INVOCATION_TIMEOUT_SECONDS")
+            )
         self.timeout = aiohttp.ClientTimeout(total=timeout)
         self.max_retries = max_retries
         self.ssl_verify = ssl_verify
