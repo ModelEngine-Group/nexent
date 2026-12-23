@@ -31,6 +31,7 @@ import { conversationService } from "@/services/conversationService";
 import { type SkillFormData, type SkillFileContent } from "@/types/skill";
 import type { GrantDraft } from "@/types/resourceGrant";
 import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
 import {
   grantQueryKeys,
   toGrantPayload,
@@ -474,7 +475,14 @@ export default function SkillBuildModal({
                 skillTabs.map((tab) => tab.path)
               )
             : undefined,
-          grant: grant && toGrantPayload(grant),
+          grant:
+            grant &&
+            (!editingSkill ||
+              queryClient.getQueryData<GrantDraft>(
+                grantQueryKeys.resource("skill", String(editingSkill.skill_id))
+              )?.can_manage_grants === true)
+              ? toGrantPayload(grant)
+              : undefined,
         } as SkillData,
         allSkills,
         onSuccess,
@@ -918,7 +926,19 @@ export default function SkillBuildModal({
       repositoryEditor={repositoryLayout}
       showRepositoryGroups={showGroupStep}
       repositoryGroupSettings={
-        showGroupStep ? <div className="rounded-lg bg-background p-4">{grantField}</div> : undefined
+        showGroupStep && editingSkill ? (
+          <div className="rounded-lg bg-background p-4">
+            <ResourceGrantTable
+              key={editingSkill.skill_id}
+              resourceType="skill"
+              tenantId={user?.tenantId ?? null}
+              resourceId={String(editingSkill.skill_id)}
+              value={grant ?? null}
+              onChange={(draft) => setGrant(draft ?? undefined)}
+              disabled={isSubmitting}
+            />
+          </div>
+        ) : undefined
       }
       isStreaming={isStreaming}
       onNameChange={handleNameChange}

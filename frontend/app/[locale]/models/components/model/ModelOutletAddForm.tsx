@@ -3,7 +3,7 @@
 "use client";
 
 import { profileOutputLimit } from "@/lib/modelProfileLimits";
-import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import { ModelGrantSettings } from "@/components/model/ModelGrantSettings";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { grantQueryKeys, toGrantPayload } from "@/services/resourceGrantService";
 import type { GrantDraft } from "@/types/resourceGrant";
@@ -1401,19 +1401,19 @@ export function ModelOutletAddForm({
             }
           />
         </div>
+        {!configuration && !reviewOnly && (
+          <div className="border-t px-6 py-3">
+            <ModelGrantSettings
+              key={editing?.model_id ?? "new"}
+              resourceId={editing ? String(editing.model_id) : undefined}
+              tenantId={user?.tenantId}
+              value={grant}
+              onChange={setGrant}
+              disabled={save.isPending || switchingProfile}
+            />
+          </div>
+        )}
       </ModelOutletForm>
-      {!configuration && !reviewOnly && (
-        <div className="border-t px-6 py-3">
-          <ResourceGrantField
-            resourceType="model"
-            resourceId={editing ? String(editing.model_id) : undefined}
-            tenantId={user?.tenantId}
-            value={grant}
-            onChange={setGrant}
-            help={t("resourceGrant.modelHelp")}
-          />
-        </div>
-      )}
       <div
         data-slot="model-outlet-feedback"
         className="shrink-0 space-y-2 border-t px-6 py-2 empty:hidden"

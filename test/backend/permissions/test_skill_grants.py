@@ -48,16 +48,16 @@ class TestSkillGrantOptions:
     def test_the_form_offers_selected_groups_with_view_and_edit(self):
         config = get_grant_config(ResourceType.SKILL)
 
-        assert [scope.code for scope in config.scopes] == [GrantScope.GROUPS]
+        assert [scope.code for scope in config.scopes] == [GrantScope.GROUPS, GrantScope.ALL]
         assert [action.code for action in config.actions] == [GrantAction.VIEW, GrantAction.EDIT]
         assert (config.default_scope, config.default_action) == (GrantScope.GROUPS, GrantAction.VIEW)
 
     @pytest.mark.parametrize("scope", [GrantScope.ALL])
-    def test_the_everyone_scope_is_refused_by_the_grant_storage(self, scope):
-        with pytest.raises(ValidationError, match="Unsupported grant scope for the resource type"):
+    def test_tenant_grant_cannot_include_groups(self, scope):
+        with pytest.raises(ValidationError, match="cannot contain group entries"):
             grant_storage.replace(
                 None, tenant_id=TENANT, resource_type=ResourceType.SKILL, resource_id="7",
-                actor_id="author", scope=scope,
+                actor_id="author", scope=scope, items=[(7, "edit")],
             )
 
 
@@ -492,7 +492,6 @@ class TestSkillGrantWriters:
         rows = [
             MagicMock(scope=GrantScope.GROUPS, group_id=8, action=GrantAction.VIEW),
             MagicMock(scope=GrantScope.GROUPS, group_id=7, action=GrantAction.EDIT),
-            MagicMock(scope=GrantScope.ALL, group_id=None, action=GrantAction.EDIT),
         ]
         read = mocker.patch.object(access.grant_storage, "list_for_resource", return_value=rows)
 
@@ -512,3 +511,12 @@ class TestSkillGrantWriters:
 
         assert access.load_skill_grant_items(tenant_id=TENANT, skill_id=7) == [(7, GrantAction.VIEW)]
         read.assert_called_once_with(session, tenant_id=TENANT, skill_id=7)
+
+
+def test_skill_tenant_view_survives_request_conversion(mocker):
+    items = access.skill_grant_items({"grant": {"scope": "all", "items": []}})
+    replace = mocker.patch.object(access.grant_storage, "replace")
+    summary = access.replace_skill_grant(None, skill_id=7, tenant_id=TENANT, actor_id="author", items=items)
+    assert summary == ("", "READ_ONLY")
+    assert replace.call_args.kwargs["scope"] == GrantScope.ALL
+    assert replace.call_args.kwargs["items"] == []

@@ -745,7 +745,7 @@ class TestListSkillPermissionSummaries:
 
 
 @pytest.mark.parametrize("tenant_id", ["tenant1", None])
-def test_get_skill_visibility_metadata_selects_only_tenant(mocker, mock_session, tenant_id):
+def test_get_skill_visibility_metadata_selects_only_access_fields(mocker, mock_session, tenant_id):
     from sqlalchemy import column
 
     from management.db.skill import repository
@@ -754,6 +754,9 @@ def test_get_skill_visibility_metadata_selects_only_tenant(mocker, mock_session,
     model = types.SimpleNamespace(
         skill_name=column("skill_name"),
         tenant_id=column("tenant_id"),
+        skill_id=column("skill_id"),
+        created_by=column("created_by"),
+        source=column("source"),
         delete_flag=column("delete_flag"),
     )
     mocker.patch.object(repository, "SkillInfo", model)
@@ -761,14 +764,13 @@ def test_get_skill_visibility_metadata_selects_only_tenant(mocker, mock_session,
         repository, "get_db_session", return_value=MagicMock(__enter__=MagicMock(return_value=session))
     )
     tool_ids = mocker.patch.object(repository, "_get_tool_ids")
+    metadata = {"tenant_id": tenant_id, "skill_id": 7, "created_by": "author", "source": "custom"}
     query.filter.return_value.first.return_value = (
-        types.SimpleNamespace(tenant_id=tenant_id) if tenant_id is not None else None
+        types.SimpleNamespace(_mapping=metadata) if tenant_id is not None else None
     )
 
-    assert repository.get_skill_visibility_metadata("demo", "tenant1") == (
-        {"tenant_id": "tenant1"} if tenant_id is not None else None
-    )
-    session.query.assert_called_once_with(model.tenant_id)
+    assert repository.get_skill_visibility_metadata("demo", "tenant1") == (metadata if tenant_id else None)
+    session.query.assert_called_once_with(model.tenant_id, model.skill_id, model.created_by, model.source)
     predicates = query.filter.call_args.args
     assert [str(predicate.compile(compile_kwargs={"literal_binds": True})) for predicate in predicates] == [
         "skill_name = 'demo'",

@@ -6,19 +6,19 @@ from typing import Any, Dict, List
 from sqlalchemy import text
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.errors.exceptions import TenantResourceLimitError
+from contracts.errors.exceptions import McpNotFoundError, TenantResourceLimitError
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
 from infrastructure.mcp_access import mcp_grant_summary, replace_mcp_grant, share_mcp_with_tenant
 from management.db.models import McpRecord
 from permission.authorization import grant_storage
-from permission.authorization.grants import ResourceType
+from permission.authorization.grants import GrantScope, ResourceType
 
 logger = logging.getLogger("remote_mcp_db")
 
 
 def create_mcp_record(
-    mcp_data: Dict[str, Any], tenant_id: str, user_id: str, grant_items: list | None = None,
+    mcp_data: Dict[str, Any], tenant_id: str, user_id: str, grant_items: list | GrantScope | None = None,
     *, tenant_wide: bool = False,
 ) -> int:
     """
@@ -210,7 +210,7 @@ def update_mcp_record_manage_fields_by_id(
     mcp_id: int,
     tenant_id: str,
     user_id: str,
-    name: str,
+    name: str | None,
     server_url: str | None,
     description: str | None,
     tags: List[str] | None,
@@ -223,7 +223,7 @@ def update_mcp_record_manage_fields_by_id(
     ingroup_permission: str | None = None,
     shared_fields: dict | None = None,
     ssl_verify: bool | None = None,
-    grant_items: list | None = None,
+    grant_items: list | GrantScope | None = None,
 ) -> None:
     """Update the manageable fields of one record.
 
@@ -238,10 +238,18 @@ def update_mcp_record_manage_fields_by_id(
         if grant_items is not None:
             # Lock the row before the grant, the order every grant writer keeps.
             if query.with_for_update().first() is None:
+                if name is None:
+                    raise McpNotFoundError("MCP record not found")
                 return
             summary = replace_mcp_grant(
                 session, mcp_id=mcp_id, tenant_id=tenant_id, actor_id=user_id, items=grant_items,
             )
+        if name is None:
+            # A grant-only request must never overwrite connection settings or credentials.
+            if summary is None:
+                raise ValueError("Missing MCP grant")
+            query.update({"group_ids": summary[0], "ingroup_permission": summary[1], "updated_by": user_id})
+            return
         update_data = {
             "mcp_name": name,
             "mcp_server": server_url,

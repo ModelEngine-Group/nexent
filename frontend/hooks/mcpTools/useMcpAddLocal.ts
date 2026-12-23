@@ -112,8 +112,7 @@ export function useMcpAddLocal({
     setSubmitting(true);
     try {
       let mcpId: number | undefined;
-      // Every way of adding a service sends the grant confirmed in the shared
-      // dialog. Without one the service stays with its creator only.
+      // All deployment types submit the selected group permissions with the service.
       const grant = draft.grant ? toGrantPayload(draft.grant) : undefined;
       let createdServiceName = trimmedName;
       let createdContainerId: string | undefined;

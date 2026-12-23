@@ -449,6 +449,23 @@ class TestAddFromConfig:
 class TestUpdateMcpService:
     """Test PUT /mcp/update"""
 
+    @patch('management.api.mcp.remote_mcp.get_current_user_info', return_value=("uid", "tid", "en"))
+    @patch('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch('management.services.mcp.service.require_mcp_edit')
+    def test_grant_only_update(self, mock_edit, mock_update, mock_auth):
+        mock_edit.return_value = {"mcp_name": "echo"}
+        payload = {"mcp_id": 1, "grant": {"scope": "groups", "items": []}}
+        resp = client.put("/mcp/update", json=payload, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.OK
+        mock_edit.assert_called_once()
+        assert mock_update.call_args.kwargs["name"] is None
+        assert mock_update.call_args.kwargs["grant_items"] == []
+
+        for invalid in ({"mcp_id": 1}, {**payload, "description": "changed"}):
+            resp = client.put("/mcp/update", json=invalid, headers=AUTH_HEADER)
+            assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        mock_update.assert_called_once()
+
     @pytest.mark.parametrize("url_field", [{}, {"server_url": None}, {"server_url": ""}])
     @pytest.mark.parametrize("container_id", ["pod-uid", None])
     @patch('management.api.mcp.remote_mcp.get_current_user_info', return_value=("uid", "tid", "en"))
@@ -1069,11 +1086,11 @@ class TestWriteRoutesAnswerTheGrant:
 ADD_BODY = {"name": "svc", "server_url": "http://srv/mcp"}
 CONFIG_BODY = {"name": "svc", "port": 8080, "mcp_config": {"mcpServers": {"svc": {"command": "echo", "args": []}}}}
 UPDATE_BODY = {"mcp_id": 7, "name": "svc", "server_url": "http://srv/mcp"}
-EVERYONE_GRANT = {"scope": "all", "items": []}
+INVALID_SCOPE_GRANT = {"scope": "unknown", "items": []}
 
 
 class TestGrantFieldOfCreateAndUpdate:
-    """``grant`` reaches the services validated; the everyone scope and an unknown group are refused."""
+    """``grant`` reaches the services validated; an unknown scope and an unknown group are refused."""
 
     GRANT_ROUTES = [
         ("post", "/mcp/add", "add_mcp_service", ADD_BODY),
@@ -1112,10 +1129,10 @@ class TestGrantFieldOfCreateAndUpdate:
         assert resp.json() == {"message": {"code": "VALIDATION_ERROR"}}
 
     @pytest.mark.parametrize("method,path,service,body", GRANT_ROUTES)
-    def test_the_everyone_scope_is_refused_before_any_service_runs(self, method, path, service, body):
+    def test_an_unknown_scope_is_refused_before_any_service_runs(self, method, path, service, body):
         with ordinary_user(), self.services():
             resp = getattr(contract_client, method)(
-                path, json={**body, "grant": EVERYONE_GRANT}, headers=AUTH_HEADER)
+                path, json={**body, "grant": INVALID_SCOPE_GRANT}, headers=AUTH_HEADER)
 
         assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
         for stub in self.stubs.values():
@@ -1155,12 +1172,12 @@ class TestGrantFieldOfCreateAndUpdate:
         assert '"status": "success"' in resp.text
         assert mock_add.call_args.kwargs["grant"].model_dump() == GROUP_GRANT
 
-    def test_the_stream_route_refuses_the_everyone_scope(self):
+    def test_the_stream_route_refuses_an_unknown_scope(self):
         with ordinary_user(), patch(
             'management.api.mcp.remote_mcp.add_container_mcp_service', new_callable=AsyncMock,
         ) as mock_add:
             resp = contract_client.post(
-                "/mcp/add-from-config/stream", json={**CONFIG_BODY, "grant": EVERYONE_GRANT}, headers=AUTH_HEADER)
+                "/mcp/add-from-config/stream", json={**CONFIG_BODY, "grant": INVALID_SCOPE_GRANT}, headers=AUTH_HEADER)
 
         assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
         mock_add.assert_not_awaited()
@@ -1179,7 +1196,7 @@ class TestGrantFieldOfCreateAndUpdate:
         assert resp.status_code == HTTPStatus.OK
         assert mock_upload.call_args.kwargs["grant"].model_dump() == GROUP_GRANT
 
-    @pytest.mark.parametrize("grant", [json.dumps(EVERYONE_GRANT), "{not json"])
+    @pytest.mark.parametrize("grant", [json.dumps(INVALID_SCOPE_GRANT), "{not json"])
     def test_the_upload_form_refuses_a_grant_that_does_not_validate(self, grant):
         with ordinary_user(), patch(
             'management.api.mcp.remote_mcp.upload_and_start_mcp_image', new_callable=AsyncMock,

@@ -16,6 +16,12 @@ BEGIN
         model.created_by, model.updated_by
     FROM nexent.model_record_t AS model
     WHERE model.delete_flag = 'N'
+      -- A missing row for a model covered by the first migration can be an
+      -- intentional revocation. Only backfill models created in the rollout gap.
+      AND model.create_time > (
+          SELECT executed_at FROM nexent.schema_migrations
+          WHERE migration_id = 'v2.9.0_021_permission_evolution.sql'
+      )
       AND NOT EXISTS (
         SELECT 1 FROM nexent.resource_grant_t AS grant_record
         WHERE grant_record.tenant_id = COALESCE(model.tenant_id, '')

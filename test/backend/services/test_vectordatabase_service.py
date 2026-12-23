@@ -1018,69 +1018,20 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertNotIn("group_ids", call_args)
 
     @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_cannot_make_private_shared(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER changing a PRIVATE KB to EDIT is rejected."""
-        mock_get_record.return_value = {
-            "index_name": "test_index",
-            "ingroup_permission": "PRIVATE",
-            "created_by": "test_user",
-        }
+    def test_update_knowledge_base_editor_can_use_legacy_group_fields(self, mock_update_record):
+        mock_update_record.return_value = True
+        assert self.es_service.update_knowledge_base(
+            index_name="test_index", ingroup_permission="EDIT", group_ids=[10],
+            user_id="test_user", user_role="USER", tenant_id="tenant",
+        )
+        assert mock_update_record.call_args.args[0]["group_ids"] == "10"
+        assert mock_update_record.call_args.args[0]["ingroup_permission"] == "EDIT"
 
-        with self.assertRaises(PermissionError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="test_index",
-                ingroup_permission="EDIT",
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("cannot turn a personal knowledge base", str(context.exception))
-        mock_update_record.assert_not_called()
-
-    @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_cannot_assign_groups(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER assigning groups to a PRIVATE KB is rejected."""
-        mock_get_record.return_value = {
-            "index_name": "test_index",
-            "ingroup_permission": "PRIVATE",
-            "created_by": "test_user",
-        }
-
-        with self.assertRaises(PermissionError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="test_index",
-                group_ids=[10],
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("cannot assign groups", str(context.exception))
-        mock_update_record.assert_not_called()
-
-    @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_missing_record_raises(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER updating a missing KB gets a not-found error."""
-        mock_get_record.return_value = None
-
-        with self.assertRaises(ValueError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="missing",
-                knowledge_name="New Name",
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("not found", str(context.exception))
-        mock_update_record.assert_not_called()
+    @patch('management.services.knowledge_base.management.update_knowledge_record', return_value=False)
+    def test_update_knowledge_base_user_missing_record_returns_false(self, mock_update_record):
+        assert not self.es_service.update_knowledge_base(
+            index_name="missing", knowledge_name="New Name", user_id="test_user", user_role="USER",
+        )
 
 
 
@@ -1955,19 +1906,60 @@ def test_resolve_knowledge_base_permission_private_dev_creator_ignores_groups(mo
 
 
 
-def test_update_knowledge_base_user_rejects_shared_record(monkeypatch):
-    monkeypatch.setattr(
-        "management.services.knowledge_base.management.get_knowledge_record",
-        lambda _filters: {"ingroup_permission": "EDIT"},
-    )
+@pytest.mark.parametrize("items", [[], [{"group_id": 1, "action": "view"}, {"group_id": 2, "action": "edit"}]])
+def test_update_knowledge_base_user_can_replace_own_grants(monkeypatch, items):
+    from contracts.knowledge.scope import KnowledgeBaseGrantRequest
 
-    with pytest.raises(PermissionError, match="only manage PRIVATE"):
-        ElasticSearchService.update_knowledge_base(
-            index_name="shared-kb",
-            knowledge_name="renamed",
-            user_id="user-1",
-            user_role="USER",
-        )
+    service = "management.services.knowledge_base.management"
+    record = {"created_by": "u", "tenant_id": "t", "ingroup_permission": "READ_ONLY"}
+    monkeypatch.setattr(f"{service}.get_knowledge_record", lambda _: record)
+    update = MagicMock(return_value=True)
+    monkeypatch.setattr(f"{service}.update_knowledge_record", update)
+    grant = KnowledgeBaseGrantRequest(scope="groups", items=items)
+    assert ElasticSearchService.update_knowledge_base(
+        index_name="kb", user_id="u", tenant_id="t", user_role="USER", grant=grant,
+    )
+    update.assert_called_once_with({"index_name": "kb", "updated_by": "u", "grant": grant})
+
+
+@pytest.mark.parametrize(
+    "resource_tenant,group_id,action,allowed",
+    [
+        ("tenant-1", 1, "edit", True),
+        ("tenant-1", 1, "view", False),
+        ("tenant-1", 2, "edit", False),
+        ("tenant-2", 1, "edit", False),
+    ],
+)
+def test_update_knowledge_base_group_grants_follow_effective_access(
+    monkeypatch, resource_tenant, group_id, action, allowed,
+):
+    from contracts.knowledge.scope import KnowledgeBaseGrantRequest
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+    record = {
+        "index_name": "shared-kb",
+        "tenant_id": resource_tenant,
+        "created_by": "other",
+        "knowledge_grants": [GrantRecord(GrantScope.GROUPS, GrantAction(action), group_id)],
+    }
+    _patch_kb_permission_context(
+        monkeypatch, record=record, user_tenant={"user_role": "USER", "tenant_id": "tenant-1"},
+        user_group_ids=[1],
+    )
+    if not allowed:
+        with pytest.raises(PermissionError, match="No permission"):
+            ElasticSearchService.require_knowledge_base_edit_permission("shared-kb", "user-1", "tenant-1")
+        return
+
+    assert ElasticSearchService.require_knowledge_base_edit_permission("shared-kb", "user-1", "tenant-1") == "EDIT"
+    update = MagicMock(return_value=True)
+    monkeypatch.setattr("management.services.knowledge_base.management.update_knowledge_record", update)
+    grant = KnowledgeBaseGrantRequest(scope="groups", items=[{"group_id": 2, "action": "view"}])
+    assert ElasticSearchService.update_knowledge_base(
+        index_name="shared-kb", user_id="user-1", tenant_id="tenant-1", user_role="USER", grant=grant,
+    )
+    update.assert_called_once_with({"index_name": "shared-kb", "updated_by": "user-1", "grant": grant})
 
 
 @pytest.mark.parametrize("permission", ["EDIT", "CREATOR"])

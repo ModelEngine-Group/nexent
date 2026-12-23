@@ -24,7 +24,7 @@ class ResourceGrantRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    scope: Literal["groups"]
+    scope: Literal["groups", "all"]
     items: List[ResourceGrantItem]
 
     @field_validator("items")
@@ -33,6 +33,18 @@ class ResourceGrantRequest(BaseModel):
         if len({item.group_id for item in items}) != len(items):
             raise ValueError("group_id must be unique within a resource grant")
         return items
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if self.scope == "all" and self.items:
+            raise ValueError("A tenant-wide grant cannot contain group entries")
+        return self
+
+
+class GroupGrantRequest(ResourceGrantRequest):
+    """AIDP knowledge bases support only explicit groups."""
+
+    scope: Literal["groups"]
 
 
 class ModelGrantItem(ResourceGrantItem):

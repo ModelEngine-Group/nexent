@@ -597,22 +597,22 @@ def test_grant_options_of_an_aidp_knowledge_base_offers_groups_with_view_and_edi
 
 
 def test_grant_options_of_an_mcp_service_offers_groups_with_view_and_edit():
-    """The form of an MCP service offers no everyone scope; that scope belongs to platform services."""
+    """The form of an MCP service offers tenant-wide view as an explicit option."""
     response = client.get("/api/grant/config", params={"resource_type": "mcp"})
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert [scope["code"] for scope in data["scopes"]] == ["groups"]
+    assert [scope["code"] for scope in data["scopes"]] == ["groups", "all"]
     assert [action["code"] for action in data["actions"]] == ["view", "edit"]
     assert (data["default_scope"], data["default_action"]) == ("groups", "view")
 
 
 def test_grant_options_of_a_skill_offer_groups_with_view_and_edit():
-    """The form of a skill offers no everyone scope; that scope belongs to platform services."""
+    """The form of a skill offers tenant-wide view as an explicit option."""
     response = client.get("/api/grant/config", params={"resource_type": "skill"})
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert [scope["code"] for scope in data["scopes"]] == ["groups"]
+    assert [scope["code"] for scope in data["scopes"]] == ["groups", "all"]
     assert [action["code"] for action in data["actions"]] == ["view", "edit"]
     assert (data["default_scope"], data["default_action"]) == ("groups", "view")

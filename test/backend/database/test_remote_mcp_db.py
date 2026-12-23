@@ -312,6 +312,21 @@ def test_get_mcp_records_by_container_port_found(monkeypatch, mock_session):
 # update_mcp_record_manage_fields_by_id (NEW)
 # ============================================================================
 
+def test_grant_only_update_preserves_mcp_connection(mocker, mock_session):
+    session, query = mock_session
+    mocker.patch.object(remote_mcp_db, "get_db_session").return_value.__enter__.return_value = session
+    replace = mocker.patch.object(remote_mcp_db, "replace_mcp_grant", return_value=("", "PRIVATE"))
+    update_mcp_record_manage_fields_by_id(
+        mcp_id=1, tenant_id="tid", user_id="uid", name=None, server_url=None, description=None,
+        tags=[], source="local", authorization_token=None, custom_headers=None, config_json=None,
+        market_id=None, grant_items=[],
+    )
+    replace.assert_called_once_with(session, mcp_id=1, tenant_id="tid", actor_id="uid", items=[])
+    query.filter.return_value.update.assert_called_once_with(
+        {"group_ids": "", "ingroup_permission": "PRIVATE", "updated_by": "uid"}
+    )
+
+
 def test_update_mcp_record_manage_fields_by_id_with_group_permissions(monkeypatch, mock_session):
     """Test group_ids and ingroup_permission in update_mcp_record_manage_fields_by_id."""
     session, query = mock_session

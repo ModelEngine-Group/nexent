@@ -3,6 +3,8 @@
 
 from nexent.core.agents.contracts.config import AgentVerificationConfig, GuardrailConfig
 
+from permission.authorization.grants import GrantScope
+
 
 class ConfigurationError(ValueError):
     pass
@@ -16,8 +18,9 @@ def read_direct_section(section, draft, *, models, groups, grants) -> dict:
         return {"model_ids": draft.get("model_ids") or [], "options": models()}
     if section == "permissions":
         # Grants come from the grant table; the group columns are only a summary.
+        items = grants()
         return {
-            "grant": {"scope": "groups", "items": grants()},
+            "grant": {"scope": "all", "items": []} if items is GrantScope.ALL else {"scope": "groups", "items": items},
             "is_main_agent": draft.get("is_main_agent"), "is_a2a": draft.get("is_a2a"),
             "groups": groups(),
         }
@@ -55,7 +58,7 @@ def _guardrail_changes(draft: dict, patch: dict) -> dict:
     return {"verification_config": verification}
 
 
-def permission_grant_items(patch, *, groups) -> list[tuple[int, str]] | None:
+def permission_grant_items(patch, *, groups) -> list[tuple[int, str]] | GrantScope | None:
     """Return the validated ``(group_id, action)`` pairs a permissions patch asks for.
 
     ``None`` means the patch carries no ``grant``, so the grants stay untouched.
@@ -63,6 +66,8 @@ def permission_grant_items(patch, *, groups) -> list[tuple[int, str]] | None:
     grant = patch.get("grant")
     if grant is None:
         return None
+    if grant.get("scope") == "all":
+        return GrantScope.ALL
     known = {row["group_id"] for row in groups()}
     items = [(item["group_id"], item["action"]) for item in grant.get("items") or []]
     if any(group_id not in known for group_id, _ in items):

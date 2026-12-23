@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { App } from "antd";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,9 @@ import type { ModelOption } from "@/types/modelConfig";
 
 // monitoringService no longer exposes fetchModels; the mock mirrors the
 // real service so any reintroduced stats call fails the suite.
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: { tenantId: "t1" }, hasPermission: () => true }),
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -49,6 +53,7 @@ const model = {
   id: 1,
   name: "qwen-max",
   displayName: "Qwen Max",
+  grantScope: "all",
   type: "llm",
   source: "custom",
   connect_status: "available",
@@ -77,7 +82,9 @@ function renderList(readOnly = false) {
   } as never);
   return render(
     <App>
-      <ModelList tenantId="t1" readOnly={readOnly} />
+      <QueryClientProvider client={new QueryClient()}>
+        <ModelList tenantId="t1" readOnly={readOnly} />
+      </QueryClientProvider>
     </App>
   );
 }
@@ -109,6 +116,7 @@ describe("ModelList without legacy monitoring stats", () => {
       expect(screen.getAllByText(key).length).toBeGreaterThan(0);
     }
     expect(screen.getByText("Qwen Max")).toBeVisible();
+    expect(getRow()).toHaveTextContent("resourceGrant.tenantPublic");
     expect(screen.getByText("model.type.llm")).toBeVisible();
     expect(
       screen.getByText("tenantResources.models.status.available")
@@ -139,9 +147,13 @@ describe("ModelList without legacy monitoring stats", () => {
       []
     );
 
-    // Connectivity / edit / delete actions remain in manage mode.
+    // Manage mode also exposes direct grant editing.
     const buttons = getRow().querySelectorAll("button");
-    expect(buttons).toHaveLength(3);
+    expect(buttons).toHaveLength(4);
+    const grant = screen.getByRole("button", { name: "resourceGrant.edit" });
+    expect(grant).toBeVisible();
+    expect(grant.textContent).toBe("");
+    expect(grant.querySelector("svg")).toBeInTheDocument();
     fireEvent.click(buttons[0]);
     await waitFor(() =>
       expect(modelService.checkManageTenantModelConnectivity).toHaveBeenCalledWith(

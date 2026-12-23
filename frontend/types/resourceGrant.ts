@@ -38,6 +38,7 @@ interface GrantOption<T> {
 }
 
 export interface GrantConfig {
+  resource_type?: GrantResourceType;
   scopes: GrantOption<GrantScope>[];
   actions: (GrantOption<GrantAction> & { description_zh: string })[];
   default_scope: GrantScope;

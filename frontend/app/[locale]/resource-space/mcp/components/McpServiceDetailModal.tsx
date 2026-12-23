@@ -10,7 +10,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Select,
 } from "antd";
 import { useTranslation } from "react-i18next";
 import {
@@ -25,7 +24,9 @@ import { useMcpFormRules } from "@/hooks/mcpTools/useMcpFormRules";
 import { useMcpServerList } from "@/hooks/mcp/useMcpServerList";
 import { useMcpServiceDetail } from "@/hooks/mcpTools/useMcpServiceDetail";
 import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { hasRole } from "@/lib/roles";
 import { usePermission } from "@/hooks/permission/usePermission";
 import ResourcePanelTitle from "@/components/resource/ResourcePanelTitle";
 import panel from "@/components/resource/resource-panel.module.css";
@@ -86,11 +87,15 @@ export default function McpServiceDetailModal({
   const detail = useMcpServiceDetail({ selectedService, onClose });
   const { user } = useAuthorizationContext();
   const { isReady, can } = usePermission();
-  const canSelectGroups = isReady && can("group:read");
+  const isReadOnly = selectedService?.permission === "READ_ONLY";
+  const canSelectGroups =
+    isReady &&
+    can("group:read") &&
+    (!isReadOnly || hasRole(user, "DEV", "ADMIN", "SU", "ASSET_OWNER"));
   const [step, setStep] = useState(0);
   const showGroupStep = canSelectGroups && step === 1;
   const tenantId = user?.tenantId || null;
-  const { draft, setDraft } = detail;
+  const { draft } = detail;
 
   useEffect(() => {
     if (!selectedService) return;
@@ -123,7 +128,6 @@ export default function McpServiceDetailModal({
   const isContainer = deploymentType === McpDeploymentType.CONTAINER;
   const isApi = deploymentType === McpDeploymentType.API;
   const isLocalImage = deploymentType === McpDeploymentType.LOCAL_IMAGE;
-  const isReadOnly = selectedService.permission === "READ_ONLY";
   const transport = selectedService.transportType;
   const remoteType =
     transport === McpTransportType.HTTP
@@ -505,10 +509,24 @@ export default function McpServiceDetailModal({
                   />
                 </McpTagField>
               </div>
-              {canSelectGroups && (
-                <div hidden={!showGroupStep && !isReadOnly}>
-                  <ResourceGrantField resourceType="mcp" tenantId={tenantId} resourceId={String(selectedService.mcpId)} value={detail.grant ?? undefined} onChange={isReadOnly ? undefined : (grant) => detail.setGrant(grant.scope === "groups" ? grant : null)} help={t("resourceGrant.mcpHelp")} />
-                </div>
+              {canSelectGroups && isReadOnly && (
+                <ResourceGrantField
+                  resourceType="mcp"
+                  tenantId={tenantId}
+                  resourceId={String(selectedService.mcpId)}
+                  help={t("resourceGrant.mcpHelp")}
+                />
+              )}
+              {showGroupStep && !isReadOnly && (
+                <ResourceGrantTable
+                  resourceType="mcp"
+                  key={selectedService.mcpId}
+                  tenantId={tenantId}
+                  resourceId={String(selectedService.mcpId)}
+                  value={detail.grant}
+                  onChange={detail.setGrant}
+                  disabled={detail.saving}
+                />
               )}
             </Form>
 

@@ -251,7 +251,7 @@ def test_guardrail_rule_merge_preserves_other_rules_and_verification_settings():
 
 @pytest.mark.parametrize("changes", [
     {"group_ids": [7]}, {"ingroup_permission": "EDIT"}, {"grant": None},
-    {"grant": {"scope": "all", "items": []}}, {"grant": {"scope": "groups"}},
+    {"grant": {"scope": "unknown", "items": []}}, {"grant": {"scope": "groups"}},
     {"grant": {"scope": "groups", "items": [{"group_id": 7}]}},
     {"grant": {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}, {"group_id": 7, "action": "view"}]}},
 ])

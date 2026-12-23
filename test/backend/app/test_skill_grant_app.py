@@ -71,7 +71,9 @@ def service(mocker, client):
     mocker.patch.object(module, "resource_read_tenant", return_value=None)
     service = mocker.patch.object(module, "SkillService").return_value
     service.get_skill.return_value = dict(SKILL)
-    service.get_skill_visibility_metadata.return_value = dict(SKILL)
+    service.get_skill_visibility_metadata.return_value = {
+        key: SKILL.get(key) for key in ("tenant_id", "skill_id", "created_by", "source")
+    }
     service.get_skill_by_id.return_value = dict(SKILL)
     service.get_skill_file_tree.return_value = [{"name": "SKILL.md", "type": "file"}]
     service.get_skill_file_content.return_value = "# Shared"

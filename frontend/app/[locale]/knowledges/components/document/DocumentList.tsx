@@ -63,7 +63,7 @@ import {
   storageService,
 } from "@/services/storageService";
 import type { GrantDraft } from "@/types/resourceGrant";
-import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import ResourceAccessSettings from "@/components/common/resource-grant/ResourceAccessSettings";
 import type { Document, KnowledgeBase } from "@/types/knowledgeBase";
 import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import type { KBQuotaStatus } from "@/types/quota";
@@ -111,6 +111,7 @@ interface DocumentListProps {
   onDeleteKnowledgeBase?: () => void;
   onCatalogKnowledgeBaseChange?: (knowledgeBase: KnowledgeBase) => void;
   onCatalogRefresh?: () => void;
+  onAccessLost?: () => void;
   // Internal knowledge base ID / Elasticsearch index name
   knowledgeBaseId?: string;
   modelMismatch?: boolean;
@@ -126,7 +127,7 @@ interface DocumentListProps {
 
   // Group permission and user groups for create mode
   grant?: GrantDraft;
-  onGrantChange?: (grant: GrantDraft) => void;
+  onGrantChange?: (grant: GrantDraft | undefined) => void;
   ingroupPermission?: string;
   onIngroupPermissionChange?: (value: string) => void;
   selectedGroupIds?: number[];
@@ -179,6 +180,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       onDeleteKnowledgeBase,
       onCatalogKnowledgeBaseChange,
       onCatalogRefresh,
+      onAccessLost,
       modelMismatch = false,
       currentModel = "",
       knowledgeBaseModel = "",
@@ -1385,9 +1387,25 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                         onPreserveSourceFileChange={onPreserveSourceFileChange}
                         quotaLimitBytes={quotaLimitBytes}
                         onQuotaLimitBytesChange={onQuotaLimitBytesChange}
-                        grantField={onGrantChange && (
-                          <ResourceGrantField resourceType="kb" tenantId={tenantId} value={grant} onChange={onGrantChange} help={t("resourceGrant.knowledgeHelp")} />
-                        )}
+                        grantField={
+                          onGrantChange && (
+                            <section
+                              aria-labelledby="kb-create-access"
+                              className="space-y-3 border-t border-[var(--color-border-separator)] px-6 py-5"
+                            >
+                              <h3 id="kb-create-access" className="text-body-3 font-semibold">
+                                {t("knowledgeBase.detail.access")}
+                              </h3>
+                              <ResourceAccessSettings
+                                resourceType="kb"
+                                tenantId={tenantId}
+                                value={grant}
+                                onDraftChange={onGrantChange}
+                                readOnly={hasDocuments}
+                              />
+                            </section>
+                          )
+                        }
                         permission={ingroupPermission}
                         onPermissionChange={(value) =>
                           onIngroupPermissionChange?.(value)
@@ -1918,7 +1936,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   <KnowledgeBaseAccessCard
                     knowledgeBase={catalogKnowledgeBase}
                     groups={groups}
-                    allGroups={groupData?.groups ?? []}
+                    onAccessLost={onAccessLost}
                     onChange={
                       isReadOnlyMode ? undefined : onCatalogKnowledgeBaseChange
                     }

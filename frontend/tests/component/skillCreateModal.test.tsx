@@ -3,6 +3,7 @@
 import { File as NativeFile } from "node:buffer";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import JSZip from "jszip";
 import { beforeEach, expect, test, vi } from "vitest";
 import SkillCreateModal from "@/components/skill/SkillCreateModal";
@@ -14,7 +15,7 @@ const api = vi.hoisted(() => ({
   tags: vi.fn(),
 }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
@@ -22,16 +23,27 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
     getAccessibleGroupIds: () => [7],
   }),
 }));
-vi.mock("@/hooks/group/useGroupList", () => ({
-  useGroupList: () => ({
-    data: {
-      groups: [
-        { group_id: 7, group_name: "Allowed group" },
-        { group_id: 8, group_name: "Other group" },
-      ],
-    },
-    isLoading: false,
+vi.mock("@/services/groupService", () => ({
+  fetchGroupTree: async () => {
+    return [
+      { group_id: 7, group_name: "Allowed group" },
+      { group_id: 8, group_name: "Other group" },
+      { group_id: 9, group_name: "Second group" },
+    ];
+  },
+}));
+vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
+  getGrantConfig: async () => ({
+    scopes: [{ code: "groups", name_en: "Selected groups" }],
+    actions: [
+      { code: "view", name_en: "View" },
+      { code: "edit", name_en: "Edit" },
+    ],
+    default_scope: "groups",
+    default_action: "view",
   }),
+  getResourceGrants: vi.fn(),
 }));
 vi.mock("@/hooks/useTagManagement", () => ({
   useTagLibraries: () => ({
@@ -82,14 +94,16 @@ function show(
   const onClose = vi.fn();
   const onSuccess = vi.fn();
   render(
-    <App>
-      <SkillCreateModal
-        open
-        onClose={onClose}
-        onSuccess={onSuccess}
-        {...overrides}
-      />
-    </App>
+    <QueryClientProvider client={new QueryClient()}>
+      <App>
+        <SkillCreateModal
+          open
+          onClose={onClose}
+          onSuccess={onSuccess}
+          {...overrides}
+        />
+      </App>
+    </QueryClientProvider>
   );
   expect(document.querySelector(".ant-drawer-right")).not.toBeNull();
   expect(document.querySelector(".ant-modal")).toBeNull();
@@ -135,8 +149,16 @@ test("validates configuration before progressing and creates only after group co
   expect(api.create).not.toHaveBeenCalled();
   fill();
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
-  await screen.findByRole("button", { name: "skillCreation.previous" });
-  expect(screen.getByRole("checkbox", { name: "Allowed group" })).toBeChecked();
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole("button", { name: "common.confirm" })
+      ).toBeEnabled(),
+    { timeout: 5000 }
+  );
+  expect(
+    await screen.findByRole("checkbox", { name: "Allowed group" })
+  ).not.toBeChecked();
   expect(screen.queryByText("Other group")).not.toBeInTheDocument();
   expect(api.create).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
@@ -144,8 +166,7 @@ test("validates configuration before progressing and creates only after group co
   expect(api.create).toHaveBeenCalledWith(
     expect.objectContaining({
       name: "manual-skill",
-      group_ids: [7],
-      ingroup_permission: "READ_ONLY",
+      grant: { scope: "groups", items: [] },
       tags: [],
     })
   );
@@ -158,7 +179,13 @@ test("retries tag configuration against the created skill instead of creating a 
   fireEvent.mouseDown(screen.getByLabelText("skillManagement.form.tags"));
   fireEvent.click(await screen.findByText("Finance"));
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
-  await screen.findByRole("button", { name: "skillCreation.previous" });
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole("button", { name: "common.confirm" })
+      ).toBeEnabled(),
+    { timeout: 5000 }
+  );
   fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
   expect(await screen.findByText("Tag write failed")).toBeVisible();
   expect(onSuccess).not.toHaveBeenCalled();
@@ -211,13 +238,26 @@ test.each([false, true])(
     );
     expect(api.upload).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
-    await screen.findByRole("button", { name: "skillCreation.previous" });
+    const group = await screen.findByRole("checkbox", {
+      name: "Allowed group",
+    });
+    expect(group).not.toBeChecked();
+    if (importOnly) fireEvent.click(group);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "common.confirm" })
+      ).toBeEnabled()
+    );
     fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
     await waitFor(() => expect(onSuccess).toHaveBeenCalled());
-    expect(api.upload).toHaveBeenCalledWith("imported", file, false);
+    expect(api.upload).toHaveBeenCalledWith("imported", file, false, {
+      scope: "groups",
+      items: importOnly ? [{ group_id: 7, action: "view" }] : [],
+    });
+    expect(api.update.mock.calls[0][1]).not.toHaveProperty("grant");
     expect(api.update).toHaveBeenCalledWith(
       43,
-      expect.objectContaining({ group_ids: [7], content: "Body" })
+      expect.objectContaining({ content: "Body" })
     );
   }
 );
@@ -227,7 +267,13 @@ test("blocks resubmission when creation succeeds without a usable ID", async () 
   show();
   fill();
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
-  await screen.findByRole("button", { name: "skillCreation.previous" });
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole("button", { name: "common.confirm" })
+      ).toBeEnabled(),
+    { timeout: 5000 }
+  );
   fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
   expect(
     await screen.findByText("skillCreation.missingCreatedId")

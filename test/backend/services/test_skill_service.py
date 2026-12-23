@@ -5076,9 +5076,10 @@ class TestSkillServiceExportSkillsByNames:
         ("custom", "viewer", []),
         ("repository", "viewer", []),
         ("custom", "other", [4]),
+        ("custom", "other", []),
         ("official", "other", []),
     ])
-    def test_export_visible_skill_preserves_the_saved_package(self, tmp_path, mocker, skill_grants, source, creator, groups):
+    def test_export_visible_skill_preserves_the_saved_package(self, tmp_path, mocker, source, creator, groups, skill_grants):
         directory = tmp_path / "example"
         scripts = directory / "scripts"
         scripts.mkdir(parents=True)
@@ -5088,13 +5089,15 @@ class TestSkillServiceExportSkillsByNames:
         lookup = mocker.patch(
             "management.services.skill.service.skill_db.get_skill_by_id",
             return_value={
-                "skill_id": 5, "tenant_id": "tenant-1", "name": "example", "created_by": creator, "source": source,
+                "skill_id": 5, "tenant_id": "tenant-1",
+                "name": "example", "created_by": creator, "source": source,
                 "group_ids": groups, "ingroup_permission": "READ_ONLY",
             },
         )
-        skill_grants.join("viewer", 4, tenant_id="tenant-1")
         if groups:
-            skill_grants.grant(5, "view", group_id=groups[0], tenant_id="tenant-1", user_id="viewer")
+            skill_grants.grant(5, "view", group_id=4, tenant_id="tenant-1", user_id="viewer")
+        elif source == "custom" and creator != "viewer":
+            skill_grants.share_with_tenant(5, "view", tenant_id="tenant-1")
         service = SkillService()
         service.skill_manager = MagicMock(local_skills_dir=str(tmp_path))
         service.skill_manager.resolve_tenant_dir.return_value = str(tmp_path)
@@ -5124,17 +5127,18 @@ class TestSkillServiceExportSkillsByNames:
         create.assert_called_once()
 
     @pytest.mark.parametrize("permission,groups", [("PRIVATE", [4]), ("READ_ONLY", [5])])
-    def test_export_visible_skill_rejects_invisible_skills_before_packaging(self, mocker, skill_grants, permission, groups):
+    def test_export_visible_skill_rejects_invisible_skills_before_packaging(self, mocker, permission, groups, skill_grants):
         mocker.patch(
             "management.services.skill.service.skill_db.get_skill_by_id",
             return_value={
-                "skill_id": 5, "tenant_id": "tenant-1", "name": "example", "created_by": "other", "source": "custom",
+                "skill_id": 5, "tenant_id": "tenant-1",
+                "name": "example", "created_by": "other", "source": "custom",
                 "group_ids": groups, "ingroup_permission": permission,
             },
         )
         skill_grants.join("viewer", 4, tenant_id="tenant-1")
-        if groups and permission != "PRIVATE":
-            skill_grants.grant(5, "view", group_id=groups[0], tenant_id="tenant-1", user_id="member")
+        if permission == "READ_ONLY":
+            skill_grants.grant(5, "view", group_id=5, tenant_id="tenant-1", user_id="other")
         pack = mocker.patch.object(SkillService, "export_skills_by_names")
         with pytest.raises(skill_service.ForbiddenError):
             SkillService().export_visible_skill(5, "viewer", "tenant-1")

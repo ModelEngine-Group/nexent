@@ -110,7 +110,7 @@ def attach_knowledge_grants(records: list[dict], *, session=None) -> list[dict]:
 
 def knowledge_has_grants():
     """Correlate an ordinary knowledge row with its active grant records."""
-    return select(ResourceGrant.grant_id).join(TenantGroupInfo, (
+    return select(ResourceGrant.grant_id).outerjoin(TenantGroupInfo, (
         (TenantGroupInfo.group_id == ResourceGrant.group_id)
         & (TenantGroupInfo.tenant_id == ResourceGrant.tenant_id)
         & (TenantGroupInfo.delete_flag == "N")
@@ -118,7 +118,7 @@ def knowledge_has_grants():
         ResourceGrant.tenant_id == KnowledgeRecord.tenant_id,
         ResourceGrant.resource_type == ResourceType.KB,
         ResourceGrant.resource_id == KnowledgeRecord.index_name,
-        ResourceGrant.scope == GrantScope.GROUPS,
+        (ResourceGrant.scope == GrantScope.ALL) | (TenantGroupInfo.group_id.is_not(None)),
         ResourceGrant.delete_flag == "N",
     ).exists()
 

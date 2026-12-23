@@ -40,7 +40,7 @@ class KnowledgeBaseGrantRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    scope: Literal["groups"]
+    scope: Literal["groups", "all"]
     items: list[KnowledgeBaseGroupGrant]
 
     @field_validator("items")
@@ -49,6 +49,12 @@ class KnowledgeBaseGrantRequest(BaseModel):
         if len({item.group_id for item in items}) != len(items):
             raise ValueError("group_id must be unique within a knowledge base grant")
         return items
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if self.scope == "all" and self.items:
+            raise ValueError("A tenant-wide grant cannot contain group entries")
+        return self
 
 
 @dataclass

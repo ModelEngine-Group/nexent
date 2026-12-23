@@ -50,7 +50,7 @@ from starlette.background import BackgroundTask
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, UnauthorizedError, ValidationError
-from contracts.access.resource_grant import ResourceGrantRequest
+from contracts.access.resource_grant import GroupGrantRequest
 from contracts.access.roles import has_any_role
 from ext_components.aidp.apps.aidp_chunk_routes import aidp_chunk_router
 from ext_components.aidp.apps.aidp_folder_routes import aidp_folder_router
@@ -107,7 +107,6 @@ from ext_components.aidp.services.aidp_service import (
     update_aidp_kb_impl,
     upload_aidp_docs_impl,
 )
-from management.db.identity.user_tenant import get_user_role_by_tenant
 from management.services.knowledge_base.providers.shared_aidp import (
     delete_aidp_kb_impl,
     get_bound_agents,
@@ -264,7 +263,7 @@ class CreateKbRequest(BaseModel):
     )
     # Nexent-side grants. Never forwarded to AIDP. A request without them
     # creates a knowledge base that only its creator and full-scope roles reach.
-    grant: Optional[ResourceGrantRequest] = Field(
+    grant: Optional[GroupGrantRequest] = Field(
         None,
         description="Resource grants (scope + items). An empty item list creates no grant.",
     )
@@ -342,7 +341,7 @@ class UpdateKbRequest(BaseModel):
     )
     # Grants are saved before the AIDP metadata update. A request that carries
     # only ``grant`` is rejected, as is one without any field.
-    grant: Optional[ResourceGrantRequest] = Field(
+    grant: Optional[GroupGrantRequest] = Field(
         None,
         description="Resource grants (scope + items) replacing the current grants.",
     )
@@ -378,7 +377,7 @@ class SetPermissionRequest(BaseModel):
 
     name: KbName | None = Field(None, description="Changed KB name; omit when unchanged")
     description: Optional[str] = Field(None, description="Changed description; omit when unchanged")
-    grant: Optional[ResourceGrantRequest] = Field(
+    grant: Optional[GroupGrantRequest] = Field(
         None,
         description="Resource grants (scope + items) replacing the current grants.",
     )
@@ -620,17 +619,6 @@ def _raise_aidp_conflict(exc: IntegrityError) -> None:
     )
 
 
-def _is_user_role(user_id: str, tenant_id: str) -> bool:
-    """Return whether the caller is a regular USER in the current tenant.
-
-    Missing tenant-role data is treated as USER so an authenticated caller
-    cannot bypass the personal-KB boundary while its tenant context is being
-    provisioned.
-    """
-    role = get_user_role_by_tenant(user_id, tenant_id)
-    return has_any_role(role, {"USER"}) and not has_any_role(role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"})
-
-
 def _rollback_created_kb(server_url: str, api_key: str, kds_id: str, tenant_id: str, user_id: str) -> None:
     """Delete an AIDP knowledge base whose local registry row could not be saved."""
     try:
@@ -647,7 +635,7 @@ def _rollback_created_kb(server_url: str, api_key: str, kds_id: str, tenant_id: 
 
 
 def _grant_items(
-    grant: ResourceGrantRequest | None,
+    grant: GroupGrantRequest | None,
     ingroup_permission: str | None,
     group_ids: List[int] | None,
     tenant_id: str,
@@ -695,14 +683,12 @@ def _replace_grants(
     kds_id: str,
     user_id: str,
     tenant_id: str,
-    grant: ResourceGrantRequest | None,
+    grant: GroupGrantRequest | None,
     ingroup_permission: str | None,
     group_ids: List[int] | None,
 ) -> None:
     """Replace the grants of one knowledge base for the caller, or raise 404."""
     grants = _grant_items(grant, ingroup_permission, group_ids, tenant_id)
-    if grants and _is_user_role(user_id, tenant_id):
-        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="USER role can only manage PRIVATE personal knowledge bases")
     if not perms.replace_grants(kb_id=kds_id, tenant_id=tenant_id, grants=grants, actor_id=user_id):
         raise AidpKbNotFoundError(kb_id=kds_id, tenant_id=tenant_id)
 
@@ -1003,7 +989,7 @@ async def create_knowledge_base(
 ) -> JSONResponse:
     """Create a KB. Idempotent via ``kds_id`` unique-index backstop."""
     user_id, tenant_id = await _auth(request)
-    grants = [] if _is_user_role(user_id, tenant_id) else _grant_items(body.grant, body.ingroup_permission, body.group_ids, tenant_id)
+    grants = _grant_items(body.grant, body.ingroup_permission, body.group_ids, tenant_id)
 
     server_url, api_key = _credentials()
     aidp_payload = body.model_dump(
@@ -1776,8 +1762,6 @@ async def set_permission(
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
 
     grants = _grant_items(body.grant, body.ingroup_permission, body.group_ids, tenant_id)
-    if _is_user_role(user_id, tenant_id) and (grants or (body.grant is None and body.ingroup_permission not in (None, PRIVATE))):
-        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="USER role can only manage PRIVATE personal knowledge bases")
     metadata = body.model_dump(include={"name", "description", "summary_enable", "summary_model", "summary_preview"}, exclude_none=True)
     if "name" in metadata:
         metadata["name"] = metadata["name"].strip()

@@ -3,7 +3,7 @@
 "use client";
 
 import { samplingComplete } from "@/lib/modelSamplingParameters";
-import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import { ModelGrantSettings } from "@/components/model/ModelGrantSettings";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { grantQueryKeys, toGrantPayload } from "@/services/resourceGrantService";
 import type { GrantDraft } from "@/types/resourceGrant";
@@ -90,7 +90,9 @@ export const ModelEditDialog = ({
   const { message } = App.useApp();
   const { user } = useAuthorizationContext();
   const queryClient = useQueryClient();
-  const [grant, setGrant] = useState<GrantDraft>();
+  const [draftGrant, setGrant] = useState<GrantDraft>();
+  // Tenant resource lists save grants independently through the shield action.
+  const grant = tenantId ? undefined : draftGrant;
   useEffect(() => setGrant(undefined), [model?.id, tenantId]);
 
   const [displayName, setDisplayName] = useState("");
@@ -270,7 +272,7 @@ export const ModelEditDialog = ({
     try {
       const typeChanged = type !== model.type;
       const params: Record<string, any> = {
-        grant: grant && toGrantPayload(grant),
+        ...(grant ? { grant: toGrantPayload(grant) } : {}),
         currentDisplayName: model.displayName,
         displayName: displayName.trim(),
         url: baseUrl.trim(),
@@ -512,16 +514,18 @@ export const ModelEditDialog = ({
             </div>
           </div>
 
-          <div className="mt-5">
-            <ResourceGrantField
-              resourceType="model"
-              resourceId={String(model.id)}
-              tenantId={tenantId ?? user?.tenantId}
-              value={grant}
-              onChange={setGrant}
-              help={t("resourceGrant.modelHelp")}
-            />
-          </div>
+          {!tenantId && (
+            <div className="mt-5">
+              <ModelGrantSettings
+                key={model.id}
+                resourceId={String(model.id)}
+                tenantId={user?.tenantId}
+                value={grant}
+                onChange={setGrant}
+                disabled={saving}
+              />
+            </div>
+          )}
           {/* Advanced config (expandable) */}
           <div className="mt-5">
             <button

@@ -9,7 +9,7 @@ import { AgentSettingHint } from "./agent-setting-hint";
 import { useAgentStore } from "@/stores/agentStore";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAgentReadOnly } from "@/hooks/agent/useAgentReadOnly";
-import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import ResourceAccessSettings from "@/components/common/resource-grant/ResourceAccessSettings";
 
 interface AgentDeploymentProps {
   highFidelity?: boolean;
@@ -77,23 +77,20 @@ export default function AgentDeployment({
   const agentId = useAgentStore((state) => state.agentId);
   const isReadOnly = useAgentReadOnly();
 
+  const revision = useAgentStore((state) => state.serverSnapshotRevision);
   const grant = (
-    <ResourceGrantField
+    <ResourceAccessSettings
+      key={`${user?.tenantId}:${agentId}:${revision}`}
       resourceType="agent"
       resourceId={agentId === null ? undefined : String(agentId)}
-      tenantId={user?.tenantId ?? null}
       value={editedAgent.grant}
-      // Without a change handler the field only views the grants.
-      onChange={isReadOnly ? undefined : (next) => updateAgent({ grant: next })}
-      help={t("resourceGrant.agentHelp")}
+      onSave={(grant) => updateAgent({ grant })}
+      tenantId={user?.tenantId ?? null}
+      readOnly={isReadOnly}
     />
   );
 
-  if (highFidelity) {
-    return (
-      <div className="w-fit max-w-full [overflow-wrap:anywhere]">{grant}</div>
-    );
-  }
+  if (highFidelity) return grant;
 
   return (
     <div className="w-full">

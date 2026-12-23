@@ -52,8 +52,8 @@ change:
     - Mark the group tree and the member lists as outdated after a user is deleted or a user's
       groups are changed on the Users tab; re-read them when the Groups tab is activated or its
       refresh button is pressed.
-    - Show the direct member count and, for a group with child groups, the member total
-      including them.
+    - Show the full group path and the distinct member total, direct members and members
+      present only in descendants in order. Keep partial results out of the total.
     - Show the CAS name column of the member table, the add-member dialog and the create drawer
       only when CAS sign-in is enabled.
     reason: The boundary, error and concurrency rules of the member limit, the cascade lock and

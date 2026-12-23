@@ -1416,7 +1416,7 @@ export const modelService = {
     currentDisplayName: string;
     name?: string;
     displayName?: string;
-    url: string;
+    url?: string;
     apiKey?: string;
     maxTokens?: number;
     expectedChunkSize?: number;

@@ -360,11 +360,6 @@ export function MySkill({ active }: { active: boolean }) {
           open
           onClose={() => setSkillChatOpen(false)}
           onSuccess={handleSkillBuildSuccess}
-          onOpenSkill={(name) => {
-            setMineSearch(name);
-            setMinePage(1);
-            setSkillChatOpen(false);
-          }}
         />
       )}
       {skillBuildLoaded && presentation && !editingSkill ? (

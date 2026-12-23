@@ -179,6 +179,7 @@ class KnowledgeInventory:
                     'display_name': row.get('knowledge_name', row['index_name']), 'permission': row['permission'],
                     'group_ids': row['group_ids'], 'knowledge_sources': row['knowledge_sources'],
                     'ingroup_permission': row['ingroup_permission'], 'tenant_id': row['tenant_id'],
+                    'grant_scope': row.get('grant_scope', 'groups'),
                     'embedding_model_name': row['embedding_model_name'] or '', 'is_multimodal': row['is_multimodal'],
                     'embedding_model_id': row.get('embedding_model_id'), 'update_time': row.get('update_time'),
                     'summary_frequency': row.get('summary_frequency'), 'last_summary_time': row.get('last_summary_time'),

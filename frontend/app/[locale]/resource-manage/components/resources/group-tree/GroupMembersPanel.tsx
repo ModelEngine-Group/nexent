@@ -120,7 +120,11 @@ interface GroupMembersPanelProps {
    * Report how many distinct members the selected group and its child groups
    * hold, once the member lists have been read.
    */
-  onSubtreeMemberCount?: (groupId: number, count: number) => void;
+  onSubtreeMemberCount?: (
+    groupId: number,
+    total: number | null,
+    direct: number | null
+  ) => void;
 }
 
 const { Text } = Typography;
@@ -297,12 +301,9 @@ export default function GroupMembersPanel({
     })),
   });
   const ownMembersQuery = subtreeMembersQuery[0];
-  const subtreeLoading = subtreeMembersQuery.some((query) => query.isLoading);
+  const subtreeLoading = subtreeMembersQuery.some((query) => query.isPending);
   const subtreeFailed = subtreeMembersQuery.some((query) => query.isError);
-  const members = useMemo(
-    () => ownMembersQuery?.data ?? [],
-    [ownMembersQuery?.data]
-  );
+  const members = ownMembersQuery.data;
   const refreshMembers = () =>
     queryClient.invalidateQueries({
       queryKey: ["group-members"],
@@ -327,9 +328,6 @@ export default function GroupMembersPanel({
     });
     return Array.from(byUser.values());
   }, [subtreeMembersQuery, subtreeGroupIds, group.group_id]);
-  useEffect(() => {
-    onSubtreeMemberCount?.(group.group_id, memberRows.length);
-  }, [group.group_id, memberRows.length, onSubtreeMemberCount]);
   // The column-header filters are the table's only visibility layer. The same
   // predicates antd applies inside the Table are applied here, so the
   // selection intersection, the page clamp and the total all see exactly the
@@ -411,9 +409,15 @@ export default function GroupMembersPanel({
   };
 
   const memberIds = useMemo(
-    () => new Set(members.map((member) => member.id)),
+    () => new Set(members?.map((member) => member.id)),
     [members]
   );
+  // Partial results can populate the table but cannot establish the subtree total.
+  const total = subtreeLoading || subtreeFailed ? null : memberRows.length;
+  const direct = ownMembersQuery.isSuccess ? memberIds.size : null;
+  useEffect(() => {
+    onSubtreeMemberCount?.(group.group_id, total, direct);
+  }, [group.group_id, total, direct, onSubtreeMemberCount]);
   // Members of the one target group, when exactly one is picked. The viewed
   // group's request is reused when it is that target; another target shares
   // the "group-members" cache entry of the subtree requests above.
@@ -928,10 +932,7 @@ export default function GroupMembersPanel({
   // here through a child department stay disabled. Readers without management
   // rights still see the full list: "who is in this department" is a question
   // anyone with access to the tab can ask.
-  const directRowIds = useMemo(
-    () => new Set(members.map((member) => member.id)),
-    [members]
-  );
+  const directRowIds = memberIds;
 
   // Clamp the controlled page so rows removed by a batch action or hidden by
   // the column filters can never leave the table parked on a page that no

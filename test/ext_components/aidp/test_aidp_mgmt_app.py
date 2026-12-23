@@ -1557,14 +1557,13 @@ class TestListKbsActiveStatus:
 
 
 class TestCreateKnowledgeBaseEdgeCases:
-    def test_create_keeps_ordinary_user_knowledge_base_private(self):
-        """Personal knowledge bases created by regular users have no grants."""
+    def test_create_preserves_explicit_legacy_group_selection(self):
+        """A legacy client can still share a knowledge base on creation."""
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
         from ext_components.aidp.services import aidp_permission_service
 
         with patch.object(aidp_mgmt_app, "create_aidp_kb_impl", return_value={"kds_id": "kb-user"}), \
-             patch.object(aidp_mgmt_app, "get_user_role_by_tenant", return_value="USER"), \
              patch.object(aidp_permission_service, "_validate_group_ids_strict",
                           side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
@@ -1580,7 +1579,7 @@ class TestCreateKnowledgeBaseEdgeCases:
             )
 
         assert response.status_code == HTTPStatus.OK
-        assert mock_create.call_args.kwargs["grants"] == []
+        assert mock_create.call_args.kwargs["grants"] == [(1, "edit")]
 
     def test_create_prefers_the_grant_field_over_the_deprecated_fields(self):
         client = _client()
@@ -3187,6 +3186,23 @@ class TestGrantRoutes:
         return response.json()["kds_id"]
 
     # The three checks every resource type needs before it counts as connected.
+
+    def test_ordinary_creator_and_editor_can_share_with_selected_groups(self, aidp, aidp_grant_db, monkeypatch):
+        aidp_grant_db.role(USER_ID, "USER", tenant_id=TENANT_ID)
+        aidp_grant_db.member(MEMBER, 2)
+        kb_id = self._create(monkeypatch, grant=EDIT_GRANT)
+        assert aidp_grant_db.grants(kb_id) == [("groups", 2, "edit")]
+
+        updated = self._call(monkeypatch, MEMBER, "put", f"/knowledge-bases/{kb_id}",
+                             json={"name": "Renamed", "grant": EDIT_GRANT})
+        assert updated.status_code == HTTPStatus.OK, updated.text
+        changed = self._call(monkeypatch, MEMBER, "patch", f"/aidp-permissions/{kb_id}", json={"grant": VIEW_GRANT})
+        assert changed.status_code == HTTPStatus.OK, changed.text
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view")]
+
+        denied = self._call(monkeypatch, MEMBER, "patch", f"/aidp-permissions/{kb_id}", json={"grant": EDIT_GRANT})
+        assert denied.status_code == HTTPStatus.FORBIDDEN
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view")]
 
     def test_grant_takes_effect(self, aidp, aidp_grant_db, monkeypatch):
         kb_id = self._create(monkeypatch)

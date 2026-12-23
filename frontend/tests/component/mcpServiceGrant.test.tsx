@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => ({
   uploadMcpImageStream: vi.fn(),
   getGrantConfig: vi.fn(),
   getResourceGrants: vi.fn(),
+  roles: ["USER"],
   fetchGroupTree: vi.fn(),
 }));
 
@@ -82,7 +83,7 @@ vi.mock("@/lib/logger", () => ({
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
-    user: { tenantId: "tenant-1", email: "creator@example.com" },
+    user: { tenantId: "tenant-1", email: "creator@example.com", roles: mocks.roles },
   }),
 }));
 vi.mock("@/hooks/mcpTools/useRefreshToolListWithToast", () => ({
@@ -170,6 +171,7 @@ const GRANT_PAYLOAD: GrantPayload = {
 const LEGACY_FIELDS = ["group_ids", "ingroup_permission"];
 
 beforeEach(() => {
+  mocks.roles = ["USER"];
   mocks.getGrantConfig.mockResolvedValue(MCP_CONFIG);
   mocks.getResourceGrants.mockReset();
   mocks.fetchGroupTree.mockResolvedValue(GROUPS);
@@ -218,22 +220,13 @@ function label(text: string) {
   return new RegExp(text.split("").join("\\s*"));
 }
 
-// The group tree is loaded when the dialog opens or the group scope is picked,
-// so a test has to wait for it.
-async function check(groupName: string) {
-  const node = within(await screen.findByRole("tree"))
-    .getByText(groupName)
-    .closest(".ant-tree-treenode")!;
-  fireEvent.click(node.querySelector(".ant-tree-checkbox")!);
-}
-
 // The grant button stays disabled until the grant options of the resource are
 // loaded, so a test has to wait for them before it opens the dialog. The
 // dialog is found by its title: inside the service modal both antd modals
 // share one ``aria-labelledby`` id in jsdom, so the dialog has no usable
 // accessible name. A draft that is tenant-wide shows no group tree until the
 // group scope is picked.
-async function openGrantEditor(name = t("resourceGrant.edit")) {
+async function openGrantEditor(name: string) {
   await goToGrantStep();
   const button = screen.getByRole("button", { name });
   await waitFor(() => expect(button).toBeEnabled());
@@ -280,34 +273,62 @@ const BASE_DRAFT: LocalAddMcpDraft = {
 };
 
 describe("adding an MCP service", () => {
-  it("offers the shared grant field in the authorization step", async () => {
-      show(<AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />);
-      fillRemoteLinkForm();
-      await goToGrantStep();
+  it("shows the group table directly in step two without loading a saved grant", async () => {
+    show(
+      <AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />
+    );
+    fillRemoteLinkForm();
+    expect(mocks.fetchGroupTree).not.toHaveBeenCalled();
+    await goToGrantStep();
 
-      expect(await screen.findByText(t("resourceGrant.title"))).toBeVisible();
-      const editor = screen.getByRole("button", {
-        name: t("resourceGrant.edit"),
-      });
-      await waitFor(() => expect(editor).toBeEnabled());
-      expect(
-        screen.queryByText(t("tenantResources.knowledgeBase.groupNames"))
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText(t("tenantResources.knowledgeBase.permission"))
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText(t("mcpTools.detail.groupPermissionUnsupported"))
-      ).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("checkbox", { name: "内科" })
+    ).not.toBeChecked();
+    expect(
+      screen.getByPlaceholderText(t("resourceGrant.search"))
+    ).toBeVisible();
+    expect(screen.getByText(t("resourceGrant.mcpHelp"))).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: t("resourceGrant.edit") })
+    ).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "批量设置" })).toBeDisabled();
+    expect(mocks.getResourceGrants).not.toHaveBeenCalled();
   });
 
-  it("sends no grant and no legacy group fields when none was set", async () => {
-    show(<AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />);
+  it("allows retry after a failed group request and omits a cleared selection", async () => {
+    mocks.fetchGroupTree.mockRejectedValueOnce(new Error("unavailable"));
+    show(
+      <AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />
+    );
     fillRemoteLinkForm();
     await goToGrantStep();
     fireEvent.click(
-      screen.getByRole("button", { name: t("common.confirm") })
+      await screen.findByRole("button", {
+        name: label(t("resourceGrant.retry")),
+      })
     );
+    const group = await screen.findByRole("checkbox", { name: "内科" });
+    fireEvent.click(group);
+    expect(group).toBeChecked();
+    fireEvent.click(group);
+    expect(group).not.toBeChecked();
+    const child = screen.getByRole("checkbox", { name: "心血管内科" });
+    expect(child).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
+    await waitFor(() =>
+      expect(mocks.addMcpToolService).toHaveBeenCalledTimes(1)
+    );
+    expectNoGrant(sentPayload(mocks.addMcpToolService));
+  });
+
+  it("sends no grant and no legacy group fields when none was set", async () => {
+    show(
+      <AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />
+    );
+    fillRemoteLinkForm();
+    await goToGrantStep();
+    fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
 
     await waitFor(() =>
       expect(mocks.addMcpToolService).toHaveBeenCalledTimes(1)
@@ -317,29 +338,37 @@ describe("adding an MCP service", () => {
     expectNoGrant(payload);
   });
 
-  it("sends the grant confirmed in the shared dialog with the new service", async () => {
-    show(<AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />);
-    fillRemoteLinkForm();
-    await openGrantEditor();
-    await check("内科");
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: label("确定") }));
-    expect(
-      await screen.findByText(
-        "已授权 1 个用户组：内科（可编辑 0 个，可查看 1 个）"
-      )
-    ).toBeVisible();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: t("common.confirm") })
+  it("preserves per-group actions across steps and sends them only on creation", async () => {
+    show(
+      <AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />
     );
+    fillRemoteLinkForm();
+    await goToGrantStep();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "内科" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "医务科" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "医务科的权限" }));
+    fireEvent.click(await screen.findByText("可编辑"));
+    fireEvent.click(
+      screen.getByRole("button", { name: label(t("common.back")) })
+    );
+    await goToGrantStep();
+    expect((await screen.findByText("医务科")).closest("tr")).toHaveTextContent(
+      "可编辑"
+    );
+    expect(screen.getByText("内科").closest("tr")).toHaveTextContent("可查看");
+    expect(mocks.addMcpToolService).not.toHaveBeenCalled();
+    expect(mocks.getResourceGrants).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
     await waitFor(() =>
       expect(mocks.addMcpToolService).toHaveBeenCalledTimes(1)
     );
     const payload = sentPayload(mocks.addMcpToolService);
-    // A newly granted group starts from the default action of the service.
     expect(payload.grant).toEqual({
       scope: "groups",
-      items: [{ group_id: 2, action: "view" }],
+      items: [
+        { group_id: 2, action: "view" },
+        { group_id: 1, action: "edit" },
+      ],
     });
     for (const field of LEGACY_FIELDS)
       expect(payload).not.toHaveProperty(field);
@@ -493,13 +522,16 @@ describe("editing an MCP service", () => {
       ],
     });
     show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
-    // The open animation keeps an antd modal transparent in jsdom, so content
-    // of the modal is asserted by presence rather than by visibility.
-    expect(
-      await screen.findByText(
-        "已授权 2 个用户组：医务科、心血管内科（可编辑 1 个，可查看 1 个）"
-      )
-    ).toBeInTheDocument();
+    await goToGrantStep();
+    expect(await screen.findByRole("checkbox", { name: "医务科" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "心血管内科" })).toBeChecked();
+    expect(screen.getByText("心血管内科").closest("tr")).toHaveTextContent("可查看");
+    fireEvent.click(screen.getByRole("button", { name: "收起 内科" }));
+    expect(screen.queryByText("心血管内科")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "展开 内科" }));
+    expect(screen.getByRole("checkbox", { name: "心血管内科" })).toBeChecked();
+    expect(screen.getByText("医务科").closest("tr")).toHaveTextContent("可编辑");
+    expect(screen.queryByRole("button", { name: t("resourceGrant.edit") })).toBeNull();
 
     const payload = await saveService();
 
@@ -511,24 +543,118 @@ describe("editing an MCP service", () => {
       expect(payload).not.toHaveProperty(field);
   });
 
-  it("narrows a tenant-wide grant to groups when the editor confirms the change", async () => {
+  it("edits rows inline and preserves other grants across search and back", async () => {
+    mocks.getResourceGrants.mockResolvedValue(GRANT);
+    show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
+    await goToGrantStep();
+    fireEvent.change(await screen.findByPlaceholderText("搜索用户组"), {
+      target: { value: "医务" },
+    });
+    expect(screen.queryByRole("checkbox", { name: "心血管内科" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "医务科" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "医务科的权限" }));
+    fireEvent.click(await screen.findByText("可编辑"));
+    fireEvent.click(screen.getByRole("button", { name: label(t("common.back")) }));
+    await goToGrantStep();
+    expect((await screen.findByText("医务科")).closest("tr")).toHaveTextContent("可编辑");
+    expect(screen.getByRole("checkbox", { name: "心血管内科" })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "内科" }));
+    expect(mocks.updateMcpToolService).not.toHaveBeenCalled();
+    const payload = await saveService();
+    expect(payload.grant?.items).toHaveLength(3);
+    expect(payload.grant?.items).toEqual(expect.arrayContaining([
+      { group_id: 1, action: "edit" },
+      { group_id: 2, action: "view" },
+      { group_id: 3, action: "edit" },
+    ]));
+  });
+
+  it("allows retry after a failed tree request and discards changes on close", async () => {
+    mocks.getResourceGrants.mockResolvedValue(GRANT);
+    mocks.fetchGroupTree.mockRejectedValueOnce(new Error("unavailable"));
+    const close = vi.fn();
+    show(<McpServiceDetailModal selectedService={SERVICE} onClose={close} />);
+    await goToGrantStep();
+    expect(await screen.findByText(t("resourceGrant.loadFailed"))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: label(t("resourceGrant.retry")) }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "心血管内科" }));
+    expect(screen.getByText(t("resourceGrant.mcpHelp"))).toBeInTheDocument();
+    fireEvent.click(screen.getByText(label(t("common.close"))));
+    expect(close).toHaveBeenCalledOnce();
+    expect(mocks.updateMcpToolService).not.toHaveBeenCalled();
+  });
+
+  it("preserves child grants and lets the user edit the parent independently", async () => {
+    mocks.getResourceGrants.mockResolvedValue(GRANT);
+    show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
+    await goToGrantStep();
+    const shortcut = await screen.findByRole("button", {
+      name: t("resourceGrant.includeDescendants"),
+    });
+    expect(shortcut.textContent).toBe("");
+    fireEvent.click(shortcut);
+    const parent = screen.getByRole("checkbox", { name: "内科" });
+    expect(parent).toBeChecked();
+    expect(parent.closest("tr")).toHaveTextContent("可查看");
+    expect(
+      screen.getByText("心血管内科").closest("tr")
+    ).toHaveTextContent("可编辑");
+    expect(screen.getByRole("button", { name: "批量设置" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: label("应用") })).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "内科的权限" }));
+    fireEvent.click(
+      await screen.findByText("可编辑", {
+        selector: ".ant-select-item-option-content",
+      })
+    );
+    const payload = await saveService();
+    expect(payload.grant?.items).toEqual([
+      { group_id: 3, action: "edit" },
+      { group_id: 2, action: "edit" },
+    ]);
+  });
+
+  it("keeps other grants unchanged when editing a filtered group", async () => {
+    mocks.getResourceGrants.mockResolvedValue({
+      ...GRANT,
+      items: [{ ...GRANT.items[0], action: "view" }],
+    });
+    show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
+    await goToGrantStep();
+    const checkGroup = (name: string) => screen.getByRole("checkbox", { name });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "内科" }));
+    fireEvent.click(checkGroup("医务科"));
+    const search = screen.getByPlaceholderText("搜索用户组");
+    fireEvent.change(search, { target: { value: "内科" } });
+    expect(screen.queryByRole("checkbox", { name: "医务科" })).toBeNull();
+    expect(checkGroup("内科")).toBeChecked();
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "心血管内科的权限" })
+    );
+    fireEvent.click(
+      await screen.findByText("可编辑", {
+        selector: ".ant-select-item-option-content",
+      })
+    );
+    fireEvent.change(search, { target: { value: "" } });
+    expect(checkGroup("医务科")).toBeChecked();
+    expect(mocks.updateMcpToolService).not.toHaveBeenCalled();
+    const payload = await saveService();
+    expect(payload.grant?.items).toEqual([
+      { group_id: 3, action: "edit" },
+      { group_id: 2, action: "view" },
+      { group_id: 1, action: "view" },
+    ]);
+  });
+
+  it("narrows a tenant-wide grant to selected groups on save", async () => {
     mocks.getResourceGrants.mockResolvedValue(TENANT_WIDE);
     show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
-    expect(
-      await screen.findByText(t("resourceGrant.allEdit"))
-    ).toBeInTheDocument();
-
-    await openGrantEditor();
-    expect(
-      await screen.findByRole("radio", { name: t("resourceGrant.everyone") })
-    ).toBeChecked();
-    // The tenant-wide scope is offered only while the draft still is tenant-wide.
+    await goToGrantStep();
+    expect(await screen.findByRole("radio", { name: t("resourceGrant.tenantPublic") })).toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: "指定的用户组" }));
-    expect(
-      screen.queryByRole("radio", { name: t("resourceGrant.everyone") })
-    ).not.toBeInTheDocument();
-    await check("内科");
-    fireEvent.click(screen.getByRole("button", { name: label("确定") }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "内科" }));
+    expect(screen.getByRole("checkbox", { name: "心血管内科" })).not.toBeChecked();
 
     const payload = await saveService();
 
@@ -538,13 +664,13 @@ describe("editing an MCP service", () => {
     });
   });
 
-  it("keeps a tenant-wide grant when the dialog is confirmed without a change", async () => {
+  it("can restore the original tenant-wide grant before saving", async () => {
     mocks.getResourceGrants.mockResolvedValue(TENANT_WIDE);
     show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
+    await goToGrantStep();
     await screen.findByText(t("resourceGrant.allEdit"));
-
-    await openGrantEditor();
-    fireEvent.click(await screen.findByRole("button", { name: label("确定") }));
+    fireEvent.click(screen.getByRole("radio", { name: "指定的用户组" }));
+    fireEvent.click(screen.getByRole("radio", { name: t("resourceGrant.tenantPublic") }));
     const payload = await saveService();
 
     // The service no longer accepts a tenant-wide grant, so an unchanged one is
@@ -554,7 +680,25 @@ describe("editing an MCP service", () => {
       expect(payload).not.toHaveProperty(field);
   });
 
-  it("only shows the grants to a viewer of the service", async () => {
+  it("omits grant information and requests for an ordinary read-only user", async () => {
+    show(
+      <McpServiceDetailModal
+        selectedService={{ ...SERVICE, permission: "READ_ONLY" }}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(
+      await screen.findByRole("button", { name: t("mcpTools.detail.noEditPermission") })
+    ).toBeDisabled();
+    expect(screen.queryByText(t("resourceGrant.title"))).toBeNull();
+    expect(screen.queryByText(t("resourceGrant.mcpHelp"))).toBeNull();
+    expect(screen.queryByText(t("resourceGrant.view"))).toBeNull();
+    expect(mocks.getResourceGrants).not.toHaveBeenCalled();
+  });
+
+  it("keeps read-only grant inspection for a developer with multiple roles", async () => {
+    mocks.roles = ["USER", "DEV"];
     mocks.getResourceGrants.mockResolvedValue(TENANT_WIDE);
     show(
       <McpServiceDetailModal
@@ -565,7 +709,9 @@ describe("editing an MCP service", () => {
 
     await openGrantEditor(t("resourceGrant.view"));
     expect(
-      await screen.findByRole("radio", { name: "指定的用户组" })
+      await screen.findByRole("radio", {
+        name: t("resourceGrant.specificGroups"),
+      })
     ).toBeDisabled();
     // A viewer of the service cannot save anything, whatever the dialog shows.
     expect(

@@ -12,6 +12,7 @@ MIGRATION = (
     / "deploy/sql/migrations/v2.9.0_021_permission_evolution.sql"
 )
 MODEL_BACKFILL = MIGRATION.with_name("v2.9.1_023_model_grant_backfill.sql")
+MODEL_CLEANUP = MIGRATION.with_name("v2.9.2_003_model_grant_tenant_cleanup.sql")
 
 
 @pytest.mark.case_id("SCHEMA-MIGRATION-D5-012")
@@ -67,6 +68,13 @@ def test_resource_grant_upgrade():
             # did not create grant rows. A later deployment must fill just that gap.
             model_backfill = MODEL_BACKFILL.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
             connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (migration_id, executed_at) VALUES (%s, now() - interval '1 day')",
+                (MIGRATION.name,),
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO model_record_t VALUES ('a', 55, 'N', 'owner', 'owner', now() - interval '2 days')"
+            )
+            connection.exec_driver_sql(
                 "INSERT INTO model_record_t VALUES ('a', 53, 'N', 'model-owner', 'model-owner'), "
                 "('a', 54, 'Y', 'deleted-owner', 'deleted-owner')"
             )
@@ -79,13 +87,46 @@ def test_resource_grant_upgrade():
                 ("a", "model", "53", "all", None, "use", "model-owner"),
             ]
             connection.exec_driver_sql(
-                "INSERT INTO schema_migrations VALUES (%s)", (MODEL_BACKFILL.name,)
+                "INSERT INTO schema_migrations (migration_id) VALUES (%s)", (MODEL_BACKFILL.name,)
             )
             connection.exec_driver_sql("DELETE FROM resource_grant_t WHERE resource_type = 'model' AND resource_id = '53'")
             connection.exec_driver_sql(model_backfill)
             assert [row for row in _grant_rows(connection) if row[1] == "model"] == [
                 ("a", "model", "51", "groups", 2, "use", ""),
             ]
+
+            # Simulate a second migration that uses an empty tenant for every model.
+            connection.exec_driver_sql("INSERT INTO model_record_t VALUES ('', 56, 'N', '', '')")
+            connection.exec_driver_sql(
+                "INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, action, created_by, updated_by) "
+                "SELECT '', 'model', model_id::text, 'all', 'use', '', '' FROM model_record_t WHERE delete_flag = 'N'"
+            )
+            cleanup = MODEL_CLEANUP.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
+            # A prior deployment may have had working global defaults before
+            # the first tenant-aware rollout. Its ledger timestamp can be refreshed.
+            connection.exec_driver_sql(
+                "INSERT INTO schema_migrations (migration_id) VALUES ('v2.9.1_023_permission_evolution.sql')"
+            )
+            connection.exec_driver_sql("INSERT INTO model_record_t VALUES ('a', 57, 'N', '', '', now() - interval '3 days')")
+            old_default = (
+                "INSERT INTO resource_grant_t "
+                "(tenant_id, resource_type, resource_id, scope, action, created_by, updated_by, create_time) "
+                "VALUES ('', 'model', '57', 'all', 'use', '', '', now() - interval '2 days')"
+            )
+            connection.exec_driver_sql(old_default)
+            connection.exec_driver_sql(cleanup)
+            preserved = [
+                ("a", "model", "51", "groups", 2, "use", ""),
+                ("", "model", "56", "all", None, "use", ""),
+            ]
+            assert [row for row in _grant_rows(connection) if row[1] == "model"] == [
+                *preserved, ("a", "model", "57", "all", None, "use", ""),
+            ]
+            connection.exec_driver_sql("INSERT INTO schema_migrations (migration_id) VALUES (%s)", (MODEL_CLEANUP.name,))
+            connection.exec_driver_sql("DELETE FROM resource_grant_t WHERE resource_type = 'model' AND resource_id = '57'")
+            connection.exec_driver_sql(old_default)
+            connection.exec_driver_sql(cleanup)
+            assert [row for row in _grant_rows(connection) if row[1] == "model"] == preserved
     finally:
         engine.dispose()
 
@@ -139,9 +180,10 @@ def _seed_legacy_resources(connection):
         CREATE TABLE mcp_market_record_t (group_ids text, ingroup_permission text);
         INSERT INTO mcp_market_record_t VALUES ('1', 'EDIT');
 
-        CREATE TABLE schema_migrations (migration_id text PRIMARY KEY);
+        CREATE TABLE schema_migrations (migration_id text PRIMARY KEY, executed_at timestamptz DEFAULT now());
         CREATE TABLE model_record_t (
-            tenant_id text, model_id integer, delete_flag text, created_by text, updated_by text
+            tenant_id text, model_id integer, delete_flag text, created_by text, updated_by text,
+            create_time timestamp DEFAULT now()
         );
         INSERT INTO model_record_t VALUES
             ('a', 51, 'N', 'existing-owner', 'existing-owner'), ('a', 52, 'Y', 'deleted-owner', 'deleted-owner');

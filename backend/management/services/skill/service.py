@@ -31,6 +31,7 @@ from nexent.skills import SkillManager
 from nexent.skills.skill_loader import SkillLoader
 from nexent.skills.text_codec import DecodedSkillFile, decode_skill_text
 from nexent.skills.upload import normalize_skill_upload
+from permission.authorization.grants import GrantScope
 
 logger = logging.getLogger(__name__)
 # Request fields that describe grants. They reach the grant table through the
@@ -334,7 +335,7 @@ class SkillService(SkillArchiveOperations):
         return self._get_skill(skill_id, tenant_id=tenant_id, by_id=True)
 
     def get_skill_visibility_metadata(self, skill_name: str) -> Optional[Dict[str, Any]]:
-        """Read the tenant needed to check file tree access."""
+        """Read the skill identity, creator and source for file tree access."""
         tenant_id = self._require_tenant_id(None)
         try:
             return skill_db.get_skill_visibility_metadata(skill_name, tenant_id)
@@ -358,7 +359,7 @@ class SkillService(SkillArchiveOperations):
         tenant_id: Optional[str] = None,
         user_id: Optional[str] = None,
         *,
-        grant_items: Optional[list] = None,
+        grant_items: list | GrantScope | None = None,
     ) -> Dict[str, Any]:
         """Create a new skill for a tenant.
 
@@ -453,7 +454,7 @@ class SkillService(SkillArchiveOperations):
         source: str = "custom",
         tenant_id: Optional[str] = None,
         user_id: Optional[str] = None,
-        grant_items: Optional[list] = None,
+        grant_items: list | GrantScope | None = None,
         *,
         bundle_name: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -485,7 +486,7 @@ class SkillService(SkillArchiveOperations):
         source: str = "custom",
         update: bool = False,
         skip_duplicate_check: bool = False,
-        grant_items: Optional[list] = None,
+        grant_items: list | GrantScope | None = None,
         rewrite_name: bool = False,
         source_repository_id: Optional[int] = None,
         existing_official_config: Optional[Dict[str, Any]] = None,
@@ -1356,7 +1357,7 @@ class SkillService(SkillArchiveOperations):
         user_id: Optional[str] = None,
         tenant_id: Optional[str] = None,
         skip_duplicate_check: bool = False,
-        grant_items: Optional[list] = None,
+        grant_items: list | GrantScope | None = None,
         ingroup_permission: Optional[str] = None,
         source_repository_id: Optional[int] = None,
         *,

@@ -152,7 +152,7 @@ def update_mcp_service(
     tenant_id: str,
     user_id: str,
     mcp_id: int,
-    new_name: str,
+    new_name: str | None,
     description: str | None,
     server_url: str | None,
     authorization_token: str | None,
@@ -199,7 +199,7 @@ def update_mcp_service(
         server_url = current_record.get("mcp_server") or server_url
 
     # Check name uniqueness (exclude the current record itself)
-    if new_name != current_record.get("mcp_name"):
+    if new_name is not None and new_name != current_record.get("mcp_name"):
         if check_mcp_name_exists(mcp_name=new_name, tenant_id=tenant_id):
             logger.error(f"MCP name already exists: {new_name} in tenant {tenant_id}")
             raise McpNameConflictError("MCP name already exists")

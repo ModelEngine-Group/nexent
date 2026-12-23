@@ -23,7 +23,7 @@ async def test_config_options(tenant_a_user, resource_type):
         assert [item["code"] for item in config["actions"]] == ["use"]
         assert (config["default_scope"], config["default_action"]) == ("all", "use")
     else:
-        assert [item["code"] for item in config["scopes"]] == ["groups"]
+        assert [item["code"] for item in config["scopes"]] == (["groups"] if resource_type == "aidp_kb" else ["groups", "all"])
         assert [item["code"] for item in config["actions"]] == ["view", "edit"]
         assert (config["default_scope"], config["default_action"]) == ("groups", "view")
     for scope in config["scopes"]:

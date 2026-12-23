@@ -12,6 +12,9 @@ const { replace, reset } = vi.hoisted(() => ({
   reset: vi.fn(),
 }));
 
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ canAccessRoute: () => true }),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => "/zh/agents/266",

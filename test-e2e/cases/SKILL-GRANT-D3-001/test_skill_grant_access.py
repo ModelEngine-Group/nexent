@@ -1014,7 +1014,7 @@ def test_an_upload_saves_its_grant_and_a_replacement_keeps_the_grants(skill_stac
     # An invalid grant field, and a scope the skill form does not offer, are refused before the file is parsed or
     # written.
     rows = skill_count()
-    for text in ("{not json", json.dumps({"scope": "all", "items": []})):
+    for text in ("{not json", json.dumps({"scope": "unknown", "items": []})):
         response = skill_stack.upload("owner", "invalid_notes", grant_text=text)
         assert response.status_code == 422, response.text
     assert skill_count() == rows

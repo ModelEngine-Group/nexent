@@ -632,6 +632,10 @@ async def update_agent_info_impl(
             if exc.code == "agent_read_only":
                 raise ForbiddenError("You do not have permission to edit this agent") from exc
             raise AgentNotFoundError("agent not found") from exc
+        if request.model_fields_set == {"agent_id", "grant"} and request.grant is not None:
+            # A grant edit does not rebuild the draft's model snapshot or bindings.
+            update_agent(agent_id, request, user_id, grant_items=agent_grant_items(request, existing_agent))
+            return {"agent_id": agent_id}
 
     if isinstance(expected, list):
         previous = {relation.agent_id: relation.version_no for relation in expected}

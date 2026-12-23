@@ -21,7 +21,7 @@ from infrastructure.skill_access import (
     skill_request_carries_grant,
 )
 from permission.authorization.full_scope import has_full_scope
-from permission.authorization.grants import GrantAction, ResourceType
+from permission.authorization.grants import GrantAction, GrantScope, ResourceType
 
 SKILL_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update this skill"
 _SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"
@@ -120,7 +120,7 @@ def _has_skill_access_changes(
 
 def _resolve_skill_access_update(
     existing: Dict[str, Any], skill_data, user_id: Optional[str] = None, tenant_id: Optional[str] = None
-) -> Optional[list]:
+) -> list | GrantScope | None:
     """Check the grant part of an update and return the grants it writes.
 
     ``None`` means the grant table is left untouched: the request carries no

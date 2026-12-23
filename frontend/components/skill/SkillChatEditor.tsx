@@ -7,7 +7,12 @@ import { Alert, App, Button, Form, Input, Select } from "antd";
 import { Maximize2, Minimize2, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { useGroupList } from "@/hooks/group/useGroupList";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  grantQueryKeys,
+  toGrantPayload,
+} from "@/services/resourceGrantService";
+import type { GrantDraft, GrantRow } from "@/types/resourceGrant";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import {
   createSkill,
@@ -18,7 +23,7 @@ import { fetchMyEditableSkills } from "@/services/skillRepositoryService";
 import { tagManagementApi } from "@/services/tagManagementService";
 import SkillCreationFiles from "@/components/skill/SkillCreationFiles";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
-import SkillGroupSelection from "@/components/skill/SkillGroupSelection";
+import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
 import SkillConfigurationHeader from "@/components/skill/SkillConfigurationHeader";
 import { isValidSkillDraftPath } from "@/lib/skillCreationDraft";
 import type { SkillChatPayload } from "@/lib/skillChatDraft";
@@ -29,15 +34,83 @@ interface EditorDraft {
   name: string;
   description: string;
   files: SkillFileContent[];
-  group_ids: number[];
-  ingroup_permission: "EDIT" | "READ_ONLY" | "PRIVATE";
+  grant: GrantDraft | null;
   tag_value_ids: number[];
   sourceTags: string[];
   skillId: number | null;
   fingerprint: string;
   dirty: boolean;
-  aclTouched: boolean;
   tagsTouched: boolean;
+}
+
+const seed = (source: SkillChatPayload, key: string): EditorDraft => ({
+  name: source.name,
+  description: source.description,
+  files: [{ path: "SKILL.md", content: source.content }, ...source.files],
+  grant: null,
+  tag_value_ids: [],
+  sourceTags: source.tags,
+  skillId: null,
+  fingerprint: key,
+  dirty: false,
+  tagsTouched: false,
+});
+
+function readDraft(storageKey: string) {
+  const empty = { draft: null, savedAt: null, cacheError: false };
+  try {
+    const cached = sessionStorage.getItem(storageKey);
+    const parsed = cached ? JSON.parse(cached) : null;
+    const value = parsed?.draft;
+    if (
+      value &&
+      typeof value.name === "string" &&
+      typeof value.description === "string" &&
+      typeof value.fingerprint === "string" &&
+      typeof value.dirty === "boolean" &&
+      typeof value.tagsTouched === "boolean" &&
+      Array.isArray(value.files) &&
+      value.files.every(
+        (file: SkillFileContent) =>
+          file &&
+          typeof file.path === "string" &&
+          typeof file.content === "string" &&
+          isValidSkillDraftPath(file.path)
+      ) &&
+      Array.isArray(value.tag_value_ids) &&
+      value.tag_value_ids.every(Number.isSafeInteger) &&
+      Array.isArray(value.sourceTags) &&
+      value.sourceTags.every((tag: unknown) => typeof tag === "string") &&
+      (value.skillId === null ||
+        (Number.isSafeInteger(value.skillId) && value.skillId > 0))
+    ) {
+      // Legacy drafts preselected accessible groups even without a user choice.
+      const grant = value.grant;
+      const draft: EditorDraft = {
+        ...value,
+        grant:
+          (grant?.scope === "groups" || (grant?.scope === "all" && grant.items?.length === 0)) &&
+          Array.isArray(grant.items) &&
+          grant.items.every(
+            (row: GrantRow) =>
+              Number.isSafeInteger(row?.group_id) &&
+              typeof row.group_name === "string" &&
+              typeof row.group_path === "string" &&
+              (row.action === "view" || row.action === "edit")
+          )
+            ? grant
+            : null,
+      };
+      return {
+        draft,
+        savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : null,
+        cacheError: false,
+      };
+    }
+  } catch {
+    return { ...empty, cacheError: true };
+  }
+  return empty;
 }
 
 export default function SkillChatEditor({
@@ -75,13 +148,8 @@ export default function SkillChatEditor({
   const { message, modal } = App.useApp();
   const { user, hasPermission, getAccessibleGroupIds } =
     useAuthorizationContext();
-  const accessible = getAccessibleGroupIds();
-  const {
-    data: groups,
-    isLoading: groupsLoading,
-    isError: groupsError,
-    refetch: refreshGroups,
-  } = useGroupList(user?.tenantId ?? null);
+  const queryClient = useQueryClient();
+  const [groupsReady, setGroupsReady] = useState(false);
   const {
     data: libraries,
     loading: librariesLoading,
@@ -109,28 +177,30 @@ export default function SkillChatEditor({
     [definitions]
   );
   const [form] = Form.useForm();
-  const [draft, setDraft] = useState<EditorDraft | null>(null);
-  const draftRef = useRef<EditorDraft | null>(null);
+  const storageKey = `nexent:repository:skill-editor:v1:${scopeKey}`;
+  const fingerprint = payload ? JSON.stringify(payload) : "";
+  const [initial] = useState(() => readDraft(storageKey));
+  const [draft, setDraft] = useState<EditorDraft | null>(
+    () => initial.draft ?? (payload ? seed(payload, fingerprint) : null)
+  );
+  const draftRef = useRef<EditorDraft | null>(draft);
   const [tab, setTab] = useState("configure");
   const [maximized, setMaximized] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
-  const [cacheError, setCacheError] = useState(false);
+  const [savedAt, setSavedAt] = useState<string | null>(initial.savedAt);
+  const [cacheError, setCacheError] = useState(initial.cacheError);
   const draftName = draft?.name ?? payload?.name ?? "";
   const [error, setError] = useState<string | null>(null);
   const [lookup, setLookup] = useState<"checking" | "ready" | "error">(
     "checking"
   );
   const [lookupVersion, setLookupVersion] = useState(0);
-  const [hydrated, setHydrated] = useState(false);
-  const fingerprint = payload ? JSON.stringify(payload) : "";
-  const incoming = useRef({ payload, fingerprint, accessible });
-  incoming.current = { payload, fingerprint, accessible };
-  const valuesRef = useRef(values);
-  valuesRef.current = values;
+  const incoming = useRef({ payload, fingerprint });
+  useEffect(() => {
+    incoming.current = { payload, fingerprint };
+  }, [payload, fingerprint]);
   const wasRunning = useRef(running);
-  const storageKey = `nexent:repository:skill-editor:v1:${scopeKey}`;
   useEffect(() => {
     onDraftHeaderChange?.({ name: draftName, savedAt, cacheError });
   }, [cacheError, draftName, onDraftHeaderChange, savedAt]);
@@ -143,7 +213,7 @@ export default function SkillChatEditor({
     description: current.description,
     source: "custom",
     tags: current.tagsTouched
-      ? valuesRef.current
+      ? values
           .filter((value) => current.tag_value_ids.includes(value.value_id))
           .map((value) => value.display_value)
       : current.sourceTags,
@@ -153,71 +223,14 @@ export default function SkillChatEditor({
       .filter((file) => file.path !== "SKILL.md")
       .map(({ path, content }) => ({ path, content })),
   });
-  const seed = (source: SkillChatPayload, key: string): EditorDraft => ({
-    name: source.name,
-    description: source.description,
-    files: [{ path: "SKILL.md", content: source.content }, ...source.files],
-    group_ids: incoming.current.accessible,
-    ingroup_permission: "READ_ONLY",
-    tag_value_ids: [],
-    sourceTags: source.tags,
-    skillId: null,
-    fingerprint: key,
-    dirty: false,
-    aclTouched: false,
-    tagsTouched: false,
-  });
   useEffect(() => {
-    let restored: EditorDraft | null = null;
-    try {
-      const cached = sessionStorage.getItem(storageKey);
-      const parsed = cached ? JSON.parse(cached) : null;
-      const value = parsed?.draft;
-      if (
-        value &&
-        typeof value.name === "string" &&
-        typeof value.description === "string" &&
-        typeof value.fingerprint === "string" &&
-        typeof value.dirty === "boolean" &&
-        typeof value.aclTouched === "boolean" &&
-        typeof value.tagsTouched === "boolean" &&
-        Array.isArray(value.files) &&
-        value.files.every(
-          (file: SkillFileContent) =>
-            file &&
-            typeof file.path === "string" &&
-            typeof file.content === "string" &&
-            isValidSkillDraftPath(file.path)
-        ) &&
-        Array.isArray(value.group_ids) &&
-        value.group_ids.every(Number.isSafeInteger) &&
-        Array.isArray(value.tag_value_ids) &&
-        value.tag_value_ids.every(Number.isSafeInteger) &&
-        Array.isArray(value.sourceTags) &&
-        value.sourceTags.every((tag: unknown) => typeof tag === "string") &&
-        ["EDIT", "READ_ONLY", "PRIVATE"].includes(value.ingroup_permission) &&
-        (value.skillId === null ||
-          (Number.isSafeInteger(value.skillId) && value.skillId > 0))
-      ) {
-        restored = value;
-        setSavedAt(typeof parsed.savedAt === "string" ? parsed.savedAt : null);
-      }
-    } catch {
-      setCacheError(true);
-    }
-    const source = incoming.current;
-    const next =
-      restored ??
-      (source.payload ? seed(source.payload, source.fingerprint) : null);
-    setCurrent(next);
-    if (next) form.setFieldsValue(next);
-    if (restored?.dirty && !running) onDraftChange(asPayload(restored));
-    setHydrated(true);
-    // The component is keyed by user, tenant and thread; initialize once per mounted scope.
+    if (draftRef.current) form.setFieldsValue(draftRef.current);
+    if (initial.draft?.dirty && !running)
+      onDraftChange(asPayload(initial.draft));
+    // The editor is keyed by user, tenant and conversation. Restore once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storageKey, form]);
+  }, [form, initial]);
   useEffect(() => {
-    if (!hydrated) return;
     const current = draftRef.current;
     const finished = wasRunning.current && !running;
     wasRunning.current = running;
@@ -233,9 +246,7 @@ export default function SkillChatEditor({
     setTab("configure");
     if (current?.name === next.name) {
       next.skillId = current.skillId;
-      next.group_ids = current.group_ids;
-      next.ingroup_permission = current.ingroup_permission;
-      next.aclTouched = current.aclTouched;
+      next.grant = current.grant;
       if (current.tagsTouched) {
         next.tag_value_ids = current.tag_value_ids;
         next.tagsTouched = true;
@@ -244,8 +255,7 @@ export default function SkillChatEditor({
     setCurrent(next);
     form.setFieldsValue(next);
     // Stream updates must not replace a dirty local draft unless that generation just finished.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fingerprint, running, hydrated, form]);
+  }, [fingerprint, running, form]);
   useEffect(() => {
     const current = draftRef.current;
     if (!current || current.tagsTouched || tagsLoading) return;
@@ -271,9 +281,9 @@ export default function SkillChatEditor({
     const next = { ...current, tag_value_ids: ids };
     setCurrent(next);
     form.setFieldValue("tag_value_ids", ids);
-  }, [values, tagsLoading, fingerprint, hydrated, form]);
+  }, [values, tagsLoading, fingerprint, form]);
   useEffect(() => {
-    if (!hydrated || !draft) return;
+    if (!draft) return;
     const persist = (notify: boolean) => {
       try {
         const time = new Date().toISOString();
@@ -294,19 +304,15 @@ export default function SkillChatEditor({
       clearTimeout(timer);
       persist(false);
     };
-  }, [draft, hydrated, storageKey]);
+  }, [draft, storageKey]);
   useEffect(() => {
-    if (!hydrated || !incoming.current.payload || running) return;
+    if (!incoming.current.payload || running) return;
     let cancelled = false;
     setLookup("checking");
     void (async () => {
       try {
         const cachedId = draftRef.current?.skillId;
-        let found: {
-          skill_id: number;
-          group_ids?: number[];
-          ingroup_permission?: string | null;
-        } | null = null;
+        let found: { skill_id: number } | null = null;
         if (cachedId) {
           const response = await fetchSkillById(cachedId);
           if (!response.success || !response.data)
@@ -336,19 +342,10 @@ export default function SkillChatEditor({
         if (cancelled) return;
         const current = draftRef.current;
         if (current && found) {
-          const next = { ...current, skillId: found.skill_id };
-          if (!current.aclTouched) {
-            next.group_ids = found.group_ids ?? current.group_ids;
-            next.ingroup_permission = ["EDIT", "READ_ONLY", "PRIVATE"].includes(
-              found.ingroup_permission ?? ""
-            )
-              ? (found.ingroup_permission as EditorDraft["ingroup_permission"])
-              : current.ingroup_permission;
-          }
-          setCurrent(next);
-          form.setFieldsValue({
-            group_ids: next.group_ids,
-            ingroup_permission: next.ingroup_permission,
+          setCurrent({
+            ...current,
+            skillId: found.skill_id,
+            grant: current.skillId === found.skill_id ? current.grant : null,
           });
         }
         setLookup("ready");
@@ -360,8 +357,7 @@ export default function SkillChatEditor({
       cancelled = true;
     };
     // Resolve persisted resources for this generated version without rerunning on each local edit.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, fingerprint, running, lookupVersion, form]);
+  }, [fingerprint, running, lookupVersion]);
   const change = (fields: Partial<EditorDraft>) => {
     const current = draftRef.current;
     if (!current) return;
@@ -390,7 +386,14 @@ export default function SkillChatEditor({
   };
   const save = async () => {
     const current = draftRef.current;
-    if (!current || busy.current || running || lookup !== "ready") return;
+    if (
+      !current ||
+      busy.current ||
+      running ||
+      lookup !== "ready" ||
+      !groupsReady
+    )
+      return;
     busy.current = true;
     onBusyChange?.(true);
     setSaving(true);
@@ -400,28 +403,40 @@ export default function SkillChatEditor({
       if (current.files.some((file) => !isValidSkillDraftPath(file.path)))
         throw new Error(t("skillCreation.invalidPath"));
       const data = asPayload({ ...current, tagsTouched: true });
-      const acl = {
-        group_ids: current.group_ids,
-        ingroup_permission: current.ingroup_permission,
-      };
+      const grant = current.grant && toGrantPayload(current.grant);
       let id = current.skillId;
       if (id) {
         const result = await updateSkillById(id, {
           ...data,
           tags: undefined,
-          ...(current.aclTouched ? acl : {}),
+          ...(grant &&
+          queryClient.getQueryData<GrantDraft>(
+            grantQueryKeys.resource("skill", String(id))
+          )?.can_manage_grants === true
+            ? { grant }
+            : {}),
         });
         if (!result.success) throw new Error(result.message);
       } else {
-        const result = await createSkill({ ...data, tags: [], ...acl });
+        const result = await createSkill({
+          ...data,
+          tags: [],
+          grant: grant ?? { scope: "groups", items: [] },
+        });
         if (!result.success) throw new Error(result.message);
         id = Number(result.data?.skill_id);
         if (!Number.isSafeInteger(id) || id <= 0) {
           setLookup("error");
           throw new Error(t("skillCreation.missingCreatedId"));
         }
-        setCurrent({ ...current, skillId: id, tagsTouched: true });
       }
+      if (grant) {
+        void queryClient.invalidateQueries({
+          queryKey: grantQueryKeys.resource("skill", String(id)),
+        });
+        void queryClient.invalidateQueries({ queryKey: ["grants-by-group"] });
+      }
+      setCurrent({ ...current, skillId: id, grant: null, tagsTouched: true });
       if (!current.skillId || current.tagsTouched)
         await tagManagementApi.replaceAssignments("skill", String(id), {
           value_ids: current.tag_value_ids,
@@ -431,7 +446,7 @@ export default function SkillChatEditor({
         sourceTags: data.tags,
         skillId: id,
         dirty: false,
-        aclTouched: false,
+        grant: null,
       });
       onSaved(data);
       message.success(t("ui.localization.skillSaved"));
@@ -519,7 +534,7 @@ export default function SkillChatEditor({
                 unavailable ||
                 !draft ||
                 lookup !== "ready" ||
-                (tab === "groups" && (groupsLoading || groupsError)) ||
+                (tab === "groups" && !groupsReady) ||
                 tagsLoading ||
                 librariesLoading ||
                 Boolean(tagsError || librariesError)
@@ -615,11 +630,6 @@ export default function SkillChatEditor({
           onValuesChange={(changed, all) =>
             change({
               ...all,
-              aclTouched: Boolean(
-                draft?.aclTouched ||
-                "group_ids" in changed ||
-                "ingroup_permission" in changed
-              ),
               tagsTouched: Boolean(
                 draft?.tagsTouched || "tag_value_ids" in changed
               ),
@@ -723,36 +733,26 @@ export default function SkillChatEditor({
               disabled={unavailable || !draft}
             />
           </div>
-          <div hidden={tab !== "groups"} className="rounded-lg bg-white p-4">
-            <Form.Item
-              name="ingroup_permission"
-              label={t("skillCreation.groupPermission")}
-            >
-              <Select
-                options={(["EDIT", "READ_ONLY", "PRIVATE"] as const).map(
-                  (value) => ({
-                    value,
-                    label: t(
-                      `tenantResources.knowledgeBase.permission.${value}`
-                    ),
-                  })
-                )}
+          {tab === "groups" && draft && (
+            <div className="rounded-lg bg-white p-4">
+              <ResourceGrantTable
+                key={draft.skillId ?? "new"}
+                resourceType="skill"
+                tenantId={user?.tenantId ?? null}
+                allowedGroupIds={getAccessibleGroupIds()}
+                {...(draft.skillId
+                  ? { resourceId: String(draft.skillId) }
+                  : {
+                      savedGrant: { scope: "groups" as const, items: [] },
+                      readOnly: false,
+                    })}
+                value={draft.grant}
+                onChange={(grant) => change({ grant })}
+                onReadyChange={setGroupsReady}
+                disabled={unavailable || lookup !== "ready"}
               />
-            </Form.Item>
-            <Form.Item name="group_ids" label={t("skillCreation.selectGroups")}>
-              <SkillGroupSelection
-                groups={(groups?.groups ?? []).filter((group) =>
-                  accessible.includes(group.group_id)
-                )}
-                loading={groupsLoading}
-                isError={groupsError}
-                disabled={unavailable || !draft}
-                onRetry={() => {
-                  void refreshGroups();
-                }}
-              />
-            </Form.Item>
-          </div>
+            </div>
+          )}
         </Form>
       </div>
     </section>

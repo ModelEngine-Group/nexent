@@ -179,7 +179,7 @@ class TestPermissionPatch:
     @pytest.mark.parametrize(
         "grant",
         [
-            {"scope": "all", "items": []},
+            {"scope": "unknown", "items": []},
             {"scope": "groups", "items": [{"group_id": 0, "action": "view"}]},
             {"scope": "groups", "items": [{"group_id": 7, "action": "view"}, {"group_id": 7, "action": "edit"}]},
             {"scope": "groups", "items": [{"group_id": 7}]},

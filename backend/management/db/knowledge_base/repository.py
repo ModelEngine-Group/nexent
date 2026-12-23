@@ -148,13 +148,13 @@ def _save_knowledge_grants(session, record, query):
         record.group_ids = convert_list_to_string([group_id for group_id, _ in supported])
         record.ingroup_permission = (
             ("EDIT" if all(action == "edit" for _, action in supported) else "READ_ONLY")
-            if supported else "PRIVATE"
+            if supported else ("READ_ONLY" if grant.scope == "all" else "PRIVATE")
         )
     if record.tenant_id:
         grant_storage.replace(
             session, tenant_id=record.tenant_id, resource_type=ResourceType.KB,
             resource_id=record.index_name, actor_id=query.get("updated_by") or query.get("user_id") or "",
-            scope=GrantScope.GROUPS, items=items,
+            scope=GrantScope(grant.scope) if grant is not None else GrantScope.GROUPS, items=items,
         )
 
 

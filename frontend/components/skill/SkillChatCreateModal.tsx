@@ -3,9 +3,8 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { App, Button } from "antd";
+import { App, Button, Drawer } from "antd";
 import { useTranslation } from "react-i18next";
-import { Drawer } from "antd";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { Nl2SkillChatPanel } from "@/app/newchat/assistant-ui/nl2skill-chat-panel";
 import {
@@ -18,7 +17,6 @@ import {
 } from "@/lib/skillChatDraft";
 import SkillChatEditor from "./SkillChatEditor";
 import SkillPanelTitle from "./SkillPanelTitle";
-import SkillTypeIcon from "@/components/skill/SkillTypeIcon";
 import log from "@/lib/logger";
 import { RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH } from "@/const/resourceRepository";
 
@@ -35,12 +33,10 @@ export default function SkillChatCreateModal({
   open,
   onClose,
   onSuccess,
-  onOpenSkill,
 }: {
   open: boolean;
   onClose: () => void;
   onSuccess: () => void | Promise<void>;
-  onOpenSkill: (name: string) => void;
 }) {
   const { t, i18n } = useTranslation("common");
   const { message, modal } = App.useApp();
@@ -48,8 +44,6 @@ export default function SkillChatCreateModal({
   const [sessionId, setSessionId] = useState(() => crypto.randomUUID());
   const [draft, setDraft] = useState(initialSkillCreationDraft);
   const draftRef = useRef(initialSkillCreationDraft);
-  const [edited, setEdited] = useState<SkillChatPayload | null>(null);
-  const [savedName, setSavedName] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -63,8 +57,7 @@ export default function SkillChatCreateModal({
   const checkpoint = useRef(initialSkillCreationDraft);
   const scopeKey = `${user?.tenantId ?? ""}:${user?.id ?? ""}:repository-chat:${sessionId}`;
   const generated = useMemo(() => buildSkillSavePayload(draft), [draft]);
-  const artifact = edited ?? generated;
-  const headerName = (draftHeader?.name ?? artifact?.name ?? "").trim();
+  const headerName = (draftHeader?.name ?? generated?.name ?? "").trim();
   const getDraftSnapshot = useCallback(
     () => ({
       ...(buildSkillSavePayload(draftRef.current) ?? {}),
@@ -80,7 +73,6 @@ export default function SkillChatCreateModal({
       if (event.type === "agent_new_run") {
         checkpoint.current = draftRef.current;
         setRunning(true);
-        setEdited(null);
       }
       if (["step_count", "skill_body", "file_content"].includes(event.type))
         setRunning(true);
@@ -95,7 +87,6 @@ export default function SkillChatCreateModal({
       setDraft(next);
       if (["skill_body", "file_content"].includes(event.type)) {
         setDirty(true);
-        setSavedName(null);
       }
       if (["done", "error", "stream_closed"].includes(event.type))
         setRunning(false);
@@ -140,8 +131,6 @@ export default function SkillChatCreateModal({
       draftRef.current = initialSkillCreationDraft;
       checkpoint.current = initialSkillCreationDraft;
       setDraft(initialSkillCreationDraft);
-      setEdited(null);
-      setSavedName(null);
       setDirty(false);
       setSelectedPath("SKILL.md");
       setDraftHeader(null);
@@ -188,7 +177,7 @@ export default function SkillChatCreateModal({
         >
           {!editorOpen && (
             <Button onClick={() => setEditorOpen(true)}>
-              {t("skillChat.open")}
+              {t("skillChat.showEditor")}
             </Button>
           )}
           <div className="min-h-0 flex-1">
@@ -206,53 +195,9 @@ export default function SkillChatCreateModal({
               }}
             />
           </div>
-          {artifact && !running && (
-            <div className="shrink-0 rounded-xl bg-[#F5F5F5] p-4">
-              <h3 className="mb-3 text-sm font-semibold">
-                {t("skillChat.summary")}
-              </h3>
-              <div className="flex items-start gap-3">
-                <SkillTypeIcon name={artifact.name} tags={artifact.tags} />
-                <div className="min-w-0 flex-1">
-                  <h4 className="truncate font-medium">{artifact.name}</h4>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {artifact.tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded bg-[#EAEAEA] px-2 py-0.5 text-xs"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <Button
-                  type="text"
-                  size="small"
-                  onClick={() => {
-                    if (savedName === artifact.name)
-                      confirmDiscard(() => {
-                        clearCache();
-                        onOpenSkill(artifact.name);
-                      });
-                    else setEditorOpen(true);
-                  }}
-                >
-                  {t(
-                    savedName === artifact.name
-                      ? "skillChat.openRepository"
-                      : "skillChat.open"
-                  )}
-                </Button>
-              </div>
-              <p className="mt-3 line-clamp-2 text-xs leading-5 text-[#777777]">
-                {artifact.description}
-              </p>
-            </div>
-          )}
         </section>
         <SkillChatEditor
-          key={sessionId}
+          key={scopeKey}
           scopeKey={scopeKey}
           payload={generated ?? EMPTY_SKILL_DRAFT}
           rawFiles={draft.files}
@@ -270,12 +215,9 @@ export default function SkillChatCreateModal({
               complete: true,
               started: true,
             };
-            setEdited(payload);
             setDirty(true);
           }}
-          onSaved={(payload) => {
-            setEdited(payload);
-            setSavedName(payload.name);
+          onSaved={() => {
             setDirty(false);
             clearCache();
             onClose();

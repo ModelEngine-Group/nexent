@@ -634,7 +634,7 @@ export const addMcpToolService = async (payload: AddMcpServicePayload) => {
 };
 
 export const updateMcpToolService = async (
-  payload: UpdateMcpServicePayload
+  payload: UpdateMcpServicePayload | { mcp_id: number; grant: GrantPayload }
 ) => {
   try {
     const response = await fetchWithAuth(API_ENDPOINTS.mcp.update, {

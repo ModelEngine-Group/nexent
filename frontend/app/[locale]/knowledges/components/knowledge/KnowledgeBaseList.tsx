@@ -351,11 +351,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
       .filter((name): name is string => !!name);
   };
 
-  // Get permission tooltip key
-  const getPermissionTooltipKey = (permission: string) => {
-    return `knowledgeBase.ingroup.permission.${permission || "DEFAULT"}`;
-  };
-
   const hasIndexedDocumentsAndChunks = (kb: KnowledgeBase) => {
     return (kb.documentCount || 0) > 0 && (kb.chunkCount || 0) > 0;
   };
@@ -840,7 +835,15 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
               const updatedDate = formatDateOrFallback(
                 kb.updatedAt ?? kb.createdAt
               );
-              const groupNames = getGroupNames(kb.group_ids);
+              const isTenantPublic = kb.grant_scope === "all";
+              const permissionLabel = isTenantPublic
+                ? t("resourceGrant.tenantPublic")
+                : t(
+                    `knowledgeBase.ingroup.permission.${kb.ingroup_permission || "DEFAULT"}`
+                  );
+              const groupNames = isTenantPublic
+                ? []
+                : getGroupNames(kb.group_ids);
               const quotaData = quotaMap.get(kb.index_name || kb.id);
               const {
                 hasQuota,
@@ -1005,11 +1008,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                               </span>
                             ))}
                         </Can>
-                        <Tooltip
-                          title={t(
-                            getPermissionTooltipKey(kb.ingroup_permission || "")
-                          )}
-                        >
+                        <Tooltip title={permissionLabel}>
                           <span
                             className={`${CARD_METADATA_CLASSNAME} border-transparent bg-[var(--color-fill)] text-[var(--color-text-secondary)]`}
                           >
@@ -1019,11 +1018,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                               aria-hidden
                             />
                             <span className="min-w-0 truncate">
-                              {t(
-                                getPermissionTooltipKey(
-                                  kb.ingroup_permission || ""
-                                )
-                              )}
+                              {permissionLabel}
                             </span>
                           </span>
                         </Tooltip>

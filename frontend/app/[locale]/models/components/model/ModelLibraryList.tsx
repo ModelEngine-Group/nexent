@@ -549,13 +549,6 @@ function ModelRow({
           <span className="truncate font-mono text-xs text-muted-foreground">
             {model.name}
           </span>
-          {model.grantScope && (
-            <span className="truncate text-xs text-muted-foreground">
-              {t("resourceGrant.scope")} · {model.grantScope === "all"
-                ? t("resourceGrant.everyone")
-                : model.grantGroupNames?.join(t("resourceGrant.separator")) || t("resourceGrant.modelNoGroups")}
-            </span>
-          )}
         </div>
       </div>
 

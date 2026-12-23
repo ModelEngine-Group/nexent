@@ -42,6 +42,7 @@ export interface SkillData {
  * Skill item from list
  */
 export interface SkillListItem {
+  permission?: "EDIT" | "READ_ONLY";
   skill_id: string;
   name: string;
   description?: string;
@@ -214,6 +215,7 @@ export async function fetchSkillsList(
       ? rawGroupIds.map((id) => Number(id)).filter((n) => !Number.isNaN(n))
       : [];
     return {
+      permission: s.permission === "EDIT" ? "EDIT" : "READ_ONLY",
       skill_id: Number.isNaN(skillId) ? 0 : skillId,
       name: String(s.name ?? ""),
       description:

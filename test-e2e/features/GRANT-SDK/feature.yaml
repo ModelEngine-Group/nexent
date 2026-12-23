@@ -9,7 +9,7 @@ feature:
   description: Resource-specific grant options and access resolution from tenant-scoped grant records.
   business_rules:
   - rule_id: GRANT-SDK-RULE-002
-    description: Each supported resource declares its available grant scopes, actions and form defaults.
+    description: Local knowledge bases, Agents, MCP services and skills start private and offer tenant-wide view and use, including future members, or independent group grants. Models default to tenant-wide use. AIDP only supports groups.
   - rule_id: GRANT-SDK-RULE-003
     description: Authenticated session users can read grant options through the Gateway.
   - rule_id: GRANT-SDK-RULE-005
@@ -25,13 +25,13 @@ feature:
   - rule_id: GRANT-SDK-RULE-013
     description: Ordinary knowledge bases enforce stored grants consistently in management and the shared Runtime search catalog.
   - rule_id: GRANT-SDK-RULE-014
-    description: The knowledge grant form applies dialog changes only at resource save and the group panel lists directly granted resources.
+    description: Group checkboxes operate independently. The explicit subgroup shortcut includes eligible descendants while retaining existing actions. Knowledge base details automatically save permission changes and restore the last saved state on failure. Creation and dialog edits apply at resource save. The group panel lists directly granted resources.
   - rule_id: GRANT-SDK-RULE-015
     description: AIDP knowledge bases resolve access, listing and retrieval scope from the stored grants, keep their error codes, accept grants only for groups of the tenant and lose their grants when they are deleted.
   - rule_id: GRANT-SDK-RULE-016
-    description: Agents resolve the detail permission, the draft lists, the published lists, chat selection and the run entry check from the stored grants, accept grants only for groups of the Agent tenant, keep built-in Agents read-only and asset tenant Agents read-only for every role but the asset owner, and lose their grants when they are deleted.
+    description: Agents resolve the detail permission, the draft lists, the published lists, chat selection and the run entry check from the stored grants, accept tenant-wide view or groups of the Agent tenant, keep built-in Agents read-only and asset tenant Agents read-only for every role but the asset owner, and lose their grants when they are deleted.
   - rule_id: GRANT-SDK-RULE-017
-    description: MCP services resolve the list, the record, the changes, the tool routes, the containers and their logs, the service selection of the Agent configuration and the right to bind a tool of the service from the stored grants, accept grants only for groups of the service tenant, let any grant, full scope or being the creator bind the tools of a service while an inventory point alone binds none, keep a service that the whole tenant used before grants existed editable through one tenant-wide grant, let a declared full-scope point edit every service and a declared inventory point read them without a grant, and lose their grants when they are deleted.
+    description: MCP services resolve the list, the record, the changes, the tool routes, the containers and their logs, the service selection of the Agent configuration and the right to bind a tool of the service from the stored grants, accept tenant-wide view or groups of the service tenant, let any grant, full scope or being the creator bind the tools of a service while an inventory point alone binds none, keep a service that the whole tenant used before grants existed editable through one tenant-wide grant, let a declared full-scope point edit every service and a declared inventory point read them without a grant, and lose their grants when they are deleted.
   - rule_id: GRANT-SDK-RULE-018
     description: Skill grants govern visibility and binding, are removed with the skill, and can only be changed by the creator or a caller with full scope. A group-level edit grant permits editing content while leaving grant management to those callers.
   - rule_id: GRANT-SDK-RULE-019

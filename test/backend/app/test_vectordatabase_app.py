@@ -1531,7 +1531,7 @@ async def test_update_index_partial_update(auth_data):
             {"grant": {"scope": "groups", "items": [{"group_id": 1, "action": "edit"}]}, "ingroup_permission": "READ_ONLY"},
             "Submit either grant or the legacy group fields",
         ),
-        ({"grant": {"scope": "all", "items": []}}, "Invalid knowledge base grant payload"),
+        ({"grant": {"scope": "unknown", "items": []}}, "Invalid knowledge base grant payload"),
     ],
 )
 async def test_update_index_rejects_unreadable_grant(auth_data, grant_fields, message):
@@ -1628,6 +1628,26 @@ async def test_update_index_value_error(auth_data):
         # Verify
         assert response.status_code == 400
         assert "Invalid ingroup_permission" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_update_index_user_cannot_exceed_effective_edit_permission(auth_data, allowed):
+    """The same edit decision protects grant and metadata changes for group members."""
+    api = "management.api.knowledge_base.vectordatabase"
+    actor = (auth_data["user_id"], auth_data["tenant_id"], "USER")
+    payload = {"grant": {"scope": "groups", "items": [{"group_id": 1, "action": "view"}]}}
+    with patch(f"{api}.get_current_user_context", return_value=actor), \
+            patch(f"{api}.ElasticSearchService.require_knowledge_base_edit_permission",
+                  return_value="EDIT", side_effect=None if allowed else PermissionError("Read only")) as check, \
+            patch(f"{api}.ElasticSearchService.update_knowledge_base", return_value=True) as update:
+        response = client.patch(f"/indices/{auth_data['index_name']}", json=payload, headers=auth_data["auth_header"])
+    check.assert_called_once_with(index_name=auth_data["index_name"], user_id=actor[0], tenant_id=actor[1])
+    if allowed:
+        assert response.status_code == 200
+        assert update.call_args.kwargs["grant"].model_dump() == payload["grant"]
+    else:
+        assert response.status_code == 403
+        update.assert_not_called()
 
 
 @pytest.mark.asyncio

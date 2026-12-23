@@ -155,9 +155,10 @@ def _legacy_group_ids(value) -> list[int]:
     return [int(entry) for entry in (str(item).strip() for item in raw) if entry.isdigit()]
 
 
-def agent_grant_items(source, existing=None) -> list[tuple[int, str]] | None:
+def agent_grant_items(source, existing=None) -> list[tuple[int, str]] | GrantScope | None:
     """Return the ``(group_id, action)`` pairs an Agent create or update request asks for.
 
+    ``GrantScope.ALL`` represents tenant-wide view without a group list.
     ``None`` means the request carries no grant information, so existing grants
     stay untouched. ``grant`` wins over the legacy ``group_ids`` and
     ``ingroup_permission`` fields. A legacy update that sends only one of the two
@@ -166,6 +167,8 @@ def agent_grant_items(source, existing=None) -> list[tuple[int, str]] | None:
     """
     grant = _field(source, "grant")
     if grant is not None:
+        if _field(grant, "scope") == "all":
+            return GrantScope.ALL
         return [
             (_field(item, "group_id"), _field(item, "action"))
             for item in (_field(grant, "items") or [])
@@ -182,8 +185,10 @@ def agent_grant_items(source, existing=None) -> list[tuple[int, str]] | None:
     return [(group_id, action) for group_id in dict.fromkeys(_legacy_group_ids(group_ids))] if action else []
 
 
-def agent_grant_summary(items: Sequence[tuple[int, str]]) -> tuple[str, str]:
+def agent_grant_summary(items: Sequence[tuple[int, str]] | GrantScope) -> tuple[str, str]:
     """Return ``(group_ids, ingroup_permission)``, a conservative summary for clients that still read the columns."""
+    if items is GrantScope.ALL:
+        return "", PERMISSION_READ
     supported = [
         (group_id, action) for group_id, action in items if action in {GrantAction.VIEW, GrantAction.EDIT}
     ]
@@ -195,11 +200,13 @@ def agent_grant_summary(items: Sequence[tuple[int, str]]) -> tuple[str, str]:
     return ",".join(str(group_id) for group_id, _ in supported), permission
 
 
-def read_agent_grant_items(session, *, tenant_id: str, agent_id: int) -> list[dict]:
+def read_agent_grant_items(session, *, tenant_id: str, agent_id: int) -> list[dict] | GrantScope:
     """Return an Agent's group grants as the ``items`` of a ``grant`` object."""
     records = grant_storage.list_for_resource(
         session, tenant_id=tenant_id, resource_type=ResourceType.AGENT, resource_id=str(agent_id),
     )
+    if any(record.scope == GrantScope.ALL for record in records):
+        return GrantScope.ALL
     return [
         {"group_id": record.group_id, "action": record.action.value}
         for record in records if record.scope == GrantScope.GROUPS and record.group_id is not None
@@ -218,8 +225,8 @@ def replace_agent_grant(session, *, agent_id: int, tenant_id: str, actor_id: str
         resource_type=ResourceType.AGENT,
         resource_id=str(agent_id),
         actor_id=actor_id,
-        scope=GrantScope.GROUPS,
-        items=items,
+        scope=GrantScope.ALL if items is GrantScope.ALL else GrantScope.GROUPS,
+        items=[] if items is GrantScope.ALL else items,
     )
     return agent_grant_summary(items)
 

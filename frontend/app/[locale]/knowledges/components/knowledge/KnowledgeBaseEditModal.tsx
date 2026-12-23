@@ -3,13 +3,10 @@
 "use client";
 
 import React, { useState, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Button, Modal, Form, Input, message } from "antd";
 import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import { usePermission } from "@/hooks/permission/usePermission";
-import { grantQueryKeys, toGrantPayload } from "@/services/resourceGrantService";
-import type { GrantDraft } from "@/types/resourceGrant";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import knowledgeBasePollingService from "@/services/knowledgeBasePollingService";
 import { checkKnowledgeBaseName } from "@/services/uploadService";
@@ -33,7 +30,6 @@ export function KnowledgeBaseEditModal({
 }: KnowledgeBaseEditModalProps) {
   const { t } = useTranslation("common");
   const { can } = usePermission();
-  const queryClient = useQueryClient();
   const readOnly = knowledgeBase?.permission === "READ_ONLY" || !can("kb:update");
   const [form] = Form.useForm();
 
@@ -43,8 +39,6 @@ export function KnowledgeBaseEditModal({
   // Store original name for comparison
   const originalNameRef = useRef<string>("");
 
-  const [grant, setGrant] = useState<GrantDraft>();
-
   // Reset form and states when knowledge base changes
   React.useEffect(() => {
     if (knowledgeBase && open) {
@@ -53,7 +47,6 @@ export function KnowledgeBaseEditModal({
       originalNameRef.current = knowledgeBase.name;
       // Reset error state
       setNameError(null);
-      setGrant(undefined);
     }
   }, [knowledgeBase, open, form]);
 
@@ -95,12 +88,7 @@ export function KnowledgeBaseEditModal({
 
       await knowledgeBaseService.updateKnowledgeBase(knowledgeBase.id, {
         knowledge_name: values.knowledge_name,
-        ...(grant ? { grant: toGrantPayload(grant) } : {}),
       });
-      if (grant) {
-        void queryClient.invalidateQueries({ queryKey: grantQueryKeys.resource("kb", knowledgeBase.id) });
-        void queryClient.invalidateQueries({ queryKey: ["grants-by-group"] });
-      }
 
       message.success(t("tenantResources.knowledgeBase.updated"));
 
@@ -108,7 +96,6 @@ export function KnowledgeBaseEditModal({
       const updatedKnowledgeBase: KnowledgeBase = {
         ...knowledgeBase,
         name: values.knowledge_name,
-        ...(grant ? { group_ids: grant.items.map((item) => item.group_id) } : {}),
       };
 
       // Trigger knowledge base list refresh to seamlessly update UI
@@ -154,14 +141,12 @@ export function KnowledgeBaseEditModal({
           <Input readOnly={readOnly} placeholder={t("tenantResources.knowledgeBase.enterName")} />
         </Form.Item>
 
-        {open && knowledgeBase && (
+        {readOnly && open && knowledgeBase && (
           <ResourceGrantField
             key={knowledgeBase.id}
             resourceType="kb"
             resourceId={knowledgeBase.id}
             tenantId={knowledgeBase.tenant_id ?? tenantId}
-            value={grant}
-            onChange={readOnly ? undefined : setGrant}
             help={t("resourceGrant.knowledgeHelp")}
           />
         )}

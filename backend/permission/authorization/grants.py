@@ -58,7 +58,7 @@ class GrantRecord:
 
 
 _GROUPS = ScopeOption(GrantScope.GROUPS, "指定的用户组", "Selected groups")
-_ALL = ScopeOption(GrantScope.ALL, "所有人", "Everyone")
+_TENANT = ScopeOption(GrantScope.ALL, "租户内公开", "Everyone in this tenant")
 _VIEW = ActionOption(GrantAction.VIEW, "可查看", "View", "用户组里的人能查看和使用这个资源")
 _EDIT = ActionOption(GrantAction.EDIT, "可编辑", "Edit", "用户组里的人能修改这个资源")
 _USE = ActionOption(GrantAction.USE, "可使用", "Can use", "被授权的人可以使用这个模型")
@@ -67,8 +67,9 @@ _USE = ActionOption(GrantAction.USE, "可使用", "Can use", "被授权的人可
 def get_grant_config(resource_type: ResourceType) -> GrantConfig:
     """Return form options. Group defaults alone do not grant any access."""
     if resource_type == ResourceType.MODEL:
-        return GrantConfig(resource_type, (_ALL, _GROUPS), (_USE,), GrantScope.ALL, GrantAction.USE)
-    return GrantConfig(resource_type, (_GROUPS,), (_VIEW, _EDIT), GrantScope.GROUPS, GrantAction.VIEW)
+        return GrantConfig(resource_type, (_TENANT, _GROUPS), (_USE,), GrantScope.ALL, GrantAction.USE)
+    scopes = (_GROUPS,) if resource_type == ResourceType.AIDP_KB else (_GROUPS, _TENANT)
+    return GrantConfig(resource_type, scopes, (_VIEW, _EDIT), GrantScope.GROUPS, GrantAction.VIEW)
 
 
 def resolve_access(

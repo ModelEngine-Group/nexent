@@ -599,6 +599,32 @@ describe("local knowledge catalog", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows tenant-wide access on the card and tooltip only for an explicit public grant", async () => {
+    const kb = {
+      ...knowledge(1, "READ_ONLY"),
+      ingroup_permission: "READ_ONLY",
+      group_ids: [],
+    };
+    render(
+      <KnowledgeBaseList
+        {...baseProps()}
+        knowledgeBases={[
+          { ...kb, grant_scope: "all" },
+          { ...kb, id: "2" },
+        ]}
+      />
+    );
+    const [publicRow, legacyRow] = screen.getAllByTestId("knowledge-tags");
+    const label = within(publicRow).getByText("resourceGrant.tenantPublic");
+    expect(
+      within(legacyRow).getByText("knowledgeBase.ingroup.permission.READ_ONLY")
+    ).toBeVisible();
+    fireEvent.mouseEnter(label.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "resourceGrant.tenantPublic"
+    );
+  });
+
   it("places resource tags before group and permission badges in one row", () => {
     const props = baseProps();
     render(

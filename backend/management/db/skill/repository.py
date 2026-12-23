@@ -541,14 +541,14 @@ def list_skill_access_summaries(tenant_id: str, skill_ids: List[int]) -> List[Di
 
 
 def get_skill_visibility_metadata(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
-    """Return only the tenant of an active Skill in the requested scope."""
+    """Load the identity and ownership fields needed for file tree access."""
     with get_db_session() as session:
         row = (
-            session.query(SkillInfo.tenant_id)
+            session.query(SkillInfo.tenant_id, SkillInfo.skill_id, SkillInfo.created_by, SkillInfo.source)
             .filter(SkillInfo.skill_name == skill_name, SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y")
             .first()
         )
-        return {"tenant_id": row.tenant_id} if row is not None else None
+        return dict(row._mapping) if row is not None else None
 
 
 def get_skill_by_name(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:

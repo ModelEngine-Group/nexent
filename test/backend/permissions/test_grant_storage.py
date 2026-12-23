@@ -69,11 +69,24 @@ def test_rejects_invalid_group_without_changing_grants(session, group):
     assert storage.list_for_resource(session, **RESOURCE) == [GrantRecord(GrantScope.GROUPS, GrantAction.EDIT, 1)]
 
 
+@pytest.mark.parametrize("kind", [ResourceType.KB, ResourceType.AGENT, ResourceType.MCP, ResourceType.SKILL])
+def test_public_view_is_tenant_scoped_and_reversible(session, kind):
+    resource = {**RESOURCE, "resource_type": kind}
+    actor = {"user_id": "new-member", "created_by": "owner", "has_full_scope": False}
+    replace(session, [(1, "edit")], resource_type=kind)
+    replace(session, [], scope=GrantScope.ALL, resource_type=kind)
+    assert storage.list_for_resource(session, **resource) == [GrantRecord(GrantScope.ALL, GrantAction.VIEW)]
+    assert storage.access(session, **resource, **actor) == GrantAction.VIEW
+    assert storage.access(session, **{**resource, "tenant_id": "other"}, **actor) is None
+    replace(session, [], resource_type=kind)
+    assert storage.access(session, **resource, **actor) is None
+
+
 def test_rejects_duplicate_group_and_invalid_scope(session):
     with pytest.raises(ValidationError, match="distinct positive"):
         replace(session, [(1, "view"), (1, "edit")])
     with pytest.raises(ValidationError, match="Unsupported grant scope"):
-        replace(session, [], scope=GrantScope.ALL)
+        replace(session, [], scope=GrantScope.ALL, resource_type=ResourceType.AIDP_KB)
     with pytest.raises(ValidationError, match="cannot contain group entries"):
         replace(session, [(1, "use")], scope=GrantScope.ALL, resource_type=ResourceType.MODEL)
 

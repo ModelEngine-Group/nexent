@@ -27,6 +27,7 @@ from infrastructure.storage.knowledge.listing import (
     TAGS,
     knowledge_listing_ports,
 )
+from permission.authorization.grants import GrantScope
 from tools.knowledge.search import knowledge_search_revision
 
 
@@ -80,13 +81,15 @@ class KnowledgeListingReader:
             result = []
             rows = [dict(row) for row in _pages(records, CATALOG, RecordQuery(order_by=ordering), context)
                     if row['knowledge_sources'] != 'datamate']
-            if view == 'resources':
-                attach_knowledge_grants(rows)
+            attach_knowledge_grants(rows)
             for row in rows:
                 permission = metadata_permission(row, actor, roles, groups, view)
                 if permission is None:
                     continue
-                row.pop("knowledge_grants", None)
+                grants = row.pop("knowledge_grants", [])
+                row["grant_scope"] = (
+                    GrantScope.ALL if any(grant.scope == GrantScope.ALL for grant in grants) else GrantScope.GROUPS
+                )
                 row['_metadata_revision'] = knowledge_search_revision(row)
                 row['permission'] = permission
                 if row['group_ids']:

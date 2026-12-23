@@ -93,9 +93,8 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
             if type(dimensions) is not int or not 0 < dimensions <= 2**31 - 1:
                 raise InvalidInput()
             values = {'preserve_source_file': True if preserve_source_file is None else preserve_source_file}
-            if has_any_role(user_role, {'USER'}) and not has_any_role(user_role, {'DEV', 'ADMIN', 'SU', 'ASSET_OWNER'}):
+            if grant is None and has_any_role(user_role, {'USER'}) and not has_any_role(user_role, {'DEV', 'ADMIN', 'SU', 'ASSET_OWNER'}):
                 values.update(ingroup_permission='PRIVATE', group_ids=None)
-                grant = None
             else:
                 if grant is not None or (ingroup_permission is None and not group_ids):
                     values['ingroup_permission'] = 'PRIVATE'

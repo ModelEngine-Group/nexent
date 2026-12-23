@@ -258,3 +258,20 @@ async def test_grant_failure_does_not_commit_or_start_collection(boundary):
         await invoke(boundary, user_role="ADMIN", group_ids=[4], ingroup_permission="EDIT")
     assert boundary.events == ["create"]
     boundary.client.ensure_knowledge_collection.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("share", [False, True])
+async def test_create_knowledge_base_user_grants_require_explicit_selection(boundary, share):
+    grant = module.KnowledgeBaseGrantRequest.model_validate({
+        "scope": "groups", "items": [{"group_id": 1, "action": "view"}],
+    }) if share else None
+    result = await invoke(boundary, user_role="USER", grant=grant)
+    assert result["status"] == "success"
+    values = boundary.records.create.call_args.args[1]
+    assert not values.get("group_ids")
+    if share:
+        assert boundary.save_grants.call_args.args[4]["grant"] == grant
+    else:
+        assert values["ingroup_permission"] == "PRIVATE"
+        boundary.save_grants.assert_not_called()

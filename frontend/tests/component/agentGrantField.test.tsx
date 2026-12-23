@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { createInstance } from "i18next";
 import type { ReactElement } from "react";
 import { I18nextProvider, initReactI18next } from "react-i18next";
@@ -34,7 +34,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-// The queries, the summary and the dialog stay real. Only the network calls and
+// The queries, the radios and the table stay real. Only the network calls and
 // the surrounding stores of the configuration page are replaced.
 vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
@@ -60,10 +60,10 @@ const GROUPS: Group[] = [
   { group_id: 2, group_name: "内科" },
   { group_id: 3, group_name: "心血管内科", parent_group_id: 2 },
 ];
-// The Agent grant offers groups only; there is no "everyone" scope.
 const AGENT_CONFIG: GrantConfig = {
   scopes: [
     { code: "groups", name_zh: "指定的用户组", name_en: "Selected groups" },
+    { code: "all", name_zh: "租户内公开", name_en: "Tenant-wide" },
   ],
   actions: [
     { code: "view", name_zh: "可查看", name_en: "View", description_zh: "" },
@@ -83,7 +83,6 @@ const STORED: GrantDraft = {
     },
   ],
 };
-const STORED_SUMMARY = "已授权 1 个用户组：内科（可编辑 1 个，可查看 0 个）";
 const HELP = "未授权时，此智能体只有创建者和可管理全部智能体的用户可用。";
 
 beforeEach(() => {
@@ -126,167 +125,129 @@ function label(text: string) {
   return new RegExp(text.split("").join("\\s*"));
 }
 
-// jsdom does not run antd's opening animation, so a dialog is asserted by its
-// content rather than by visibility. antd only renders the nodes of the
-// expanded levels.
-async function findTree() {
-  return within(await screen.findByRole("tree"));
+function switchMode(name: string) {
+  fireEvent.click(screen.getByRole("radio", { name }));
 }
 
-// The grant dialog replaces a loading modal, so it is looked up by its tree.
-function grantDialog() {
-  return within(screen.getByRole("tree").closest('[role="dialog"]')!);
+function save() {
+  return screen.getByRole("button", { name: "保存权限" });
 }
 
-function grantedRows() {
-  return [...document.querySelectorAll(".ant-table-tbody .ant-table-row")].map(
-    (row) => row.textContent
-  );
-}
-
-function check(groupName: string) {
-  const node = screen
-    .getByRole("tree")
-    .querySelectorAll(".ant-tree-title span");
-  const title = [...node].find((item) => item.textContent === groupName);
-  fireEvent.click(
-    title!.closest(".ant-tree-treenode")!.querySelector(".ant-tree-checkbox")!
-  );
-}
-
-describe("Agent configuration grant field", () => {
-  it("shows the stored grants of the Agent and hands a confirmed grant to the Agent draft", async () => {
-    await show(<AgentDeployment />);
-
-    expect(await screen.findByText(STORED_SUMMARY)).toBeInTheDocument();
-    expect(screen.getByText(HELP)).toBeInTheDocument();
+describe("Agent configuration permissions", () => {
+  it("restores the saved selection and keeps edits inline until confirmed", async () => {
+    await show(<AgentDeployment highFidelity />);
+    expect(await screen.findByRole("checkbox", { name: "内科" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "指定用户组" })).toBeChecked();
+    expect(screen.getByText("已选择 1 个用户组")).toHaveClass(
+      "text-body-1",
+      "text-[var(--color-text-secondary)]"
+    );
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(screen.getByRole("radio", { name: "租户内公开" })).not.toBeChecked();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(mocks.getResourceGrants).toHaveBeenCalledExactlyOnceWith(
       "agent",
       "42"
     );
-
-    fireEvent.click(screen.getByRole("button", { name: label("设置授权") }));
     expect(mocks.fetchGroupTree).toHaveBeenCalledExactlyOnceWith("tenant-a");
-    await findTree();
-    // Agents are granted to groups only, so the dialog offers no scope choice.
-    expect(screen.queryByText("授权范围")).not.toBeInTheDocument();
-    expect(screen.queryByText("所有人")).not.toBeInTheDocument();
-    expect(grantedRows()).toEqual([expect.stringContaining("内科")]);
-
-    check("医务科");
-    expect(grantedRows()).toEqual([
-      expect.stringContaining("内科"),
-      expect.stringContaining("医务科"),
-    ]);
-    fireEvent.click(screen.getByRole("button", { name: label("确定") }));
-
-    expect(mocks.updateAgent).toHaveBeenCalledTimes(1);
-    expect(mocks.updateAgent.mock.calls[0][0]).toEqual({
+    fireEvent.click(screen.getByRole("checkbox", { name: "医务科" }));
+    switchMode("私有");
+    expect(screen.getByText(HELP)).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    switchMode("指定用户组");
+    expect(
+      await screen.findByRole("checkbox", { name: "医务科" })
+    ).toBeChecked();
+    expect(mocks.updateAgent).not.toHaveBeenCalled();
+    fireEvent.click(save());
+    expect(mocks.updateAgent).toHaveBeenCalledExactlyOnceWith({
       grant: {
         scope: "groups",
-        items: [
-          {
-            group_id: 2,
-            action: "edit",
-            group_name: "内科",
-            group_path: "内科",
-          },
-          // A group that is newly granted gets the default permission.
-          {
-            group_id: 1,
-            action: "view",
-            group_name: "医务科",
-            group_path: "医务科",
-          },
-        ],
+        items: expect.arrayContaining([
+          STORED.items[0],
+          expect.objectContaining({ group_id: 1, action: "view" }),
+        ]),
       },
     });
-    expect(screen.queryByRole("tree")).not.toBeInTheDocument();
   });
 
-  it("only views the grants while the Agent cannot be edited", async () => {
-    mocks.readOnly = true;
+  it("only revokes all grants after explicitly saving Private", async () => {
     await show(<AgentDeployment />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "内科" }));
+    expect(save()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: label("取消") }));
+    expect(screen.getByRole("checkbox", { name: "内科" })).toBeChecked();
+    switchMode("私有");
+    fireEvent.click(screen.getByRole("button", { name: label("取消") }));
+    expect(await screen.findByRole("checkbox", { name: "内科" })).toBeChecked();
+    expect(mocks.updateAgent).not.toHaveBeenCalled();
+    switchMode("私有");
+    fireEvent.click(save());
+    expect(mocks.updateAgent).toHaveBeenCalledExactlyOnceWith({
+      grant: { scope: "groups", items: [] },
+    });
+  });
 
-    expect(await screen.findByText(STORED_SUMMARY)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: label("设置授权") })
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: label("查看授权") }));
-    await findTree();
-    const dialog = grantDialog();
+  it("starts private for an empty grant and saves per-group actions", async () => {
+    mocks.store.editedAgent.grant = { scope: "groups", items: [] };
+    await show(<AgentDeployment highFidelity />);
+    expect(await screen.findByRole("radio", { name: "私有" })).toBeChecked();
+    expect(mocks.getResourceGrants).not.toHaveBeenCalled();
+    expect(mocks.fetchGroupTree).not.toHaveBeenCalled();
+    switchMode("指定用户组");
+    expect(save()).toBeDisabled();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "医务科" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "医务科的权限" }));
+    fireEvent.click(await screen.findByText("可编辑"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "内科" }));
+    fireEvent.click(save());
+    expect(mocks.updateAgent).toHaveBeenCalledExactlyOnceWith({
+      grant: {
+        scope: "groups",
+        items: expect.arrayContaining([
+          expect.objectContaining({ group_id: 1, action: "edit" }),
+          expect.objectContaining({ group_id: 2, action: "view" }),
+        ]),
+      },
+    });
+  });
 
-    expect(dialog.getByText("可编辑")).toBeInTheDocument();
-    expect(dialog.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(
-      dialog.queryByRole("button", { name: label("移除") })
-    ).not.toBeInTheDocument();
-    expect(
-      dialog.queryByRole("button", { name: label("确定") })
-    ).not.toBeInTheDocument();
-    fireEvent.click(dialog.getByRole("button", { name: label("关闭") }));
+  it("does not fetch stored grants without an agent id", async () => {
+    mocks.store.agentId = null;
+    await show(<AgentDeployment />);
+    expect(screen.getByRole("radio", { name: "私有" })).toBeChecked();
+    expect(mocks.getResourceGrants).not.toHaveBeenCalled();
+  });
 
-    expect(screen.queryByRole("tree")).not.toBeInTheDocument();
+  it("shows assigned groups with no editing controls in read-only mode", async () => {
+    mocks.readOnly = true;
+    await show(<AgentDeployment highFidelity />);
+    expect(await screen.findByText("可编辑")).toBeInTheDocument();
+    expect(screen.getByText("内科")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "私有" })).toBeDisabled();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(mocks.fetchGroupTree).not.toHaveBeenCalled();
     expect(mocks.updateAgent).not.toHaveBeenCalled();
   });
 
-  it("shows the grant being edited instead of the stored grants", async () => {
-    mocks.store.editedAgent.grant = {
-      scope: "groups",
-      items: [
-        {
-          group_id: 1,
-          action: "view",
-          group_name: "医务科",
-          group_path: "医务科",
-        },
-      ],
-    };
+  it("allows retry when stored grants cannot be read without assuming Private", async () => {
+    mocks.getResourceGrants.mockRejectedValueOnce(new Error("unavailable"));
     await show(<AgentDeployment />);
-
-    expect(
-      await screen.findByText(
-        "已授权 1 个用户组：医务科（可编辑 0 个，可查看 1 个）"
-      )
-    ).toBeInTheDocument();
-    expect(mocks.getResourceGrants).not.toHaveBeenCalled();
-  });
-
-  it("keeps a grant emptied in the draft and does not fall back to the stored grants", async () => {
-    mocks.store.editedAgent.grant = { scope: "groups", items: [] };
-    await show(<AgentDeployment />);
-
-    expect(await screen.findByText("未授权，仅自己可用")).toBeInTheDocument();
-    expect(mocks.getResourceGrants).not.toHaveBeenCalled();
-  });
-
-  it("reports grants that cannot be read instead of showing an empty grant", async () => {
-    mocks.getResourceGrants.mockRejectedValue(new Error("unavailable"));
-    await show(<AgentDeployment />);
-
     expect(await screen.findByText("加载授权信息失败")).toBeInTheDocument();
-    expect(screen.queryByText("未授权，仅自己可用")).not.toBeInTheDocument();
-  });
-
-  it("offers the same grant field in the high-fidelity layout", async () => {
-    await show(<AgentDeployment highFidelity />);
-
-    expect(await screen.findByText(STORED_SUMMARY)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: label("设置授权") })
-    ).toBeEnabled();
-    // The layout change does not bring back a permission for all groups.
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: label("重试") }));
+    expect(await screen.findByRole("checkbox", { name: "内科" })).toBeChecked();
+    expect(mocks.updateAgent).not.toHaveBeenCalled();
   });
 
-  it("disables the grant settings while the tenant of the user is unknown", async () => {
+  it("disables changes while the tenant is unknown", async () => {
     mocks.user = { tenantId: null };
     await show(<AgentDeployment />);
-
-    expect(await screen.findByText(STORED_SUMMARY)).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: label("设置授权") })
+      await screen.findByRole("radio", { name: "指定用户组" })
     ).toBeDisabled();
+    expect(mocks.fetchGroupTree).not.toHaveBeenCalled();
+    expect(mocks.updateAgent).not.toHaveBeenCalled();
   });
 });

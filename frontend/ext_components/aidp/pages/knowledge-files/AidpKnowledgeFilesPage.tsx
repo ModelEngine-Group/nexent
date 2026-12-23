@@ -80,7 +80,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
   initialFolder = "/",
 }) => {
   const { aidpPocMode } = useDeployment();
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { groupOptions, canReadGroups, groupsError } = useAidpGroupOptions();
   const { can } = usePermission();
   const detailQuery = useAidpKnowledgeDetail(knowledgeBase.kds_id);
@@ -355,8 +355,12 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         mode={editingKbMode || "metadata"}
         knowledgeBase={detail}
         onCancel={() => setEditingKbMode(null)}
-        onSuccess={(updated) => {
+        onSuccess={(updated, lostEdit) => {
           setEditingKbMode(null);
+          if (lostEdit) {
+            onBack();
+            return;
+          }
           onUpdated(updated);
           void detailQuery.refetch();
         }}

@@ -849,10 +849,17 @@ def test_a_service_public_before_the_upgrade_stays_editable_by_everyone(mcp_stac
         assert "public_tools" in mcp_stack.selected(user)
     assert_grant_list_missing(mcp_stack.grant_list("foreign_admin", public_id))
 
-    # No form creates such a grant: the everyone scope is refused before the route runs.
+    # Newly requested tenant access is view-only, unlike the migrated edit grant.
+    new_id = mcp_stack.create("owner", "tenant_tools", grant={"scope": "all", "items": []})
+    assert stored_grants(new_id) == [("all", "view")]
+    assert mcp_stack.listed("outsider")[new_id]["permission"] == "READ_ONLY"
+    assert "tenant_tools" in mcp_stack.selected("outsider")
+    assert_grant_list_missing(mcp_stack.grant_list("foreign_admin", new_id))
+
+    # Unknown scopes are still rejected before the route runs.
     rows = service_count()
     response = mcp_stack.send("owner", "POST", "/mcp/add", json={
-        "name": "everyone_tools", "server_url": URL, "grant": {"scope": "all", "items": []},
+        "name": "everyone_tools", "server_url": URL, "grant": {"scope": "unknown", "items": []},
     })
     assert response.status_code == 422
     assert service_count() == rows

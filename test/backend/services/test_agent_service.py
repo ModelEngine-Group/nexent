@@ -684,6 +684,31 @@ def mock_agent_edit_permission(mocker, request):
         mocker.patch.object(agent_service, "require_agent_draft_edit", return_value={"agent_id": 123})
 
 
+@pytest.fixture
+def visible_binding_skills(mocker):
+    """Provide visible skills for tests that exercise binding persistence."""
+    mocker.patch("management.services.skill.access.skill_db.list_skill_access_summaries",
+                 return_value=[{"skill_id": 1}, {"skill_id": 2}])
+    mocker.patch("management.services.skill.access.get_user_role_by_tenant", return_value="DEV")
+    mocker.patch("management.services.skill.access.resolve_skill_grants", return_value={1: "view", 2: "view"})
+
+
+@pytest.mark.asyncio
+async def test_update_agent_info_grant_only_preserves_draft(mocker):
+    from contracts.agent.requests import AgentInfoRequest
+
+    mocker.patch.object(agent_service, "is_system_agent", return_value=False)
+    mocker.patch.object(agent_service, "require_agent_draft_edit", return_value={"agent_id": 7})
+    mocker.patch.object(agent_service, "get_user_tenant_by_user_id", return_value={})
+    update = mocker.patch.object(agent_service, "update_agent")
+    snapshot = mocker.patch.object(agent_service, "build_reasoning_snapshot")
+    request = AgentInfoRequest(agent_id=7, grant={"scope": "groups", "items": []})
+    result = await update_agent_info_impl(request, identity=AuthenticatedIdentity("uid", "tid"))
+    assert result == {"agent_id": 7}
+    update.assert_called_once_with(7, request, "uid", grant_items=[])
+    snapshot.assert_not_called()
+
+
 def test_projection_persists_tool_arguments_and_associates_the_result():
     projection = AssistantMessageProjection(persist_units=True)
     projection.project(json.dumps({
@@ -8468,7 +8493,7 @@ def _stub_shared_skill_persistence():
 @patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
 @patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 @pytest.mark.asyncio
-@patch("management.services.skill.access.require_visible_skills", new=MagicMock())
+@pytest.mark.usefixtures("visible_binding_skills")
 async def test_update_agent_info_impl_skill_update_exception(mock_query_skills, mock_create_skill):
     """Test that exception in skill update is raised as ValueError."""
     from contracts.agent.requests import AgentInfoRequest
@@ -8992,7 +9017,7 @@ async def test_import_agent_impl_already_imported():
 @pytest.mark.asyncio
 @patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
 @patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
-@patch("management.services.skill.access.require_visible_skills", new=MagicMock())
+@pytest.mark.usefixtures("visible_binding_skills")
 async def test_update_agent_info_impl_skill_unselected(mock_query_skills, mock_create_skill):
     """Test that unselected skills are disabled (lines 952-954)."""
     from management.services.agent.configuration import update_agent_info_impl
@@ -9031,7 +9056,7 @@ async def test_update_agent_info_impl_skill_unselected(mock_query_skills, mock_c
 @patch('management.services.agent.configuration.skill_db.get_valid_skill_ids')
 @patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
 @patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
-@patch("management.services.skill.access.require_visible_skills", new=MagicMock())
+@pytest.mark.usefixtures("visible_binding_skills")
 async def test_update_agent_info_impl_persists_structured_skill_config(mock_query_skills, mock_create_skill, mock_get_valid_skill_ids):
     """The main agent save persists per-agent skill values in the same transaction flow."""
     from contracts.agent.requests import AgentInfoRequest, AgentSkillInstanceRequest

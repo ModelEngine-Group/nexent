@@ -2,7 +2,7 @@
 
 "use client";
 
-import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import { ModelGrantSettings } from "@/components/model/ModelGrantSettings";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { toGrantPayload } from "@/services/resourceGrantService";
 import type { GrantDraft } from "@/types/resourceGrant";
@@ -727,12 +727,12 @@ function SingleAddForm({
         </div>
 
         <div className="mt-5">
-          <ResourceGrantField
-            resourceType="model"
+          <ModelGrantSettings
+            key={tenantId ?? user?.tenantId}
             tenantId={tenantId ?? user?.tenantId}
             value={grant}
             onChange={setGrant}
-            help={t("resourceGrant.modelHelp")}
+            disabled={submitting}
           />
         </div>
         {/* Auto-detected capacity / reasoning summary (catalog lookup) */}

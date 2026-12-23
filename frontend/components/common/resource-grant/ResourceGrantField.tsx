@@ -3,11 +3,10 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Flex, Modal, Spin } from "antd";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Alert, App, Button, Flex, Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { hasRole } from "@/lib/roles";
 import { fetchGroupTree } from "@/services/groupService";
 import {
   getGrantConfig,
@@ -23,30 +22,40 @@ interface ResourceGrantFieldProps {
   tenantId?: string | null;
   value?: GrantDraft;
   onChange?: (value: GrantDraft) => void;
+  onSave?: (value: GrantDraft) => Promise<void>;
+  resourceName?: string;
   help?: string;
+  hideTitle?: boolean;
+  summaryClassName?: string;
 }
 
 export function ResourceGrantField({
   resourceType,
   resourceId,
-  tenantId,
+  tenantId: targetTenantId,
   value,
   onChange,
+  onSave,
+  resourceName,
   help,
+  hideTitle = false,
+  summaryClassName = "",
 }: ResourceGrantFieldProps) {
   const { t } = useTranslation("common");
   const { user } = useAuthorizationContext();
-  const personalKnowledgeOnly =
-    (resourceType === "kb" || resourceType === "aidp_kb") &&
-    hasRole(user, "USER") && !hasRole(user, "DEV", "ADMIN", "SU", "ASSET_OWNER");
+  const tenantId =
+    targetTenantId || (resourceType === "kb" ? user?.tenantId : undefined);
   const [open, setOpen] = useState(false);
-  const existing = useQuery({
-    queryKey: resourceType === "model"
+  const resourceKey =
+    resourceType === "model"
       ? [...grantQueryKeys.resource(resourceType, resourceId), tenantId]
-      : grantQueryKeys.resource(resourceType, resourceId),
-    queryFn: () => resourceType === "model"
-      ? getResourceGrants(resourceType, resourceId!, tenantId ?? undefined)
-      : getResourceGrants(resourceType, resourceId!),
+      : grantQueryKeys.resource(resourceType, resourceId);
+  const existing = useQuery({
+    queryKey: resourceKey,
+    queryFn: () =>
+      resourceType === "model"
+        ? getResourceGrants(resourceType, resourceId!, tenantId ?? undefined)
+        : getResourceGrants(resourceType, resourceId!),
     enabled: Boolean(resourceId) && (!value || resourceType === "skill"),
     retry: false,
   });
@@ -65,26 +74,44 @@ export function ResourceGrantField({
     retry: false,
   });
   const readOnly =
-    personalKnowledgeOnly || !onChange ||
+    (!onChange && !onSave) ||
     (resourceType === "skill" &&
       !!resourceId &&
       existing.data?.can_manage_grants !== true);
   const label = t(readOnly ? "resourceGrant.view" : "resourceGrant.edit");
   const close = () => setOpen(false);
+  const client = useQueryClient();
+  const { message } = App.useApp();
+  const save = useMutation({
+    mutationFn: onSave,
+    onSuccess: (_, next) => {
+      client.setQueryData(resourceKey, next);
+      void client.invalidateQueries({
+        queryKey: ["grants-by-group", tenantId],
+      });
+      close();
+      void message.success(t("resourceGrant.saveSuccess"));
+    },
+    onError: () => {
+      void message.error(t("resourceGrant.saveFailed"));
+    },
+  });
   let summary = t(
-    resourceType === "model" ? "resourceGrant.modelNoGroups" : "resourceGrant.empty"
+    resourceType === "model"
+      ? "resourceGrant.modelNoGroups"
+      : "resourceGrant.empty"
   );
   if (
     draft?.scope === "all" ||
     (!draft && !resourceId && config.data?.default_scope === "all")
   ) {
+    const action = draft?.action ?? config.data?.default_action;
     summary = t(
-      // A stored tenant-wide grant carries its own action; a new resource starts
-      // from the configured one.
-      ((draft?.scope === "all" ? draft.action : undefined) ??
-        config.data?.default_action) === "use"
-        ? "resourceGrant.allUse"
-        : "resourceGrant.allEdit"
+      action === "view"
+        ? "resourceGrant.tenantPublic"
+        : action === "use"
+          ? "resourceGrant.allUse"
+          : "resourceGrant.allEdit"
     );
   } else if (draft?.items.length) {
     summary = t("resourceGrant.summary", {
@@ -110,17 +137,23 @@ export function ResourceGrantField({
   const failed = existingError || (needsConfig && config.isError);
   const loading =
     !failed && (Boolean(resourceId && !draft) || (needsConfig && !config.data));
-  if (personalKnowledgeOnly && !resourceId) return null;
   return (
     <div>
-      <div className="mb-1 font-medium">{t("resourceGrant.title")}</div>
+      {!hideTitle && (
+        <div className="mb-1 font-medium">{t("resourceGrant.title")}</div>
+      )}
       <Flex justify="space-between" align="center" gap="middle">
         {loading ? (
           <Spin size="small" />
         ) : (
-          <span>{failed ? t("resourceGrant.loadFailed") : summary}</span>
+          <span
+            className={`min-w-0 [overflow-wrap:anywhere] ${summaryClassName}`}
+          >
+            {failed ? t("resourceGrant.loadFailed") : summary}
+          </span>
         )}
         <Button
+          className="shrink-0"
           disabled={!tenantId || loading}
           onClick={() => {
             if (existingError) void existing.refetch();
@@ -134,12 +167,19 @@ export function ResourceGrantField({
       {open &&
         (config.data && tree.data && (!resourceId || draft) ? (
           <ResourceGrantDialog
+            resourceType={resourceType}
             config={config.data}
             groups={tree.data}
             initial={draft ?? { scope: config.data.default_scope, items: [] }}
+            resourceName={resourceName}
+            saving={save.isPending}
             readOnly={readOnly}
             onCancel={close}
             onConfirm={(next) => {
+              if (!readOnly && onSave) {
+                save.mutate(next);
+                return;
+              }
               if (!readOnly) onChange?.(next);
               close();
             }}

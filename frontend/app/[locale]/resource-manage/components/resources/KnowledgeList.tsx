@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 "use client";
+
+import { ResourceGrantAction } from "./ResourceGrantAction";
 import { hasRole } from "@/lib/roles";
 
 import React, { useMemo, useState, useEffect, useCallback } from "react";
@@ -33,6 +35,7 @@ import {
   KnowledgeDeletionProgress,
 } from "@/components/knowledge-base/KnowledgeDeletionProgress";
 import { useKnowledgeList } from "@/hooks/knowledge/useKnowledgeList";
+import { useKnowledgeGrantConfirmation } from "@/hooks/knowledge/useKnowledgeGrantConfirmation";
 import { useGroupList } from "@/hooks/group/useGroupList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -92,7 +95,8 @@ export default function KnowledgeList({
   >(null);
 
   // Get actual user role from auth context
-  const { user } = useAuthorizationContext();
+  const { user, hasPermission } = useAuthorizationContext();
+  const confirmAccessLoss = useKnowledgeGrantConfirmation(hasPermission);
   const userRole = user?.roles ?? user?.role;
   // Only ADMIN can edit per-KB soft quotas
   const isAdmin = hasRole(userRole, "ADMIN");
@@ -555,7 +559,7 @@ export default function KnowledgeList({
     {
       title: t("common.actions"),
       key: "actions",
-      width: 140,
+      width: 216,
       fixed: "right",
       render: (_, record: KnowledgeBase) => {
         if (isExternalSource(record)) {
@@ -576,6 +580,21 @@ export default function KnowledgeList({
                   size="small"
                 />
               </Tooltip>
+            )}
+            {!readOnly && record.permission !== "READ_ONLY" && (
+              <ResourceGrantAction
+                tenantId={tenantId}
+                resourceType="kb"
+                resourceId={record.id}
+                name={record.name}
+                confirmSave={(draft, previous) =>
+                  confirmAccessLoss(record.permission, draft, previous)
+                }
+                onSave={(grant) =>
+                  knowledgeBaseService.updateKnowledgeBase(record.id, { grant })
+                }
+                onSaved={refetch}
+              />
             )}
             <Tooltip title={t("tenantResources.knowledgeBase.viewSummary")}>
               <Button

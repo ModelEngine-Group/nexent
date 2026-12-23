@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-CREATE-GRANTS-20261221
+  change_type: bugfix
+  bug_id: SKILL-CREATE-GRANTS-20261221
+  title: 修复资源仓库新建技能时默认授权全部可选组
+  description: 交互式创建、手动创建和文件导入复用逐组授权表格。
+  observed_behavior: 旧表单自动选中可访问的用户组并提交统一只读权限。
+  expected_behavior: 新建时没有授权，主动勾选后默认可查看，各组可独立调整。编辑时保留已有授权。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: 旧组件测试沿用自动选择的断言，浏览器场景未覆盖直接确认的权限结果。
+  feature_contract_changed: false
+  affected_features: {existing: [GRANT-SDK], added: [], modified: [], retired: []}
+  affected_cases: {existing: [SKILL-GRANT-D3-001], added: [], modified: [GRANT-UI-D4-001], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/skillChatEditor.test.tsx
+    - frontend/tests/component/skillCreateModal.test.tsx
+    - frontend/tests/component/skillGrantRequests.test.tsx
+    - test/backend/app/test_skill_grant_app.py
+    behaviors:
+    - 验证未选择、单独授权、草稿恢复、导入与加载错误，未修改权限时编辑内容不覆盖已有授权。
+    reason: 复用后端授权边界测试，组件测试覆盖旧表单的预选和提交行为。

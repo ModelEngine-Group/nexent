@@ -102,30 +102,8 @@ class KnowledgeBaseManagementService:
                 f"Invalid ingroup_permission. Must be one of: {valid_permissions}"
             )
 
-        if has_any_role(user_role, {"USER"}) and not has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
-            record = get_knowledge_record({"index_name": index_name})
-            if not record:
-                raise ValueError(f"Knowledge base '{index_name}' not found")
-            if (
-                str(record.get("ingroup_permission") or "").upper()
-                != PERMISSION_PRIVATE
-            ):
-                raise PermissionError(
-                    "USER role can only manage PRIVATE personal knowledge bases"
-                )
-            if (
-                ingroup_permission is not None
-                and str(ingroup_permission).upper() != PERMISSION_PRIVATE
-            ):
-                raise PermissionError(
-                    "USER role cannot turn a personal knowledge base into a shared knowledge base"
-                )
-            if group_ids is not None or (grant is not None and grant.items):
-                raise PermissionError(
-                    "USER role cannot assign groups to a personal knowledge base"
-                )
-
-        # Build update data for database
+        # The update route already requires edit access for this user and tenant.
+        # Apply the same patch to the creator and to authorized group editors.
         update_data = {
             "index_name": index_name,
             "updated_by": user_id,

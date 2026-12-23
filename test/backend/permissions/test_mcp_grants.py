@@ -44,15 +44,15 @@ class TestMcpGrantOptions:
     def test_the_form_offers_selected_groups_with_view_and_edit(self):
         config = get_grant_config(ResourceType.MCP)
 
-        assert [scope.code for scope in config.scopes] == [GrantScope.GROUPS]
+        assert [scope.code for scope in config.scopes] == [GrantScope.GROUPS, GrantScope.ALL]
         assert [action.code for action in config.actions] == [GrantAction.VIEW, GrantAction.EDIT]
         assert (config.default_scope, config.default_action) == (GrantScope.GROUPS, GrantAction.VIEW)
 
-    def test_the_everyone_scope_is_refused_by_the_grant_storage(self):
-        with pytest.raises(ValidationError, match="Unsupported grant scope for the resource type"):
+    def test_tenant_grant_cannot_include_groups(self):
+        with pytest.raises(ValidationError, match="cannot contain group entries"):
             grant_storage.replace(
                 None, tenant_id=TENANT, resource_type=ResourceType.MCP, resource_id="7",
-                actor_id="author", scope=GrantScope.ALL,
+                actor_id="author", scope=GrantScope.ALL, items=[(7, "edit")],
             )
 
 
@@ -571,3 +571,12 @@ class TestEntryChecks:
 
         with pytest.raises(RuntimeError, match="record table unavailable"):
             entry_checks.require_visible_container(TENANT, "c1", "reader")
+
+
+def test_mcp_tenant_view_survives_request_conversion(mocker):
+    items = access.mcp_grant_items({"grant": {"scope": "all", "items": []}})
+    replace = mocker.patch.object(access.grant_storage, "replace")
+    summary = access.replace_mcp_grant(None, mcp_id=7, tenant_id=TENANT, actor_id="author", items=items)
+    assert summary == ("", "READ_ONLY")
+    assert replace.call_args.kwargs["scope"] == GrantScope.ALL
+    assert replace.call_args.kwargs["items"] == []

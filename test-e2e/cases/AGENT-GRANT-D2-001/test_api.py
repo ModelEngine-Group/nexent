@@ -255,7 +255,7 @@ async def test_update_keeps_its_status_codes(tenant_a_admin, tenant_a_user, tena
         )
         assert (response.status_code, response.json()) == (400, INVALID_GRANT)
         response = await request(
-            tenant_a_admin, "POST", UPDATE, json={"agent_id": agent_id, "grant": {"scope": "all", "items": []}},
+            tenant_a_admin, "POST", UPDATE, json={"agent_id": agent_id, "grant": {"scope": "unknown", "items": []}},
         )
         assert_status(response, 422)
         assert await grants_of(tenant_a_admin, agent_id) == [(editors, "view")]

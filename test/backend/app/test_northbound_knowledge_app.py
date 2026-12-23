@@ -317,7 +317,7 @@ class TestCreateIndex:
         with patch("management.api.northbound.routes.create_knowledge_base_for_northbound") as create:
             response = client.post(
                 "/nb/v1/knowledge/indices/kb",
-                json={"embedding_model_id": 1, "grant": {"scope": "all", "items": []}},
+                json={"embedding_model_id": 1, "grant": {"scope": "unknown", "items": []}},
             )
         assert response.status_code == 400
         create.assert_not_called()

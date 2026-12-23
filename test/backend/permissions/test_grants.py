@@ -22,9 +22,12 @@ def test_resource_declares_its_grant_options(resource_type):
         assert [action.code for action in config.actions] == ["use"]
         assert (config.default_scope, config.default_action) == ("all", "use")
     else:
-        assert [scope.code for scope in config.scopes] == ["groups"]
+        assert [scope.code for scope in config.scopes] == (["groups"] if resource_type == ResourceType.AIDP_KB else ["groups", "all"])
         assert [action.code for action in config.actions] == ["view", "edit"]
         assert (config.default_scope, config.default_action) == ("groups", "view")
+    for scope in config.scopes:
+        if scope.code == GrantScope.ALL:
+            assert (scope.name_zh, scope.name_en) == ("租户内公开", "Everyone in this tenant")
     for action in config.actions:
         assert action.name_zh and action.name_en and action.description_zh
 

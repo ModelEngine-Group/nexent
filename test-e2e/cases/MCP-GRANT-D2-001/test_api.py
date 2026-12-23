@@ -263,7 +263,7 @@ async def test_update_keeps_its_status_codes(
         assert len(await listed(tenant_a_admin)) == count
 
         # An unsupported grant scope and an unknown service keep their status codes and change nothing.
-        response = await change(tenant_a_admin, owned, mcp_id, grant={"scope": "all", "items": []})
+        response = await change(tenant_a_admin, owned, mcp_id, grant={"scope": "unknown", "items": []})
         assert_status(response, 422)
         response = await request(tenant_a_admin, "PUT", UPDATE, json={
             "mcp_id": UNKNOWN_ID, "name": "mgd2001_unknown", "server_url": URL,

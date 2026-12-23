@@ -147,6 +147,17 @@ describe("computePageSize", () => {
 });
 
 describe("ModelLibraryList adaptive pagination", () => {
+  it("shows model names without grant summaries", () => {
+    const models = makeModels(2);
+    models[0].grantScope = "all";
+    models[1].grantScope = "groups";
+    models[1].grantGroupNames = ["Test group"];
+    renderList(models);
+    expect(screen.getByText(models[0].name)).toBeInTheDocument();
+    expect(screen.getByText(models[1].name)).toBeInTheDocument();
+    expect(screen.queryByText(/resourceGrant.scope|Test group/)).toBeNull();
+  });
+
   it("fills the page from the measured viewport and keeps paging", async () => {
     const user = userEvent.setup();
     renderList(makeModels(25));

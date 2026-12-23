@@ -99,9 +99,10 @@ def _legacy_group_ids(value) -> list[int]:
     return [int(entry) for entry in (str(item).strip() for item in raw) if entry.isdigit()]
 
 
-def mcp_grant_items(source, existing=None) -> list[tuple[int, str]] | None:
+def mcp_grant_items(source, existing=None) -> list[tuple[int, str]] | GrantScope | None:
     """Return the ``(group_id, action)`` pairs an MCP create or update request asks for.
 
+    ``GrantScope.ALL`` represents tenant-wide view without a group list.
     ``None`` means the request carries no grant information, so existing grants
     stay untouched. ``grant`` wins over the legacy ``group_ids`` and
     ``ingroup_permission`` fields. A legacy update that sends only one of the two
@@ -110,6 +111,8 @@ def mcp_grant_items(source, existing=None) -> list[tuple[int, str]] | None:
     """
     grant = _field(source, "grant")
     if grant is not None:
+        if _field(grant, "scope") == "all":
+            return GrantScope.ALL
         return [
             (_field(item, "group_id"), _field(item, "action"))
             for item in (_field(grant, "items") or [])
@@ -126,8 +129,10 @@ def mcp_grant_items(source, existing=None) -> list[tuple[int, str]] | None:
     return [(group_id, action) for group_id in dict.fromkeys(_legacy_group_ids(group_ids))] if action else []
 
 
-def mcp_grant_summary(items: Sequence[tuple[int, str]]) -> tuple[str, str]:
+def mcp_grant_summary(items: Sequence[tuple[int, str]] | GrantScope) -> tuple[str, str]:
     """Return ``(group_ids, ingroup_permission)``, a conservative summary for clients that still read the columns."""
+    if items is GrantScope.ALL:
+        return "", PERMISSION_READ
     supported = [
         (group_id, action) for group_id, action in items if action in {GrantAction.VIEW, GrantAction.EDIT}
     ]
@@ -151,8 +156,8 @@ def replace_mcp_grant(session, *, mcp_id: int, tenant_id: str, actor_id: str, it
         resource_type=ResourceType.MCP,
         resource_id=str(mcp_id),
         actor_id=actor_id,
-        scope=GrantScope.GROUPS,
-        items=items,
+        scope=GrantScope.ALL if items is GrantScope.ALL else GrantScope.GROUPS,
+        items=[] if items is GrantScope.ALL else items,
     )
     return mcp_grant_summary(items)
 

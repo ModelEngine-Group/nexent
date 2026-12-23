@@ -6,9 +6,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { Form, message, Modal } from "antd";
+import { App, Form, Modal } from "antd";
 
 import log from "@/lib/logger";
+import { hasRole } from "@/lib/roles";
+import { usePermission } from "@/hooks/permission/usePermission";
+import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
@@ -37,7 +40,7 @@ interface AidpUpdateKbModalProps {
   mode: "metadata" | "permissions";
   knowledgeBase: AidpKnowledgeBaseItem | null;
   onCancel: () => void;
-  onSuccess: (knowledgeBase: AidpKnowledgeBaseItem) => void;
+  onSuccess: (knowledgeBase: AidpKnowledgeBaseItem, lostEdit?: boolean) => void;
 }
 
 /** The scope summary that the backend derives from the stored grants. */
@@ -59,7 +62,10 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { user } = useAuthorizationContext();
+  const { user, groupIds = [] } = useAuthorizationContext();
+  const { can } = usePermission();
+  const { key } = useAidpQueryScope();
+  const { message, modal } = App.useApp();
   const tenantId = user?.tenantId || null;
   const [form] = Form.useForm();
   const [validating, setValidating] = React.useState(false);
@@ -89,7 +95,7 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
   }, [open, knowledgeBase, form]);
 
   const handleOk = async () => {
-    if (!knowledgeBase || submittingRef.current) return;
+    if (!knowledgeBase || !canEdit || submittingRef.current) return;
     submittingRef.current = true;
     setValidating(true);
     try {
@@ -132,15 +138,45 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
       }
 
       // Omitted metadata fields must never trigger an upstream AIDP request.
-      setValidating(false);
       const id = knowledgeBase.kds_id;
       if (grant) {
+        // AIDP grants are additive. Owners and full-scope users retain edit
+        // access even when all group grants are removed.
+        const ownGrants = grant.items.filter((item) =>
+          groupIds.includes(item.group_id)
+        );
+        const losesEdit =
+          knowledgeBase.created_by !== user?.id &&
+          !hasRole(user, "SU", "ADMIN", "ASSET_OWNER") &&
+          !can("aidp_kb:full_scope") &&
+          !ownGrants.some((item) => item.action === "edit");
+        if (losesEdit) {
+          const confirmed = await modal.confirm({
+            title: t("resourceGrant.knowledgeConfirmTitle"),
+            content: t(
+              ownGrants.length
+                ? "resourceGrant.knowledgeEditWarning"
+                : "resourceGrant.knowledgeRevokeWarning"
+            ),
+            okText: t("common.confirm"),
+            cancelText: t("common.cancel"),
+            okButtonProps: { danger: true },
+          });
+          if (!confirmed) {
+            setGrant(undefined);
+            return;
+          }
+        }
         // A confirmed grant goes through the permissions endpoint, which
         // requires one and leaves AIDP untouched when no metadata changed.
         const result = await saveMutation.mutateAsync({
           id,
           payload: { grant: toGrantPayload(grant), ...metadata },
         });
+        if (!result.permissions_saved) {
+          message.error(t("aidpKnowledge.updateKbFailed"));
+          return;
+        }
         const metadataFailed = result.metadata_status === "failed";
         if (metadataFailed) {
           message.warning(t("aidpKnowledge.updateKbMetadataFailed"));
@@ -149,28 +185,43 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
         }
         const updated = result.metadata;
         form.resetFields();
-        onSuccess({
-          ...knowledgeBase,
-          kds_name:
-            !metadataFailed && nameChanged
-              ? updated?.kds_name || name
-              : knowledgeBase.kds_name,
-          description:
-            !metadataFailed && descriptionChanged
-              ? (updated?.description ?? description)
-              : knowledgeBase.description,
-          ...grantSummary(grant),
-          resource_status:
-            result.metadata_status === "updated"
-              ? "ACTIVE"
-              : knowledgeBase.resource_status,
+        const grantKey = grantQueryKeys.resource("aidp_kb", id);
+        if (losesEdit) {
+          // Removing an observed query would fetch it again before navigation.
+          const detailKey = [...key, "detail", id];
+          void queryClient.cancelQueries({ queryKey: detailKey });
+          void queryClient.invalidateQueries({
+            queryKey: detailKey,
+            refetchType: "none",
+          });
+          void queryClient.invalidateQueries({ queryKey: [...key, "list"] });
+        }
+        void queryClient.invalidateQueries({
+          queryKey: grantKey,
+          refetchType: losesEdit ? "none" : "active",
         });
         void queryClient.invalidateQueries({
-          queryKey: grantQueryKeys.resource("aidp_kb", id),
+          queryKey: ["grants-by-group", tenantId],
         });
-        void queryClient.invalidateQueries({
-          queryKey: ["grants-by-group"],
-        });
+        onSuccess(
+          {
+            ...knowledgeBase,
+            kds_name:
+              !metadataFailed && nameChanged
+                ? updated?.kds_name || name
+                : knowledgeBase.kds_name,
+            description:
+              !metadataFailed && descriptionChanged
+                ? (updated?.description ?? description)
+                : knowledgeBase.description,
+            ...grantSummary(grant),
+            resource_status:
+              result.metadata_status === "updated"
+                ? "ACTIVE"
+                : knowledgeBase.resource_status,
+          },
+          losesEdit
+        );
       } else {
         // A metadata-only edit uses the knowledge base update, which does not
         // accept a body that holds only a grant.

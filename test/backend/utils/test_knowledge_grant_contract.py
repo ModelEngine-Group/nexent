@@ -4,6 +4,19 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.knowledge.scope import KnowledgeBaseGrantRequest
+from contracts.access.resource_grant import GroupGrantRequest, ResourceGrantRequest
+
+
+@pytest.mark.parametrize("contract", [KnowledgeBaseGrantRequest, ResourceGrantRequest])
+def test_tenant_view_request_is_exclusive(contract):
+    payload = {"scope": "all", "items": []}
+    assert contract.model_validate(payload).model_dump() == payload
+    with pytest.raises(ValidationError):
+        contract.model_validate({**payload, "items": [{"group_id": 1, "action": "edit"}]})
+    with pytest.raises(ValidationError):
+        contract.model_validate({**payload, "action": "edit"})
+    with pytest.raises(ValidationError):
+        GroupGrantRequest.model_validate(payload)
 
 
 @pytest.mark.parametrize(
@@ -33,7 +46,7 @@ def test_requires_positive_integer_group_id(group_id):
 @pytest.mark.parametrize(
     "payload,location",
     [
-        ({"scope": "all", "items": []}, ("scope",)),
+        ({"scope": "unknown", "items": []}, ("scope",)),
         ({"items": []}, ("scope",)),
         ({"scope": "groups"}, ("items",)),
         ({"scope": "groups", "items": None}, ("items",)),

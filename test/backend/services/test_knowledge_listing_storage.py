@@ -131,3 +131,23 @@ def test_foreign_tenant_requires_live_su_without_changing_actor(storage):
     s.roles[:]=['SU']
     rows = s.reader.snapshot(s.actor,'tenant-b',view='resources',ordered=False,context=context())
     assert [r['knowledge_id'] for r in rows]==[4] and s.opened[-1].scope.actor_id=='reader'
+
+
+def test_list_indices_distinguishes_public_and_group_read_access(storage, mocker):
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+    def attach_grants(rows):
+        for row in rows:
+            row["knowledge_grants"] = {
+                2: [GrantRecord(GrantScope.ALL, GrantAction.VIEW)],
+                3: [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 5)],
+            }.get(row["knowledge_id"], [])
+        return rows
+
+    mocker.patch.object(module, "attach_knowledge_grants", side_effect=attach_grants)
+    rows = storage.reader.snapshot(storage.actor, "tenant-a", view="resources", ordered=True, context=context())
+    result = {row["knowledge_id"]: row for row in rows}
+    assert result[2]["grant_scope"] == "all"
+    assert result[3]["grant_scope"] == "groups"
+    assert result[2]["permission"] == result[3]["permission"] == "READ_ONLY"
+    assert all("knowledge_grants" not in row for row in rows)

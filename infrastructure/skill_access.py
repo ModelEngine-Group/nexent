@@ -160,14 +160,17 @@ def skill_request_carries_grant(source) -> bool:
     return _field(source, "grant") is not None
 
 
-def grant_request_items(grant) -> list[tuple[int, str]]:
+def grant_request_items(grant) -> list[tuple[int, str]] | GrantScope:
     """Return the ``(group_id, action)`` pairs of one ``ResourceGrantRequest``."""
+    if _field(grant, "scope") == "all":
+        return GrantScope.ALL
     return [(_field(item, "group_id"), _field(item, "action")) for item in (_field(grant, "items") or [])]
 
 
-def skill_grant_items(source, existing=None) -> list[tuple[int, str]] | None:
+def skill_grant_items(source, existing=None) -> list[tuple[int, str]] | GrantScope | None:
     """Return the ``(group_id, action)`` pairs a skill create or update request asks for.
 
+    ``GrantScope.ALL`` represents tenant-wide view without a group list.
     ``None`` means the request carries no grant information, so existing grants
     stay untouched. ``grant`` wins over the legacy ``group_ids`` and
     ``ingroup_permission`` fields. A legacy update that sends only one of the
@@ -188,8 +191,10 @@ def skill_grant_items(source, existing=None) -> list[tuple[int, str]] | None:
     return [(group_id, action) for group_id in dict.fromkeys(_legacy_group_ids(group_ids))] if action else []
 
 
-def skill_grant_summary(items: Sequence[tuple[int, str]]) -> tuple[str, str]:
+def skill_grant_summary(items: Sequence[tuple[int, str]] | GrantScope) -> tuple[str, str]:
     """Return ``(group_ids, ingroup_permission)``, a conservative summary for clients that still read the columns."""
+    if items is GrantScope.ALL:
+        return "", PERMISSION_READ
     supported = [
         (group_id, action) for group_id, action in items if action in {GrantAction.VIEW, GrantAction.EDIT}
     ]
@@ -211,24 +216,30 @@ def legacy_skill_grant_summary(record) -> tuple[str, str]:
 
 def same_skill_grant_items(first, second) -> bool:
     """Compare two ``(group_id, action)`` lists regardless of order and of how the IDs are typed."""
+    if first is GrantScope.ALL or second is GrantScope.ALL:
+        return first is second
+
     def normalized(items):
         return sorted((int(group_id), str(action)) for group_id, action in (items or []))
 
     return bool(normalized(first) == normalized(second))
 
 
-def read_skill_grant_items(session, *, tenant_id: str, skill_id: int) -> list[tuple[int, str]]:
+def read_skill_grant_items(session, *, tenant_id: str, skill_id: int) -> list[tuple[int, str]] | GrantScope:
     """Return a skill's group grants as ``(group_id, action)`` pairs, the shape requests are converted to."""
+    records = grant_storage.list_for_resource(
+        session, tenant_id=tenant_id, resource_type=ResourceType.SKILL, resource_id=str(skill_id),
+    )
+    if any(record.scope == GrantScope.ALL for record in records):
+        return GrantScope.ALL
     return [
         (record.group_id, record.action)
-        for record in grant_storage.list_for_resource(
-            session, tenant_id=tenant_id, resource_type=ResourceType.SKILL, resource_id=str(skill_id),
-        )
+        for record in records
         if record.scope == GrantScope.GROUPS and record.group_id is not None
     ]
 
 
-def load_skill_grant_items(*, tenant_id: str, skill_id: int) -> list[tuple[int, str]]:
+def load_skill_grant_items(*, tenant_id: str, skill_id: int) -> list[tuple[int, str]] | GrantScope:
     """Return a skill's group grants, opening a session for the read."""
     with get_db_session() as session:
         return read_skill_grant_items(session, tenant_id=tenant_id, skill_id=skill_id)
@@ -246,7 +257,7 @@ def replace_skill_grant(session, *, skill_id: int, tenant_id: str, actor_id, ite
         resource_type=ResourceType.SKILL,
         resource_id=str(skill_id),
         actor_id=actor_id,
-        scope=GrantScope.GROUPS,
-        items=items,
+        scope=GrantScope.ALL if items is GrantScope.ALL else GrantScope.GROUPS,
+        items=[] if items is GrantScope.ALL else items,
     )
     return skill_grant_summary(items)

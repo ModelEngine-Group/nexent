@@ -360,12 +360,12 @@ class TestAgentGrantStorage:
             "tenant_id": TENANT, "resource_type": ResourceType.AGENT, "resource_id": "7",
         }
 
-    def test_rows_without_a_group_are_not_group_items(self, grants):
+    def test_tenant_scope_takes_precedence_over_group_items(self, grants):
         grants.rows[(TENANT, "7")] = [
             GrantRecord(GrantScope.ALL, GrantAction.VIEW), GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 7),
         ]
 
-        assert access.read_agent_grant_items(None, tenant_id=TENANT, agent_id=7) == [{"group_id": 7, "action": "view"}]
+        assert access.read_agent_grant_items(None, tenant_id=TENANT, agent_id=7) is GrantScope.ALL
 
     def test_grants_are_replaced_in_the_callers_transaction(self, mocker):
         replace = mocker.patch.object(access.grant_storage, "replace")
@@ -427,3 +427,12 @@ class TestAuthorizeDebugVersion:
         with pytest.raises(AgentNotFoundError, match="agent not found"):
             access.authorize_debug_version(7, 2, "author", TENANT)
         self.role.assert_not_called()
+
+
+def test_agent_tenant_view_survives_request_conversion(mocker):
+    items = access.agent_grant_items({"grant": {"scope": "all", "items": []}})
+    replace = mocker.patch.object(access.grant_storage, "replace")
+    summary = access.replace_agent_grant(None, agent_id=7, tenant_id=TENANT, actor_id="author", items=items)
+    assert summary == ("", "READ_ONLY")
+    assert replace.call_args.kwargs["scope"] == GrantScope.ALL
+    assert replace.call_args.kwargs["items"] == []

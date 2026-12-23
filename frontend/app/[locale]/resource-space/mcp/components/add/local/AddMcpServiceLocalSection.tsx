@@ -9,7 +9,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Select,
   Upload,
 } from "antd";
 import type { UploadFile } from "antd";
@@ -19,7 +18,7 @@ import { McpDeploymentType, McpTransportType } from "@/const/mcpTools";
 import type { LocalAddMcpDraft } from "@/types/mcpTools";
 import { useMcpAddLocal } from "@/hooks/mcpTools/useMcpAddLocal";
 import { useMcpFormRules } from "@/hooks/mcpTools/useMcpFormRules";
-import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import McpDeploymentCards from "../../shared/McpDeploymentCards";
 import McpConfigurationSteps from "../../shared/McpConfigurationSteps";
@@ -476,10 +475,16 @@ export default function AddMcpServiceLocalSection({
                 )}
               </McpTagField>
             </div>
-            {canSelectGroups && (
-              <div hidden={!showGroupStep}>
-                <ResourceGrantField resourceType="mcp" tenantId={tenantId} value={draft.grant} onChange={(grant) => patchDraft({ grant })} help={t("resourceGrant.mcpHelp")} />
-                </div>
+            {showGroupStep && (
+              <ResourceGrantTable
+                resourceType="mcp"
+                tenantId={tenantId}
+                savedGrant={{ scope: "groups", items: [] }}
+                readOnly={false}
+                value={draft.grant ?? null}
+                onChange={(grant) => patchDraft({ grant: grant ?? undefined })}
+                disabled={submitting}
+              />
             )}
           </Form>
         </div>

@@ -1013,6 +1013,7 @@ class KnowledgeBaseService {
                 lastSummaryTime: indexInfo.last_summary_time || null,
                 knowledge_sources:
                   indexInfo.knowledge_sources || "elasticsearch",
+                grant_scope: indexInfo.grant_scope,
                 ingroup_permission: indexInfo.ingroup_permission || "",
                 group_ids: indexInfo.group_ids || [],
                 store_size: stats.store_size || "",
@@ -1330,13 +1331,17 @@ class KnowledgeBaseService {
         language: "",
         nickname: "",
         parserId: "",
-        permission: "",
+        permission: "CREATOR",
         tokenNum: 0,
         source: params.source || "elasticsearch",
-        ingroup_permission: result.ingroup_permission ?? params.ingroup_permission,
-        group_ids: result.group_ids ??
+        grant_scope: params.grant?.scope,
+        ingroup_permission:
+          result.ingroup_permission ?? params.ingroup_permission,
+        group_ids:
+          result.group_ids ??
           (params.ingroup_permission === "PRIVATE" ? [] : params.group_ids),
-        preserve_source_file: result.preserve_source_file ?? params.preserve_source_file,
+        preserve_source_file:
+          result.preserve_source_file ?? params.preserve_source_file,
       };
     } catch (error) {
       log.error("Failed to create knowledge base:", error);
