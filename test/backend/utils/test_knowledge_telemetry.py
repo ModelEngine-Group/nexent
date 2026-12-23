@@ -171,14 +171,21 @@ def test_set_span_attributes_only_updates_recording_span(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "memory_limit",
+    ("current", "limit", "expected_container_metrics"),
     [
-        pytest.param("max", id="unlimited"),
-        pytest.param("invalid", id="invalid-limit"),
-        pytest.param(None, id="missing-limit-file"),
+        pytest.param(str(4 * knowledge_telemetry.BYTES_PER_MB), "max",
+                     {"container.used_memory_mb": 4.0}, id="unlimited"),
+        pytest.param(str(4 * knowledge_telemetry.BYTES_PER_MB), "invalid",
+                     {"container.used_memory_mb": 4.0}, id="invalid-limit"),
+        pytest.param(str(4 * knowledge_telemetry.BYTES_PER_MB), FileNotFoundError(),
+                     {"container.used_memory_mb": 4.0}, id="missing-limit-file"),
+        pytest.param(OSError("cgroup usage unavailable"), str(8 * knowledge_telemetry.BYTES_PER_MB),
+                     {"container.memory_limit_mb": 8.0}, id="unavailable-usage"),
+        pytest.param("invalid", "max", {}, id="invalid-usage"),
     ],
 )
-def test_resource_snapshot_preserves_process_host_and_cgroup_usage_without_a_limit(monkeypatch, memory_limit):
+def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch, current, limit,
+                                                                    expected_container_metrics):
     child = MagicMock()
     child.is_running.return_value = True
     child.memory_info.return_value = types.SimpleNamespace(rss=knowledge_telemetry.BYTES_PER_MB)
@@ -192,11 +199,12 @@ def test_resource_snapshot_preserves_process_host_and_cgroup_usage_without_a_lim
         virtual_memory=lambda: types.SimpleNamespace(percent=42.1234, available=3 * knowledge_telemetry.BYTES_PER_MB),
         cpu_percent=lambda interval: 24.5678,
     )
+    def cgroup_file(value):
+        return value if isinstance(value, OSError) else StringIO(value)
+
     monkeypatch.setitem(sys.modules, "psutil", psutil)
-    used_memory = StringIO(str(4 * knowledge_telemetry.BYTES_PER_MB))
-    limit_file = StringIO(memory_limit) if memory_limit is not None else FileNotFoundError()
     monkeypatch.setattr(
-        knowledge_telemetry, "open", MagicMock(side_effect=[used_memory, limit_file]), raising=False,
+        knowledge_telemetry, "open", MagicMock(side_effect=[cgroup_file(current), cgroup_file(limit)]), raising=False,
     )
 
     snapshot = knowledge_telemetry._resource_snapshot()
@@ -204,8 +212,7 @@ def test_resource_snapshot_preserves_process_host_and_cgroup_usage_without_a_lim
     assert snapshot["process.rss_memory_mb"] == 2.0
     assert snapshot["process_tree.rss_memory_mb"] == 3.0
     assert snapshot["host.available_memory_mb"] == 3.0
-    assert snapshot["container.used_memory_mb"] == 4.0
-    assert "container.memory_limit_mb" not in snapshot
+    assert {key: value for key, value in snapshot.items() if key.startswith("container.")} == expected_container_metrics
 
 
 def test_record_metrics_records_available_resource_measurements(monkeypatch):

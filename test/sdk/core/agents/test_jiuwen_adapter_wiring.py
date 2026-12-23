@@ -322,6 +322,8 @@ async def test_jiuwen_associates_runtime_evidence_with_its_model_result_only(ada
               {"role": "tool", "tool_call_id": "second", "content": raw},
               {"role": "tool", "tool_call_id": "other", "content": raw}]
     messages = await adapter._prepare_model_messages(inputs, [])
+    assert "call_id=first" not in messages[0]["content"]
+    assert "call_id=second" not in messages[0]["content"]
     for result, key in zip(messages[2:4], ("first", "second"), strict=True):
         if isinstance(result, ToolMessage):
             result = result.model_dump()
@@ -329,6 +331,34 @@ async def test_jiuwen_associates_runtime_evidence_with_its_model_result_only(ada
         assert f"call_id={key} " in result["content"]
         assert "actual_backend=runtime" in result["content"] and raw in result["content"]
     assert inputs[1].content == inputs[2]["content"] == messages[-1]["content"] == raw
+    assert "call_id=first" in facts.model_note(None, attached_call_ids={"second"})
+    assert "call_id=second" not in facts.model_note(None, attached_call_ids={"second"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured", [False, True])
+async def test_response_rules_follow_tool_evidence_when_capability_was_not_known(adapter, configured):
+    from nexent.core.prompts import load_prompt
+
+    adapter.context_bridge = SimpleNamespace(prepare_messages=AsyncMock(side_effect=lambda messages, _: messages))
+    adapter._prompt_file_links = adapter._prompt_retrieval = configured
+    sections = load_prompt("zh", "agent/response_style")
+    inputs = [{"role": "system", "content": "reference_mark and s3:// in instructions"},
+              {"role": "user", "content": "Find the document"}]
+    assert await adapter._prepare_model_messages(inputs, []) == inputs
+
+    inputs.append({"role": "tool", "tool_call_id": "search",
+                   "content": '{"reference_mark": "[[a1]]", "url": "s3://bucket/document"}'})
+    messages = await adapter._prepare_model_messages(inputs, [])
+    if configured:
+        assert messages == inputs
+    else:
+        assert messages[1].role == "system"
+        assert sections["retrieval"] in messages[1].content
+        assert sections["file_links"] in messages[1].content
+        assert [message.content for message in (messages[0], *messages[2:])] == [
+            message["content"] for message in inputs
+        ]
 
 
 def test_parallel_uploads_keep_distinct_evidence_and_reject_impostors(mocker):

@@ -1,4 +1,3 @@
-current_time_prefix: "[当前时间:"
 current_time: "{{ query }}\n\n[当前时间: {{ time }}]"
 file_intro: "用户上传了文件，文件信息如下：\n"
 file_query: "\n\n用户希望基于以上文件信息回答问题：{{ query }}"

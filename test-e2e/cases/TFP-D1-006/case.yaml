@@ -25,24 +25,42 @@ case:
     action: Construct a root and child with Docker fast paths and omit the SDK enablement argument.
     expected: Both remain uninitialized.
   - order: 2
-    action: Activate root and child ordinary executors.
+    action: Activate the root and optionally the child, then run the same Skill twice.
     expected: The session group is shared and each workspace is initialized when its executor appears.
   - order: 3
     action: Omit the deployment enablement flag and SDK run-info field, then repeat with an explicit false flag. Exercise
       MCP and non-MCP run construction.
     expected: Omitted flags enable deferred execution; explicit false retains eager initialization in both paths. Default
       allowlists include AidpSearchTool, and explicit allowlists retain their configured contents.
+  - order: 4
+    action: Supply a local executor for a protected Docker request and compare with explicit local and WASM modes.
+    expected: Reject the mismatched backend before warm-up and release it once. Explicit local and WASM modes still run.
   expected_results: &id001
   - Disabled mode keeps eager initialization.
   - Omitted deployment and SDK flags enable the deferred Docker path, including missing-field fallbacks in MCP and non-MCP
     run construction.
-  - Enabled mode delays warm-up and script binding until activation.
+  - Enabled mode defers Python warm-up until activation. Binding a Skill does not acquire its environment until first use.
+  - A protected Docker request rejects a local executor before warm-up or user code.
   - Workspace synchronization precedes ordinary code.
   - Actual executors release exactly once.
   - Deployment and SDK default allowlists include AidpSearchTool; explicit allowlists and explicit false opt-out remain respected.
   forbidden_side_effects:
   - No kernel for unused child.
   - No duplicated session container.
+  acceptance:
+  - id: AC-01
+    description: Defer Python and Skill acquisition independently, share the session and release each resource once.
+    steps: [1, 2]
+    expected_results: [3, 5, 6]
+    forbidden_side_effects: [1, 2]
+  - id: AC-02
+    description: Honor fast-path defaults, explicit allowlists and eager opt-out with and without MCP.
+    steps: [3]
+    expected_results: [1, 2, 7]
+  - id: AC-03
+    description: Reject local fallback for protected Docker execution while preserving explicit backend choices.
+    steps: [4]
+    expected_results: [4, 6]
   unit_boundary: Restricted AST admission, real LocalPythonExecutor and NexentAgent executor lifecycle
   inputs:
   - Factory defers initialization and prepares promoted workspaces
