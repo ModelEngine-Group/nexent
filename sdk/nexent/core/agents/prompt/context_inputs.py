@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Compose authorized Agent input and render request-local time."""
 
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -66,7 +66,7 @@ def build_context_inputs(
 
 def prepend_current_time(
     query: str,
-    timezone: str | None,
+    timezone: str | tzinfo | None,
     *,
     now: datetime | None = None,
     language: str = "en",
@@ -74,7 +74,7 @@ def prepend_current_time(
     """Append local time before workspace; retain the legacy public function name."""
     if timezone and query and not has_current_time_marker(query):
         try:
-            zone = ZoneInfo(timezone)
+            zone = ZoneInfo(timezone) if isinstance(timezone, str) else timezone
             current = now.astimezone(zone) if now is not None else datetime.now(zone)
             return render_user_context(
                 language,

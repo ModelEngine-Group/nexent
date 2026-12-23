@@ -6,7 +6,7 @@ implementations:
     selector: test_jiuwen_lazy_kubernetes_system
     profiles: [mock]
 timeout_seconds: 900
-notes: Self-contained Runtime, sandbox, Redis and workspace in a fixture-owned Kubernetes namespace.
+notes: Self-contained Runtime, sandbox, Redis, migrated PostgreSQL and workspace in a fixture-owned Kubernetes namespace.
 preparation:
   families: []
   anchors: false

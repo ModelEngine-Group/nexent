@@ -37,7 +37,7 @@ from nexent.core.utils.observer import MessageObserver
 from smolagents.models import ChatMessage, Model
 
 
-def run_probe(batches=1, expected_sources=None, scope_name='session'):
+def run_probe(batches=1, expected_sources=None, scope_name='session', sandbox_image=SandboxConfig.docker_image):
     """Exercise actual CoreAgent instances, kernels and owner cleanup."""
     records, starts, ends, warnings = [], [], [], []
     barrier = threading.Barrier(2)
@@ -125,7 +125,7 @@ def run_probe(batches=1, expected_sources=None, scope_name='session'):
     # This probe measures real kernel lifetimes from construction; TFP cases cover deferred activation.
     factory = ControlledFactory(observer, [], scope.stop_event, cancellation_scope=scope,
         tool_fastpath_enabled=False, workspace_path=skill_workspace,
-        sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope(scope_name),
+        sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope(scope_name), docker_image=sandbox_image,
             timeout_seconds=30, auto_sync_outputs=False))
     container = None
     results = []
@@ -241,10 +241,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--batches', type=int, default=1)
     parser.add_argument('--expected-sources')
+    parser.add_argument('--sandbox-image', default=SandboxConfig.docker_image)
     parser.add_argument('--scope', choices=['session', 'system'], default='session')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
     expected = json.loads(Path(args.expected_sources).read_text()) if args.expected_sources else None
-    result = run_probe(args.batches, expected, args.scope)
+    result = run_probe(args.batches, expected, args.scope, args.sandbox_image)
     Path(args.output).write_text(json.dumps(result, indent=2, ensure_ascii=False))
     print(json.dumps(result, ensure_ascii=False))

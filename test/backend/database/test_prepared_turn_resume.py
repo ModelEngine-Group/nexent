@@ -7,7 +7,7 @@ from infrastructure.rdb import conversation_admission_state
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import JSON, MetaData, delete
+from sqlalchemy import JSON, MetaData, delete, select
 from sqlalchemy.dialects.postgresql import JSONB
 
 from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
@@ -383,3 +383,22 @@ def test_legacy_resume_cursor_reads_only_live_units_of_the_latest_owned_assistan
     assert store.next_message_index(42, "actor", "tenant") == 2
     with pytest.raises(AdmissionScopeError):
         store.next_message_index(42, "actor", "other")
+
+
+def test_closed_normal_turn_retains_authorized_memory_time_for_background_work(database):
+    from infrastructure.rdb.conversation_memory_completion import _read_memory_context
+
+    turn_time = "2026-12-17T11:36:00+08:00"
+    turn = stage(saved())
+    with database.sessions() as session:
+        row = session.scalar(select(ConversationRunAdmission))
+        row.prepared_user_turn = {**row.prepared_user_turn, "memory_agent_id": 7, "memory_turn_time": turn_time}
+    confirmed = store.confirm_turn(turn)
+    store.close_turn(confirmed)
+
+    with database.sessions() as session:
+        assert _read_memory_context(session, REFERENCE.run_id, 42, 61, "actor", "tenant", 7, "CHAT") == {
+            "memory_agent_id": 7, "memory_turn_time": turn_time,
+            "source_user_message_id": 23, "source_user_message_source": "CHAT",
+        }
+        assert _read_memory_context(session, REFERENCE.run_id, 42, 61, "actor", "tenant", 8, "CHAT") == {}

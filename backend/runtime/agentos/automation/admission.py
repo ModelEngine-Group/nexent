@@ -9,7 +9,6 @@ from agentos.ingress.automation import (
     AutomationManualAdmission,
     AutomationPreparedSource,
 )
-from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.errors.exceptions import (
     AgentNotFoundError,
     AutomationCapabilityBindingInvalidError,
@@ -43,6 +42,7 @@ from tools.automation.execution import (
     automation_task_revision,
     finish_legacy_run,
 )
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.rdb import automation_execution as store
 from infrastructure.rdb.automation_agent_identity import bound_agent_deleted
 from infrastructure.rdb.automation_messages import (
@@ -77,7 +77,10 @@ async def prepare_manual_admission(task_id: int, actor: ServicePrincipal) -> Aut
     if run["status"] != "RUNNING":
         return AutomationManualAdmission(run=jsonable_encoder(public_automation_run(run)))
 
-    timeout = max(1.0, float(task.get("timeout_seconds") or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS))
+    default_timeout = float(
+        get_config_snapshot().get("AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS")
+    )
+    timeout = max(1.0, float(task.get("timeout_seconds") or default_timeout))
     loop = asyncio.get_running_loop()
     expires_at = loop.time() + timeout
     deadline = asyncio.timeout_at(expires_at)

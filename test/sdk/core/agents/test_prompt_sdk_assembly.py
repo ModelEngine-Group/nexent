@@ -17,7 +17,7 @@ from nexent.core.agents.cores.smolagents.prompt import (
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 from nexent.core.agents.prompt.policies import with_automation_tool_policy
 from nexent.core.agents.resources.subagents import SubAgentDefinition
-from nexent.core.prompts import load_prompt
+from nexent.core.prompts import load_prompt, render_prompt_text
 from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 from nexent.core.tools.parallel_executor import ParallelExecutorTool
 from nexent.core.utils.observer import MessageObserver
@@ -51,6 +51,8 @@ def test_ut_sdk_fps_025_role_resource_factory_and_override(language, role, porta
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_ut_sdk_fps_026_tool_policies_follow_explicit_flags(language):
     """UT-SDK-FPS-026: SDK does not infer policy activation from tool names."""
+    from nexent.memory.length import AGENT_MEMORY_TARGET_CHARS
+
     composer = AgentPromptComposer(AgentPromptBundle.from_resource(role="manager", language=language))
     disabled = composer.compose_context_inputs(language=language, tools={
         "store_memory": {"description": "available"},
@@ -62,9 +64,10 @@ def test_ut_sdk_fps_026_tool_policies_follow_explicit_flags(language):
         language=language, enable_memory_tool_policy=True, enable_automation_tool_policy=True,
     )
     by_id = {item.id: item for item in enabled}
-    assert by_id["system:memory_tool_policy"].content["text"] == load_prompt(
-        language, "agent/memory_tool_policy",
-    )["policy"]
+    assert by_id["system:memory_tool_policy"].content["text"] == render_prompt_text(
+        load_prompt(language, "agent/memory_tool_policy")["policy"],
+        {"max_chars": AGENT_MEMORY_TARGET_CHARS},
+    )
     assert by_id["system:automation_tool_policy"].content["text"] == load_prompt(
         language, "agent/automation_tool_policy",
     )["policy"]

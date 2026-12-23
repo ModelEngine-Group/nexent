@@ -20,9 +20,9 @@ from agentos.protocol import (
     WorkbenchDebugSkillLookup, WorkbenchSkillLookup,
 )
 from contracts.constants.environment import (
-    AGENT_WORKSPACE_ROOT, MCP_REQUEST_TIMEOUT_SECONDS, NEXENT_AGENT_CORE,
+    AGENT_WORKSPACE_ROOT, NEXENT_AGENT_CORE,
     NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS, NEXENT_TOOL_FASTPATH_ENABLED, OPS_MONITORING_ENABLED,
-    RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS, RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
+    RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS,
 )
 from contracts.errors.exceptions import RunModelControlsError, ValidationError as AgentValidationError
 from tools.snapshot.a2a import (
@@ -39,12 +39,14 @@ from nexent.core.agents.orchestration.builtin_tools import (
     PLAN_TOOL_NAMES, build_parallel_executor_tool_config, build_plan_tool_configs,
 )
 from agentos.identity import ServicePrincipal
+from plugins.memory.io import memory_deadline
 from infrastructure.object_storage.read_access import require_s3_read_access
 from infrastructure.object_storage.run_files import RunFileStorage
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
 from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.redis.run_state import runtime_state_service
 from runtime.execution.workspace_paths import create_run_workspace
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
@@ -69,7 +71,7 @@ from runtime.agentos.prepared.local_tool import materialize_local_tools
 from runtime.agentos.prepared.mcp import PreparedMCP
 from web.server.mcp_header_passthrough import apply_bound_mcp_headers
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
-from runtime.agentos.prepared.memory import materialize_memory
+from runtime.agentos.prepared.memory import materialize_memory, recheck_prepared_memory
 from runtime.agentos.prepared.skills import materialize_skill_tools, skill_stage_path
 from runtime.execution.identity import uses_distributed_runtime
 from runtime.sandbox.ownership import get_coordinator, release_agentos_sandbox, reserve_agentos_sandbox
@@ -467,12 +469,13 @@ def prepare_run_snapshot(
         if mcp.hosts or payload.tool_caller is not None:
             user_context = payload.tool_caller.model_dump() if payload.tool_caller is not None else {}
             user_context.update(user_id=actor.user_id, tenant_id=actor.tenant_id)
+        configuration = get_config_snapshot()
         info = materialize_run(
             sandbox_config=sandbox_config,
             workspace_root=workspace_root,
             mcp_host=list(mcp.hosts.values()) or None,
-            mcp_request_timeout_seconds=MCP_REQUEST_TIMEOUT_SECONDS,
-            mcp_tool_timeout_seconds=RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
+            mcp_request_timeout_seconds=configuration.get("MCP_REQUEST_TIMEOUT_SECONDS"),
+            mcp_tool_timeout_seconds=configuration.get("RUNTIME_MCP_TOOL_TIMEOUT_SECONDS"),
             mcp_close_timeout_seconds=RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS,
             user_context=user_context,
             query=query,
@@ -518,6 +521,11 @@ def prepare_run_snapshot(
             bound = {tool.name: tool for tool in context.tool_configs()}
             info.agent_config.tools = [bound.get(tool.name, tool) for tool in info.agent_config.tools]
             info.local_tool_context = context
+        if isinstance(payload, PreparedAgentRun):
+            recheck_prepared_memory(
+                payload.resource, info.agent_config, actor, payload.conversation_id, payload.language,
+                deadline=memory_deadline(),
+            )
         info.context_input = build_authorized_context_input(info, historical_context)
         cleanup.pop_all()
     return info

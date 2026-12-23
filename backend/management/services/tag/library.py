@@ -7,8 +7,8 @@ import logging
 from uuid import uuid4
 
 from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_READ
-from contracts.constants.environment import TAG_DOCUMENT_PROJECTION_ENABLED
 from contracts.errors.exceptions import TagManagementConflictError, TagManagementNotFoundError, ValidationError
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.db.tag.repository import TagManagementDB
 from management.db.agent.repository import query_agent_info_by_ids
 from management.db.tool.repository import query_tenant_tools_by_ids
@@ -452,13 +452,16 @@ class TagManagementService:
                     project_document_assignments,
                 )
 
+                projection_enabled = bool(
+                    get_config_snapshot().get("TAG_DOCUMENT_PROJECTION_ENABLED")
+                )
                 projection_status = project_document_assignments(
                     caller.authenticated_tenant_id,
                     identity.provider,
                     identity.knowledge_base_id,
                     identity.provider_document_id,
                     caller.user_id,
-                    enabled=TAG_DOCUMENT_PROJECTION_ENABLED,
+                    enabled=projection_enabled,
                 )
             except Exception as error:
                 logger.exception("Document tag projection hook failed: %s", error)  # noqa: TRY401

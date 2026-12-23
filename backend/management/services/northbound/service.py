@@ -18,7 +18,6 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import (
     AIDP_API_KEY,
     AIDP_SERVER_URL,
-    NORTHBOUND_IDEMPOTENCY_TTL_SECONDS,
     NORTHBOUND_RATE_LIMIT_ENABLED,
     NORTHBOUND_RATE_LIMIT_PER_MINUTE,
 )
@@ -78,6 +77,7 @@ from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 
 from web.server.northbound_attachments import normalize_northbound_attachments
 from infrastructure.redis.run_state import runtime_state_service
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 logger = logging.getLogger("northbound_service")
 
@@ -299,7 +299,9 @@ def _now_seconds() -> float:
 
 
 async def idempotency_start(key: str, ttl_seconds: Optional[int] = None) -> None:
-    ttl = ttl_seconds or NORTHBOUND_IDEMPOTENCY_TTL_SECONDS
+    ttl = ttl_seconds or int(
+        get_config_snapshot().get("NORTHBOUND_IDEMPOTENCY_TTL_SECONDS")
+    )
     if runtime_state_service.enabled:
         try:
             acquired = await runtime_state_service.acquire_idempotency_async(key, ttl)

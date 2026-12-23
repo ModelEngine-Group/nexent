@@ -41,9 +41,31 @@ ENV_IMPORT_KEYS = (
     "LLM_INCLUDE_LOGPROBS",
     "MAX_SKILLS_PER_TENANT",
     "MAX_SKILL_UPLOAD_SIZE_MB",
+    "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS",
+    "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS",
+    "AGENT_AUTOMATION_LEASE_SECONDS",
+    "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS",
+    "DREAMING_SCHEDULER_POLL_SECONDS",
+    "DREAMING_SCHEDULER_LEASE_SECONDS",
+    "DREAMING_SCHEDULER_MAX_CONCURRENCY",
+    "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
+    "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
+    "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
+    "MMR_LAMBDA",
+    "MMR_CANDIDATE_TOP_K",
+    "MMR_FINAL_TOP_K",
+    "MMR_DUPLICATE_THRESHOLD",
+    "MEMORY_TOKEN_BUDGET",
+    "RECENCY_HALF_LIFE_DAYS",
+    "HIDE_HOME_PAGE",
+    "TAG_DOCUMENT_PROJECTION_ENABLED",
+    "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
 )
 
 CREATE_SCHEMA_SQL = "CREATE SCHEMA IF NOT EXISTS nexent"
+
+_STRICT_TRUE_BOOLEAN_KEYS = frozenset({"LLM_INCLUDE_LOGPROBS"})
+_EXTENDED_TRUE_VALUES = frozenset({"true", "1", "yes", "on"})
 
 # The import runs before the SQL migrations, so on a fresh install it owns the
 # table. This DDL is copied verbatim from the historical seed migration; the
@@ -65,7 +87,8 @@ CREATE_TABLE_SQL = """CREATE TABLE IF NOT EXISTS nexent.sys_configuration_t (
 """
 
 STORED_ROWS_SQL = (
-    "SELECT configuration_key, updated_by, create_time, update_time, delete_flag "
+    "SELECT configuration_key, configuration_value, updated_by, create_time, "
+    "update_time, delete_flag "
     "FROM nexent.sys_configuration_t "
     "WHERE configuration_key = ANY(:keys)"
 )
@@ -88,14 +111,21 @@ UPDATE_ROW_SQL = (
     "WHERE configuration_key = :key AND delete_flag = 'N'"
 )
 
+_MMR_CANDIDATE_KEY = "MMR_CANDIDATE_TOP_K"
+_MMR_FINAL_KEY = "MMR_FINAL_TOP_K"
+_MMR_CROSS_FIELD_KEYS = (_MMR_CANDIDATE_KEY, _MMR_FINAL_KEY)
+
 
 def _parse_environment_value(key: str, raw_value: str) -> ConfigValue:
     """Parse one environment value with the kind and range declared by the catalog."""
     kind = DEFAULT_CATALOG.definition(key).kind
     if kind == "boolean":
-        # Mirror the historical environment read: only 'true' enables the flag,
-        # every other spelling already meant false before the upgrade.
-        return raw_value.lower() == "true"
+        # Preserve each flag's historical parser. LLM_INCLUDE_LOGPROBS only
+        # accepted 'true'; the newer visibility flags also accepted common
+        # truthy spellings before they became managed settings.
+        if key in _STRICT_TRUE_BOOLEAN_KEYS:
+            return raw_value.lower() == "true"
+        return raw_value.lower() in _EXTENDED_TRUE_VALUES
     try:
         parsed = int(raw_value) if kind == "integer" else float(raw_value)
     except ValueError as error:
@@ -126,6 +156,101 @@ def environment_value(key: str) -> ConfigValue:
     return DEFAULT_CATALOG.defaults[key]
 
 
+def _stored_value(active, key):
+    row = active.get(key)
+    return (
+        row.configuration_value
+        if row is not None
+        else DEFAULT_CATALOG.defaults[key]
+    )
+
+
+def _effective_cross_field_values(planned, active):
+    return {
+        key: planned[key]
+        if key in planned
+        else _stored_value(active, key)
+        for key in _MMR_CROSS_FIELD_KEYS
+    }
+
+
+def _fallback_final_top_k(active, candidate_top_k):
+    current = active.get(_MMR_FINAL_KEY)
+    if current is not None and current.configuration_value <= candidate_top_k:
+        return current.configuration_value
+    default = DEFAULT_CATALOG.defaults[_MMR_FINAL_KEY]
+    return min(default, candidate_top_k)
+
+
+def _fallback_candidate_top_k(active, final_top_k):
+    current = active.get(_MMR_CANDIDATE_KEY)
+    if current is not None and current.configuration_value >= final_top_k:
+        return current.configuration_value
+    default = DEFAULT_CATALOG.defaults[_MMR_CANDIDATE_KEY]
+    return max(default, final_top_k)
+
+
+def _warn_cross_field(keys, error):
+    if not keys:
+        return
+    logger.warning(
+        "Ignoring conflicting environment values for %s: %s; "
+        "the existing values are kept",
+        ", ".join(keys),
+        error,
+    )
+
+
+def _resolve_cross_field_conflicts(planned, active):
+    importable = [key for key in _MMR_CROSS_FIELD_KEYS if key in planned]
+    if not importable:
+        return
+    try:
+        DEFAULT_CATALOG.validate_cross_field(
+            _effective_cross_field_values(planned, active)
+        )
+        return
+    except ConfigurationValidationError as error:
+        conflict = error
+
+    original = {key: planned[key] for key in importable}
+    if _MMR_CANDIDATE_KEY in planned and _MMR_FINAL_KEY in planned:
+        planned[_MMR_FINAL_KEY] = min(
+            planned[_MMR_FINAL_KEY], planned[_MMR_CANDIDATE_KEY]
+        )
+    elif _MMR_FINAL_KEY in planned:
+        candidate_top_k = _stored_value(active, _MMR_CANDIDATE_KEY)
+        if planned[_MMR_FINAL_KEY] > candidate_top_k:
+            planned[_MMR_FINAL_KEY] = _fallback_final_top_k(
+                active, candidate_top_k
+            )
+    elif _MMR_CANDIDATE_KEY in planned:
+        final_top_k = _stored_value(active, _MMR_FINAL_KEY)
+        if planned[_MMR_CANDIDATE_KEY] < final_top_k:
+            planned[_MMR_CANDIDATE_KEY] = _fallback_candidate_top_k(
+                active, final_top_k
+            )
+
+    try:
+        DEFAULT_CATALOG.validate_cross_field(
+            _effective_cross_field_values(planned, active)
+        )
+    except ConfigurationValidationError as next_error:
+        for key in importable:
+            planned.pop(key, None)
+        _warn_cross_field(importable, next_error)
+        return
+
+    changed = [key for key in importable if planned[key] != original[key]]
+    if changed:
+        logger.warning(
+            "Adjusted conflicting environment values for %s: %s; "
+            "MMR_FINAL_TOP_K must not exceed MMR_CANDIDATE_TOP_K",
+            ", ".join(changed),
+            conflict,
+        )
+
+
 def import_environment_values(session: Session) -> dict[str, ConfigValue]:
     """Write every not-yet-imported managed key once, before the SQL seed runs.
 
@@ -145,7 +270,8 @@ def import_environment_values(session: Session) -> dict[str, ConfigValue]:
     active = {row.configuration_key: row for row in rows if row.delete_flag == "N"}
     known = {row.configuration_key for row in rows}
 
-    written = {}
+    planned: dict[str, ConfigValue] = {}
+    statements: dict[str, str] = {}
     for key in ENV_IMPORT_KEYS:
         row = active.get(key)
         if row is None:
@@ -158,8 +284,19 @@ def import_environment_values(session: Session) -> dict[str, ConfigValue]:
             continue
         else:
             statement = UPDATE_ROW_SQL
-        value = environment_value(key)
-        session.execute(text(statement), {"key": key, "value": json.dumps(value)})
+        planned[key] = environment_value(key)
+        statements[key] = statement
+
+    _resolve_cross_field_conflicts(planned, active)
+
+    written: dict[str, ConfigValue] = {}
+    for key in ENV_IMPORT_KEYS:
+        if key not in planned:
+            continue
+        value = planned[key]
+        session.execute(
+            text(statements[key]), {"key": key, "value": json.dumps(value)}
+        )
         written[key] = value
 
     if written:

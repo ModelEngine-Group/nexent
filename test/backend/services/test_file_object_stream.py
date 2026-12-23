@@ -2,6 +2,7 @@
 """FILE-BODY-01/02 proves bounded managed ownership without external providers."""
 
 import asyncio
+from concurrent.futures import Future
 from contextlib import contextmanager
 from queue import Queue
 from threading import Event, Lock
@@ -153,6 +154,31 @@ async def test_cancel_unblocks_active_read_and_drains_owner(manager, source):
     await stream.aclose()
     assert source.reader.closed_count == 1 and len(source.closed) == 1
     assert manager.snapshot().active_count == 0
+
+
+@pytest.mark.asyncio
+async def test_close_cancels_pending_producer_and_waits_for_completion(mocker):
+    from management.services.file.streaming import ObjectStream
+
+    manager = mocker.Mock()
+    stream = ObjectStream('knowledge_base/owned.pdf', None, manager, mocker.Mock(), 1)
+    future = Future()
+    stream.execution = SimpleNamespace(execution_id='pending-producer', future=future)
+    stream.queue = Queue(maxsize=2)
+    stream.queue.put_nowait(b'unconsumed')
+
+    def cancel_producer(*args, **kwargs):
+        assert stream.scope.stop_event.is_set()
+        assert stream.buffered_chunks == 0
+        asyncio.get_running_loop().call_soon(future.set_result, None)
+
+    manager.cancel.side_effect = cancel_producer
+    await stream.aclose()
+    await stream.aclose()
+
+    manager.cancel.assert_called_once_with('pending-producer', reason='file consumer closed',
+                                           wait_timeout=0, mark_stuck_on_timeout=False)
+    assert future.done()
 
 
 @pytest.mark.asyncio

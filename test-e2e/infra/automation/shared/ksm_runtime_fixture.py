@@ -623,7 +623,7 @@ if __name__ == '__main__':
     async def load_fixture_configuration():
         return dict(DEFAULT_CATALOG.defaults)
 
-    # These probes use a controlled model and no business database. Keep the
+    # These probes use a controlled model and a disposable database. Keep the
     # Runtime lifespan and Redis/PVC owner recovery in the real application.
     configuration_runtime._process_runtime = configuration_runtime.SystemConfigurationRuntime(
         loader=load_fixture_configuration,

@@ -70,10 +70,18 @@ def common_behavior_guidance(language="en", *, skills_available=False, is_subage
     is_subagent = not root_clarification_allowed() if is_subagent is None else is_subagent
     return (COMMON_BEHAVIOR_GUIDANCE + ("\n\n" + SKILL_GUIDANCE if skills_available else "")
             + ("\n\n" + child_information_policy(language) if is_subagent else "")
-            + "\n\n" + load_prompt(language, "agent/response_style")["policy"])
+            + "\n\n" + response_style_guidance(language))
 
 
-def with_common_behavior(items, language="en", *, is_subagent=None):
+def response_style_guidance(language, *, file_links=True, retrieval=True):
+    """Select the response rules needed for this run."""
+    sections = load_prompt(language, "agent/response_style")
+    return "\n\n".join((sections["policy"],
+                        *(sections[key] for key, enabled in (("file_links", file_links), ("retrieval", retrieval))
+                          if enabled)))
+
+
+def with_common_behavior(items, language="en", *, is_subagent=None, guidance=None):
     """Insert one authoritative shared behavior item without mutating saved inputs."""
     items = tuple(items)
     is_subagent = not root_clarification_allowed() if is_subagent is None else is_subagent
@@ -83,7 +91,7 @@ def with_common_behavior(items, language="en", *, is_subagent=None):
           and not (is_subagent and item.id == "system:clarification_protocol")),
         ContextItemInput(
             id="system:common_behavior", type=ContextItemType.SYSTEM,
-            content={"text": common_behavior_guidance(
+            content={"text": guidance if guidance is not None else common_behavior_guidance(
                 language, skills_available=skills_available, is_subagent=is_subagent)},
             source=("platform:common_behavior",), priority=99,
             metadata={"authority": "platform", "layout_order": 36},
@@ -91,9 +99,12 @@ def with_common_behavior(items, language="en", *, is_subagent=None):
     ]
 
 
-def business_system_instructions(instructions, items, language="en", *, is_subagent=None):
+def business_system_instructions(instructions, items, language="en", *, is_subagent=None, guidance=None,
+                                 excluded_ids=()):
     """Project shared authorized business/system sections without executable Core syntax."""
     return [instructions or "", *(
-        item.content.get("text", "") for item in with_common_behavior(items, language, is_subagent=is_subagent)
+        item.content.get("text", "") for item in with_common_behavior(items, language, is_subagent=is_subagent,
+                                                                      guidance=guidance)
         if item.type == ContextItemType.SYSTEM and item.id not in _LEGACY_CORE_PROTOCOL_SYSTEM_IDS
+        and item.id not in excluded_ids
     )]

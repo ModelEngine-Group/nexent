@@ -157,11 +157,17 @@ def test_sample_groups_independent_chunks_by_real_path_without_fake_files(sample
     ]
 
 
-def test_file_and_independent_groups_share_the_total_sample_limit(sample_view):
+@pytest.mark.parametrize(
+    ("slot", "first_path"), [(0, "path-4"), (2, None)], ids=["replace", "keep"],
+)
+def test_file_and_independent_groups_share_the_total_sample_limit(sample_view, monkeypatch, slot, first_path):
     s = sample_view
     for i in range(5):
         standalone(s, f"key-{i}", f"path-{i}")
-    assert len(s.sample(2)) == 2
+    monkeypatch.setattr("runtime.knowledge_base.sample.random.randrange", lambda count: slot)
+    documents = s.sample(2)
+    assert [doc.path_or_url for doc in documents] == [first_path, "path-0"]
+    assert (documents[0].file_ref is not None) == (slot == 2)
 
 
 def test_new_plaintext_cannot_hide_missing_original_from_sample(sample_view):

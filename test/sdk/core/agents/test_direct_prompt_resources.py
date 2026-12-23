@@ -65,7 +65,9 @@ def test_ut_sdk_fps_009_special_names_and_no_redundant_automation_path():
         assert not (PROMPTS / language / "meta/nl2skill_complicated.yaml").exists()
         assert (PROMPTS / language / "automation/agent.yaml").is_file()
         assert not (PROMPTS / language / "automation/agent_automation.yaml").exists()
-        assert (PROMPTS / language / "meta/generate_prompt.yaml").is_file()
+        assert (PROMPTS / language / "meta/name_regeneration.yaml").is_file()
+        for retired in ("generate_prompt", "generate_greeting", "optimize_prompt", "resource_descriptions"):
+            assert not (PROMPTS / language / "meta" / f"{retired}.yaml").exists()
         assert not (PROMPTS / language / "generation/prompt_generate.yaml").exists()
     assert (PROMPTS / "en/memory/dreaming_user.yaml").is_file()
     assert not (PROMPTS / "en/memory/dreaming_user_memory.yaml").exists()
@@ -84,7 +86,7 @@ def test_ut_sdk_fps_009_special_names_and_no_redundant_automation_path():
 def test_ut_sdk_fps_010_meta_and_agent_paths_replace_old_layout():
     """UT-SDK-FPS-010: renamed resources are unique and the old folders vanish."""
     expected = {
-        "meta/generate_greeting", "meta/generate_prompt", "meta/optimize_prompt",
+        "meta/name_regeneration",
         "meta/nl2agent", "meta/nl2skill",
         "cores/jiuwen/chat", "cores/smolagents/chat",
         "cores/jiuwen/nl2agent", "cores/smolagents/nl2agent", "cores/shared/nl2agent",

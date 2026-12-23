@@ -18,7 +18,6 @@ class AuxiliaryPrompt:
 # only runtime values and do not need to know the YAML layout.
 _OPERATIONS: dict[str, tuple[str, str, str | None]] = {
     "chat_title": ("agent/generate_chat_title", "SYSTEM_PROMPT", "USER_PROMPT"),
-    "greeting": ("meta/generate_greeting", "GREETING_SYSTEM_PROMPT", "USER_PROMPT"),
     "guardrail_regex": ("safety/guardrail_regex", "GUARDRAIL_SYSTEM_PROMPT", "GUARDRAIL_USER_PROMPT"),
     "automation_intent": ("automation/agent", "INTENT_ANALYSIS_SYSTEM_PROMPT", "INTENT_ANALYSIS_USER_PROMPT"),
     "automation_confirmation": ("automation/agent", "CONFIRMATION_SYSTEM_PROMPT", "CONFIRMATION_USER_PROMPT"),

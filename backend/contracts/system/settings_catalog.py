@@ -24,6 +24,8 @@ class ConfigurationDefinition:
     effect_key: str
     unit_key: str | None = None
     recommendation_rule: str | None = None
+    minimum: int | float | None = None
+    maximum: int | float | None = None
 
     @property
     def label_key(self) -> str:
@@ -49,14 +51,46 @@ class SystemConfigurationSnapshot:
 
 
 def _integer(
-    key: str, group: str, default: int, effect_key: str, unit_key: str
+    key: str,
+    group: str,
+    default: int,
+    effect_key: str,
+    unit_key: str,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
 ) -> ConfigurationDefinition:
-    return ConfigurationDefinition(key, "integer", group, default, effect_key, unit_key)
-
-
-def _number(key: str, default: float, effect_key: str) -> ConfigurationDefinition:
     return ConfigurationDefinition(
-        key, "number", "runtime", default, effect_key, "systemConfig.unit.second"
+        key,
+        "integer",
+        group,
+        default,
+        effect_key,
+        unit_key,
+        minimum=minimum,
+        maximum=maximum,
+    )
+
+
+def _number(
+    key: str,
+    default: float,
+    effect_key: str,
+    *,
+    group: str = "runtime",
+    unit_key: str | None = "systemConfig.unit.second",
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> ConfigurationDefinition:
+    return ConfigurationDefinition(
+        key,
+        "number",
+        group,
+        default,
+        effect_key,
+        unit_key,
+        minimum=minimum,
+        maximum=maximum,
     )
 
 
@@ -80,6 +114,17 @@ class SystemConfigurationCatalog:
         """Validate one managed value on its own, without a whole snapshot."""
         return self._validate_value(self.definition(key), value)
 
+    def validate_cross_field(self, values: Mapping[str, ConfigValue]) -> None:
+        """Validate rules that span more than one managed value."""
+        if (
+            "MMR_CANDIDATE_TOP_K" in values
+            and "MMR_FINAL_TOP_K" in values
+            and values["MMR_FINAL_TOP_K"] > values["MMR_CANDIDATE_TOP_K"]
+        ):
+            raise ConfigurationValidationError(
+                "MMR_FINAL_TOP_K must not exceed MMR_CANDIDATE_TOP_K"
+            )
+
     def build_snapshot(
         self, values: Mapping[str, ConfigValue]
     ) -> SystemConfigurationSnapshot:
@@ -99,6 +144,7 @@ class SystemConfigurationCatalog:
             key: self._validate_value(self._by_key[key], value)
             for key, value in values.items()
         }
+        self.validate_cross_field(validated)
         return SystemConfigurationSnapshot(validated)
 
     def validate_changes(
@@ -121,14 +167,32 @@ class SystemConfigurationCatalog:
                 )
             return value
         if definition.kind == "integer":
-            if type(value) is not int or value <= 0:
+            minimum = 1 if definition.minimum is None else definition.minimum
+            if type(value) is not int or value < minimum:
                 raise ConfigurationValidationError(
-                    f"{definition.key} must be a positive integer"
+                    f"{definition.key} must be an integer greater than or equal to {minimum}"
+                )
+            if definition.maximum is not None and value > definition.maximum:
+                raise ConfigurationValidationError(
+                    f"{definition.key} must be at most {definition.maximum}"
                 )
             return value
-        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        if type(value) not in (int, float) or not math.isfinite(value):
             raise ConfigurationValidationError(
                 f"{definition.key} must be a finite positive number"
+            )
+        if definition.minimum is None:
+            if value <= 0:
+                raise ConfigurationValidationError(
+                    f"{definition.key} must be a finite positive number"
+                )
+        elif value < definition.minimum:
+            raise ConfigurationValidationError(
+                f"{definition.key} must be at least {definition.minimum}"
+            )
+        if definition.maximum is not None and value > definition.maximum:
+            raise ConfigurationValidationError(
+                f"{definition.key} must be at most {definition.maximum}"
             )
         return value
 
@@ -230,6 +294,20 @@ DEFAULT_CATALOG = SystemConfigurationCatalog(
             "systemConfig.unit.mb",
         ),
         _number(
+            "EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS",
+            5,
+            "systemConfig.effect.nextEvaluatorCreate",
+            minimum=1,
+            maximum=300,
+        ),
+        _number(
+            "EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS",
+            60,
+            "systemConfig.effect.nextEvaluatorRun",
+            minimum=1,
+            maximum=3600,
+        ),
+        _number(
             "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS", 60, "systemConfig.effect.nextToolCall"
         ),
         _number(
@@ -257,6 +335,170 @@ DEFAULT_CATALOG = SystemConfigurationCatalog(
             10,
             "systemConfig.effect.nextUpload",
             "systemConfig.unit.mb",
+        ),
+        _integer(
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS",
+            "scheduler",
+            5,
+            "systemConfig.effect.nextSchedulerCycle",
+            "systemConfig.unit.second",
+            minimum=1,
+            maximum=60,
+        ),
+        _integer(
+            "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS",
+            "scheduler",
+            2,
+            "systemConfig.effect.nextSchedulerCycle",
+            "systemConfig.unit.task",
+            minimum=1,
+            maximum=16,
+        ),
+        _integer(
+            "AGENT_AUTOMATION_LEASE_SECONDS",
+            "scheduler",
+            120,
+            "systemConfig.effect.nextSchedulerCycle",
+            "systemConfig.unit.second",
+            minimum=30,
+            maximum=3600,
+        ),
+        _integer(
+            "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS",
+            "scheduler",
+            30,
+            "systemConfig.effect.nextSchedulerCycle",
+            "systemConfig.unit.second",
+            minimum=5,
+            maximum=300,
+        ),
+        _number(
+            "DREAMING_SCHEDULER_POLL_SECONDS",
+            5.0,
+            "systemConfig.effect.nextSchedulerCycle",
+            group="scheduler",
+            minimum=1.0,
+            maximum=60.0,
+        ),
+        _number(
+            "DREAMING_SCHEDULER_LEASE_SECONDS",
+            120.0,
+            "systemConfig.effect.nextSchedulerCycle",
+            group="scheduler",
+            minimum=30.0,
+            maximum=3600.0,
+        ),
+        _integer(
+            "DREAMING_SCHEDULER_MAX_CONCURRENCY",
+            "scheduler",
+            2,
+            "systemConfig.effect.nextSchedulerCycle",
+            "systemConfig.unit.task",
+            minimum=1,
+            maximum=8,
+        ),
+        _integer(
+            "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
+            "scheduler",
+            1800,
+            "systemConfig.effect.nextAutomationTask",
+            "systemConfig.unit.second",
+            minimum=60,
+            maximum=7200,
+        ),
+        _integer(
+            "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
+            "scheduler",
+            5,
+            "systemConfig.effect.nextAutomationValidation",
+            "systemConfig.unit.second",
+            minimum=1,
+            maximum=3600,
+        ),
+        _integer(
+            "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
+            "northbound",
+            600,
+            "systemConfig.effect.nextNorthboundRequest",
+            "systemConfig.unit.second",
+            minimum=60,
+            maximum=86400,
+        ),
+        _number(
+            "MMR_LAMBDA",
+            0.7,
+            "systemConfig.effect.nextMemoryRetrieval",
+            group="memory",
+            unit_key=None,
+            minimum=0.0,
+            maximum=1.0,
+        ),
+        _integer(
+            "MMR_CANDIDATE_TOP_K",
+            "memory",
+            10,
+            "systemConfig.effect.nextMemoryRetrieval",
+            "systemConfig.unit.item",
+            minimum=1,
+            maximum=200,
+        ),
+        _integer(
+            "MMR_FINAL_TOP_K",
+            "memory",
+            5,
+            "systemConfig.effect.nextMemoryRetrieval",
+            "systemConfig.unit.item",
+            minimum=1,
+            maximum=200,
+        ),
+        _number(
+            "MMR_DUPLICATE_THRESHOLD",
+            0.92,
+            "systemConfig.effect.nextMemoryRetrieval",
+            group="memory",
+            unit_key=None,
+            minimum=0.0,
+            maximum=1.0,
+        ),
+        _integer(
+            "MEMORY_TOKEN_BUDGET",
+            "memory",
+            2000,
+            "systemConfig.effect.nextMemoryRetrieval",
+            "systemConfig.unit.token",
+            minimum=100,
+            maximum=16000,
+        ),
+        _integer(
+            "RECENCY_HALF_LIFE_DAYS",
+            "memory",
+            14,
+            "systemConfig.effect.nextDreamingRun",
+            "systemConfig.unit.day",
+            minimum=1,
+            maximum=365,
+        ),
+        ConfigurationDefinition(
+            "HIDE_HOME_PAGE",
+            "boolean",
+            "visibility",
+            True,
+            "systemConfig.effect.nextTenantConfigRequest",
+        ),
+        ConfigurationDefinition(
+            "TAG_DOCUMENT_PROJECTION_ENABLED",
+            "boolean",
+            "visibility",
+            True,
+            "systemConfig.effect.nextTagChange",
+        ),
+        _number(
+            "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
+            900.0,
+            "systemConfig.effect.nextA2ACall",
+            group="integration",
+            minimum=10.0,
+            maximum=3600.0,
         ),
     )
 )
