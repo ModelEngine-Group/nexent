@@ -71,7 +71,6 @@ export interface SkillRelease {
   id: number;
   number: number;
   parent?: number;
-  catalog: boolean;
   created: string;
   origin: "manual" | "initial" | "evolved";
   files: Record<string, string>;

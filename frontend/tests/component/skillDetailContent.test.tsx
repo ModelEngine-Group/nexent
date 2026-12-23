@@ -63,10 +63,25 @@ beforeEach(() => {
 });
 
 describe("Skill detail without list content", () => {
+  it("reads the latest release as a single package without mixing in disk files", async () => {
+    api.fetchSkillById.mockResolvedValue({
+      success: true,
+      data: {
+        ...summary,
+        content: "published body",
+        latest_release: { id: 11, files: [] },
+      },
+    });
+    render(<SkillDetailModal skill={summary} open onClose={vi.fn()} />);
+    expect(await screen.findByText("published body")).toBeTruthy();
+    expect(api.fetchSkillFiles).not.toHaveBeenCalled();
+    expect(api.fetchSkillFileContent).not.toHaveBeenCalled();
+  });
+
   it("loads full files on demand when the list supplies metadata only", async () => {
     render(<SkillDetailModal skill={summary} open onClose={vi.fn()} />);
     expect(await screen.findByText("canonical file body")).toBeInTheDocument();
-    expect(api.fetchSkillById).toHaveBeenCalledWith(7, undefined);
+    expect(api.fetchSkillById).toHaveBeenCalledWith(7, undefined, true);
     expect(api.fetchSkillFileContent).toHaveBeenCalledWith(
       "metadata-only",
       "SKILL.md"

@@ -1969,16 +1969,19 @@ export const updateSkillById = async (
 
 export const fetchSkillById = async (
   skillId: number,
-  tenantId?: string | null
+  tenantId?: string | null,
+  latest = false
 ) => {
   try {
-    const url = tenantId
+    let url = tenantId
       ? `${API_ENDPOINTS.skills.getById(skillId)}?tenant_id=${encodeURIComponent(tenantId)}`
       : API_ENDPOINTS.skills.getById(skillId);
+    if (latest) url += (tenantId ? "&" : "?") + "latest=true";
     const response = await fetch(url, {
       headers: getAuthHeaders(),
     });
 
+    if (latest && response.status === 403) throw new SkillFilesAccessDeniedError("Skill unavailable");
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(errorData.detail || `Request failed: ${response.status}`);
@@ -1992,6 +1995,7 @@ export const fetchSkillById = async (
     };
   } catch (error) {
     log.error("Error fetching skill by ID:", error);
+    if (latest && error instanceof SkillFilesAccessDeniedError) throw error;
     return {
       success: false,
       data: null,

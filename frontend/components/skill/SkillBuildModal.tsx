@@ -157,7 +157,7 @@ export default function SkillBuildModal({
   const [form] = Form.useForm<SkillFormData>();
   const isEditMode = Boolean(editingSkill);
   const [base, setBase] = useState<SkillRelease>();
-  const [catalogId, setCatalogId] = useState<number>();
+  const [latestId, setLatestId] = useState<number>();
   const isRepositoryEdit = repositoryLayout && isEditMode;
   const { isReady, can } = usePermission();
   const showGroupSteps = isRepositoryEdit && isReady && can("group:read");
@@ -370,24 +370,29 @@ export default function SkillBuildModal({
     setEditFilesError(null);
     setLoadedEditSkillId(null);
     setBase(undefined);
-    setCatalogId(undefined);
+    setLatestId(undefined);
     setIsLoadingEditFiles(true);
 
     const loadEditFiles = async () => {
       try {
-        const result = await fetchSkillById(editingSkill.skill_id);
-        const skillInfo =
-          result.success && result.data
-            ? result.data
-            : {
-                name: skillName,
-                description: editingSkill.description || "",
-                source: editingSkill.source || "custom",
-                tags: editingSkill.tags || [],
-                group_ids: editingSkill.group_ids || [],
-                ingroup_permission:
-                  editingSkill.ingroup_permission || "READ_ONLY",
-              };
+        const result = await fetchSkillById(editingSkill.skill_id, undefined, true);
+        if (cancelled) return;
+        if (!result.success || !result.data) {
+          throw new Error("Skill unavailable");
+        }
+        const latest = result.data.latest_release;
+        if (latest) {
+          applySkillInfo(result.data);
+          setLatestId(latest.id);
+          setSkillTabs([
+            { path: "SKILL.md", content: latest.content, status: "readable" },
+            ...latest.files,
+          ]);
+          setActiveSkillTab("SKILL.md");
+          setLoadedEditSkillId(editingSkill.skill_id);
+          return;
+        }
+        const skillInfo = result.data;
         const resolvedSkillName = skillInfo.name?.trim() || skillName;
         const fileTree = await fetchSkillFiles(resolvedSkillName);
         const filePaths = flattenSkillFiles(
@@ -536,7 +541,7 @@ export default function SkillBuildModal({
           ? {
               mode: "edit",
               baseVersionId: base?.id,
-              catalogId,
+              catalogId: latestId,
               skillId: editingSkill?.skill_id ?? savedCreatorSkillId.current,
               onSaved: bindSavedSkill,
             }
@@ -1157,7 +1162,7 @@ export default function SkillBuildModal({
           <SkillHistory
             key={editingSkill.skill_id}
             id={editingSkill.skill_id}
-            onCatalog={setCatalogId}
+            loadedId={latestId}
             base={base}
             onEdit={isEditContentReady && !isSubmitting ? (version, data) => {
               setBase(version);

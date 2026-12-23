@@ -166,6 +166,19 @@ def test_resource_versions(monkeypatch):
         assert db.get(rv.SkillInstance, (2, 1)).skill_version_id == old
         assert a.skill_version_id == target.id and b.skill_version_id == old
         assert unpack(v)["SKILL.md"].endswith(b"Manual")
+        from management.services.skill.versions import latest_package
+
+        newer = rv.new_version(db, dict(as_dict(a), skill_version_id=restored.id), "skill",
+                               rv.skill_manifest(skill, edit["files"]), edit["files"], "owner", 13)
+        db.flush()
+        assert latest_package(db, "t", 9)["content"] == "Free shipping"
+        assert latest_skill_id(db, "t", 9) == newer.id
+        assert record_catalog(db, skill, edit["files"], "owner").id == newer.id
+        assert a.skill_version_id == target.id and b.skill_version_id == old
+        newer.disabled = True
+        db.flush()
+        assert latest_package(db, "t", 9)["id"] == restored.id
+        assert latest_skill_id(db, "t", 9) == restored.id
         request(a, "disable", target.id)
         with pytest.raises(ValueError):
             checked_version(db, "t", "skill", 9, target.id)

@@ -159,7 +159,8 @@ function SkillDetailContent({
       try {
         const detailResult = await fetchSkillById(
           summary.skill_id,
-          summary.tenant_id
+          summary.tenant_id,
+          true
         );
         if (cancelled) return;
         const current =
@@ -173,6 +174,10 @@ function SkillDetailContent({
           status: "readable",
         };
         setDetail(current);
+        if (current.latest_release) {
+          setSkillTabs([guide, ...current.latest_release.files]);
+          return;
+        }
         setSkillTabs([guide]);
 
         const files = await fetchSkillFiles(name);

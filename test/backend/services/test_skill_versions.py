@@ -30,7 +30,8 @@ def test_catalog_excludes_credentials_and_retains_attachments(mocker):
 
 def test_stale_editor_cannot_change_directory(mocker):
     mocker.patch.object(sv, "repository_unit_of_work", return_value=nullcontext(mocker.Mock()))
-    mocker.patch.object(sv, "lock_catalog", return_value=SimpleNamespace(id=19))
+    mocker.patch.object(sv, "lock_catalog", return_value=SimpleNamespace(id=18))
+    mocker.patch.object(sv, "latest_release", return_value=SimpleNamespace(id=19))
     operation = mocker.Mock()
     with pytest.raises(SkillException, match="Skill changed"):
         sv.save_catalog(None, "t", "u", operation, existing={"skill_id": 7}, patch={"expected_catalog_id": 18})
@@ -40,6 +41,7 @@ def test_stale_editor_cannot_change_directory(mocker):
 def test_package_error_restores_original_files(tmp_path, mocker):
     mocker.patch.object(sv, "repository_unit_of_work", return_value=nullcontext(mocker.Mock()))
     mocker.patch.object(sv, "lock_catalog", return_value=None)
+    mocker.patch.object(sv, "latest_release", return_value=None)
     skill = {"name": "s", "skill_id": 7}
     mocker.patch.object(sv, "get_skill_by_id", return_value=skill)
     mocker.patch.object(sv, "record_catalog", side_effect=ValueError("invalid package"))
@@ -87,3 +89,18 @@ def test_history_marks_database_time_as_utc(mocker):
                         candidate_id=None, manifest={"files": {}}, create_time=datetime(2026, 12, 22, 20, 1))
     ]
     assert sv.history("t", "editor", 17)[0]["created"] == "2026-12-22T20:01:00+00:00"
+
+
+def test_latest_snapshot_requires_skill_visibility(mocker):
+    skill = dict(tenant_id="t", skill_id=17, created_by="owner", content="old")
+    mocker.patch.object(sv, "_get_user_role", return_value="user")
+    mocker.patch.object(sv, "query_group_ids_by_user", return_value=[])
+    mocker.patch.object(sv, "get_db_session", return_value=nullcontext(mocker.Mock()))
+    package = mocker.patch.object(sv, "latest_package", return_value=dict(
+        number=6, description="current", content="new", files=[]))
+    with pytest.raises(ForbiddenError):
+        sv.include_latest(skill, "t", "outsider")
+    package.assert_not_called()
+    sv.include_latest(skill, "t", "owner")
+    assert skill["content"] == "new" and skill["description"] == "current"
+    assert skill["latest_release"]["number"] == 6

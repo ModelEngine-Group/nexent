@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -32,12 +32,12 @@ function usePackage(id: number, version?: number) {
 export default function SkillHistory({
   id,
   base,
-  onCatalog,
+  loadedId,
   onEdit,
 }: {
   id: number;
   base?: SkillRelease;
-  onCatalog?: (id?: number) => void;
+  loadedId?: number;
   onEdit?: (version: SkillRelease, data: SkillPackage) => void;
 }) {
   const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
@@ -52,18 +52,14 @@ export default function SkillHistory({
     gcTime: 0,
   });
   const rows = list.data ?? [];
-  const current = rows.find((v) => v.catalog);
-  useEffect(() => {
-    onCatalog?.(current?.id);
-  }, [current?.id, onCatalog]);
+  const current = rows[0];
   const right = rows.find((v) => v.id === selected) ?? rows[0];
   const left =
-    rows.find((v) => v.id === other) ??
-    (right !== current ? (current ?? rows[1]) : rows.find((v) => v !== right));
+    rows.find((v) => v.id === other) ?? rows.find((v) => v !== right);
   const before = usePackage(id, open ? left?.id : undefined);
   const after = usePackage(id, open ? right?.id : undefined);
   if (list.isError)
-    return onCatalog ? <Alert type="warning" title={t("loadFailed")} /> : null;
+    return loadedId ? <Alert type="warning" title={t("loadFailed")} /> : null;
   if (!right) return null;
   const options = rows.map((v) => ({
     value: v.id,
@@ -82,19 +78,15 @@ export default function SkillHistory({
   );
   return (
     <Flex align="center" gap="small" wrap className="mb-3 shrink-0">
-      {current && (
-        <Tag>
-          {t("catalog")} v{current.number}
-        </Tag>
-      )}
-      {rows[0] !== current && (
+      {base && base.id !== current.id ? (
+        <span>
+          {t("editingFrom")} v{base.number} · {t("latest")} v{current.number}
+        </span>
+      ) : loadedId && loadedId !== current.id ? (
+        <Alert type="warning" title={t("stale")} />
+      ) : (
         <Tag color="blue">
-          {t("latest")} v{rows[0].number}
-        </Tag>
-      )}
-      {base && (
-        <Tag color="blue">
-          {t("editingFrom")} v{base.number}
+          v{current.number} · {t(current.origin)}
         </Tag>
       )}
       <Button size="small" type="link" onClick={() => setOpen(true)}>
@@ -107,6 +99,7 @@ export default function SkillHistory({
         size="min(960px, 96vw)"
         footer={
           onEdit &&
+          right.id !== (base?.id ?? loadedId) &&
           after.data && (
             <Flex justify="end">
               <Popconfirm

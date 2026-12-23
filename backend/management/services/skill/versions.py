@@ -8,15 +8,16 @@ from sqlalchemy import select
 
 from contracts.errors.exceptions import ForbiddenError, SkillException
 from infrastructure.rdb.client import get_db_session
-from infrastructure.rdb.resource_versions import ResourceVersion, checked_version, unpack
+from infrastructure.rdb.resource_versions import ResourceVersion, checked_version, latest_skill_id, unpack
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from infrastructure.skill_execution import capture_skill_files, read_skill_directory, skill_path_segment
+from management.db.identity.group import query_group_ids_by_user
 from management.db.repository_transactions import repository_unit_of_work
 from management.db.skill.repository import get_skill_by_id
 from management.services.agent.resource_versions import (
     compatible, new_version, safe_files, skill_manifest,
 )
-from management.services.skill.permission import _can_edit_skill
+from management.services.skill.permission import _can_edit_skill, _get_user_role, can_view_skill
 from nexent.skills.skill_loader import SkillLoader
 
 
@@ -45,20 +46,27 @@ def editable_version(session, tenant, rid, version_id):
 
 
 def record_catalog(session, skill, files, user, *, parent=None, current=None, candidate=None):
-    """Call under the catalog row lock. Keep the editor baseline independent of agent release order."""
+    """The catalog flag tracks files on disk for migration only, never the editable head."""
     rid, tenant = skill["skill_id"], skill["tenant_id"]
     if current is None:
         current = session.scalar(releases(tenant, rid).filter_by(catalog=True))
-    parent = parent or current
+    latest = latest_release(session, tenant, rid)
+    parent = parent or latest
     files = safe_files(files)
     manifest = skill_manifest(skill, files)
     if parent:
         manifest["verified"] = {k: v for k, v in parent.manifest["verified"].items()
                                 if manifest["files"].get(k) == v}
-    if current and same_package(current.manifest, manifest):
-        if current.disabled or unpack(current) != files:
-            raise SkillException("Unavailable catalog version")
-        return current
+    if latest and same_package(latest.manifest, manifest):
+        if unpack(latest) != files:
+            raise SkillException("Unavailable skill version")
+        if latest != current:
+            if current:
+                current.catalog = False
+                session.flush()
+            latest.catalog = True
+            session.flush()
+        return latest
     # A pre-versioning directory may already have been captured by an agent.
     if current is None:
         for prior in session.scalars(releases(tenant, rid).filter_by(shared=True, disabled=False)):
@@ -81,6 +89,52 @@ def same_package(a, b):
     return all(a[k] == b[k] for k in ("name", "description", "files", "contract"))
 
 
+def origin(version):
+    return "evolved" if version.candidate_id else "manual" if version.agent_id is None else "initial"
+
+
+def latest_release(session, tenant, rid):
+    key = latest_skill_id(session, tenant, rid)
+    return checked_version(session, tenant, "skill", rid, key) if key else None
+
+
+def package_data(target):
+    files = unpack(target)
+    guide = SkillLoader.parse(files.pop("SKILL.md").decode("utf-8-sig"))
+    tabs = []
+    for path, data in sorted(files.items()):
+        try:
+            content = data.decode("utf-8")
+            if "\0" in content:
+                raise ValueError
+            tabs.append(dict(path=path, content=content, status="readable"))
+        except ValueError:
+            tabs.append(dict(path=path, content="", status="unsupported"))
+    return dict(id=target.id, number=target.version_no, origin=origin(target),
+                description=guide["description"], content=guide["content"], files=tabs)
+
+
+def latest_package(session, tenant, rid):
+    version = latest_release(session, tenant, rid)
+    if version:
+        return package_data(version)
+    if session.scalar(releases(tenant, rid).limit(1)):
+        raise SkillException("No available skill version")
+    return None
+
+
+def include_latest(skill, tenant, user):
+    if skill.get("source") == "official" or skill.get("tenant_id") != tenant:
+        return
+    if not user or not can_view_skill(skill=skill, user_id=user, user_role=_get_user_role(user),
+                                      user_group_ids=set(query_group_ids_by_user(user) or [])):
+        raise ForbiddenError("Skill unavailable")
+    with get_db_session() as session:
+        package = latest_package(session, tenant, skill["skill_id"])
+        if package:
+            skill.update(description=package["description"], content=package["content"], latest_release=package)
+
+
 def history(tenant, user, rid, version_id=None):
     skill = get_skill_by_id(rid, tenant)
     if not skill or skill["tenant_id"] != tenant or not _can_edit_skill(skill, user):
@@ -88,23 +142,12 @@ def history(tenant, user, rid, version_id=None):
     with get_db_session() as session:
         if version_id is not None:
             target = editable_version(session, tenant, rid, version_id)
-            files = unpack(target)
-            guide = SkillLoader.parse(files.pop("SKILL.md").decode("utf-8-sig"))
-            tabs = []
-            for path, data in sorted(files.items()):
-                try:
-                    content = data.decode("utf-8")
-                    if "\0" in content:
-                        raise ValueError
-                    tabs.append(dict(path=path, content=content, status="readable"))
-                except ValueError:
-                    tabs.append(dict(path=path, content="", status="unsupported"))
-            return dict(description=guide["description"], content=guide["content"], files=tabs)
+            return package_data(target)
         versions = session.scalars(releases(tenant, rid).filter_by(shared=True, disabled=False)).all()
         numbers = {v.id: v.version_no for v in versions}
         return [dict(id=v.id, number=v.version_no, parent=numbers.get(v.parent_id),
-                     catalog=v.catalog, created=v.create_time.replace(tzinfo=timezone.utc).isoformat(),
-                     origin="evolved" if v.candidate_id else "manual" if v.agent_id is None else "initial",
+                     created=v.create_time.replace(tzinfo=timezone.utc).isoformat(),
+                     origin=origin(v),
                      files=v.manifest["files"]) for v in versions]
 
 
@@ -118,11 +161,12 @@ def save_catalog(service, tenant, user, operation, *, existing=None, patch=None)
         if existing:
             rid = existing["skill_id"]
             current = lock_catalog(session, tenant, rid)
+            latest = latest_release(session, tenant, rid)
             expected = patch.pop("expected_catalog_id", None)
-            if expected and (not current or current.id != expected):
+            if expected and (not latest or latest.id != expected):
                 raise SkillException("Skill changed. Reopen the editor before saving.")
             base = patch.pop("base_version_id", None)
-            parent = editable_version(session, tenant, rid, base) if base else current
+            parent = editable_version(session, tenant, rid, base) if base else latest
             directory = Path(service.skill_manager.resolve_skill_dir(existing["name"], tenant_id=tenant))
             if directory.is_dir():
                 backup = read_skill_directory(directory)
@@ -131,6 +175,9 @@ def save_catalog(service, tenant, user, operation, *, existing=None, patch=None)
                 original = unpack(parent)
                 if not backup or compatible("skill", parent.manifest, skill_manifest(existing, safe_files(backup))):
                     raise SkillException("Incompatible skill version")
+                guide = SkillLoader.parse(original["SKILL.md"].decode("utf-8-sig"))
+                patch.setdefault("content", guide["content"])
+                patch.setdefault("description", guide["description"])
                 # Preserve binary attachments without sending their bytes through the editor.
                 for path in safe_files(backup).keys() - original.keys():
                     (directory / path).unlink()

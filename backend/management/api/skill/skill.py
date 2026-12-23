@@ -638,15 +638,22 @@ async def scan_and_update_skill(authorization: Optional[str] = Header(None)):
 
 
 @router.get("/{skill_id:int}")
-async def get_skill_by_id(skill_id: int, authorization: Optional[str] = Header(None)) -> JSONResponse:
-    """Get a specific skill by ID."""
+async def get_skill_by_id(skill_id: int, authorization: Optional[str] = Header(None),
+                          latest: bool = False) -> JSONResponse:
+    """Get a skill, optionally including the current immutable package for the editor."""
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         service = SkillService(tenant_id=tenant_id)
         skill = service.get_skill_by_id(skill_id, tenant_id=tenant_id)
         if not skill:
             raise HTTPException(status_code=404, detail=f"Skill not found: {skill_id}")
+        if latest:
+            from management.services.skill.versions import include_latest
+
+            include_latest(skill, tenant_id, user_id)
         return JSONResponse(content=skill)
+    except ForbiddenError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except HTTPException:
         raise
     except SkillException as e:

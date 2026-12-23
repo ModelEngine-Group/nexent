@@ -4,7 +4,6 @@
     "manual": "Manual save",
     "initial": "Initial publication",
     "catalogSaved": "Skill saved",
-    "catalog": "Catalog version",
     "editFrom": "Edit from this version",
     "replace": "This replaces unsaved edits. Saving changes creates a version.",
     "editingFrom": "Editing from",
