@@ -39,6 +39,14 @@ if os.read(0, 1) != b'1':
 os.execvp(sys.argv[1], sys.argv[1:])
 """
 
+# GNU timeout remains the parent. execv preserves the session leader's PID.
+# Leave stdin untouched: only the launcher can consume the body and decision.
+_MUTATION_EXEC = """import os, sys
+os.setsid()
+print('PROCESS', os.getppid(), os.getpid(), flush=True)
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+
 # A second, read-only exec can confirm absence, never signal or replay a task.
 # Retain the reference if either PID was reused or inspection is incomplete.
 _SESSION_EXIT = """import os, sys, time
@@ -129,8 +137,9 @@ class KubernetesProcessAdapter:
         if mutation is not None and (launcher is None or getattr(launcher, "channel", None) is not mutation):
             raise ValueError('Unbound mutation channel')
         self.check_cancelled()
-        tracked = stop_on_cancel and self.run_lifecycle is not None and tuple(argv[:5]) == _GUARD
-        if tracked:
+        skill = stop_on_cancel and self.run_lifecycle is not None and tuple(argv[:5]) == _GUARD
+        track_write = mutation is not None and self.run_lifecycle is not None
+        if skill:
             argv = [*argv[:7], '--confirm-session', *_GUARD[:4], '-c', _SKILL_EXEC, *argv[7:]]
         timeout = ['--signal=TERM', '--kill-after=2', str(float(timeout_seconds))]
         if launcher is not None:
@@ -138,6 +147,8 @@ class KubernetesProcessAdapter:
 
             if cwd != '/' or env or tuple(argv[:-1]) != LAUNCHER:
                 raise ValueError('Invalid isolated launcher')
+            if track_write:
+                argv = [*LAUNCHER[:4], '-c', _MUTATION_EXEC, *argv]
             command = ['/usr/bin/timeout', *timeout, *argv]
             limit = RESPONSE_LIMIT
         else:
@@ -149,7 +160,7 @@ class KubernetesProcessAdapter:
         deadline = time.monotonic() + timeout_seconds + 5
         with self.backend.api_factory() as api:
             self._assert_generation(api)
-            if tracked:
+            if skill or track_write:
                 service = _document(api.read_namespaced_service(
                     self.backend.resource_name(self.owner), self.owner.namespace, _request_timeout=3,
                 ))
@@ -167,20 +178,23 @@ class KubernetesProcessAdapter:
                 # Only update() may wait. A launcher waiting for the decision
                 # on stdin normally produces no stderr at all.
                 out, err = ws.read_stdout(timeout=0), ws.read_stderr(timeout=0)
-                if tracked and reference is None:
+                if (skill or track_write) and reference is None:
+                    label = b'SKILL' if skill else b'PROCESS'
+                    error = 'Invalid shared Skill identity' if skill else 'Invalid mutation process identity'
                     line, sep, out = out.partition(b'\n')
                     if len(header) + len(line) > 48:
-                        raise RuntimeError('Invalid shared Skill identity')
+                        raise RuntimeError(error)
                     header.extend(line)
                     if sep:
-                        match = re.fullmatch(rb'SKILL ([1-9][0-9]{0,8}) ([1-9][0-9]{0,8})', header)
+                        match = re.fullmatch(label + rb' ([1-9][0-9]{0,8}) ([1-9][0-9]{0,8})', header)
                         if match and min(map(int, match.groups())) > 1 and match[1] != match[2]:
                             reference = tuple(value.decode('ascii') for value in match.groups())
                             self.run_lifecycle.bind_process(holder, reference, **pin)
-                            self.check_cancelled()
-                            ws.write_stdin(b'1')
+                            if skill:
+                                self.check_cancelled()
+                                ws.write_stdin(b'1')
                         else:
-                            raise RuntimeError('Invalid shared Skill identity')
+                            raise RuntimeError(error)
                 if mutation is not None:
                     out = mutation.receive(out, ws.write_stdin)
                 if len(stdout) + len(stderr) + len(out) + len(err) > limit:
@@ -240,10 +254,13 @@ class KubernetesProcessAdapter:
                         ws.close()
                 finally:
                     if holder is not None:
-                        if exited or not attempted or (reference and self._session_stopped(reference)):
+                        stopped = exited or not attempted or (reference is not None and self._session_stopped(reference))
+                        if stopped:
                             self.execution_pending = False
                             self.run_lifecycle.finish(holder)
                         else:
                             if launcher is not None:
                                 launcher.defer_process_finish(self.run_lifecycle, holder)
                             self.run_lifecycle.unknown(holder)
+                        if track_write and reference and not exited:
+                            launcher.defer_write_cleanup(lambda: stopped or self._session_stopped(reference))
