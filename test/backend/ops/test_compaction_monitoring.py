@@ -7,8 +7,10 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from pydantic import ValidationError
 
 from contracts.conversation.messages import MessageSource
+from contracts.monitoring.facts import CompactionFact
 from infrastructure.rdb import compaction_outbox, conversation_turn_metrics
 from ops.services.monitoring import compaction
 from ops.services.monitoring.compaction import accumulate_compaction, summarize_compaction
@@ -20,6 +22,33 @@ def turn():
         reference=SimpleNamespace(run_id="root", conversation_id=9),
         tenant_id="tenant", user_id="owner", assistant_message_id=11, message_source=MessageSource.CHAT,
     )
+
+
+@pytest.mark.parametrize(("overrides", "message"), [
+    pytest.param({"fact_id": "other"}, "must match the completed root run", id="fact-id-mismatch"),
+    pytest.param({"call_context_id": "other"}, "must match the completed root run", id="call-context-mismatch"),
+    pytest.param({"applied_count": 0}, "require an applied reduction", id="no-applied-compaction"),
+    pytest.param({"before_tokens": None}, "require an applied reduction", id="missing-before-tokens"),
+    pytest.param({"after_tokens": None}, "require an applied reduction", id="missing-after-tokens"),
+    pytest.param({"after_tokens": 20}, "require an applied reduction", id="unchanged-token-count"),
+    pytest.param({"after_tokens": 21}, "require an applied reduction", id="increased-token-count"),
+])
+def test_compaction_fact_rejects_invalid_payload(overrides, message):
+    payload = {
+        "tenant_id": "tenant",
+        "fact_id": "root",
+        "call_context_id": "root",
+        "root_run_id": "root",
+        "agent_id": 42,
+        "started_at": "2026-12-14T17:00:00Z",
+        "record_revision": 1,
+        "outcome": "succeeded",
+        "applied_count": 1,
+        "before_tokens": 20,
+        "after_tokens": 10,
+    }
+    with pytest.raises(ValidationError, match=message):
+        CompactionFact.model_validate({**payload, **overrides})
 
 
 def test_published_count_uses_confirmed_checkpoint_and_original_start(turn, mocker):
