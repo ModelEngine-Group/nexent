@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "revision": "generated-784-rows",
   "routes": [
     {
       "method": "GET",
@@ -8703,6 +8704,5 @@
         "session"
       ]
     }
-  ],
-  "revision": "generated-784-rows"
+  ]
 }

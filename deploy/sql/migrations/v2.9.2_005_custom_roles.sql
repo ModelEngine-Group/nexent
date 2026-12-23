@@ -4,11 +4,14 @@
 
 BEGIN;
 
--- 1) Custom role table and its ID sequence.
+-- 1) Custom role table, its technical primary key and the custom-role code sequence.
+-- role_record_id is the technical row identity; role_id is the role code the rest
+-- of the system references (built-in short codes and R<number> for custom roles).
 -- Built-in roles use the same empty-string tenant marker as role_permission_t
 -- so joins between the two tables never miss rows on NULL vs '' mismatch.
 CREATE TABLE IF NOT EXISTS nexent.role_tenant_t (
-    role_id VARCHAR(30) PRIMARY KEY,
+    role_record_id SERIAL PRIMARY KEY,
+    role_id VARCHAR(30) NOT NULL,
     tenant_id VARCHAR(100) NOT NULL DEFAULT '',
     role_name VARCHAR(50) NOT NULL,
     description VARCHAR(200),
@@ -20,7 +23,8 @@ CREATE TABLE IF NOT EXISTS nexent.role_tenant_t (
     delete_flag VARCHAR(1) NOT NULL DEFAULT 'N'
 );
 COMMENT ON TABLE nexent.role_tenant_t IS 'Built-in and tenant-defined roles.';
-COMMENT ON COLUMN nexent.role_tenant_t.role_id IS 'Role ID, primary key: a built-in code (SU, ADMIN, DEV, USER, OPS, ASSET_OWNER) or R<number> for a custom role';
+COMMENT ON COLUMN nexent.role_tenant_t.role_record_id IS 'Technical row identity, auto-increment primary key; never referenced by business code';
+COMMENT ON COLUMN nexent.role_tenant_t.role_id IS 'Role code used across the system: a built-in code (SU, ADMIN, DEV, USER, OPS, ASSET_OWNER) or R<number> for a custom role. Uniqueness is enforced by the identity service layer.';
 COMMENT ON COLUMN nexent.role_tenant_t.tenant_id IS 'Owning tenant ID; empty string for built-in roles, same marker as role_permission_t.tenant_id. The is_builtin <-> empty tenant invariant is enforced in the identity service layer.';
 COMMENT ON COLUMN nexent.role_tenant_t.role_name IS 'Role display name, unique among the active roles of one tenant';
 COMMENT ON COLUMN nexent.role_tenant_t.description IS 'What the role is for, shown when the role is assigned';
@@ -35,15 +39,47 @@ CREATE INDEX IF NOT EXISTS ix_role_tenant_t_tenant_active
 
 CREATE SEQUENCE IF NOT EXISTS nexent.role_tenant_t_custom_role_id_seq;
 
+-- Deployments that already ran an earlier revision of this migration created the
+-- table with role_id as the primary key. Move the primary key to the technical
+-- role_record_id column and keep role_id as the referenced role code.
+ALTER TABLE nexent.role_tenant_t
+    ADD COLUMN IF NOT EXISTS role_record_id INTEGER;
+CREATE SEQUENCE IF NOT EXISTS nexent.role_tenant_t_role_record_id_seq;
+ALTER TABLE nexent.role_tenant_t
+    ALTER COLUMN role_record_id SET DEFAULT nextval('nexent.role_tenant_t_role_record_id_seq');
+ALTER SEQUENCE nexent.role_tenant_t_role_record_id_seq OWNED BY nexent.role_tenant_t.role_record_id;
+UPDATE nexent.role_tenant_t SET role_record_id = nextval('nexent.role_tenant_t_role_record_id_seq')
+WHERE role_record_id IS NULL;
+ALTER TABLE nexent.role_tenant_t ALTER COLUMN role_record_id SET NOT NULL;
+ALTER TABLE nexent.role_tenant_t DROP CONSTRAINT IF EXISTS role_t_pkey;
+ALTER TABLE nexent.role_tenant_t DROP CONSTRAINT IF EXISTS role_tenant_t_pkey;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'role_tenant_t_pkey' AND conrelid = 'nexent.role_tenant_t'::regclass
+    ) THEN
+        ALTER TABLE nexent.role_tenant_t ADD CONSTRAINT role_tenant_t_pkey PRIMARY KEY (role_record_id);
+    END IF;
+END
+$$;
+-- Role codes stay unique without a database unique constraint: the identity
+-- service layer rejects duplicates under a tenant advisory lock.
+CREATE INDEX IF NOT EXISTS ix_role_tenant_t_role_id ON nexent.role_tenant_t (role_id);
+
 INSERT INTO nexent.role_tenant_t (role_id, tenant_id, role_name, description, is_builtin, delete_flag)
-VALUES
+SELECT seed.role_id, seed.tenant_id, seed.role_name, seed.description, seed.is_builtin, seed.delete_flag
+FROM (VALUES
     ('SU', '', '超级管理员', '平台最高权限，负责租户与全局系统管理', TRUE, 'N'),
     ('ADMIN', '', '管理员', '租户管理员，管理本租户成员、资产与配置', TRUE, 'N'),
     ('DEV', '', '开发者', '开发者，创建与调试智能体、知识库等资产', TRUE, 'N'),
     ('USER', '', '普通用户', '普通用户，使用被授权的智能体与资源', TRUE, 'N'),
     ('OPS', '', '运维人员', '运维人员，查看运维监控与系统运行状态，并可刷新监控数据', TRUE, 'N'),
     ('ASSET_OWNER', '', '资产所有者', '资产所有者，管理自己创建的资产', TRUE, 'N')
-ON CONFLICT (role_id) DO NOTHING;
+) AS seed(role_id, tenant_id, role_name, description, is_builtin, delete_flag)
+WHERE NOT EXISTS (
+    SELECT 1 FROM nexent.role_tenant_t existing WHERE existing.role_id = seed.role_id
+);
 
 -- Deployments that already ran an earlier revision of this migration seeded
 -- built-in roles with NULL; converge them onto the empty-string marker.

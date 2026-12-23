@@ -22,6 +22,8 @@ def _role_to_dict(role: Role, user_count: int = 0) -> Dict[str, Any]:
     data = as_dict(role)
     data["user_count"] = user_count
     data.pop("delete_flag", None)
+    # The technical primary key is storage-only; callers reference role_id.
+    data.pop("role_record_id", None)
     return data
 
 
@@ -107,7 +109,7 @@ def list_role_records(
 
 def get_role_record(role_id: str, tenant_id: str) -> Optional[Dict[str, Any]]:
     with get_db_session() as session:
-        role = session.get(Role, role_id)
+        role = session.execute(select(Role).where(Role.role_id == role_id)).scalars().first()
         if not role or role.delete_flag != "N":
             return None
         if not role.is_builtin and role.tenant_id != tenant_id:

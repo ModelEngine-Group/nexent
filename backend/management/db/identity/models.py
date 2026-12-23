@@ -85,10 +85,15 @@ class Role(TableBase):
     __tablename__ = "role_tenant_t"
     __table_args__ = (
         Index("ix_role_tenant_t_tenant_active", "tenant_id", "delete_flag"),
+        Index("ix_role_tenant_t_role_id", "role_id"),
         {"schema": SCHEMA},
     )
 
-    role_id = Column(String(30), primary_key=True, doc="Role id: built-in code or R<number>")
+    role_record_id = Column(Integer, Sequence("role_tenant_t_role_record_id_seq", schema=SCHEMA),
+                            primary_key=True, nullable=False,
+                            doc="Technical row identity; business code references role_id instead")
+    role_id = Column(String(30), nullable=False,
+                     doc="Role code referenced across the system: built-in code or R<number>")
     tenant_id = Column(String(100), nullable=False, default="",
                        doc="Owning tenant; empty string for built-in roles (same marker as role_permission_t)")
     role_name = Column(String(50), nullable=False, doc="Role name")

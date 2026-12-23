@@ -129,7 +129,11 @@ def test_role_record_payload_exposes_audit_fields_and_user_count():
 @pytest.fixture
 def transaction(mocker):
     db = mocker.Mock()
-    db.get.return_value = SimpleNamespace(role_id="R10001", tenant_id="t", description="", is_builtin=False, delete_flag="N")
+    # _locked_role selects by role code and locks the row; the technical
+    # primary key is never used for lookups.
+    record = SimpleNamespace(role_id="R10001", tenant_id="t", description="", is_builtin=False, delete_flag="N")
+    db.role_record = record
+    db.execute.return_value.scalars.return_value.first.return_value = record
     mocker.patch.object(custom_roles, "get_db_session", return_value=nullcontext(db))
     mocker.patch.object(custom_roles, "refresh_permissions")
     mocker.patch.object(custom_roles, "api_only_account", return_value=False)
@@ -156,9 +160,9 @@ def test_bind_preserves_other_roles_deduplicates_and_reports_skips(transaction):
 @pytest.mark.parametrize("case,error", [("builtin", ForbiddenError), ("deleted", NotFoundException),
                                         ("foreign", NotFoundException), ("missing", NotFoundException)])
 def test_only_active_local_custom_roles_are_mutable(transaction, case, error):
-    record = transaction.get.return_value
+    record = transaction.role_record
     if case == "missing":
-        transaction.get.return_value = None
+        transaction.execute.return_value.scalars.return_value.first.return_value = None
     elif case == "deleted":
         record.delete_flag = "Y"
     elif case == "builtin":
@@ -195,11 +199,11 @@ def test_delete_checks_usage_in_the_write_transaction(transaction, mocker):
     with pytest.raises(ValidationError, match="in use"):
         custom_roles.delete_role("ADMIN", "R10001", "t", "actor", "t")
     used.assert_called_once_with(transaction, "R10001", "t")
-    assert transaction.get.return_value.delete_flag == "N"
+    assert transaction.role_record.delete_flag == "N"
     custom_roles.refresh_permissions.assert_not_called()
     used.return_value = False
     custom_roles.delete_role("ADMIN", "R10001", "t", "actor", "t")
-    assert transaction.get.return_value.delete_flag == "Y"
+    assert transaction.role_record.delete_flag == "Y"
     transaction.query.return_value.filter.return_value.delete.assert_called_once()
     custom_roles.refresh_permissions.assert_called_once()
 
@@ -249,7 +253,7 @@ def test_partial_update_preserves_hidden_menu(transaction, mocker):
     custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name=None, description=None,
                              permissions=["kb:view"], menus=None)
     save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], ["/agents"], [])
-    assert transaction.get.return_value.update_time is not None
+    assert transaction.role_record.update_time is not None
     custom_roles.refresh_permissions.assert_called_once()
 
 
@@ -281,8 +285,8 @@ def test_menu_only_update_preserves_permission_and_allows_clear(transaction, moc
     custom_roles.update_role("ADMIN", "R10001", "t", "actor", "t", role_name=" New ",
                              description="about", permissions=None, menus=[])
     save.assert_called_once_with(transaction, "R10001", "t", ["kb:view"], [], [])
-    assert transaction.get.return_value.role_name == "New"
-    assert transaction.get.return_value.description == "about"
+    assert transaction.role_record.role_name == "New"
+    assert transaction.role_record.description == "about"
     custom_roles.refresh_permissions.assert_called_once()
 
 def test_hidden_tabs_round_trip_without_removing_grants(monkeypatch):

@@ -5,7 +5,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from infrastructure.rdb.client import get_db_session
-from sqlalchemy import func, text
+from sqlalchemy import func, select, text
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException, ValidationError
 from contracts.access.roles import roles_from_record
@@ -198,7 +198,9 @@ def list_role_members(actor_roles, role_id: str, tenant_id: str, actor_tenant_id
 
 
 def _locked_role(session, role_id: str, tenant_id: str) -> Role:
-    role = session.get(Role, role_id, with_for_update=True)
+    role = session.execute(
+        select(Role).where(Role.role_id == role_id).with_for_update()
+    ).scalars().first()
     if not role or role.delete_flag != "N":
         raise NotFoundException(f"Role {role_id} not found")
     if role.is_builtin:
