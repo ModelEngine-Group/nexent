@@ -8,11 +8,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import AgentRunReference, CompatibilityConversationRun
+from agentos.protocol import AgentRunReference, CompatibilityConversationRun
 from infrastructure.rdb import first_conversation_submission
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
-from runtime import trajectory
-from runtime.agentos import first_conversation, prepared_run
+from runtime.execution import trajectory
+from runtime.agentos.conversation import first_turn as first_conversation
+from runtime.agentos.prepared import run as prepared_run
 from test.backend.app import test_agentos_prepared_run as prepared_fixtures
 from test.backend.app.test_agentos_prepared_run import ACTOR, RUN_ID
 

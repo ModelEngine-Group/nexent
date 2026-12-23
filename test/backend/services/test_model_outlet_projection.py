@@ -8,7 +8,7 @@ import pytest
 
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
-from management.services.model.outlet_projection import project_saved_outlet
+from management.services.model.outlet.projection import project_saved_outlet
 
 from test.backend.services.test_model_outlet_migration_service import build, row
 

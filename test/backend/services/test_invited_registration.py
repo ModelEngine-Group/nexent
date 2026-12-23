@@ -8,7 +8,7 @@ import pytest
 
 from contracts.errors.exceptions import IncorrectInviteCodeException
 from management.db.models import TenantInvitationCode
-from management.services.permission.identity import registration
+from management.services.identity import registration
 
 
 @pytest.fixture

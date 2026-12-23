@@ -405,7 +405,7 @@ for index_name, stats in all_stats.items():
 
 ## REST API
 
-SDK 本身不内置 REST 服务。当前仓库中，知识库相关的 REST API 由后端 management 服务提供（`backend/management/api/knowledge_base/vectordatabase.py`，北向接口见 `backend/management/api/northbound.py`），包括：
+SDK 本身不内置 REST 服务。当前仓库中，知识库相关的 REST API 由后端 management 服务提供（`backend/management/api/knowledge_base/vectordatabase.py`，北向接口见 `backend/management/api/northbound/routes.py`），包括：
 
 - **POST** `/indices/{index_name}`: 创建索引
 - **DELETE** `/indices/{index_name}`: 删除索引

@@ -14,11 +14,12 @@ from rollback import OFFICIAL, PG, PROJECT, SKILLS, WORKSPACE, require, run, saf
 
 DATABASE = "nexent-postgresql"
 CONFIG = "nexent-config"
+MANAGEMENT = "nexent-management"
 DESKTOP_BIND_PREFIX = "/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/"
 WSL_BIND_ROOT = Path("/mnt/wsl/docker-desktop-bind-mounts")
 REUSED = {"nexent-elasticsearch", "nexent-minio", "redis"}
 AUTH = {"db", "auth", "kong"}
-APPS = {"nexent-config", "nexent-gateway", "nexent-ops", "nexent-runtime", "nexent-mcp",
+APPS = {CONFIG, MANAGEMENT, "nexent-gateway", "nexent-ops", "nexent-runtime", "nexent-mcp",
         "nexent-data-process", "nexent-northbound", "nexent-web", "nexent-openssh-server"}
 CONTROL = 'LC_ALL=C pg_controldata "$1" | awk -F ": *" \'/Database system identifier/{print $2}\''
 
@@ -93,7 +94,8 @@ def capture(config, root):
     base = safe_dir(Path(root))
     storage(base, items)
     services = {name: {"image": item["Config"]["Image"], "id": item["Image"]} for name, item in items.items()}
-    files = items[CONFIG]["Config"]["Labels"]["com.docker.compose.project.config_files"].split(",")
+    manager = MANAGEMENT if MANAGEMENT in items else CONFIG
+    files = items[manager]["Config"]["Labels"]["com.docker.compose.project.config_files"].split(",")
     compose = [Path(file).name for file in files if "supabase" not in file]
     if "db" in items:
         compose.append("docker-compose-supabase" + (".prod.yml" if ".prod." in compose[0] else ".yml"))
@@ -102,7 +104,7 @@ def capture(config, root):
     dirs = ["postgresql/data", "skills"] + [d for d in ("project-config", "nginx") if (base / d).exists()]
     for name in dirs:
         safe_dir(base / name)
-    binds = mounts(items[CONFIG])
+    binds = mounts(items[manager])
     official = binds.get(WORKSPACE + "/" + OFFICIAL) or str(Path(binds[WORKSPACE]) / OFFICIAL)
     supabase = mounts(items["db"]) if "db" in items else {}
     volumes = {}
@@ -112,7 +114,7 @@ def capture(config, root):
                 created = run("docker", "volume", "inspect", "--format", "{{.CreatedAt}}", name)
                 require(created, f"Cannot identify named volume: {name}")
                 volumes[dest] = [name, created]
-    return {"services": services, "compose": compose, "image": services[CONFIG]["image"],
+    return {"services": services, "compose": compose, "image": services[manager]["image"],
             "root": root, "dirs": dirs, "official": official, "cluster": cluster,
             "supabase": supabase, "volumes": volumes,
             "storage": {key: mounts(items[key]) for key in REUSED if key in items}}
@@ -146,7 +148,7 @@ def prepare(meta, config, old, sources, work, retry):
         require(current[key]["State"]["Running"] and mounts(current[key]) == saved, f"Check retained {key} storage")
     services = meta["services"]
     require(set(services) <= APPS | REUSED | AUTH | {DATABASE}, "Unexpected service in manifest")
-    require(CONFIG in services and DATABASE in services, "Incomplete service list")
+    require(len({CONFIG, MANAGEMENT} & services.keys()) == 1 and DATABASE in services, "Incomplete service list")
     if meta["supabase"]:
         db = safe_dir(root / "volumes/db/data")
         require(str(db) == meta["supabase"][PG] and (db / "PG_VERSION").is_file(), "Missing Supabase database")
@@ -192,7 +194,7 @@ def prepare(meta, config, old, sources, work, retry):
                 require(mount["source"] == str(root / expected), f"Old Compose bind mismatch: {dest}")
             if name == "db" and dest == PG:
                 require(mount["source"] == meta["supabase"][PG], "Old Supabase bind mismatch")
-            if name == CONFIG and dest in (WORKSPACE, WORKSPACE + "/" + OFFICIAL):
+            if name in (CONFIG, MANAGEMENT) and dest in (WORKSPACE, WORKSPACE + "/" + OFFICIAL):
                 path = Path(mount["source"])
                 require(str(path / OFFICIAL if dest == WORKSPACE else path) == meta["official"],
                         "Old official Skills mount mismatch")
@@ -253,7 +255,7 @@ def check_services(names, meta, active):
     # Config and Runtime first exposed the readiness route in v2.6.0.
     legacy = re.fullmatch(r"v?2\.[45]\.\d+(?:[-.][\w.-]+)?", meta["version"])
     path = "/docs" if legacy else "/health/ready"
-    for name, port in ((CONFIG, 5010), ("nexent-runtime", 5014)):
+    for name, port in ((CONFIG, 5010), (MANAGEMENT, 5010), ("nexent-runtime", 5014)):
         if name in names:
             try:
                 status = run("docker", "exec", name, "curl", "--noproxy", "*", "-sS", "--max-time", "3",

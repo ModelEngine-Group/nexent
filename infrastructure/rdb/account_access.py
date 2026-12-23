@@ -6,7 +6,7 @@ from typing import List
 from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserTenant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
-from contracts.roles import roles_from_record
+from contracts.access.roles import roles_from_record
 
 
 def query_group_ids_by_user_in_tenant(user_id: str, tenant_id: str, *, session_factory=get_db_session) -> List[int]:

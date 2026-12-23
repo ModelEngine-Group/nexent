@@ -7,9 +7,24 @@ import { spawnSync } from "node:child_process";
 
 function project(events: unknown[], history = false, status = "completed") {
   const script = `import json,sys
-from management.services.conversation.nexent_output import NexentOutputAdapter,normalize_nexent_history
+from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
+from management.services.conversation.history_projection import normalize_nexent_history
+from web.server.message_stream import AssistantMessageProjection, canonicalize_assistant_units
 d=json.load(sys.stdin)
 if d["history"]:
+    if any(event.get("runtime_mode")=="native_agent" for event in d["events"]):
+        projection=AssistantMessageProjection(persist_units=True)
+        originals=[]
+        for event in d["events"]:
+            raw=json.loads(event["content"]) if event.get("runtime_mode")=="native_agent" else event
+            originals.append(raw)
+            projection.project(json.dumps(raw))
+        answer,_=canonicalize_assistant_units(projection.units)
+        terminals=[event for event in originals if event.get("type")=="run_terminal" and not event.get("invocation_id")]
+        if terminals and terminals[-1].get("status")=="completed" and terminals[-1].get("end_reason")!="awaiting_input":
+            assert answer==terminals[-1]["final_content"],"Canonical answer leaked a native envelope"
+        d["events"]=[{"type":unit["type"],"content":unit["unit_content"],"unit_index":unit["unit_index"],
+            "invocation_id":unit.get("invocation_id")} for unit in projection.units]
     output=normalize_nexent_history(d["events"],d["status"])[0]
 else:
     adapter=NexentOutputAdapter()
@@ -19,7 +34,7 @@ print(json.dumps(output,ensure_ascii=False))`;
   const result = spawnSync(process.env.FIXED_TEST_PYTHON!, ["-c", script], {
     input: JSON.stringify({events,history,status}), encoding: "utf8", timeout: 30000,
     env: {...process.env, PYTHONIOENCODING: "utf-8", PYTHONPATH: [
-      join(process.env.NEXENT_REPO!, "backend"), join(process.env.NEXENT_REPO!, "sdk"),
+      process.env.NEXENT_REPO!, join(process.env.NEXENT_REPO!, "backend"), join(process.env.NEXENT_REPO!, "sdk"),
     ].join(delimiter)},
   });
   if (result.status !== 0) throw new Error("Backend fixture projection failed: " + result.stderr);
@@ -75,7 +90,7 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     events.push({type:"subagent_end",invocation_id:id,content:JSON.stringify({invocation_id:id})});
   }
   add("model_output","FINAL_ONCE",{block_id:"final"});
-  events.push({type:"final_answer",content:"FINAL_ONCE"});
+  add("final_answer","FINAL_ONCE",{step_id:"final",answer_phase:"delta",answer_preview:true});
   add("run_terminal","",{status:"completed",end_reason:"runner_answer",final_content:"FINAL_ONCE",final_block_ids:["final"]});
   const addFault=(status:string)=>{
     messages.push({role:"user",message_id:messages.length+1,message_index:messages.length+1,status:"completed",message:"Fault "+status});
@@ -111,7 +126,7 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     }}});
     if(path==="/memory/config/load")return respond({MEMORY_SWITCH:"N"});
     if(path==="/agent/42/published")return respond({...fixture.draft,current_version_no:1});
-    if(path==="/conversation/agent_groups")return respond({code:0,data:[]});
+    if(path==="/conversation/agent_groups")return respond({code:0,data:{items:[],pinned_items:[],included_items:[],next_cursor:null}});
     if(path==="/conversation/workbench_pins")return respond({code:0,data:{items:[],total:0}});
     if(path==="/conversation/generate_title")return respond({code:0,data:"Output contract"});
     if(path==="/conversation/list")return respond({code:0,data:{items:[{conversation_id:101,conversation_title:"Output contract",agent_id:42,create_time:Date.now(),update_time:Date.now()}],metadata:{total:1,today:1,last_7_days:0,older:0}}});
@@ -174,7 +189,8 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     const first=await runtime.getByText(/INTERMEDIATE_ONE/).first().boundingBox();
     const last=await runtime.getByText(/INTERMEDIATE_TWO/).first().boundingBox();
     expect(first!.y).toBeLessThan(last!.y);
-    expect(await runtime.locator('.aui-reasoning-root').filter({hasText:"FINAL_ONCE"}).count()).toBe(0);
+    await expect(runtime.locator('.aui-reasoning-root').filter({hasText:"FINAL_ONCE"}),
+      "The confirmed answer must not remain in the execution process").toHaveCount(0);
     const legacy=messageFor("LEGACY_ANSWER");
     await openGroups(legacy);
     await expect(legacy.locator('.aui-reasoning-root')).toHaveCount(1);

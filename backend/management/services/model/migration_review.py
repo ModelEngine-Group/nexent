@@ -8,12 +8,14 @@ import logging
 import httpx
 
 from contracts.constants.constants import SYSTEM_USER_ID
-from contracts.errors.exceptions import RuntimeServiceUnavailableError
-from contracts.model import ModelOutletValidationRequest, ModelProfilePreviewRequest
-from management.db.model import outlets
-from management.services.model.profiles import _select_profile, get_model_profile_catalog, validate_model_outlet
+from agentos.errors import RuntimeServiceUnavailableError
+from contracts.model.requests import ModelOutletValidationRequest
+from infrastructure.rdb import outlets
+from management.services.model.profiles import get_model_profile_catalog, validate_model_outlet
 from nexent.core.concurrency import run_blocking
 from nexent.core.model_service.compatibility.legacy_outlet import MIGRATION_VERSION
+from nexent.core.model_service.profiles.configuration import _select_profile
+from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
 from nexent.core.model_service.registry import model_service_references
 
 logger = logging.getLogger(__name__)

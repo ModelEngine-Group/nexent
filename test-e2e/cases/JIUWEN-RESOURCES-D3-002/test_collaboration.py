@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 import pytest
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT/'sdk'), str(ROOT/'backend'), str(ROOT/'test-e2e/infra/automation')]
+sys.path[:0] = [str(ROOT), str(ROOT/'sdk'), str(ROOT/'backend'), str(ROOT/'test-e2e/infra/automation')]
 from jiuwen_collaboration_runtime import run_collaboration
 from jiuwen_bridge_runtime import stop_infrastructure
 from jiuwen_bridge_fixture import jiuwen_a2a_runtime
@@ -56,6 +56,23 @@ def test_only_root_clarifies_after_child_returns_missing_information(monkeypatch
     assert not any(event["type"] == "error" for event in output)
     assert sum(event["type"] == "subagent_start" for event in output) == 1
     assert sum(event["type"] == "subagent_end" for event in output) == 1
+
+
+@pytest.mark.parametrize("parent,protocol", [("smolagents", "native"), ("jiuwen", "native"), ("jiuwen", "text")])
+def test_root_clarifies_before_explicit_delegation(monkeypatch, parent, protocol):
+    info, state, output, cores = asyncio.run(run_collaboration(
+        monkeypatch, parent, "jiuwen", protocol, "JSONRPC", fault="pre_delegation_clarification"))
+    assert info.attempt_outcome == "completed", output[-2:]
+    assert ("parent", parent) in cores and not any(name == "delegate" for name, _ in cores)
+    assert len(state["parent"]) == 1 and not state["child"]
+    assert not state["effects"] and not state["parent_effects"]
+    forms = [event for event in output if event["type"] == "human_interaction"]
+    assert len(forms) == 1 and not forms[0].get("invocation_id")
+    form = forms[0]["content"]
+    form = json.loads(form) if isinstance(form, str) else form
+    assert form["questions"][0]["id"] == "birth"
+    assert not any(event["type"] in {"error", "subagent_start", "subagent_end"} for event in output)
+
 
 @pytest.mark.parametrize("parent,child,protocol,remote_protocol", [
     ("jiuwen", "jiuwen", "native", "JSONRPC"),
@@ -125,9 +142,9 @@ def test_configured_collaboration(monkeypatch, parent, child, protocol, remote_p
 
 @pytest.mark.parametrize("remote_protocol", ["JSONRPC", "HTTP+JSON"])
 def test_native_a2a_stream_has_same_child_result_live_and_in_history(monkeypatch, remote_protocol):
-    from management.services.agent.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from management.services.conversation.nexent_output import NexentOutputAdapter, normalize_nexent_history
-    from management.services.conversation.runtime_output import project_runtime_history
+    from web.server.message_stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
+    from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     info, state, events, _ = asyncio.run(run_collaboration(
         monkeypatch, child_core="a2a", remote_protocol=remote_protocol, remote_stream=True,
@@ -281,9 +298,9 @@ def test_parallel_roots_and_first_child_attempts_share_a_managed_runner_loop(mon
 
 
 def _assert_native_parallel_output(info, events, *, tool_count=9, child_count=3):
-    from management.services.agent.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from management.services.conversation.nexent_output import NexentOutputAdapter, normalize_nexent_history
-    from management.services.conversation.runtime_output import project_runtime_history
+    from web.server.message_stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
+    from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     output = NexentOutputAdapter()
     storage = AssistantMessageProjection(persist_units=True)
@@ -440,9 +457,9 @@ def test_native_python_children_overlap_in_parent_workspace(monkeypatch, tmp_pat
 def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch, tmp_path, fail_generated, workflow):
     import docker
 
-    from management.services.agent.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from management.services.conversation.nexent_output import NexentOutputAdapter, normalize_nexent_history
-    from management.services.conversation.runtime_output import project_runtime_history
+    from web.server.message_stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
+    from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
     from nexent.core.agents.sandbox import execution as sandbox
 
     name = f"jiuwen-parallel-test-{uuid4().hex[:12]}"
@@ -621,9 +638,9 @@ def test_native_resource_batches_overlap_and_serialize_conflicts(monkeypatch, tm
 
 @pytest.mark.parametrize(("shared_budget", "expected_peak"), [(False, 4), (True, 3)])
 def test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch(monkeypatch, tmp_path, shared_budget, expected_peak):
-    from management.services.agent.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
-    from management.services.conversation.nexent_output import NexentOutputAdapter, normalize_nexent_history
-    from management.services.conversation.runtime_output import project_runtime_history
+    from web.server.message_stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+    from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
+    from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
 
     with resource_provider(tmp_path) as url:
         info, state, output = asyncio.run(run_native_a2a_image_inspection(monkeypatch, url,

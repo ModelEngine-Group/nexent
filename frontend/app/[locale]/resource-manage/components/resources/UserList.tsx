@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
-import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
 import { hasRole, roleLabelKey } from "@/lib/roles";
 import { ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID } from "@/const/auth";
@@ -43,7 +42,7 @@ import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
-import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import {
   updateUser,
   type User,
@@ -319,16 +318,6 @@ export default function UserList({
   const columns: ColumnsType<User> = useMemo(
     () => [
       {
-        title: t("tenantResources.users.email"),
-        key: "email",
-        width: `calc((${dataColumnSpace}) * 0.31)`,
-        render: (_, record) => (
-          <span className="[overflow-wrap:anywhere]">
-            {record.email || record.username || "-"}
-          </span>
-        ),
-      },
-      {
         title: t("common.username"),
         dataIndex: "display_name",
         key: "display_name",
@@ -340,17 +329,23 @@ export default function UserList({
         ),
       },
       {
+        title: t("tenantResources.users.email"),
+        key: "email",
+        width: `calc((${dataColumnSpace}) * 0.31)`,
+        render: (_, record) => (
+          <span className="[overflow-wrap:anywhere]">
+            {record.email || record.username || "-"}
+          </span>
+        ),
+      },
+      {
         title: t("tenantResources.users.role"),
         dataIndex: "role",
         key: "role",
         render: (role: string, record: User) => (
-          <div className={styles.roleTags}>
+          <div className="flex flex-wrap gap-1">
             {(record.roles ?? [role]).map((value) => (
-              <Tag
-                key={value}
-                color={getRoleColor(value)}
-                className={styles.roleTag}
-              >
+              <Tag key={value} color="geekblue">
                 {t(roleLabelKey(value))}
               </Tag>
             ))}
@@ -662,7 +657,7 @@ export default function UserList({
         current={page}
         pageSize={pageSize}
         total={total}
-        showSizeChanger
+        showSizeChanger={PAGE_SIZE_SELECT_PROPS}
         pageSizeOptions={PAGE_SIZE_OPTIONS}
         onChange={handlePageChange}
       />

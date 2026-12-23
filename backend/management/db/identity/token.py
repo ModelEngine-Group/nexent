@@ -14,8 +14,9 @@ from infrastructure.rdb.client import get_db_session
 # The usage writer lives in the shared storage adapter layer (re-exported
 # here) because northbound accounting is performed by every /nb-exposing
 # service, not only management.
-from infrastructure.rdb.token_usage import log_token_usage as log_token_usage
-from management.db.identity.models import UserTenant, UserTokenInfo, UserTokenUsageLog
+from infrastructure.rdb.account_record import UserTenant
+from infrastructure.rdb.credential_records import UserTokenInfo
+from infrastructure.rdb.token_usage import UserTokenUsageLog
 
 
 def generate_access_key() -> str:
@@ -112,32 +113,6 @@ def get_token_by_id(token_id: int) -> UserTokenInfo:
             .filter(UserTokenInfo.token_id == token_id, UserTokenInfo.delete_flag == "N")
             .first()
         )
-
-
-def get_token_by_access_key(access_key: str) -> Optional[Dict[str, Any]]:
-    """Get a token by its access key.
-
-    Args:
-        access_key: The access key to query.
-
-    Returns:
-        Token information dict if found and active, None otherwise.
-    """
-    with get_db_session() as session:
-        token = (
-            session.query(UserTokenInfo)
-            .filter(UserTokenInfo.access_key == access_key, UserTokenInfo.delete_flag == "N")
-            .first()
-        )
-
-        if token:
-            return {
-                "token_id": token.token_id,
-                "access_key": token.access_key,
-                "user_id": token.user_id,
-                "delete_flag": token.delete_flag,
-            }
-        return None
 
 
 def delete_token(token_id: int, user_id: str) -> bool:

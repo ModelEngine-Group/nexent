@@ -7,14 +7,15 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.responses import StreamingResponse
 
-from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, CompatibilityConversationRun, PreparedEvaluationRun
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentRunReference, CompatibilityConversationRun, PreparedEvaluationRun
 from contracts.errors.exceptions import ValidationError
-from infrastructure import memory_io
-from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import authorization, runtime_client
+from plugins.memory import io as memory_io
+from agentos.identity import ServicePrincipal
+from permission.authorization import agent_debug as authorization
+from management.services.agent.runtime import client as runtime_client
 from management.services.agent.preparation import evaluation_snapshot, run
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 
 ACTOR = ServicePrincipal("user", "tenant")
 
@@ -78,7 +79,7 @@ async def test_automation_snapshot_distinguishes_proposing_from_executing(prepar
 @pytest.mark.asyncio
 async def test_debug_compiles_authorized_draft_with_request_controls(preparation, mocker):
     policy = mocker.patch(
-        "management.db.agent.repository.search_agent_info_by_agent_id",
+        "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id",
         return_value={"allow_chat_metadata": True},
     )
     prefix = mocker.patch.object(evaluation_snapshot, "prepend_current_time", return_value="prefixed")
@@ -111,10 +112,11 @@ async def test_debug_compiles_authorized_draft_with_request_controls(preparation
 @pytest.mark.asyncio
 @pytest.mark.parametrize("is_debug", [True, False])
 async def test_unprepared_conversation_rejects_without_dispatch(preparation, mocker, is_debug):
-    from management.services.agent import conversation_submission, prepared_turn
+    from web.server import conversation_submission
+    from management.services.agent.prepared import turn as prepared_turn
 
-    async def submit(payload, owner, tenant, dispatch, **_options):
-        return await dispatch(payload, owner, tenant)
+    async def submit(payload, user_id, tenant, dispatch, **_options):
+        return await dispatch(payload, user_id, tenant)
 
     mocker.patch.object(conversation_submission, "submit_conversation", side_effect=submit)
     start_turn = mocker.patch.object(prepared_turn, "start_turn", return_value=None)

@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import types
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -311,6 +312,35 @@ def test_tc_tlm_012_registered_service_thread_stops_and_joins():
     assert service_thread is not None
     assert service_thread.is_alive() is False
     asyncio.run(manager.shutdown(timeout=1))
+
+
+def test_running_sync_deadline_preserves_terminal_state_and_requests_cancellation(monkeypatch):
+    manager = _manager()
+    started = threading.Event()
+    release = threading.Event()
+
+    def work():
+        started.set()
+        release.wait(5)
+
+    def stop():
+        release.set()
+        execution.future.result(timeout=1)
+
+    spec = ManagedTaskSpec(task_name="sync-deadline", owner="test", close_hook=stop)
+    execution = manager.submit("model-tool-io", spec, work)
+    try:
+        assert started.wait(1)
+        monkeypatch.setattr(manager, "submit", lambda *_args, **_kwargs: execution)
+        with pytest.raises(FutureTimeoutError):
+            manager.run_sync("model-tool-io", _spec("sync-deadline"), work, timeout=0)
+        assert execution.cancel_event.is_set()
+        assert execution.state is ExecutionState.TIMED_OUT
+        assert execution.terminal_reason == "synchronous caller deadline exceeded"
+    finally:
+        release.set()
+        execution.future.result(timeout=1)
+        asyncio.run(manager.shutdown(timeout=1))
 
 
 def test_tc_tlm_006_nested_sync_work_uses_separate_lane_and_current_manager():

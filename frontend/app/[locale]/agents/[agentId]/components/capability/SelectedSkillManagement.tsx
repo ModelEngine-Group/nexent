@@ -53,6 +53,11 @@ type PersistedSkill = Skill & {
   skill_content?: string;
 };
 
+// A draft summary may redact all inline fields. The dialog fetches the authorized schema.
+function hasConfiguration(skill: Skill) {
+  return skill.config_source === "tool" || Boolean(skill.config_schemas?.length);
+}
+
 function toSourceKey(source?: string): SkillSourceKey {
   return (source || "").trim() === "official" ? "official" : "custom";
 }
@@ -226,7 +231,7 @@ export default function SelectedSkillManagement({
                 !isReadOnly &&
                 skill.permission === "EDIT" &&
                 Boolean(onEditSkill);
-              const canConfigure = (skill.config_schemas || []).length > 0;
+              const canConfigure = hasConfiguration(skill);
               const detailActionLabel = t(
                 canEditSkill
                   ? "skillManagement.edit.title"
@@ -441,7 +446,7 @@ export default function SelectedSkillManagement({
                               )}
                             </button>
                           </Tooltip>
-                          {(skill.config_schemas || []).length > 0 ? (
+                          {hasConfiguration(skill) ? (
                             <Tooltip title={t("skillPool.configure")}>
                               <button
                                 type="button"

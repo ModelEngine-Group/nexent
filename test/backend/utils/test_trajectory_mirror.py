@@ -14,7 +14,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 
-from infrastructure.trace import trajectory_mirror as mirror
+from nexent.monitor.trajectory import trajectory_mirror as mirror
 
 
 @pytest.fixture

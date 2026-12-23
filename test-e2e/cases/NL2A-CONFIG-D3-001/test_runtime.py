@@ -12,13 +12,14 @@ import pytest
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
-from management.db.agent.models import AgentRelation
-from management.db.tag.models import (
+from infrastructure.rdb.agent_record import AgentRelation
+from infrastructure.rdb.tag_records import (
     ResourceTagAssignment, TagBucket, TagBucketResourceType, TagDefinition, TagValue,
 )
 from model_controls.nl2agent_evidence import tool_receipt
 from model_controls.runtime import runtime_fixture
-from management.services.agent import nl2agent as nl2agent_service
+from management.services.agent.nl2agent import drafts as nl2agent_service
+from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 
 pytestmark = [pytest.mark.case_id("NL2A-CONFIG-D3-001"), pytest.mark.stage("D3")]
 PATH = "/api/agent/nl2agent/run"
@@ -70,12 +71,8 @@ def patch(section, changes):
 
 def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
     catalogs = AsyncMock(side_effect=AssertionError("ordinary configuration must not load resources"))
-    # Creator preparation reads existing bindings; the edit itself must not search for resources.
-    monkeypatch.setattr(nl2agent_service, "_load_installed_resource_catalog", AsyncMock(return_value=[]))
-    monkeypatch.setattr(nl2agent_service, "search_installed_resources_impl", catalogs)
-    monkeypatch.setattr(nl2agent_service, "search_uninstalled_resources_impl", catalogs)
-    monkeypatch.setattr(nl2agent_service, "_load_internal_uninstalled_resource_catalog", catalogs)
-
+    monkeypatch.setattr(nl2agent_draft_tools, "_search_installed_resources", catalogs)
+    monkeypatch.setattr(nl2agent_draft_tools, "_search_uninstalled_resources", catalogs)
     with owned_runtime(monkeypatch) as runtime:
         tenant = runtime.storage["tenant"]
         owner = runtime.storage["owner"]
@@ -87,12 +84,14 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
             target.verification_config = {"enabled": False, "max_final_rounds": 3}
             original_prompt = target.prompt
             original_params = target.model_params_override
-            extra = AgentInfo(name="additional_helper", display_name="Additional helper", version_no=0,
-                              enabled=True, **audit)
+            helper = dict(name="additional_helper", display_name="Additional helper",
+                          current_version_no=1, enabled=True, **audit)
+            extra = AgentInfo(version_no=0, **helper)
             session.add(extra)
             session.add(TagBucket(bucket_id=1, bucket_key="default_resource", bucket_name="Resource tags", **audit))
             session.flush()
             extra_id = extra.agent_id
+            session.add(AgentInfo(agent_id=extra_id, version_no=1, **helper))
             session.add(TagBucketResourceType(bucket_resource_type_id=1, bucket_id=1, resource_type="agent", **audit))
             session.add(TagDefinition(definition_id=1, bucket_id=1, definition_key="fixture",
                                       definition_name="Fixture", selection_mode="multi_select", **audit))
@@ -109,7 +108,7 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
         states, receipts = run(runtime, [
             "nl2a_read_agent_configuration(section='model')",
             patch("model", {"model_ids": [model_id]}),
-            patch("collaborators", {"add": [{"agent_id": extra_id, "version_no": 0}]}),
+            patch("collaborators", {"add": [{"agent_id": extra_id, "version_no": 1}]}),
             patch("permissions", {"ingroup_permission": "READ_ONLY", "is_main_agent": False}),
             patch("tags", {"add": [12]}),
             patch("guardrails", {"enabled": True, "upsert_rules": [
@@ -143,15 +142,18 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
                     agent.verification_config["guardrail_config"]["rules"]} == {
                 "redact": "mask", "block_pii": "block", "allow": "pass",
             }
-            assert {item.selected_agent_id for item in session.scalars(
-                select(AgentRelation).where(AgentRelation.parent_agent_id == runtime.agent_id)
-            )} >= {extra_id}
+            assert (extra_id, 1) in {
+                (item.selected_agent_id, item.selected_agent_version_no) for item in session.scalars(
+                    select(AgentRelation).where(AgentRelation.parent_agent_id == runtime.agent_id)
+                )
+            }
             assert {item.value_id for item in session.scalars(
                 select(ResourceTagAssignment).where(ResourceTagAssignment.resource_id == str(runtime.agent_id))
             )} == {11, 12}
         catalogs.assert_not_awaited()
 
-        from services import nl2agent_configuration
+        from management.services.agent.nl2agent import configuration as nl2agent_configuration
+        from infrastructure.rdb import nl2agent_collaborators
 
         with runtime.storage["sessions"]() as session:
             previous_relations = {item.selected_agent_id for item in session.scalars(
@@ -161,7 +163,7 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
             )}
         candidates = Mock(side_effect=AssertionError("Removal must not load candidate agents"))
         with monkeypatch.context() as removal:
-            removal.setattr(nl2agent_configuration, "_visible_collaborators", candidates)
+            removal.setattr(nl2agent_collaborators, "_visible_candidates", candidates)
             removed_states, removed_receipts = run(runtime, [patch("collaborators", {"remove": [extra_id]})])
         candidates.assert_not_called()
         assert len(removed_receipts) == 1 and removed_receipts[0]["status"] == "success"

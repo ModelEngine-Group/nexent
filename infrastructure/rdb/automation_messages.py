@@ -5,8 +5,8 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from contracts.automation_ingress import AutomationPreparedSource
-from contracts.conversation import MessageSource
+from agentos.ingress.automation import AutomationPreparedSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import (
     AutomationCapabilityBindingInvalidError,
     AutomationNotFoundError,
@@ -14,7 +14,7 @@ from contracts.errors.exceptions import (
 )
 from sqlalchemy import insert, select, update
 
-from infrastructure.automation_execution import automation_task_revision
+from tools.automation.execution import automation_task_revision
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.automation_execution import (
     lease_is_unexpired,

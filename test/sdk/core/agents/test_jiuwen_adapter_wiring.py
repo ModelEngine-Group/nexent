@@ -27,7 +27,7 @@ def adapter():
     instance.scope, instance.manager = RunCancellationScope(info.stop_event), Mock()
     instance.run_info.thread_manager = instance.manager
     instance.native_agent = SimpleNamespace(ability_manager=Mock())
-    instance.resources = SimpleNamespace(agent=SimpleNamespace(python_executor=None),
+    instance.resources = SimpleNamespace(agent=SimpleNamespace(python_executor=None), sandbox_config=info.sandbox_config,
         _sandbox_executors=[], _sandbox_skill_runners=[], workspace_mapping="mapping",
         _pull_file_workspace_from_sandbox=Mock())
     return instance
@@ -322,6 +322,8 @@ async def test_jiuwen_associates_runtime_evidence_with_its_model_result_only(ada
               {"role": "tool", "tool_call_id": "second", "content": raw},
               {"role": "tool", "tool_call_id": "other", "content": raw}]
     messages = await adapter._prepare_model_messages(inputs, [])
+    assert "call_id=first" not in messages[0]["content"]
+    assert "call_id=second" not in messages[0]["content"]
     for result, key in zip(messages[2:4], ("first", "second"), strict=True):
         if isinstance(result, ToolMessage):
             result = result.model_dump()
@@ -329,6 +331,34 @@ async def test_jiuwen_associates_runtime_evidence_with_its_model_result_only(ada
         assert f"call_id={key} " in result["content"]
         assert "actual_backend=runtime" in result["content"] and raw in result["content"]
     assert inputs[1].content == inputs[2]["content"] == messages[-1]["content"] == raw
+    assert "call_id=first" in facts.model_note(None, attached_call_ids={"second"})
+    assert "call_id=second" not in facts.model_note(None, attached_call_ids={"second"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured", [False, True])
+async def test_response_rules_follow_tool_evidence_when_capability_was_not_known(adapter, configured):
+    from nexent.core.prompts import load_prompt
+
+    adapter.context_bridge = SimpleNamespace(prepare_messages=AsyncMock(side_effect=lambda messages, _: messages))
+    adapter._prompt_file_links = adapter._prompt_retrieval = configured
+    sections = load_prompt("zh", "agent/response_style")
+    inputs = [{"role": "system", "content": "reference_mark and s3:// in instructions"},
+              {"role": "user", "content": "Find the document"}]
+    assert await adapter._prepare_model_messages(inputs, []) == inputs
+
+    inputs.append({"role": "tool", "tool_call_id": "search",
+                   "content": '{"reference_mark": "[[a1]]", "url": "s3://bucket/document"}'})
+    messages = await adapter._prepare_model_messages(inputs, [])
+    if configured:
+        assert messages == inputs
+    else:
+        assert messages[1].role == "system"
+        assert sections["retrieval"] in messages[1].content
+        assert sections["file_links"] in messages[1].content
+        assert [message.content for message in (messages[0], *messages[2:])] == [
+            message["content"] for message in inputs
+        ]
 
 
 def test_parallel_uploads_keep_distinct_evidence_and_reject_impostors(mocker):
@@ -520,6 +550,48 @@ def test_resource_access_resolver_reads_parallel_access_lazily(adapter, mocker):
     # property re-evaluates and the resolver must observe the new value.
     lazy_tool.parallel_access = ResourceAccess("remote", "fixture", write=False)
     assert resolver({}) == (ResourceAccess("remote", "fixture", write=False),)
+
+
+@pytest.mark.parametrize("text_protocol", [False, True])
+def test_prepare_binds_shared_plan_tools_and_checkpoint_owner(adapter, mocker, text_protocol):
+    from nexent.core.agents.cores.jiuwen import native_dependencies
+    from runtime.agentos.planning import PlanningRun
+
+    context = PlanningRun()
+    configs = context.tool_configs()
+    from nexent.core.agents.resources.compatibility.smolagents_tools import from_langchain
+    tools = [from_langchain(config.metadata) for config in configs]
+    adapter.local_tool_context = context
+    adapter.run_info.local_tool_context = context
+    adapter.run_info.agent_config.enable_planning = True
+    adapter.run_info.agent_config.tools = configs
+    adapter.tool_configs, adapter.visible_tool_names = configs, {config.name for config in configs}
+    adapter.text_protocol = text_protocol
+    resources = Mock()
+    resources.create_tool.side_effect = tools
+    resources._prepare_file_workspace.return_value = "Confirm the plan"
+    mocker.patch("nexent.core.agents.cores.jiuwen.adapter.AgentResources", return_value=resources)
+    capture_registration(adapter, mocker)
+    native = adapter.native_agent
+    mocker.patch.object(native_dependencies, "create_deep_agent", return_value=native)
+    mocker.patch.object(native_dependencies, "create_collaboration_host", return_value=native)
+    mocker.patch("nexent.core.agents.cores.jiuwen.context.JiuwenContextBridge")
+    mocker.patch.object(adapter, "_create_model", return_value=SimpleNamespace())
+    mocker.patch.object(adapter, "_compile_context", return_value="Shared planning policy")
+    mocker.patch.object(adapter, "_bind_skill_sandbox")
+    mocker.patch.object(adapter, "_skill_rails", return_value=[])
+    mocker.patch.object(adapter, "_enable_parallel_skill")
+    mocker.patch.object(adapter, "_bind_text_executor")
+    adapter.context_items = []
+    adapter.prepare()
+    assert adapter.clarification.host_actions is context
+    context.begin(adapter.owner_id, adapter.events.output)
+    steps = [{"id": "a", "title": "Input", "description": "Check input"},
+             {"id": "b", "title": "Report", "description": "Check report"}]
+    context.invoke("create_plan", title="Confirmed", steps=steps, require_confirmation=False)
+    context.invoke("update_plan", step_id="a", status="completed")
+    assert adapter.current_step_index == 1
+    assert adapter.current_plan.steps[1].status == "in_progress"
 
 
 @pytest.mark.parametrize("workspace_already_staged", [False, True])

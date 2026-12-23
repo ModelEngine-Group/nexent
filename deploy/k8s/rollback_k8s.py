@@ -141,7 +141,8 @@ def capture(config, root):
                     record["ids"][status["name"]] = status["imageID"]
     cluster = database_id()
     require(cluster and cluster.isdigit(), "Cannot identify PostgreSQL cluster")
-    return {"services": services, "image": services[CONFIG]["images"][CONFIG], "cluster": cluster,
+    config_images = services[CONFIG]["images"]
+    return {"services": services, "image": config_images.get("nexent-management") or config_images[CONFIG], "cluster": cluster,
             "revisions": revisions, "claims": mounted, "bindings": bound, "nodes": nodes,
             "supabase": "nexent-supabase-db" in items}
 

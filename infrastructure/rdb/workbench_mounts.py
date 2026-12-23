@@ -3,8 +3,8 @@
 
 from sqlalchemy import select
 
-from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import WorkbenchSkillLookup, WorkbenchSkillMounts
+from contracts.agent.requests import WorkbenchSessionConfig
+from agentos.protocol import WorkbenchSkillLookup, WorkbenchSkillMounts
 from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 from infrastructure.rdb.client import get_db_session

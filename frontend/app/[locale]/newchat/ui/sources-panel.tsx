@@ -2,6 +2,7 @@
 
 "use client";
 
+import { SourceTraceGraphs } from "./source-trace-graphs";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import {
   memo,
@@ -48,6 +49,12 @@ import type { SourceAttributes } from "@/types/source";
 import { getSourceLabel, getSourceProvider, isAidpSource } from "@/lib/source";
 import { SourceMetadata } from "@/components/common/sourceMetadata";
 import log from "@/lib/logger";
+import { fetchKnowledgeContent } from "@/services/knowledgeContentService";
+import { FilePreviewDrawer } from "@/components/common/filePreviewDrawer";
+import {
+  knowledgeImageRequest,
+  knowledgeReferenceKey,
+} from "@/lib/knowledgeReference";
 
 export { getCitationKey } from "@/lib/citationDisplay";
 
@@ -121,6 +128,7 @@ export interface SourcesPanelProps {
   citationContext?: string;
   /** Changes for every citation click, including repeated clicks on one marker. */
   selectionToken?: object;
+  toolSources?: boolean;
   className?: string;
   onClose: () => void;
 }
@@ -140,6 +148,7 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
   selectedCitationKey,
   citationContext,
   selectionToken,
+  toolSources,
   className,
   onClose,
 }) => {
@@ -197,6 +206,27 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
     scrollRef.current?.scrollTo?.({ top: 0 });
   };
 
+  useEffect(() => {
+    const list = scrollRef.current;
+    if (!open || !list || !selectedCitationKey) return;
+    let height = list.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const shrank = list.clientHeight < height;
+      height = list.clientHeight;
+      if (!shrank) return;
+      const item = list.querySelector('[data-citation-selected="true"]');
+      if (!item) return;
+      const bounds = list.getBoundingClientRect(),
+        card = item.getBoundingClientRect();
+      if (card.top >= bounds.bottom || card.bottom <= bounds.top) {
+        list.scrollTop +=
+          card.top - bounds.top - Math.max(0, height - card.height) / 2;
+      }
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [open, selectedCitationKey]);
+
   if (!open) return null;
 
   const showSources = activeTab === "sources";
@@ -210,6 +240,7 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
   const itemKey = (item: PanelSourceItem, index: number) =>
     JSON.stringify([
       messageId,
+      knowledgeReferenceKey(item),
       Number.isInteger(item.citeIndex) && item.citeIndex! > 0
         ? getCitationKey(item)
         : [
@@ -239,6 +270,16 @@ export const SourcesPanel: FC<SourcesPanelProps> = ({
           <XIcon className="size-4" />
         </Button>
       </header>
+
+      {messageId && (
+        <SourceTraceGraphs
+          key={messageId}
+          messageId={messageId}
+          selectedCitationKey={selectedCitationKey}
+          selectionToken={selectionToken}
+          toolSources={toolSources}
+        />
+      )}
 
       {images.length > 0 && (
         <div
@@ -494,6 +535,16 @@ const SourceListItem = memo(function SourceListItem({
   const itemRef = useRef<HTMLLIElement>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<File | null>(null);
+  const [isPreviewing, setIsPreviewing] = useState(false);
+  const contentController = useRef<AbortController | null>(null);
+  const fileIdentity = JSON.stringify(item.fileRef);
+  useEffect(
+    () => () => {
+      contentController.current?.abort();
+    },
+    [fileIdentity]
+  );
   const { aidpPocMode } = useDeployment();
   const isAidp = isAidpSource(item);
   const sourceLabel = getSourceLabel(item, {
@@ -516,9 +567,31 @@ const SourceListItem = memo(function SourceListItem({
 
     setIsDownloading(true);
     setDownloadError(null);
+    let downloadController: AbortController | undefined;
     try {
       const filename = item.filename || item.title || "download";
-      if (isAidp && aidpFileIdentity) {
+      if (item.fileRef) {
+        contentController.current?.abort();
+        const controller = new AbortController();
+        downloadController = controller;
+        contentController.current = controller;
+        const blob = await fetchKnowledgeContent(
+          item.fileRef,
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+        const url = URL.createObjectURL(blob);
+        try {
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = filename;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      } else if (isAidp && aidpFileIdentity) {
         const response = await aidpKnowledgeService.downloadDoc(
           aidpFileIdentity.kdsId,
           aidpFileIdentity.fileUuid
@@ -561,13 +634,37 @@ const SourceListItem = memo(function SourceListItem({
       }
       await storageService.downloadFileWithAuth(objectName, filename);
     } catch (error) {
+      if (downloadController?.signal.aborted) return;
       log.error("Failed to download citation file", {
         searchType: item.searchType,
         error,
       });
       setDownloadError(t("chat.sources.downloadError"));
     } finally {
-      setIsDownloading(false);
+      if (!downloadController?.signal.aborted) setIsDownloading(false);
+    }
+  };
+
+  const handlePreview = async () => {
+    if (!item.fileRef || isPreviewing) return;
+    contentController.current?.abort();
+    const controller = new AbortController();
+    contentController.current = controller;
+    setIsPreviewing(true);
+    setDownloadError(null);
+    try {
+      const blob = await fetchKnowledgeContent(item.fileRef, controller.signal);
+      if (!controller.signal.aborted)
+        setPreviewFile(
+          new File([blob], item.filename || item.title || "download", {
+            type: blob.type,
+          })
+        );
+    } catch {
+      if (!controller.signal.aborted)
+        setDownloadError(t("chat.sources.downloadError"));
+    } finally {
+      if (!controller.signal.aborted) setIsPreviewing(false);
     }
   };
 
@@ -604,7 +701,7 @@ const SourceListItem = memo(function SourceListItem({
           aidpFileIdentity.fileUuid
         )
       : undefined
-    : getLocalFilePreviewUrl(
+    : item.fileRef ? undefined : getLocalFilePreviewUrl(
         item.url,
         item.filename || item.title,
         item.objectName
@@ -636,7 +733,7 @@ const SourceListItem = memo(function SourceListItem({
         className={cn("rounded-lg border p-3", selectedClassName)}
       >
         <div className="flex items-start gap-2 text-left text-sm">
-          {isAidp && !previewUrl ? (
+          {isAidp && !previewUrl && !item.fileRef ? (
             <div className="flex min-w-0 flex-1 items-start gap-2">
               {documentContent}
             </div>
@@ -644,10 +741,9 @@ const SourceListItem = memo(function SourceListItem({
             <button
               type="button"
               onClick={() =>
-                previewUrl &&
-                window.open(previewUrl, "_blank", "noopener,noreferrer")
+                item.fileRef ? void handlePreview() : previewUrl && window.open(previewUrl, "_blank", "noopener,noreferrer")
               }
-              disabled={!previewUrl}
+              disabled={isPreviewing || isDownloading || (!item.fileRef && !previewUrl)}
               className="group flex min-w-0 flex-1 items-start gap-2 text-left transition-colors hover:text-primary disabled:cursor-default disabled:hover:text-foreground"
               aria-label={t("chat.sources.preview", {
                 name: item.filename || item.title || t("chat.sources.document"),
@@ -660,7 +756,7 @@ const SourceListItem = memo(function SourceListItem({
             <button
               type="button"
               onClick={() => void handleDocumentDownload()}
-              disabled={isDownloading}
+              disabled={isDownloading || isPreviewing}
               className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-wait disabled:opacity-70"
               aria-label={t("chat.sources.download", {
                 name: item.filename || item.title || t("chat.sources.document"),
@@ -678,6 +774,14 @@ const SourceListItem = memo(function SourceListItem({
         <SourceFooter item={item} sourceLabel={sourceLabel} />
         {downloadError && (
           <p className="pt-2 text-xs text-destructive">{downloadError}</p>
+        )}
+        {previewFile && (
+          <FilePreviewDrawer
+            source="local"
+            file={previewFile}
+            open
+            onClose={() => setPreviewFile(null)}
+          />
         )}
       </li>
     );
@@ -770,7 +874,7 @@ const ImageListItem = memo(function ImageListItem({
   const resolvedUrl =
     imageState.url === imageUrl ? imageState.resolved : undefined;
   const loadError = imageState.url === imageUrl && imageState.error;
-  const usesBackendStream = isLocalStorageObjectUrl(imageUrl);
+  const usesBackendStream = !item.fileRef && isLocalStorageObjectUrl(imageUrl);
 
   useEffect(() => {
     if (!imageUrl || !usesBackendStream) return;
@@ -800,7 +904,7 @@ const ImageListItem = memo(function ImageListItem({
     }
   }, [selected, selectionToken]);
 
-  if (!imageUrl) return null;
+  if (!imageUrl && !knowledgeImageRequest(item)) return null;
   const cardClassName = cn(
     "aui-global-search-image relative overflow-hidden rounded-md border bg-muted/50",
     selected && "border-[#1677ff] ring-1 ring-[#1677ff]"
@@ -845,6 +949,7 @@ const ImageListItem = memo(function ImageListItem({
         className="absolute top-2 right-2 z-10"
       />
       <AuthenticatedImage
+        knowledgeReference={knowledgeImageRequest(item)}
         src={resolvedUrl || imageUrl}
         alt={item.title || imageUrl}
         loading="lazy"

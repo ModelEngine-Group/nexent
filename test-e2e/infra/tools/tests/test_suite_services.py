@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Offline tests: no product, Docker, real mocks, or network required."""
 from pathlib import Path
 import subprocess
@@ -85,6 +87,39 @@ class ServiceTests(unittest.TestCase):
                         pass
                 processes[0].terminate.assert_called_once()
                 self.assertTrue(all(call.kwargs["stdout"].closed for call in start.call_args_list))
+
+
+    def test_explicit_mcp_without_anchors_starts_owned_services(self):
+        with tempfile.TemporaryDirectory() as root:
+            processes = [MagicMock(), MagicMock()]
+            for process in processes:
+                process.poll.return_value = None
+            env = {"NEXENT_TEST_ASSETS_CONTAINER_HOST": "test-host"}
+            with patch.object(services.subprocess, "Popen", side_effect=processes) as start, \
+                 patch.object(services, "wait_ready"), patch.object(services, "free_port", side_effect=[10001, 10002]):
+                with self.assertRaisesRegex(ValueError, "test failure"):
+                    with services.controlled_services(Path(root), Path(root), env, False, ["mcp-server"]):
+                        self.assertEqual(start.call_count, 2)
+                        self.assertEqual(env["NEXENT_TEST_MCP_URL"], "http://test-host:10002/mcp")
+                        self.assertTrue(env["NEXENT_TEST_MCP_WIRE_LOG"].endswith("test-mcp-wire.jsonl"))
+                        raise ValueError("test failure")
+                for process in processes:
+                    process.terminate.assert_called_once()
+                    process.wait.assert_called_once()
+                self.assertTrue(all(call.kwargs["stdout"].closed for call in start.call_args_list))
+
+    def test_explicit_mcp_requires_host_without_starting_processes(self):
+        with patch.object(services.subprocess, "Popen") as start:
+            with self.assertRaisesRegex(RuntimeError, "explicitly"):
+                with services.controlled_services(Path("."), Path("."), {}, False, ["mcp-server"]):
+                    self.fail("missing host must block")
+            start.assert_not_called()
+
+    def test_no_anchors_or_services_starts_nothing(self):
+        with patch.object(services.subprocess, "Popen") as start:
+            with services.controlled_services(Path("."), Path("."), {}, False):
+                pass
+            start.assert_not_called()
 
 
 if __name__ == "__main__":

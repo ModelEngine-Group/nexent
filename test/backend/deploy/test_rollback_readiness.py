@@ -43,6 +43,14 @@ def test_start_and_verify_probe_the_restored_release(docker, version, path):
     ] * 2
 
 
+def test_renamed_management_is_checked_on_rollback(docker):
+    services = {"nexent-management": {"id": "management-id"}}
+    active = {"nexent-management": {"Image": "management-id", "State": {"Running": True}}}
+    docker.check_services(services, {"services": services, "version": "v2.9.2"}, active)
+    assert docker.run.call_args.args[2] == "nexent-management"
+    assert docker.run.call_args.args[-1] == "http://127.0.0.1:5010/health/ready"
+
+
 @pytest.mark.parametrize(("version", "status", "path"), [
     ("v2.4.0", "404", "/docs"), ("v2.5.0", "302", "/docs"),
     ("v2.6.0", "404", "/health/ready"), ("v2.9.2", "503", "/health/ready"),

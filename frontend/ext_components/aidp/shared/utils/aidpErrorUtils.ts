@@ -32,6 +32,19 @@ export const getAidpPlainMessage = (
 ): string =>
   error instanceof Error && error.message ? error.message : fallbackMessage;
 
+/** Show local field errors and preserve AIDP's own message for triple operations. */
+export const getTripleErrorMessage = (
+  error: unknown,
+  fallbackMessage: string
+): string => {
+  const fields = error instanceof ApiError && error.details?.field_errors;
+  if (Array.isArray(fields) && fields[0]?.message) {
+    const { field, message } = fields[0];
+    return field ? `${field}: ${message}` : message;
+  }
+  return getAidpPlainMessage(error, fallbackMessage);
+};
+
 /** Stable reason codes returned by the ontology binding BFF. */
 const AIDP_BINDING_REASON_KEYS: Record<string, string> = {
   ontology_binding_jargon_conflict:

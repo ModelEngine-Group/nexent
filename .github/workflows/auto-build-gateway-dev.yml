@@ -13,11 +13,13 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
       - 'backend/gateway/**'
+      - 'backend/permission/**'
       - 'backend/__init__.py'
-      - 'backend/http/gateway_service.py'
       - 'infrastructure/__init__.py'
       - 'infrastructure/rdb/__init__.py'
       - 'infrastructure/rdb/identity.py'
+      - 'web/__init__.py'
+      - 'web/rotating_file_handler.py'
       - 'deploy/images/dockerfiles/gateway/**'
       - '.dockerignore'
       - '.github/workflows/auto-build-gateway-dev.yml'
@@ -25,11 +27,13 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
       - 'backend/gateway/**'
+      - 'backend/permission/**'
       - 'backend/__init__.py'
-      - 'backend/http/gateway_service.py'
       - 'infrastructure/__init__.py'
       - 'infrastructure/rdb/__init__.py'
       - 'infrastructure/rdb/identity.py'
+      - 'web/__init__.py'
+      - 'web/rotating_file_handler.py'
       - 'deploy/images/dockerfiles/gateway/**'
       - '.dockerignore'
       - '.github/workflows/auto-build-gateway-dev.yml'
@@ -57,4 +61,4 @@ jobs:
       - name: Verify launcher and identity repository imports
         run: |
           docker run --rm --network none --entrypoint python "$GATEWAY_IMAGE" \
-            -c 'import backend.http.gateway_service; from infrastructure.rdb.identity import IdentityRepository'
+            -c 'import gateway.launcher; from infrastructure.rdb.identity import IdentityRepository'

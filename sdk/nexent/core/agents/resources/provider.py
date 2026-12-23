@@ -89,13 +89,15 @@ class SandboxExecutionFacts:
                     by_id[call_id] = line if call_id not in by_id else None
         return {key: value for key, value in by_id.items() if value is not None}
 
-    def model_note(self, python_executor) -> str:
+    def model_note(self, python_executor, *, attached_call_ids=()) -> str:
+        attached_call_ids = set(attached_call_ids)
         with self._lock:
-            facts = [line for _, line, _ in sorted(self._calls, key=lambda row: row[0])]
+            facts = [line for _, line, call_id in sorted(self._calls, key=lambda row: row[0])
+                     if call_id not in attached_call_ids]
         python_backend = getattr(python_executor, "_nexent_backend", None)
         if python_backend in ("docker", "kubernetes"):
             facts.append(f"Python executor actual_backend={python_backend}.")
-        if not facts:
+        if not facts and not attached_call_ids:
             return ""
         return (
             "Verified execution records for this agent. When asked for execution details, "
@@ -219,12 +221,26 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
         from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
 
         check = check_cancelled or self._check_sandbox_cancelled
+        state = getattr(self.sandbox_config, "task_state", None)
 
         def execute(**arguments):
+            if state is None:
+                return run_script(arguments)
+            with state.reserve(write=True):
+                result = run_script(arguments)
+                after_script(result)
+                return result
+
+        def run_script(arguments):
             check()
             runner = self._get_sandbox_script_runner(session, parallel, host_tools_exist)
             started = time.time()
-            result = runner(**arguments, check_cancelled=check)
+            try:
+                result = runner(**arguments, check_cancelled=check)
+            except BaseException:
+                if state is not None and runner.execution_pending:
+                    state.freeze()
+                raise
             facts.record("run_skill_script", runner.execution_backend, started)
             return result
 
@@ -235,7 +251,7 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
 
         for tool in tools:
             if type(tool) is RunSkillScriptTool:
-                tool.bind_execution_backend(execute, on_complete=after_script)
+                tool.bind_execution_backend(execute, on_complete=after_script if state is None else None)
 
     def _get_sandbox_script_runner(self, session, parallel, host_tools_exist):
         from nexent.core.agents.sandbox.config import SandboxLevel
@@ -305,6 +321,13 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
         if self._resources_closed:
             return
         self._close_subagent_invocations()
+        info = getattr(self, "core_run_info", None)
+        root = getattr(info, "run_role", None) == "root"
+        state = getattr(info.sandbox_config, "task_state", None) if root else None
+        if state is not None and state.root is info:
+            state.close()
+            if info._retain_workspace or info.stop_event.is_set():
+                publish_outputs = False
         if not publish_outputs:
             # A delegation-only parent has no local executor to set its scope.
             scope = getattr(self, "_sandbox_scope", None) or getattr(self.sandbox_config, "scope", None)

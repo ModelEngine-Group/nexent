@@ -38,14 +38,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-data-process = [
-    "celery>=5.3.6",
-    "flower>=2.0.1",
-    "unstructured[csv,docx,pdf,pptx,xlsx,md]==0.18.14",
-    "openpyxl>=3.1.5",
-    "xlrd>=2.0.1",
+management-cleanse = [
+    "cryptography>=43",
     "huggingface_hub>=0.30.0,<1.0",
+    "kombu>=5.3.4,<6",
     "nexent[data_process,performance]",
+]
+runtime-images = [
+    "nexent[performance]",
+    "torch>=2.6.0,<3",
+    "transformers>=4.25.1,<5",
+]
+runtime-knowledge = [
+    "unstructured==0.18.14",
 ]
 test = [
     "pysqlite3-binary>=0.5.4; sys_platform == 'linux' and platform_machine == 'x86_64'",

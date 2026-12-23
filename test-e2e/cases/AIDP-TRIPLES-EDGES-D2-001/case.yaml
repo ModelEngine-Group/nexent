@@ -1,0 +1,50 @@
+schema_version: '1.0'
+stage: D2
+module: AIDP-KNOWLEDGE
+case:
+  case_id: AIDP-TRIPLES-EDGES-D2-001
+  feature_id: F-111
+  business_rule_ids: [F-111-RULE-02]
+  title: 术语、普通和映射三元组每页只请求一次 Edges
+  type: CONTRACT
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证 Nexent 发送的 HTTP 请求及将边转换为业务记录的分页契约。
+  preconditions:
+    - 使用本地 HTTP 协议测试替身，提供业务边、系统边、自定义术语关系、映射及分页总数。
+  test_data:
+    page: 2
+    page_size: 2
+  steps:
+    - order: 1
+      action: 查询第二页普通三元组。返回一条系统边和一条缺少术语标志的业务边。
+      expected: 请求仅按非术语标志过滤，偏移和条数均为 2，依次返回系统边和业务边并保留原始边总数。
+    - order: 2
+      action: 普通三元组翻到第 3 页，最后一页仅有一条记录。
+      expected: 继续按非术语标志过滤，从偏移 4 开始，返回最后一条记录并标记无下一页。
+    - order: 3
+      action: 读取术语列表，响应含自定义关系及顶层总数。
+      expected: 按术语标志和排除条件过滤，保留自定义关系并读取顶层总数。
+    - order: 4
+      action: 查询映射三元组，返回一条分数为零的记录。
+      expected: 仅按等值 alias_of 过滤，头节点为别名，尾节点为标准术语，零分保留。
+  expected_results:
+    - 每次仅发送一次带计数的 Edges 请求，正确传递筛选和偏移。
+    - 保留全部边和节点类型，缺少可选属性时仍能展示，按上游边总数判断是否还有下一页。
+  forbidden_side_effects:
+    - 禁止统计预查、全库扫描、为补齐一页追加查询或执行写操作。
+  acceptance:
+    - id: AC-01
+      description: 直接分页读取三类记录并验证各页签固定过滤条件，无额外请求，保留上游分页语义。
+      steps: [1, 2, 3, 4]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]
+  contract:
+    protocol: HTTP JSON
+    method: POST
+    endpoint: /KnowledgeBase/Tenants/{tenant_id}/KnowledgeBases/{kds_id}/KnowledgeGraph/Edges
+    request_expectations:
+      - 每页只请求一次 Edges，携带相应列表的过滤条件、分页窗口和计数开关。
+    response_expectations:
+      - 按上游返回顺序和总数展示三类业务记录。

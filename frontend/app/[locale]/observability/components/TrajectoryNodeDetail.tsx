@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Alert, Tag, Typography } from "antd";
 import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useToolDisplayNames } from "@/hooks/agent/useToolDisplayNames";
 import { BodyCache, formatMetric } from "@/lib/trajectory";
 import type { ToolArgumentRejection, TrajectoryNode } from "@/types/trajectory";
 import { TrajectoryBody } from "./TrajectoryBody";
@@ -142,6 +143,7 @@ export function TrajectoryNodeDetail({
   onInvalidated?: (error: unknown) => void;
 }) {
   const { t } = useTranslation();
+  const resolveToolName = useToolDisplayNames();
   const container = useRef<HTMLDivElement>(null);
   const [info, setInfo] = useState(true);
   useLayoutEffect(() => {
@@ -234,7 +236,7 @@ export function TrajectoryNodeDetail({
           <NodeIcon kind={node.kind} name={node.name} large />
           <div className="min-w-0 flex-1">
             <div className="trajectory-node-title-row">
-              <h2>{trajectoryNodeName(node, t)}</h2>
+              <h2>{trajectoryNodeName(node, t, resolveToolName)}</h2>
               {node.round_no != null && (
                 <span className="trajectory-round-label">
                   {t("trajectory.round", { number: node.round_no })}

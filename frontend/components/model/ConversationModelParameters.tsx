@@ -27,6 +27,7 @@ import {
   patchConversationModelPreferences,
 } from "@/services/modelProfileService";
 import {
+  acknowledgeModelDrafts,
   enqueueConversationPreferenceSave,
   patchModelDraft,
   readModelDraft,
@@ -82,6 +83,16 @@ function usePreferenceView({
       } satisfies ConversationModelPreferenceView;
     },
     enabled: Boolean(conversationId || draftScope),
+    select: (saved) => {
+      if (!conversationId || !draftScope) return saved;
+      const retained = readModelDraft(draftScope, modelId, conversationId);
+      return Object.keys(retained).length
+        ? {
+            ...saved,
+            parameter_values: { ...saved.parameter_values, ...retained },
+          }
+        : saved;
+    },
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -176,11 +187,24 @@ export function ConversationModelParameters({
     parameter_values: Record<string, unknown>;
     delete_parameters: string[];
   }) => {
-    if (conversationId)
-      await enqueueConversationPreferenceSave(conversationId, () =>
-        patchConversationModelPreferences(conversationId, modelId, request)
-      );
-    else if (draftScope)
+    if (conversationId) {
+      const fields = [...Object.keys(request.parameter_values), ...request.delete_parameters];
+      await enqueueConversationPreferenceSave(conversationId, modelId, fields, async () => {
+        // A stopped first turn can leave dependent fields (e.g. thinking and effort) unsaved.
+        const retained = draftScope
+          ? readModelDraft(draftScope, modelId, conversationId)
+          : {};
+        const values = { ...retained, ...request.parameter_values };
+        for (const key of request.delete_parameters) delete values[key];
+        await patchConversationModelPreferences(conversationId, modelId, {
+          ...request,
+          parameter_values: values,
+        });
+        if (draftScope && Object.keys(retained).length) {
+          acknowledgeModelDrafts(draftScope, { [modelId]: retained });
+        }
+      });
+    } else if (draftScope)
       patchModelDraft(
         draftScope,
         modelId,

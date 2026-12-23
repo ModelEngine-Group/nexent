@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.knowledge import SyncDatamateRequest
+from contracts.knowledge.scope import SyncDatamateRequest
 from contracts.errors.exceptions import DataMateConnectionError, TokenExpiredError
 import logging
 from typing import Optional
@@ -15,8 +15,7 @@ from management.services.knowledge_base.providers.datamate import (
     fetch_datamate_knowledge_base_file_list,
     check_datamate_connection,
 )
-from management.services.permission.identity.session import get_current_user_id
-from contracts.errors.exceptions import DataMateConnectionError, TokenExpiredError
+from permission.authentication.session import get_current_user_id
 
 router = APIRouter(prefix="/datamate")
 logger = logging.getLogger("datamate_app")

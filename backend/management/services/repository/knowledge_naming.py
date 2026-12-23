@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 from management.utils.copy_naming import copy_name_candidates
 
 if TYPE_CHECKING:
-    from contracts.agent import KnowledgeBaseSeed
+    from contracts.agent.requests import KnowledgeBaseSeed
 
 
 _MAX_KNOWLEDGE_NAME_LENGTH = 100

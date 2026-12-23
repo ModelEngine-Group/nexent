@@ -3,10 +3,10 @@ import math
 
 import pytest
 
-from contracts.errors.exceptions import RuntimeMetadataValidationError
-from contracts.errors.codes import RuntimeMetadataValidationCode
+from agentos.errors import RuntimeMetadataValidationError
+from agentos.errors import RuntimeMetadataValidationCode
 
-from contracts.runtime_metadata import (
+from agentos.runtime_metadata import (
     MAX_MCP_HEADERS_TOTAL_BYTES,
     MAX_MCP_HEADER_VALUE_BYTES,
     MAX_RUNTIME_METADATA_ARRAY_ITEMS,
@@ -113,8 +113,23 @@ def test_validate_runtime_metadata_rejects_overlong_key():
 # UT-BE-PASS-004 (key whitelist) / UT-BE-PASS-005 (size limits)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("key", ["authorization", "Cookie", "X-User-Id", "x-trace-id"])
+def test_ut_be_pass_004_accepts_whitelisted_and_x_prefixed_keys(key):
+    value = {"_mcp_headers": {key: "value"}}
+
+    assert validate_runtime_metadata(value) is value
+
+
 @pytest.mark.parametrize("key", ["Host", "content-length", "Connection", "TE"])
 def test_ut_be_pass_004_rejects_hop_by_hop_headers(key):
+    with pytest.raises(RuntimeMetadataValidationError) as exc_info:
+        validate_runtime_metadata({"_mcp_headers": {key: "value"}})
+
+    assert exc_info.value.code == RuntimeMetadataValidationCode.MCP_HEADER_KEY_FORBIDDEN
+
+
+@pytest.mark.parametrize("key", ["Referer", "User-Agent", "Set-Cookie"])
+def test_ut_be_pass_004_rejects_non_whitelisted_headers(key):
     with pytest.raises(RuntimeMetadataValidationError) as exc_info:
         validate_runtime_metadata({"_mcp_headers": {key: "value"}})
 
@@ -167,13 +182,13 @@ def test_ut_be_pass_005_accepts_values_at_the_size_limit():
 def test_ut_be_pass_004_blank_header_key_is_never_allowed():
     # The public validator rejects blank keys earlier; the predicate must stay
     # safe on its own for any future caller.
-    from contracts import runtime_metadata as module
+    from agentos import runtime_metadata as module
 
     assert module._is_passthrough_header_allowed("   ") is False
 
 
 def test_validate_runtime_metadata_wraps_serialization_failures(monkeypatch):
-    from contracts import runtime_metadata as module
+    from agentos import runtime_metadata as module
 
     def _raise_type_error(_value):
         raise TypeError("not serializable")
@@ -193,7 +208,7 @@ def test_validate_runtime_metadata_wraps_serialization_failures(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_strip_reserved_fields_removes_underscore_prefixed_top_level_keys():
-    from contracts.runtime_metadata import (
+    from agentos.runtime_metadata import (
         strip_reserved_runtime_metadata_fields,
     )
 
@@ -223,8 +238,33 @@ def test_strip_reserved_fields_removes_underscore_prefixed_top_level_keys():
 
 @pytest.mark.parametrize("metadata", [None, {}, ["a", "b"], "text", 123])
 def test_strip_reserved_fields_is_defensive_on_non_dict_input(metadata):
-    from contracts.runtime_metadata import (
+    from agentos.runtime_metadata import (
         strip_reserved_runtime_metadata_fields,
     )
 
     assert strip_reserved_runtime_metadata_fields(metadata) == {}
+
+
+def test_strip_reserved_fields_keeps_underscore_nested_values():
+    """Only TOP-LEVEL keys are transport-reserved.  Nested dicts may legally
+    carry underscore-prefixed keys — those belong to the caller's domain and
+    must not be touched."""
+    from agentos.runtime_metadata import (
+        strip_reserved_runtime_metadata_fields,
+    )
+
+    metadata = {
+        "audit_context": {
+            "_actor": "system",
+            "_trace": {"_id": "xyz"},
+            "event": "login",
+        },
+        "_mcp_headers": {"Cookie": "secret"},
+    }
+
+    clean = strip_reserved_runtime_metadata_fields(metadata)
+
+    # Top-level _mcp_headers stripped.
+    assert "_mcp_headers" not in clean
+    # Nested underscore keys untouched.
+    assert clean["audit_context"] == metadata["audit_context"]

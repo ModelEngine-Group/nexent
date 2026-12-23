@@ -7,9 +7,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from nexent.core.agents.resources.workspace import DockerWorkspaceMount, SandboxWorkspace, validate_container_root
+from nexent.core.agents.sandbox.run_state import SandboxRunState
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
 
 
@@ -92,6 +93,10 @@ class SandboxConfig:
     run_lifecycle: Any = field(default=None, repr=False)
     # The deployment supplies this path separately from serialized Agent policies.
     docker_workspace_source: Optional[str] = None
+    # Runtime-only capability. Never hydrate this from serialized policies.
+    task_verifier: Callable[[Any], SandboxWorkspace] | None = field(default=None, repr=False, compare=False)
+    task_state: SandboxRunState | None = field(default=None, repr=False, compare=False)
+    docker_references: Any = field(default=None, repr=False, compare=False)
 
     @property
     def execution_image(self) -> str:

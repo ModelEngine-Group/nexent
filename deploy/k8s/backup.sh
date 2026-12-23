@@ -209,6 +209,8 @@ discover_sources() {
         path="${path%/}"
         case "$app:$container:$path" in
           nexent-postgresql:postgresql:/var/lib/postgresql/data|\
+          nexent-config:nexent-management:/mnt/nexent-data/skills|\
+          nexent-config:nexent-management:/mnt/nexent-data/project-config|\
           nexent-config:nexent-config:/mnt/nexent-data/skills|\
           nexent-config:nexent-config:/mnt/nexent-data/project-config|\
           nexent-web:nexent-web:/mnt/nexent-data/project-config) ;;

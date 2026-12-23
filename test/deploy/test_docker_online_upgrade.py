@@ -48,6 +48,8 @@ case "$*" in
   "compose version") echo "Docker Compose version v2.40.0" ;;
   "ps -aq "*com.docker.compose.service=nexent-sql-migrate*) echo legacy-sql-id ;;
   "inspect "*legacy-sql-id) echo exited:0 ;;
+  "ps -a --format "*com.docker.compose.service=nexent-config*) echo nexent-config ;;
+  "ps -aq "*com.docker.compose.service=nexent-data-process*) echo old-worker ;;
   "ps -a --format "*) echo "nexent-config nexent" ;;
   "inspect --format "*State.Status*) echo "running:healthy" ;;
   "inspect --format "*Mounts*) echo "$ROOT_DIR/postgresql/data" ;;
@@ -65,7 +67,7 @@ case "$*" in
     cat >/dev/null
     [ "$FAIL" != account ] || exit 3
     echo '{"legacy":false}' ;;
-  *"system_initialize && "*) [ "$FAIL" != bootstrap ] ;;
+  *"system.initialize && "*) [ "$FAIL" != bootstrap ] ;;
 esac
 ''')
     fake.chmod(0o755)
@@ -115,13 +117,16 @@ esac
     last_stage = 4 if fault in {"account", "bootstrap"} else 6
     assert [int(line.split()[0]) for line in stages[:-1]] == list(range(1, last_stage + 1))
     if fault == "account":
-        assert "system_initialize &&" not in trace
+        assert "system.initialize &&" not in trace
     else:
-        assert trace.index("migration psql") < trace.index("system_initialize &&")
+        assert trace.index("migration psql") < trace.index("system.initialize &&")
     if fault in {"bootstrap", "account"}:
-        assert "up -d nexent-config" not in trace
+        assert "up -d nexent-management" not in trace
         assert "container inspect nexent-runtime-sandbox" not in trace
-        assert "stop nexent-data-process" not in trace
+        assert "stop -t 30 old-worker" not in trace and "stop -t 30 nexent-config" not in trace
         assert "verify docker" not in trace
     else:
-        assert trace.index("system_release") < trace.index("up -d nexent-config") < trace.index("verify docker")
+        start = trace.index("up -d nexent-management")
+        for name in ("old-worker", "nexent-config"):
+            assert trace.index("system.release") < trace.index(f"stop -t 30 {name}") < trace.index(f"rm {name}") < start
+        assert start < trace.index("verify docker")

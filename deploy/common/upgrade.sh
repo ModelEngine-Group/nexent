@@ -24,19 +24,23 @@ upgrade_check_directory() {
 
 upgrade_detect_docker() {
   local source="$1" requested_root="$2" containers name project state volumes
-  local config=false existing=false data env_file="$source/deploy/env/.env"
+  local config="" existing=false data env_file="$source/deploy/env/.env"
   containers=$(docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.project"}}') || return 1
   while read -r name project; do
-    if [ "$name" = nexent-config ]; then
+    if [ "$name" = nexent-config ] || [ "$name" = nexent-management ]; then
       if [ "$project" != nexent ]; then
-        deployment_error "nexent-config does not belong to the nexent Compose project."
+        deployment_error "$name does not belong to the nexent Compose project."
         return 1
       fi
-      config=true
+      if [ -n "$config" ]; then
+        deployment_error "Both legacy and current Management containers exist. Check the existing deployment."
+        return 1
+      fi
+      config="$name"
     fi
     if [ "$project" = nexent ]; then existing=true; fi
   done <<< "$containers"
-  if [ "$config" = true ]; then
+  if [ -n "$config" ]; then
     if [ -n "$requested_root" ]; then
       data=$(deployment_get_env_var_file "$env_file" ROOT_DIR) || return 1
       case "$data" in /*|?:/*) ;; *) data="$source/deploy/docker/compose/$data" ;; esac
@@ -45,14 +49,14 @@ upgrade_detect_docker() {
         return 1
       fi
     fi
-    state=$(docker inspect --format '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{end}}' nexent-config) || return 1
+    state=$(docker inspect --format '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$config") || return 1
     case "$state" in
-      running:healthy|running:) UPGRADE=true; return 0 ;;
-      *) deployment_error "nexent-config is not ready ($state). Check the existing deployment."; return 1 ;;
+      running:healthy|running:) export UPGRADE_MANAGEMENT_CONTAINER="$config"; UPGRADE=true; return 0 ;;
+      *) deployment_error "$config is not ready ($state). Check the existing deployment."; return 1 ;;
     esac
   fi
   if [ "$existing" = true ]; then
-    deployment_error "Found Nexent containers without nexent-config. Check the existing deployment."
+    deployment_error "Found Nexent containers without nexent-management or nexent-config. Check the existing deployment."
     return 1
   fi
 
@@ -224,8 +228,8 @@ upgrade_begin() {
         deployment_error "Check the original Docker data path and the backup destination."
         return 1
       }
-      [ "$(docker inspect --format '{{.State.Running}}' nexent-config)" = true ] || {
-        deployment_error "An active nexent-config container is required."
+      [ "$(docker inspect --format '{{.State.Running}}' "${UPGRADE_MANAGEMENT_CONTAINER:-nexent-config}")" = true ] || {
+        deployment_error "An active Management container is required."
         return 1
       }
       UPGRADE_LOCK="$UPGRADE_DATA_DIR/.nexent-upgrade.lock"

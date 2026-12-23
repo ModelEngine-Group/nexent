@@ -124,6 +124,10 @@ agent_repository_frontend
 .wbapp_*.genie
 elasticsearch/
 redis/
+# Keep technical Redis adapter sources available for version control.
+!infrastructure/redis/
+infrastructure/redis/*
+!infrastructure/redis/*.py
 deliverables/
 _merge_commit_msg*.txt
 _release_commit_msg*.txt

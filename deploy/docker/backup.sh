@@ -156,8 +156,9 @@ validate_docker() {
   docker info >/dev/null 2>&1 || fail "Docker daemon is not available."
 
   local config_running
-  config_running="$(docker inspect --format '{{.State.Running}}' nexent-config 2>/dev/null || true)"
-  [ "$config_running" = "true" ] || fail "The nexent-config container is not running."
+  config_running="$(docker inspect --format '{{.State.Running}}' nexent-management 2>/dev/null ||
+    docker inspect --format '{{.State.Running}}' nexent-config 2>/dev/null || true)"
+  [ "$config_running" = "true" ] || fail "Neither nexent-management nor legacy nexent-config is running."
 
   local mount
   mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Source}}{{end}}{{end}}' nexent-postgresql) ||

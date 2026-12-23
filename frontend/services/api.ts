@@ -11,9 +11,7 @@ import {
 import { withBasePath } from "@/lib/basePath";
 import { handleSessionExpired } from "@/lib/session";
 import log from "@/lib/logger";
-import type {
-  AgentRepositoryListingListParams,
-} from "@/types/agentRepository";
+import type { AgentRepositoryListingListParams } from "@/types/agentRepository";
 import type {
   MyEditableSkillListParams,
   SkillRepositoryListingListParams,
@@ -146,7 +144,12 @@ export const API_ENDPOINTS = {
     rename: `${API_BASE_URL}/conversation/rename`,
     branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
-    historyPage: (id: number, turnLimit: number, cursor?: string, newerCursor?: string) => {
+    historyPage: (
+      id: number,
+      turnLimit: number,
+      cursor?: string,
+      newerCursor?: string
+    ) => {
       const query = new URLSearchParams({ turn_limit: String(turnLimit) });
       if (cursor) query.set("cursor", cursor);
       if (newerCursor) query.set("newer_cursor", newerCursor);
@@ -285,6 +288,8 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/tool/openapi_service/${encodeURIComponent(serviceName)}`,
     labels: `${API_BASE_URL}/tool/labels`,
     updateLabels: `${API_BASE_URL}/tool/labels`,
+    displayText: `${API_BASE_URL}/tool/display_text`,
+    managedDisplayText: `${API_BASE_URL}/tool/managed_display_text`,
   },
   evaluationSets: {
     list: `${API_BASE_URL}/evaluation-sets`,
@@ -348,6 +353,7 @@ export const API_ENDPOINTS = {
     ws: `${API_BASE_URL}/voice/tts/ws`,
   },
   storage: {
+    knowledgeContent: `${API_BASE_URL}/file/knowledge/content`,
     upload: `${API_BASE_URL}/file/storage`,
     files: `${API_BASE_URL}/file/storage`,
     file: (
@@ -477,12 +483,15 @@ export const API_ENDPOINTS = {
     health: `${API_BASE_URL}/indices/health`,
     summaryFrequencyOptions: `${API_BASE_URL}/indices/summary_frequency_options`,
     indices: `${API_BASE_URL}/indices`,
+    activeDeletions: `${API_BASE_URL}/indices?deletion_status_only=true`,
     checkName: `${API_BASE_URL}/indices/check_exist`,
     boundAgents: (indexName: string) =>
       `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/bound_agents`,
     listFiles: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/files`,
     indexDetail: (indexName: string) => `${API_BASE_URL}/indices/${indexName}`,
+    deletionStatus: (indexName: string, knowledgeId: number) =>
+      `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/deletion?knowledge_id=${knowledgeId}`,
     chunks: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/chunks`,
     chunk: (indexName: string) => `${API_BASE_URL}/indices/${indexName}/chunk`,
@@ -577,6 +586,18 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/${encodeURIComponent(fileUuid)}/preview`,
     models: `${API_BASE_URL}/aidp-mgmt/models`,
     graphTemplate: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/graph-template`,
+    kbGraphTriples: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples`,
+    kbGraphTriplesExport: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/export`,
+    kbGraphTriplesPreview: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/preview`,
+    kbGraphTriplesQuery: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/query`,
+    kbGraphTriplesDelete: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/delete`,
+    kbGraphAliasMapping: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/alias-mappings`,
     /** PATCH endpoint for the per-KB in-group permission. */
     kbPermission: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/aidp-permissions/${id}`,
@@ -1128,6 +1149,11 @@ export const fetchWithErrorHandling = async (
           errorMessage = errorData.detail;
         } else if (typeof errorData?.message === "string") {
           errorMessage = errorData.message;
+        } else if (typeof errorDetail?.message === "string") {
+          // Domain endpoints such as tag management wrap their conflicts as
+          // {"message": {message, details}}; without this branch the raw JSON
+          // body leaks into the toast instead of the readable text.
+          errorMessage = errorDetail.message;
         } else {
           errorMessage = errorText || errorMessage;
         }

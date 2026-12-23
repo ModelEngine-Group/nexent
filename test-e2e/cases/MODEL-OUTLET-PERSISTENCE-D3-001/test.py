@@ -70,8 +70,8 @@ def database(monkeypatch):
     apply_product_postgres_env()
     from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletDatabaseError
     from infrastructure.rdb import client
-    from management.db.model import outlets as model_outlet_db
-    from management.db.model.models import ModelRecord
+    from infrastructure.rdb import outlets as model_outlet_db
+    from infrastructure.rdb.model_record import ModelRecord
 
     with isolated_product_database():
         yield client, model_outlet_db, ModelRecord, ModelOutletConflictError, ModelOutletDatabaseError
@@ -174,7 +174,7 @@ def test_rollback_and_sanitized_actual_database_failure(database, caplog):
 def test_conversation_preferences_commit_lock_ownership_and_outlet_independence(database):
     client, db, _, conflict, _ = database
     from management.db.conversation import model_preferences as preferences
-    from management.db.conversation.models import ConversationRecord
+    from infrastructure.rdb.conversation_record import ConversationRecord
     from contracts.errors.exceptions import ConversationNotFoundError
 
     first, second = create(db), create(db)
@@ -217,7 +217,8 @@ def test_draft_result_survives_actual_create_edit_and_request_change(database, m
     """AC-05: draft status and config CAS share the actual commit."""
     import asyncio
     from unittest.mock import AsyncMock
-    from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest, ModelOutletValidationRequest
+    from contracts.model.requests import ModelOutletCreateRequest, ModelOutletValidationRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model import profiles as service
 
     client, db, model, _, _ = database
@@ -257,7 +258,11 @@ def test_draft_result_survives_actual_create_edit_and_request_change(database, m
 def test_explicit_profile_reselection_commits_one_identity_and_preserves_credentials(database):
     """AEU-01/04/05: actual service, compiler and SQL CAS agree on profile replacement."""
     client, db, model, conflict, _ = database
-    from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest, ModelProfileSelection
+    from contracts.model.requests import ModelOutletCreateRequest
+    from nexent.core.model_service.profiles.configuration_inputs import (
+        ModelOutletPatchRequest,
+        ModelProfileSelection,
+    )
     from management.services.model import profiles as service
     from nexent.core.model_service.profiles.protocol_parameters import connectivity_request
 
@@ -317,7 +322,8 @@ def test_explicit_profile_reselection_commits_one_identity_and_preserves_credent
 
 
 def test_custom_other_tool_status_round_trips_after_create_and_patch(database):
-    from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest
+    from contracts.model.requests import ModelOutletCreateRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model import profiles as service
 
     client, db, model, conflict, _ = database

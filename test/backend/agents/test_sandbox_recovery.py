@@ -8,9 +8,9 @@ import pytest
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
 from nexent.core.agents.sandbox_kubernetes import KubernetesSandboxBackend
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal, SandboxRunRecord
-from runtime.sandbox_owner import SandboxOwnerFacts, SandboxOwnerObserver
-from runtime.sandbox_recovery import SandboxRuntimeRecovery
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal, SandboxRunRecord
+from runtime.sandbox.owner import SandboxOwnerFacts, SandboxOwnerObserver
+from runtime.sandbox.recovery import SandboxRuntimeRecovery
 
 
 @pytest.fixture
@@ -29,6 +29,42 @@ def recovery(tmp_path):
     engine = SandboxRuntimeRecovery(coordinator, lambda: nullcontext(api), observer, fail,
                                     workspace_root=tmp_path / 'work')
     return engine, record, facts, observer, api, fail
+
+
+def test_live_owner_is_preserved_without_database_or_resource_mutations(recovery):
+    engine, record, facts, observer, api, fail = recovery
+    observer.process_stopped.return_value = False
+    result = engine.recover()
+    assert result['recovered_runs'] == 0
+    assert not result['restart_confirmed']
+    fail.assert_not_called()
+    api.delete_namespaced_pod.assert_not_called()
+    assert engine.journal.read_run(record.run_id).phase == 'ACTIVE'
+
+
+def test_proved_dead_unused_owner_recovers_only_exact_associations(recovery):
+    engine, record, facts, observer, api, fail = recovery
+    observer.process_stopped.return_value = True
+    result = engine.recover()
+    assert result['recovered_runs'] == 1
+    assert result['restart_confirmed']
+    kwargs = fail.call_args.kwargs
+    assert kwargs['assistant_message_id'] == 19
+    assert kwargs['tenant_id'] == 'tenant' and kwargs['conversation_id'] == 7
+    assert kwargs['evaluation_batch'] is False
+    assert engine.journal.read_run(record.run_id).phase == 'TERMINAL'
+    api.delete_namespaced_pod.assert_not_called()
+    assert engine.recover()['recovered_runs'] == 0
+
+
+def test_current_owner_never_recovers_itself_even_if_observer_is_wrong(recovery):
+    engine, record, facts, observer, api, fail = recovery
+    engine.coordinator.owner = facts.owner
+    observer.process_stopped.return_value = True
+    result = engine.recover()
+    assert result['recovered_runs'] == 0
+    assert not result['restart_confirmed']
+    fail.assert_not_called()
 
 
 def test_stopped_epoch_does_not_confirm_restart_while_peer_is_active(recovery):
@@ -51,6 +87,69 @@ def test_new_epoch_same_pod_is_blocked_by_another_live_process(recovery):
     with pytest.raises(SandboxCoordinationUnknown):
         engine.recover(startup=True)
     fail.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", ["UNKNOWN", "ACTIVE"])
+def test_runtime_restart_preserves_shared_pod_with_unconfirmed_task_and_peer(recovery, phase):
+    from runtime.sandbox.workspace import KubernetesWorkspace
+    engine, record, facts, observer, api, fail = recovery
+    engine.coordinator.owner = replace(facts.owner, epoch="new")
+    observer.process_stopped.return_value = True
+    pod = declared_resource(facts)
+    pod["status"] = {"containerStatuses": [
+        {"name": "sandbox", "containerID": "sandbox-cid", "state": {"running": {"startedAt": "time"}}}
+    ]}
+    api.read_namespaced_pod.return_value = pod
+    api.delete_namespaced_pod.side_effect = AssertionError("Task recovery must not stop the shared Pod")
+    record.phase = phase
+    if phase == "ACTIVE":
+        access = KubernetesWorkspace(engine.workspace_root, facts.owner, execution_gid=1000)
+        record.workspace_path = str(access.run_path(record.tenant_id, record.user_id, record.run_id))
+    engine.journal.write_run(record)
+    other = replace(record, run_id="c" * 32, phase="ACTIVE", conversation_id=8,
+                    business_key=engine.journal.business_key("release", "namespace", "tenant", "user", 8))
+    engine.journal.publish(other)
+    with pytest.raises(SandboxCoordinationUnknown, match="unconfirmed task"):
+        engine.recover(startup=True)
+    assert engine.recover()["recovered_runs"] == 0
+    assert engine.journal.read_run(record.run_id).phase == phase
+    assert engine.journal.read_run(other.run_id).phase == "ACTIVE"
+    api.delete_namespaced_pod.assert_not_called()
+    api.delete_namespaced_service.assert_not_called()
+    engine.coordinator.client.eval.assert_not_called()
+    fail.assert_not_called()
+
+
+@pytest.mark.parametrize("evidence", ["current", "previous", "other", "unfinished"])
+def test_shared_retirement_requires_current_generation_exit(recovery, monkeypatch, evidence):
+    import time
+
+    from kubernetes.client.exceptions import ApiException
+
+    engine, record, facts, _, api, _ = recovery
+    record.phase = "UNKNOWN"
+    engine.journal.write_run(record)
+    pod = declared_resource(facts)
+    current = {"containerID": "other" if evidence == "other" else "sandbox-cid"}
+    if evidence != "unfinished":
+        current["finishedAt"] = "time"
+    pod["status"] = {"containerStatuses": [{
+        "name": "sandbox", "containerID": "sandbox-cid",
+        "state": {"running": {}} if evidence == "previous" else {"terminated": current},
+        "lastState": {"terminated": {"containerID": "sandbox-cid", "finishedAt": "time"}},
+    }]}
+    api.read_namespaced_pod.return_value = pod
+    api.read_namespaced_service.side_effect = ApiException(status=404)
+    monkeypatch.setattr("runtime.sandbox.recovery.wait_for_sandbox_termination", Mock(return_value=True))
+    fact = facts.read(facts.owner.epoch)
+    if evidence == "current":
+        assert engine._retire_resource(facts, fact, time.monotonic() + 10)
+        assert facts.read(facts.owner.epoch)["resource_state"] == "TERMINATED"
+    else:
+        with pytest.raises(SandboxCoordinationUnknown, match="unconfirmed task"):
+            engine._retire_resource(facts, fact, time.monotonic() + 10)
+        api.delete_namespaced_pod.assert_not_called()
+        api.delete_namespaced_service.assert_not_called()
 
 
 @pytest.mark.parametrize('sandbox_created', [False, True])
@@ -101,20 +200,20 @@ def test_missing_ready_sandbox_never_proves_execution_stopped(recovery, caplog, 
     facts.observe_pod(facts.owner, 'sandbox-uid', 'sandbox-cid', ready=True)
     observer.process_stopped.return_value = True
     api.read_namespaced_pod.side_effect = ApiException(status=404)
-    clock = mocker.patch('runtime.sandbox_recovery.time.monotonic', return_value=100)
+    clock = mocker.patch('runtime.sandbox.recovery.time.monotonic', return_value=100)
     engine.retention_seconds = 0
 
     for now in (100, 105, 399):
         clock.return_value = now
         assert engine.recover() == {'recovered_runs': 0, 'unknown_owners': 1, 'restart_confirmed': False}
 
-    warnings = [entry for entry in caplog.records if entry.name == 'runtime.sandbox_recovery']
+    warnings = [entry for entry in caplog.records if entry.name == 'runtime.sandbox.recovery']
     assert len(warnings) == 1
     assert warnings[0].exc_info is None
     assert 'sandbox-name' in warnings[0].message and '404' in warnings[0].message
     clock.return_value = 400
     assert engine.recover()['unknown_owners'] == 1
-    assert sum(entry.name == 'runtime.sandbox_recovery' for entry in caplog.records) == 2
+    assert sum(entry.name == 'runtime.sandbox.recovery' for entry in caplog.records) == 2
     assert api.read_namespaced_pod.call_count == 4
     api.read_namespaced_service.assert_not_called()
     api.delete_namespaced_pod.assert_not_called()
@@ -123,6 +222,44 @@ def test_missing_ready_sandbox_never_proves_execution_stopped(recovery, caplog, 
     engine.coordinator.client.eval.assert_not_called()
     assert engine.journal.read_run(record.run_id).phase == 'ACTIVE'
     assert facts.read(facts.owner.epoch)['resource_state'] == 'READY'
+
+
+def test_missing_previous_sandbox_in_same_pod_still_blocks_startup(recovery):
+    from kubernetes.client.exceptions import ApiException
+
+    engine, record, facts, observer, api, fail = recovery
+    engine.coordinator.owner = replace(facts.owner, epoch='new')
+    declared_resource(facts)
+    observer.process_stopped.return_value = True
+    api.read_namespaced_pod.side_effect = ApiException(status=404)
+
+    with pytest.raises(SandboxCoordinationUnknown, match='termination is unproved'):
+        engine.recover(startup=True)
+
+    assert engine.journal.read_run(record.run_id).phase == 'ACTIVE'
+    api.delete_namespaced_pod.assert_not_called()
+    api.delete_namespaced_service.assert_not_called()
+    fail.assert_not_called()
+
+
+def test_missing_sandbox_warning_does_not_delay_recovery_with_later_proof(recovery, mocker):
+    from kubernetes.client.exceptions import ApiException
+
+    engine, record, facts, observer, api, fail = recovery
+    pod = declared_resource(facts)
+    observer.process_stopped.return_value = True
+    api.read_namespaced_pod.side_effect = [ApiException(status=404), pod]
+    api.read_namespaced_service.side_effect = ApiException(status=404)
+    prove_termination = mocker.patch('runtime.sandbox.recovery.wait_for_sandbox_termination', return_value=True)
+
+    assert engine.recover()['unknown_owners'] == 1
+    fail.assert_not_called()
+    assert engine.recover() == {'recovered_runs': 1, 'unknown_owners': 0, 'restart_confirmed': True}
+
+    assert prove_termination.call_args.kwargs['container_id'] == 'sandbox-cid'
+    assert api.delete_namespaced_pod.call_args.kwargs['body']['preconditions'] == {'uid': 'sandbox-uid'}
+    assert facts.read(facts.owner.epoch)['resource_state'] == 'TERMINATED'
+    assert engine.journal.read_run(record.run_id).phase == 'TERMINAL'
 
 
 @pytest.mark.parametrize('status', [403, 503])
@@ -137,7 +274,7 @@ def test_other_pod_lookup_errors_keep_their_diagnostics(recovery, caplog, status
     assert engine.recover()['unknown_owners'] == 1
     assert engine.recover()['unknown_owners'] == 1
 
-    warnings = [entry for entry in caplog.records if entry.name == 'runtime.sandbox_recovery']
+    warnings = [entry for entry in caplog.records if entry.name == 'runtime.sandbox.recovery']
     assert len(warnings) == 2
     assert all(entry.exc_info[1].status == status for entry in warnings)
     api.delete_namespaced_pod.assert_not_called()
@@ -274,7 +411,7 @@ def declared_resource(facts, *, observed=True):
 def test_resource_retirement_waits_for_exact_termination_before_service_delete(recovery, monkeypatch, observed, terminated):
     import time
     from kubernetes.client.exceptions import ApiException
-    import runtime.sandbox_recovery as module
+    import runtime.sandbox.recovery as module
 
     engine, record, facts, observer, api, fail = recovery
     api.read_namespaced_pod.return_value = declared_resource(facts, observed=observed)
@@ -313,7 +450,7 @@ def test_expired_retirement_deadline_preserves_resource(recovery):
 
 
 def test_recovery_cleanup_is_exact_and_preserves_peer_workspace(recovery):
-    from runtime.sandbox_workspace import KubernetesWorkspace
+    from runtime.sandbox.workspace import KubernetesWorkspace
 
     engine, record, facts, observer, api, fail = recovery
     assert not engine._cleanup_workspace(record)
@@ -336,6 +473,25 @@ def test_recovery_cleanup_is_exact_and_preserves_peer_workspace(recovery):
     (peer / 'keep').write_text('PEER_KEEP')
     assert engine._cleanup_workspace(record)
     assert not actual.exists() and (peer / 'keep').read_text() == 'PEER_KEEP'
+
+
+def test_terminal_collection_keeps_newer_current_pointer_and_owner_evidence(recovery):
+    import time
+    engine, record, facts, observer, api, fail = recovery
+    record.phase, record.updated_at = 'TERMINAL', 0
+    engine.journal.write_run(record)
+    newer = replace(record, run_id='c' * 32, phase='ACTIVE')
+    engine.journal.publish(newer)
+    engine.retention_seconds = 0
+    engine._collect_terminal(record)
+    assert engine.journal.read_run(record.run_id) is None
+    assert engine.journal.read_current(record.business_key).run_id == newer.run_id
+    facts.record_process_stopped()
+    engine._collect_owner_facts([facts], time.monotonic() + 10)
+    assert facts.read(facts.owner.epoch) is not None
+    (engine.journal.root / 'runs' / (newer.run_id + '.json')).unlink()
+    engine._collect_owner_facts([facts], time.monotonic() + 10)
+    assert facts.read(facts.owner.epoch) is None
 
 
 def test_recent_terminal_run_is_retained_and_active_run_cannot_be_collected(recovery):

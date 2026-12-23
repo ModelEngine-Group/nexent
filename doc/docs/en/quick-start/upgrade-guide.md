@@ -8,7 +8,7 @@ Upgrade and rollback require Python 3.9+ and tar on the host. Keep the previous 
 
 ## 1. Pre-upgrade Check and Backup
 
-Check the Docker context and the running `nexent-config` container. Keep the backup destination outside `ROOT_DIR`. Retain the original release, images and `deploy/env/.env`. Pause user and API writes and scheduled jobs, then drain requests. Keep the original storage, mount information and release package with its official Skill archives.
+Check the Docker context and the running `nexent-management` container (`nexent-config` on older releases). Keep the backup destination outside `ROOT_DIR`. Retain the original release, images and `deploy/env/.env`. Pause user and API writes and scheduled jobs, then drain requests. Keep the original storage, mount information and release package with its official Skill archives.
 
 When the commands in section 2 detect an existing application, they warn about concurrent writes and start the file backup without a confirmation prompt. You control traffic and resume writes manually. Run the following standalone command only if you also want a separate copy.
 
@@ -24,9 +24,9 @@ The standalone script writes to `~/nexent-backups/docker-<timestamp>/` by defaul
 
 ## 2. Perform the Upgrade
 
-The wrapper checks the `nexent-config` container in the `nexent` Compose project. It upgrades a running container if its health check passes or no health check is configured. With no application, it also checks the project containers, named volumes and data root. An empty environment starts a fresh installation without a backup. An `.env` file alone does not trigger an upgrade. A healthy deployment follows the upgrade path even at the same version. An unhealthy application, unexpected leftover resources or a failed query stops the command.
+The wrapper checks the `nexent-management` or legacy `nexent-config` container in the `nexent` Compose project. It upgrades a running container if its health check passes or no health check is configured. With no application, it also checks the project containers, named volumes and data root. An empty environment starts a fresh installation without a backup. An `.env` file alone does not trigger an upgrade. A healthy deployment follows the upgrade path even at the same version. An unhealthy application, unexpected leftover resources or a failed query stops the command.
 
-During an upgrade, existing application instances continue running through bootstrap. A temporary Config container runs the target Management image. Compose updates the selected application containers only after this step succeeds. Leave the current containers running. Infrastructure updates and instance replacement can briefly interrupt service.
+During an upgrade, existing application instances continue running through bootstrap. A temporary Management container runs the target Management image. Compose updates the selected application containers only after this step succeeds. Leave the current containers running. Infrastructure updates and instance replacement can briefly interrupt service.
 
 1. Check the active installation, record its settings and image references, and prepare the target configuration and images.
 2. Warn about concurrent writes, copy persistent files and check the backup result.
@@ -76,6 +76,8 @@ bash deploy.sh \
 ```
 
 `/path/to/previous/nexent` must be the root of the previous source checkout or extracted deployment package and contain `deploy/env/.env`. `--reuse-from` reuses its `.env`, `monitoring.env`, and Docker deployment options, while `--load-images` loads images from the new package. Use the corresponding `arm64` package name on an ARM64 server.
+
+During the upgrade, `nexent-management` runs automatic database migrations. The other backend containers wait for Management to become ready. Add new migrations to change the schema and preserve existing merged SQL files.
 
 ## 3. Post-upgrade Checks
 

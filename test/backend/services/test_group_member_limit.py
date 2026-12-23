@@ -32,13 +32,13 @@ from contracts.errors.exceptions import (  # noqa: E402
     UnauthorizedError,
 )
 from management.db.identity.group import group_member_limit_error  # noqa: E402
-from management.services.permission.identity.groups import (  # noqa: E402
+from management.services.identity.groups import (  # noqa: E402
     add_user_to_groups,
     create_group,
     update_group_members,
 )
 
-SERVICE = "management.services.permission.identity.groups"
+SERVICE = "management.services.identity.groups"
 ADMIN = {"user_id": "admin-a", "tenant_id": "tenant-a", "user_role": "ADMIN"}
 GROUP = {"group_id": 5, "group_name": "G5", "tenant_id": "tenant-a"}
 LIMIT = 3

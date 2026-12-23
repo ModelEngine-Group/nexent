@@ -249,7 +249,7 @@ render_upgrade_job "$3"
             assert env["valueFrom"]["configMapKeyRef"]["name"] in names
     assert next(vol["configMap"]["name"] for vol in pod["volumes"] if "configMap" in vol) in names
     assert any(vol.get("persistentVolumeClaim", {}).get("claimName") == "nexent-workspace" for vol in pod["volumes"])
-    assert "system_initialize && python -m management.services.agent.system_release" in config["command"][-1]
+    assert "system.initialize && python -m management.services.agent.system.release" in config["command"][-1]
 
 
 def test_existing_upgrade_lock_is_never_released_by_a_contender(project, tmp_path):
@@ -318,8 +318,10 @@ def test_fresh_install_skips_backup_even_with_saved_settings(project, tmp_path, 
     assert not (tmp_path / "nexent-backups").exists()
 
 
-def test_active_config_runs_upgrade_with_default_destination(project, tmp_path):
-    _, _, trace = project
+@pytest.mark.parametrize("manager", ["nexent-config", "nexent-management"])
+def test_active_config_runs_upgrade_with_default_destination(project, tmp_path, manager):
+    _, env, trace = project
+    env["CONTAINERS"] = f"{manager} nexent"
     result = invoke(project)
     assert result.returncode == 0, result.stderr
     assert trace.read_text().splitlines() == ["deploy", "backup", "application"]
@@ -338,6 +340,8 @@ def test_missing_home_requires_explicit_destination(project):
 @pytest.mark.parametrize("state", [
     {"CONTAINERS": "nexent-web nexent"},
     {"CONTAINERS": "nexent-config another-project"},
+    {"CONTAINERS": "nexent-management another-project"},
+    {"CONTAINERS": "nexent-config nexent\nnexent-management nexent"},
     {"CONTAINERS": "", "VOLUMES": "nexent_pgdata nexent"},
     {"CONFIG_STATE": "exited:"}, {"CONFIG_STATE": "running:unhealthy"},
     {"CONFIG_STATE": "running:starting"}, {"PS_ERROR": "yes"},

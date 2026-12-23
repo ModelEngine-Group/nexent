@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from contracts.agentos import AgentResume
+from agentos.protocol import AgentResume
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
-from infrastructure.agentos_client import AgentOSClient
+from agentos.errors import RuntimeServiceTimeoutError
+from web.agentos_client import AgentOSClient
 
 
 @pytest.fixture

@@ -18,17 +18,13 @@ from typing import Any, Callable, Dict, Optional
 from management.db.automation import repository as agent_automation_db
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.concurrency import ManagedTaskSpec, get_current_thread_manager
-from infrastructure.agent_tool_config import build_automation_proposal_tool
-from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext as AutomationToolRuntimeContext, propose_from_tool
+from nexent.core.agents.orchestration.builtin_tools import build_automation_proposal_tool
+from tools.automation.proposal_tool import AutomationToolRuntimeContext, propose_from_tool
 
-from management.services.agent.context import strip_current_time_prefix as strip_current_time_prefix
 from management.services.automation.service import agent_automation_facade
 
 
 logger = logging.getLogger("agent_automation.tool_adapter")
-
-
-
 
 
 def _run_coroutine(coro):

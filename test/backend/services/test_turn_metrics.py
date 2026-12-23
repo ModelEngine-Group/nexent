@@ -8,12 +8,12 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentRunReference
-from contracts.conversation import MessageSource
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import AgentRunReference
+from contracts.conversation.messages import MessageSource
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.conversation_turn_metrics import confirm_turn_metrics
-from management.services.agent import prepared_turn
-from runtime.agentos import conversation_projection
+from management.services.agent.prepared import turn as prepared_turn
+from runtime.agentos.conversation import projection as conversation_projection
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
 ACTOR = ServicePrincipal("owner", "tenant")

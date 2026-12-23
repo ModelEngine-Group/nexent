@@ -15,7 +15,7 @@ from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.object_storage.client import minio_client
 from management.db.models import KnowledgeFileLifecycle
 from management.db.knowledge_base.file_lifecycle import create_file_record, delete_file_record, get_file_record, list_uploading_files_created_before
-from management.recovery import fail_interrupted_uploads
+from management.services.system.recovery import fail_interrupted_uploads
 
 
 def _set_create_time(file_id: str, create_time: datetime) -> None:

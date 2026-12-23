@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 from sqlalchemy import Column, Integer, String, TIMESTAMP, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.agent_admission import ConversationRunAdmission

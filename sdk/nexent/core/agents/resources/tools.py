@@ -27,43 +27,30 @@ class ToolResources:
     def create_local_tool(self, tool_config: ToolConfig):
         class_name = tool_config.class_name
         params = tool_config.params
-        tool_class = self._resolve_tool_class(class_name)
+        tool_class = (
+            tool_config._knowledge_tool_class if class_name == "KnowledgeBaseSearchTool"
+            else self._resolve_tool_class(class_name)
+        )
         if tool_class is None:
             raise ValueError(f"{class_name} not found in local")
         else:
             if class_name == "KnowledgeBaseSearchTool":
-                # Filter out conflicting parameters from params to avoid conflicts.
-                # Parameters declared with exclude=True cannot be passed to __init__
-                # due to smolagents.tools.Tool wrapper restrictions; they are set as
-                # attributes on the instance after construction, sourced from metadata.
-                # `document_paths` is intentionally hidden from the LLM and only
-                # populated via tool_params from the northbound interface.
-                filtered_params = {k: v for k, v in params.items()
-                                   if k not in ["vdb_core", "embedding_model", "observer", "rerank_model", "display_name_to_index_map"]}
-                # Create instance with only non-excluded parameters
-                tools_obj = tool_class(**filtered_params)
-                # Set excluded parameters directly as attributes after instantiation
-                # This bypasses smolagents wrapper restrictions
+                tools_obj = tool_class(**params)
                 tools_obj.observer = self.observer
-                tools_obj.vdb_core = tool_config.metadata.get(
-                    "vdb_core", None) if tool_config.metadata else None
-                tools_obj.embedding_model = tool_config.metadata.get(
-                    "embedding_model", None) if tool_config.metadata else None
-                tools_obj.rerank_model = tool_config.metadata.get(
-                    "rerank_model", None) if tool_config.metadata else None
-                tools_obj.display_name_to_index_map = tool_config.metadata.get(
-                    "display_name_to_index_map", {}) if tool_config.metadata else {}
-                # Internal access control: restrict results to documents whose
-                # path_or_url is in the allow list. Only the northbound interface
-                # may populate this; never the LLM.
-                tools_obj.set_document_paths(
-                    tool_config.metadata.get(
-                        "document_paths") if tool_config.metadata else None
-                )
-                tools_obj.set_allowed_index_names(
-                    tool_config.metadata.get("allowed_index_names")
-                    if tool_config.metadata else None
-                )
+                metadata = tool_config.metadata or {}
+                tools_obj.searcher = metadata.get("knowledge_searcher")
+                tools_obj.image_filterer = metadata.get("image_filterer")
+                tools_obj.cancellation_scope = getattr(self, "cancellation_scope", None)
+                tools_obj.display_name_to_index_map = metadata.get("display_name_to_index_map", {})
+                tools_obj.set_allowed_index_names(metadata.get("allowed_index_names"))
+            elif class_name in {"ExaSearchTool", "TavilySearchTool", "LinkupSearchTool"}:
+                filtered_params = {key: value for key, value in params.items() if key not in {"observer", "image_filterer"}}
+                image_filterer = (tool_config.metadata or {}).get("image_filterer")
+                if not callable(image_filterer):
+                    raise ValueError("Web search requires a runtime image_filterer")
+                tools_obj = tool_class(**filtered_params)
+                tools_obj.observer = self.observer
+                tools_obj.image_filterer = image_filterer
             elif class_name in ["DifySearchTool", "DataMateSearchTool"]:
                 # These parameters have exclude=True and cannot be passed to __init__
                 filtered_params = {k: v for k, v in params.items()
@@ -97,9 +84,10 @@ class ToolResources:
                 tools_obj = tool_class(observer=self.observer,
                                        llm_model=tool_config.metadata.get("llm_model", []),
                                        storage_client=tool_config.metadata.get("storage_client", []),
-                                       data_process_service_url=tool_config.metadata.get("data_process_service_url", []),
+                                       text_cleanser=tool_config.metadata.get("text_cleanser"),
                                        validate_url_access=validate_url_access,
                                        **params)
+                tools_obj.cancellation_scope = getattr(self, "cancellation_scope", None)
             elif class_name in ["AnalyzeImageTool", "AnalyzeAudioTool", "AnalyzeVideoTool"]:
                 # Extract validate_url_access from metadata if it's callable
                 validate_url_access = tool_config.metadata.get("validate_url_access") if tool_config.metadata else None
@@ -227,7 +215,27 @@ class ToolResources:
 
     def create_langchain_tool(self, tool_config: ToolConfig):
         tool_obj = tool_config.metadata
-        return from_langchain(tool_obj)
+        converted = from_langchain(tool_obj)
+        metadata = getattr(tool_obj, "metadata", None)
+        if isinstance(metadata, dict) and metadata.get("nexent_execute_on_host") is True:
+            converted._nexent_execute_on_host = True
+            original_forward = converted.forward
+            argument_names = tuple(converted.inputs)
+
+            def forward(*args, **kwargs):
+                # The upstream wrapper binds every positional value to the first
+                # field; normalize trusted host calls by their declared schema.
+                if len(args) > len(argument_names):
+                    raise TypeError("Too many positional tool arguments")
+                arguments = dict(kwargs)
+                for name, value in zip(argument_names, args):
+                    if name in arguments:
+                        raise TypeError(f"Multiple values for tool argument {name!r}")
+                    arguments[name] = value
+                return original_forward(**arguments)
+
+            converted.forward = forward
+        return converted
 
 
     def create_mcp_tool(self, tool_config: ToolConfig):
@@ -340,12 +348,6 @@ class ToolResources:
                 ensure_local_file=lambda _path: self._pull_file_workspace_from_sandbox(),
                 uploaded_paths=self._workspace_uploaded_paths,
             )
-        elif class_name == "CreatePlanTool":
-            from nexent.core.tools.plan_tools import CreatePlanTool
-            return CreatePlanTool()
-        elif class_name == "UpdatePlanStepTool":
-            from nexent.core.tools.plan_tools import UpdatePlanStepTool
-            return UpdatePlanStepTool()
         elif class_name == "CreateScheduledTaskProposalTool":
             from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
             metadata = tool_config.metadata or {}

@@ -441,13 +441,15 @@ def test_k8s_image_probe_has_no_real_volumes_and_always_cleans_up(k8s, monkeypat
     assert calls[-1][0] == "delete"
 
 
-def test_k8s_records_actual_mounts_revisions_and_storage_identity(k8s, tmp_path, monkeypatch):
+@pytest.mark.parametrize("manager", ["nexent-config", "nexent-management"])
+def test_k8s_records_actual_mounts_revisions_and_storage_identity(k8s, tmp_path, monkeypatch, manager):
     volumes = {k8s.PG: "external-db", k8s.PROJECT: "branding", k8s.SKILLS: "skills", k8s.WORKSPACE: "workspace"}
     items = {}
     pods = []
     for name, release, mounts in ((k8s.DATABASE, k8s.INFRA, [k8s.PG]), (k8s.CONFIG, k8s.APP, [k8s.SKILLS, k8s.WORKSPACE]),
                                   ("nexent-web", k8s.APP, [k8s.PROJECT])):
-        container = {"name": name, "image": name + ":v2.6.0",
+        container_name = manager if name == k8s.CONFIG else name
+        container = {"name": container_name, "image": container_name + ":v2.6.0",
                      "volumeMounts": [{"name": volumes[path], "mountPath": path} for path in mounts]}
         spec = {"containers": [container], "nodeName": "original-node", "volumes": [
             {"name": volumes[path], "persistentVolumeClaim": {"claimName": volumes[path]}} for path in mounts]}
@@ -455,7 +457,7 @@ def test_k8s_records_actual_mounts_revisions_and_storage_identity(k8s, tmp_path,
                                                                   "meta.helm.sh/release-namespace": "nexent"}},
                        "spec": {"replicas": 1, "template": {"spec": spec}}}
         pods.append({"metadata": {"name": name, "labels": {"app": name}}, "spec": spec,
-                     "status": {"phase": "Running", "containerStatuses": [{"name": name, "imageID": "original-id"}]}})
+                     "status": {"phase": "Running", "containerStatuses": [{"name": container_name, "imageID": "original-id"}]}})
 
     def get(kind, *args):
         if kind == "deployments":
@@ -482,7 +484,8 @@ def test_k8s_records_actual_mounts_revisions_and_storage_identity(k8s, tmp_path,
     assert meta["claims"] == volumes and meta["cluster"] == "123"
     assert meta["nodes"] == dict.fromkeys(volumes.values(), "original-node")
     assert meta["bindings"]["external-db"] == ["external-db", "pv-external-db", "pv-external-db", True]
-    assert meta["services"][k8s.CONFIG]["ids"][k8s.CONFIG] == "original-id"
+    assert meta["services"][k8s.CONFIG]["ids"][manager] == "original-id"
+    assert meta["image"] == manager + ":v2.6.0"
     assert meta["revisions"] == {k8s.APP: 9, k8s.INFRA: 9}
     for release in meta["revisions"]:
         assert json.loads((tmp_path / (release + ".json")).read_text()) == {"original": True}

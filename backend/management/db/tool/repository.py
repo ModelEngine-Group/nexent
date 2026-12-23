@@ -8,15 +8,14 @@ from sqlalchemy import cast, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from contracts.tool import ToolSourceEnum
+from contracts.agent.tool import ToolSourceEnum
 from contracts.constants.constants import BUILTIN_LABEL_MAP
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.agent_tool_records import merge_tool_definition
-from infrastructure.local_tool_catalog import apply_local_tool_descriptions as apply_local_tool_descriptions
 from infrastructure.rdb.client import get_db_session
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.db.models import ToolInfo, ToolInstance
-from management.services.tool.catalog import get_local_tools_description_zh
+from tools.local.catalog import get_local_tools_description_zh
 
 
 logger = logging.getLogger(__name__)
@@ -107,7 +106,7 @@ def create_or_update_tool_by_tool_info(
         if not allow_system and version_no == 0 and tool_info_dict.get("enabled", True) and (
             tool_instance is None or not tool_instance.enabled
         ):
-            from management.services.configuration.resource_denylist import require_tool_allowed
+            from permission.authorization.tool_access import require_tool_allowed
 
             tool_name = session.scalar(select(ToolInfo.name).where(
                 ToolInfo.tool_id == tool_info.tool_id,
@@ -198,6 +197,22 @@ def query_tools_by_ids(tool_id_list: List[int]):
             session.query(ToolInfo)
             .filter(ToolInfo.tool_id.in_(tool_id_list))
             .filter(ToolInfo.delete_flag != "Y")
+            .all()
+        )
+        return [as_dict(tool) for tool in tools]
+
+
+def query_tools_by_source_and_usage(tenant_id: str, source: str, usage: str):
+    """Query active tenant tools of a given source and usage (MCP service name)."""
+    with get_db_session() as session:
+        tools = (
+            session.query(ToolInfo)
+            .filter(
+                ToolInfo.delete_flag != "Y",
+                ToolInfo.author == tenant_id,
+                ToolInfo.source == source,
+                ToolInfo.usage == usage,
+            )
             .all()
         )
         return [as_dict(tool) for tool in tools]

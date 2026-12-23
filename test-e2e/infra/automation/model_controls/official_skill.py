@@ -10,17 +10,19 @@ from sqlalchemy import delete, inspect, select
 from sqlalchemy.orm import sessionmaker
 
 from contracts.constants import environment
-from contracts.skill import SkillInstanceInfoRequest
+from contracts.agent.skill import SkillInstanceInfoRequest
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.mcp_execution_records import ToolInfo
 from infrastructure.rdb.skill_execution_records import SkillInfo
-from management.api.agent import agent as agent_api
+from management.api.agent import configuration as agent_api
 from management.db.models import AgentRelation
-from management.services.agent import core_policy, versions
+from management.services.agent.preparation import core_policy
+from management.services.agent import versions
 from management.services.skill import service, shared_tool, transfer
 from management.services.tool.discovery import get_local_tools
 from model_controls.runtime import runtime_fixture
-from runtime.agentos import persisted_agent_preparation, prepared_evaluation
+from runtime.agentos.prepared import persisted_agent as persisted_agent_preparation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 ASSETS = Path(__file__).resolve().parents[4] / "deploy/docker/assets/official-skills-zip"
 AUTH = {"Authorization": "Bearer fixture-creator"}

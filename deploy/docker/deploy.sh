@@ -663,10 +663,6 @@ get_compose_version() {
   return 0
 }
 
-disable_dashboard() {
-  update_env_var "DISABLE_CELERY_FLOWER" "true"
-}
-
 docker_monitoring_active_services() {
   printf '%s\n' otel-collector
 
@@ -888,7 +884,6 @@ select_deployment_mode() {
       3|"production")
           export DEPLOYMENT_MODE="production"
           export COMPOSE_FILE_SUFFIX=".prod.yml"
-          disable_dashboard
           echo "✅ Selected production mode 🚀"
           ;;
       1|"development"|*)
@@ -1094,6 +1089,12 @@ retire_legacy_northbound_container() {
 prepare_core_service_deployment() {
   local service image
   local prepared_images=" "
+  local management_url="${MANAGEMENT_AGENTOS_URL:-}"
+  if [ "${management_url%/}" = "http://nexent-config:5010" ]; then
+    management_url="http://nexent-management:5010"
+    deployment_update_env_var_file "$ROOT_ENV_FILE" MANAGEMENT_AGENTOS_URL "$management_url" || return 1
+    export MANAGEMENT_AGENTOS_URL="$management_url"
+  fi
   if ! deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" config --quiet; then
     echo "Error: invalid Compose configuration; existing business services remain running." >&2
     return 1
@@ -1101,12 +1102,11 @@ prepare_core_service_deployment() {
 
   for service in "$@"; do
     case "$service" in
-      nexent-config|nexent-mcp) image="${NEXENT_MANAGEMENT_IMAGE:-}" ;;
+      nexent-management|nexent-mcp) image="${NEXENT_MANAGEMENT_IMAGE:-}" ;;
       nexent-runtime) image="${NEXENT_RUNTIME_IMAGE:-}" ;;
       nexent-ops) image="${NEXENT_OPS_IMAGE:-}" ;;
       nexent-gateway) image="${NEXENT_GATEWAY_IMAGE:-}" ;;
       nexent-web) image="${NEXENT_WEB_IMAGE:-}" ;;
-      nexent-data-process) image="${NEXENT_DATA_PROCESS_IMAGE:-}" ;;
       *) image="${NEXENT_IMAGE:-}" ;;
     esac
     if [ -z "$image" ]; then
@@ -1131,12 +1131,12 @@ stop_legacy_workbench_writers() {
   # Before shared Workbench, Config created tenant drafts from Agent and tenant requests.
   matches="$(docker ps -q \
     --filter "label=com.docker.compose.project=nexent" \
-    --filter "label=com.docker.compose.service=nexent-config")" || return 1
+    --filter "name=^/nexent-(management|config)$")" || return 1
   while IFS= read -r container_id; do
     [ -n "$container_id" ] || continue
     if ! capability="$(docker exec "$container_id" sh -c '
-      if [ -r /opt/backend/management/services/agent/system_initialize.py ] &&
-         [ -r /opt/backend/management/services/agent/system_release.py ]; then
+      if [ -r /opt/backend/management/services/agent/system/initialize.py ] &&
+         [ -r /opt/backend/management/services/agent/system/release.py ]; then
         printf shared
       else
         printf legacy
@@ -1155,7 +1155,7 @@ stop_legacy_workbench_writers() {
   # Use the planned Config service's connection settings without its migration entrypoint.
   if ! state="$(
     ${docker_compose_command} --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" \
-      run --rm --no-deps -T --entrypoint sh nexent-config -ec '
+      run --rm --no-deps -T --entrypoint sh nexent-management -ec '
         PGPASSWORD="${NEXENT_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD:-}}" PGCONNECT_TIMEOUT=5 \
           exec psql -XqAt -v ON_ERROR_STOP=1 -h "${POSTGRES_HOST:-nexent-postgresql}" \
             -p "${POSTGRES_PORT:-5432}" -U "${POSTGRES_USER:-root}" -d "${POSTGRES_DB:-nexent}"
@@ -1176,10 +1176,39 @@ stop_legacy_workbench_writers() {
   fi
 }
 
+retire_data_process_service() {
+  # Compose up leaves orphaned workers running against shared storage.
+  local matches container
+  matches="$(docker ps -aq \
+    --filter "label=com.docker.compose.project=nexent" \
+    --filter "label=com.docker.compose.service=nexent-data-process")" || return 1
+  while IFS= read -r container; do
+    [ -n "$container" ] || continue
+    docker stop -t 30 "$container" >/dev/null || return 1
+    docker rm "$container" >/dev/null || return 1
+  done <<< "$matches"
+}
+
+retire_renamed_management_service() {
+  # A container from the old Compose service can already own the new name.
+  local matches container
+  matches="$(docker ps -a --format '{{.Names}}' \
+    --filter "label=com.docker.compose.project=nexent" \
+    --filter "label=com.docker.compose.service=nexent-config")" || return 1
+  while IFS= read -r container; do
+    case "$container" in
+      nexent-config|nexent-management)
+        docker stop -t 30 "$container" >/dev/null || return 1
+        docker rm "$container" >/dev/null || return 1
+        ;;
+    esac
+  done <<< "$matches"
+}
+
 publish_shared_workbench() {
   # A completed legacy import has already applied the ordered SQL plan. Workbench setup still runs.
   case " $DEPLOYMENT_SELECTED_DOCKER_SERVICES " in
-    *" nexent-config "*) ;;
+    *" nexent-management "*) ;;
     *) return 0 ;;
   esac
 
@@ -1191,21 +1220,10 @@ publish_shared_workbench() {
     run --rm --no-deps --workdir /opt/backend -T \
     --env NEXENT_SQL_STARTUP_MODE=migrate \
     --env NEXENT_SQL_SKIP_IF_CURRENT=true \
-    --entrypoint /opt/nexent/scripts/start-backend.sh nexent-config \
-    sh -c 'python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
+    --entrypoint /opt/nexent/scripts/start-backend.sh nexent-management \
+    sh -c 'python -m management.services.agent.system.initialize && python -m management.services.agent.system.release'; then
     deployment_error "Shared Workbench initialization or publication failed."
     return 1
-  fi
-}
-
-migrate_legacy_index_gateway() {
-  if ! deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application ||
-      ! deployment_csv_contains "$DEPLOYMENT_COMPONENTS" data-process; then
-    return 0
-  fi
-
-  if [ "$(deployment_get_env_var_file "$ROOT_ENV_FILE" ELASTICSEARCH_SERVICE)" = "http://nexent-config:5010/api" ]; then
-    deployment_update_env_var_file "$ROOT_ENV_FILE" ELASTICSEARCH_SERVICE "http://nexent-gateway:5013/api"
   fi
 }
 
@@ -1217,7 +1235,7 @@ docker_upgrade_ready() {
     case "$service" in
       nexent-postgresql) docker exec "$service" pg_isready -q || return 1 ;;
       nexent-minio)
-        docker exec nexent-config curl --noproxy '*' -fsS --max-time 3 http://nexent-minio:9000/minio/health/ready || return 1 ;;
+        docker exec "${UPGRADE_MANAGEMENT_CONTAINER:-nexent-management}" curl --noproxy '*' -fsS --max-time 3 http://nexent-minio:9000/minio/health/ready || return 1 ;;
       nexent-runtime)
         docker exec "$service" curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:5014/health/ready || return 1 ;;
       nexent-mcp)
@@ -1245,7 +1263,6 @@ bootstrap_docker_upgrade() {
 activate_docker_upgrade() {
   reconcile_sandbox_container || return 1
   deploy_monitoring || return 1
-  stop_unselected_data_process_service || return 1
   deploy_core_services || return 1
 }
 
@@ -1255,7 +1272,7 @@ deploy_core_services() {
   local service
   for service in $DEPLOYMENT_SELECTED_DOCKER_SERVICES; do
     case "$service" in
-      nexent-config|nexent-runtime|nexent-mcp|nexent-gateway|nexent-web|nexent-data-process|nexent-ops)
+      nexent-management|nexent-runtime|nexent-mcp|nexent-gateway|nexent-web|nexent-ops)
         core_services+=("$service")
         ;;
     esac
@@ -1273,10 +1290,18 @@ deploy_core_services() {
   if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
     prepare_core_service_deployment "${core_services[@]}" || return 1
     case " ${core_services[*]} " in
-      *" nexent-config "*) stop_legacy_workbench_writers || return 1 ;;
+      *" nexent-management "*) stop_legacy_workbench_writers || return 1 ;;
     esac
+  fi
+  case " $DEPLOYMENT_SELECTED_DOCKER_SERVICES " in
+    *" nexent-management "*|*" nexent-runtime "*) retire_data_process_service || return 1 ;;
+  esac
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
     publish_shared_workbench || return 1
   fi
+  case " ${core_services[*]} " in
+    *" nexent-management "*) retire_renamed_management_service || return 1 ;;
+  esac
 
   deployment_log "Starting core services: ${core_services[*]}"
   if [[ " ${core_services[*]} " == *" nexent-gateway "* ]]; then
@@ -1310,17 +1335,6 @@ verify_web_activation() {
   done
   deployment_error "Web failed its $scheme readiness probe on port 3000. Check the Web container logs, correct the cause and run the deployment again."
   return 1
-}
-
-stop_unselected_data_process_service() {
-  deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "data-process" && return 0
-
-  local compose_file="$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}"
-  [ -f "$compose_file" ] || return 0
-
-  echo "data-process is not selected; stopping existing Docker container if present..."
-  deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$compose_file" stop nexent-data-process || true
-  deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$compose_file" rm -f nexent-data-process || true
 }
 
 deploy_infrastructure() {
@@ -1457,7 +1471,6 @@ apply_deployment_common_config() {
   if [ "$DEPLOYMENT_PORT_POLICY" = "production" ]; then
     export DEPLOYMENT_MODE="production"
     export COMPOSE_FILE_SUFFIX=".prod.yml"
-    disable_dashboard
   elif [ "$DEPLOYMENT_COMPONENTS" = "infrastructure" ]; then
     export DEPLOYMENT_MODE="infrastructure"
     export COMPOSE_FILE_SUFFIX=".yml"
@@ -1670,7 +1683,7 @@ select_terminal_tool() {
 }
 
 check_super_admin_user_exists() {
-  deployment_run_logged docker exec nexent-config python -m management.cli.account bootstrap-su --check >/dev/null
+  deployment_run_logged docker exec nexent-management python -m deploy.common.bootstrap.account bootstrap-su --check >/dev/null
 }
 
 prompt_super_admin_password() {
@@ -1957,8 +1970,6 @@ main_deploy() {
 
   if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
     wait_for_upgrade_containers nexent-postgresql nexent-redis nexent-elasticsearch nexent-minio || exit 1
-  else
-    stop_unselected_data_process_service
   fi
 
   # Generate Elasticsearch API key
@@ -2017,7 +2028,7 @@ main_deploy() {
   # Run ordered SQL with historical credentials when upgrading an existing volume.
   if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
     deployment_log "Checking for historical accounts to migrate..."
-    deployment_run_logged deployment_upgrade_local_accounts docker || exit 1
+    deployment_run_logged deployment_upgrade_local_accounts docker nexent nexent-postgresql nexent-management || exit 1
   fi
 
   # Prepare optional route fragments and TLS before starting the Web service.
@@ -2038,9 +2049,6 @@ main_deploy() {
     [ "$DEPLOYMENT_HTTPS_MODE" != disabled ] || NEXENT_AUTH_COOKIE_SECURE=false
     export NEXENT_AUTH_COOKIE_SECURE
   fi
-
-  # Migrate the previous full-stack indexing endpoint before starting the worker.
-  migrate_legacy_index_gateway || exit 1
 
   # Start core services
   if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
