@@ -336,15 +336,30 @@ Readiness describes local resource startup; it does not poll PostgreSQL on each
 health request. Shutdown stops owned services and releases process-local query
 references.
 
-The statistics worker reads manifests without taking conversation writer locks
-and applies `TRAJECTORY_SUMMARY_MAX_BYTES` per execution. Missing, expired,
-corrupt or over-budget archives contribute no TTFT samples. Their database
-counts and retained durations still participate. Subsequent scans retry those
-runs while they remain eligible. Check `trajectory.statistics_archive_skipped`
-for up to three examples per scope and `trajectory.statistics_archive_gaps`
-for totals. A database failure, unavailable storage root or invalidated scope
-keeps the last published snapshot. Check `trajectory.statistics_refresh_deferred`
-and `trajectory.statistics_publish_skipped` to diagnose those cases.
+Apply `deploy/sql/migrations/v2.9.2_005_trajectory_ttft_samples.sql` before
+starting updated services. The nullable array in each execution summary stores
+all verified model TTFT values in milliseconds, including zero and repeated
+values. An empty array means no samples. NULL on a readable execution means
+pending. Ops automatically backfills pending rows in UUID order, in pages of
+`TRAJECTORY_TTFT_BACKFILL_BATCH` (default 1000). Each batch commits separately.
+File reads use `TRAJECTORY_SUMMARY_MAX_BYTES` per execution and never hold a
+database transaction or a conversation writer lock. Missing, corrupt and
+over-budget archives contribute no samples and stay eligible for retry.
+Restarting resumes from remaining NULL rows. The first scan may take longer.
+
+The statistics worker polls tenant versions and active memberships after a
+60-second pause between rounds. It skips unchanged scopes until a retry is due,
+a process restart or a 24-hour recheck. Global statistics use the same stored
+samples as tenant statistics. PostgreSQL computes continuous percentiles on
+individual samples. Expiration removes TTFT from the distribution but preserves
+database duration facts. The list and cards keep reading published snapshots.
+
+Check `trajectory.statistics_round` for elapsed time and scope outcomes,
+`trajectory.statistics_refresh` for sample and backfill counts, and
+`trajectory.statistics_archive_skipped` for up to three problem runs per scope.
+A failed database query, lost archive mount during backfill or invalidated
+scope preserves the last published snapshot. Check
+`trajectory.statistics_refresh_deferred` and `trajectory.statistics_publish_skipped`.
 
 After schema migration, stop old writers and run this in the Ops image with the
 trajectory archive mounted. It writes and verifies PostgreSQL summaries.

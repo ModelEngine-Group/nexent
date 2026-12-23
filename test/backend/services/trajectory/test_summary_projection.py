@@ -5,9 +5,9 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-
 from nexent.monitor.trajectory.reader import PREVIEW_BYTES
 from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
+
 from test.backend.services.trajectory.test_nodes import request, span
 
 
@@ -42,6 +42,7 @@ def test_projection_keeps_zero_and_unknown_categories_separate():
     ]
     result = execution_values("1", run, nodes, "root")
     assert result["models"] == ["m"]
+    assert result["ttft_samples"] == []
     assert (
         result["input_tokens"] is None
         and result["output_tokens"] == 5
@@ -49,7 +50,8 @@ def test_projection_keeps_zero_and_unknown_categories_separate():
     )
     assert result["duration_ms"] == 1000 and result["agent_version_no"] == 0
     run["capture_state"] = "expired"
-    assert execution_values("1", run, nodes, "root")["status"] == "expired"
+    expired = execution_values("1", run, nodes, "root")
+    assert expired["status"] == "expired" and expired["ttft_samples"] is None
 
 
 def test_projection_rejects_model_overflow():
@@ -249,6 +251,7 @@ def test_projection_retains_metrics_for_large_jiuwen_archive(
         5 * model_count,
     )
     assert samples == [0] + [5] * (model_count - 1)
+    assert values["ttft_samples"] == samples
 
 
 def test_current_records_never_open_files():
@@ -344,6 +347,7 @@ def test_projection_schema_only_has_approved_business_fields():
         "input_tokens",
         "output_tokens",
         "total_tokens",
+        "ttft_samples",
     }
     assert len(TrajectoryExecution.__table__.primary_key.columns) == 1
     assert "ttft_sample_count" in TrajectoryStatistics.__table__.columns

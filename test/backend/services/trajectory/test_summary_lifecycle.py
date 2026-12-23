@@ -73,8 +73,8 @@ def test_cleanup_publishes_expired_pg_only_after_durable_manifest(tmp_path, iden
 def test_lifecycle_allocates_one_id_and_reuses_it_for_capture_even_when_disabled(
     mocker, identity
 ):
-    from runtime.execution.trajectory_observer import execution_observer
     from nexent.monitor import AgentRunMetadata
+    from runtime.execution.trajectory_observer import execution_observer
 
     repository = mocker.patch(
         "infrastructure.rdb.trajectory.repository.ExecutionRepository"
@@ -133,7 +133,8 @@ def test_summary_worker_failure_retries_without_publishing_partial(mocker):
     mocker.patch(
         "ops.services.trajectory.statistics.TrajectoryCatalog"
     ).return_value.tenants.return_value = ["t"]
-    worker.refresher = Mock()
+    mocker.patch("ops.db.trajectory.statistics.scope_inputs", return_value={"t": (1, "active")})
+    worker.refresher = Mock(unchanged=0)
     worker.refresher.refresh.side_effect = ValueError("controlled")
     worker.tick()
     assert worker.refresher.refresh.call_count == 2
@@ -347,8 +348,7 @@ def test_statistics_duration_queries_include_retained_expired_metrics(mocker):
     from ops.db.trajectory.statistics import duration_statistics
 
     session = Mock()
-    session.execute.return_value.mappings.return_value.one.return_value = {}
-    session.execute.return_value.scalar.return_value = 3
+    session.execute.return_value.mappings.return_value.one.return_value = {"conversation_count": 3}
 
     @contextmanager
     def scoped():
@@ -357,7 +357,8 @@ def test_statistics_duration_queries_include_retained_expired_metrics(mocker):
     mocker.patch("ops.db.trajectory.statistics.get_db_session", scoped)
     assert duration_statistics(["t"], datetime.now(UTC))["conversation_count"] == 3
     sql = str(session.execute.call_args_list[1].args[0])
-    assert "percentile_cont(0.99)" in sql
+    assert sql.count("percentile_cont(ARRAY[0.5,0.9,0.99])") == 2
+    assert "e.*" not in sql and "SELECT *" not in sql
     assert "status IN ('success','error','cancelled','partial','expired')" in sql
     assert "count(*)=count(duration_ms)" in sql
     assert "update_time<=:asof" in sql
@@ -380,6 +381,7 @@ def test_statistics_archive_query_includes_cancelled_with_bound_pagination(mocke
     query, params = session.execute.call_args.args
     sql = str(query)
     assert "e.status IN ('success','error','cancelled','partial')" in sql
+    assert "e.ttft_samples IS NULL" in sql and "e.*" not in sql
     assert params["tenants"] == ["t"] and params["limit"] == 7
     assert "e.trajectory_id>:after" in sql and "e.update_time<=:asof" in sql
 
@@ -421,8 +423,8 @@ def test_tenant_migration_revokes_summaries_and_marks_both_scopes_dirty(mocker):
 
 
 def test_lifecycle_still_registers_latest_request_when_archive_is_unreadable(mocker):
-    from runtime.execution.trajectory_observer import execution_observer
     from nexent.monitor import AgentRunMetadata
+    from runtime.execution.trajectory_observer import execution_observer
 
     repository = mocker.patch(
         "infrastructure.rdb.trajectory.repository.ExecutionRepository"
