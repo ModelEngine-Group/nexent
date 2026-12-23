@@ -308,8 +308,14 @@ async def test_translation_is_display_only_and_bound_to_exact_field(monkeypatch)
     other = resources._with_display(dict(description="Search project", parameters={"query": "Project name"}),
                                     first, {})
     assert other["display_zh"] == {"description": "搜索项目"}
+    ask.reset_mock()
+    ask.side_effect = [TimeoutError(), ask.return_value]
+    assert await tool_text.display_labels(edits, [], "user", "tenant") == labels
+    assert ask.await_count == 2
+    ask.reset_mock()
     ask.side_effect = TimeoutError()
     assert await tool_text.display_labels(edits, [], "user", "tenant") == {}
+    assert ask.await_count == 2
 
 
 def test_binding_summary_only_exposes_current_instructions(monkeypatch):
