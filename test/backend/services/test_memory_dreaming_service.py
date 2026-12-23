@@ -26,7 +26,10 @@ def mock_automatic_memory_policy(monkeypatch):
     monkeypatch.setattr(f"{package}.get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
     monkeypatch.setattr(
         f"{package}.get_config_snapshot",
-        lambda: {"RECENCY_HALF_LIFE_DAYS": 14},
+        lambda: {
+            "RECENCY_HALF_LIFE_DAYS": 14,
+            "DREAMING_SCHEDULER_LEASE_SECONDS": 120.0,
+        },
     )
     monkeypatch.setattr(f"{package}.memory_dreaming_db.read_evidence_checkpoint", lambda *_: (None, set()))
 
@@ -242,7 +245,10 @@ def test_queued_dreaming_checks_current_policy(monkeypatch):
 def test_run_reads_recency_half_life_from_changed_snapshot(monkeypatch):
     from management.services.memory.dreaming import service as dreaming
 
-    values = {"RECENCY_HALF_LIFE_DAYS": 14}
+    values = {
+        "RECENCY_HALF_LIFE_DAYS": 14,
+        "DREAMING_SCHEDULER_LEASE_SECONDS": 120.0,
+    }
     snapshot = MagicMock()
     snapshot.get.side_effect = lambda key: values[key]
     monkeypatch.setattr(dreaming, "get_config_snapshot", lambda: snapshot)
@@ -270,6 +276,41 @@ def test_run_reads_recency_half_life_from_changed_snapshot(monkeypatch):
     assert [
         call.kwargs["recency_half_life_days"] for call in select.call_args_list
     ] == [14, 21]
+
+
+def test_run_reads_lease_deadline_from_changed_snapshot(monkeypatch):
+    from management.services.memory.dreaming import service as dreaming
+
+    values = {
+        "RECENCY_HALF_LIFE_DAYS": 14,
+        "DREAMING_SCHEDULER_LEASE_SECONDS": 120.0,
+    }
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: values[key]
+    monkeypatch.setattr(dreaming, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(dreaming, "monotonic", lambda: 1000.0)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: nullcontext(True))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "get_thresholds", lambda *_: {})
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "finish_audit", MagicMock())
+    deadlines = []
+
+    def read_cutoff(tenant_id, user_id, deadline=None):
+        deadlines.append(deadline)
+        return dreaming._utcnow()
+
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_cutoff", read_cutoff)
+    service = MemoryDreamingService()
+    monkeypatch.setattr(service, "_eligible_source_records", lambda *_: [])
+    monkeypatch.setattr(service, "_run_light", lambda *_: {})
+    monkeypatch.setattr(service, "_run_rem", lambda *_: [])
+    monkeypatch.setattr(dreaming, "select_candidates", lambda *_args, **_kwargs: [])
+
+    service.run(tenant_id="t", user_id="u", agent_id="a", run_id=5)
+    values["DREAMING_SCHEDULER_LEASE_SECONDS"] = 30.0
+    service.run(tenant_id="t", user_id="u", agent_id="a", run_id=5)
+
+    assert deadlines == [1120.0, 1030.0]
 
 
 def test_dreaming_source_queries_only_eligible_agent_memories(monkeypatch):

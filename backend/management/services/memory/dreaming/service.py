@@ -14,7 +14,6 @@ from contracts.constants.environment import (
     DREAMING_LONG_TERM_LENGTH_TOLERANCE_PERCENT,
     DREAMING_LONG_TERM_MAX_CHARS,
     DREAMING_SUMMARIZATION_MAX_ATTEMPTS,
-    DREAMING_SCHEDULER_LEASE_SECONDS,
     LIGHT_SLEEP_WINDOW_DAYS,
     MIN_PROMOTION_SCORE,
     MIN_RECALL_COUNT,
@@ -215,12 +214,13 @@ class MemoryDreamingService:
         trigger_source: str = "manual",
     ) -> Dict[str, Any]:
         # Yield the scheduler slot within one lease interval, across all model stages and retries.
-        deadline = monotonic() + DREAMING_SCHEDULER_LEASE_SECONDS
         if not tenant_id or not user_id or not agent_id:
             raise DreamingRunError("tenant_id, user_id and agent_id are required")
-        recency_half_life_days = int(
-            get_config_snapshot().get("RECENCY_HALF_LIFE_DAYS")
+        snapshot = get_config_snapshot()
+        deadline = monotonic() + float(
+            snapshot.get("DREAMING_SCHEDULER_LEASE_SECONDS")
         )
+        recency_half_life_days = int(snapshot.get("RECENCY_HALF_LIFE_DAYS"))
         with memory_span("memory.dreaming", **{
             "memory.dreaming_run_id": run_id, "memory.scope": agent_id,
             "memory.trigger_source": trigger_source,

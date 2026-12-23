@@ -20,7 +20,10 @@ def memory_policy(monkeypatch):
     monkeypatch.setattr(
         dreaming,
         "get_config_snapshot",
-        lambda: {"RECENCY_HALF_LIFE_DAYS": 14},
+        lambda: {
+            "RECENCY_HALF_LIFE_DAYS": 14,
+            "DREAMING_SCHEDULER_LEASE_SECONDS": 120.0,
+        },
     )
     monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_checkpoint", lambda *_: (None, set()))
     monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: nullcontext(True))
