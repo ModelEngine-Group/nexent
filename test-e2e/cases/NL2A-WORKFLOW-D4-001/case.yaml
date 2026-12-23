@@ -44,9 +44,11 @@ case:
     expected: Saves alone do not mark complete, failure remains retryable, only completion
       marks the final step complete.
   - order: 4
-    action: Restore a creator conversation and start a new conversation; inspect a
+    action: Reload completed history where the user chose the second Skill instead
+      of the default, restore a pending creator conversation and start a new conversation. Inspect a
       narrow panel and scroll the chat.
-    expected: Creation history restores the correct step; inactive historical resource
+    expected: Only the submitted Skill is checked on the completed card. Both choices
+      are read-only, with no new binding action. Creation history restores the correct step; inactive historical resource
       cards retain their recorded installation status without querying the latest
       status. New conversation hides the card, optimization of an existing draft stays
       hidden, and active creation fits narrow panels without overflow.
@@ -152,7 +154,8 @@ case:
   - id: AC-REPLAY
     description: Generation completion, returning requirements and replay/reset do
       not fabricate or leak progress. Inactive historical cards retain recorded installation
-      status and make no latest-status request.
+      status and make no latest-status request. Submitted choices replace recommendation
+      defaults after reload and cannot trigger another binding.
     steps:
     - 2
     - 3

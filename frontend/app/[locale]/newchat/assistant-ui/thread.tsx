@@ -167,6 +167,7 @@ import { AgentCreationResultCard } from "@/features/workbench/components/Creatio
 import { RequirementClarificationCard } from "../ui/requirement-clarification-card";
 import { PromptGenerationCard } from "../ui/prompt-generation-card";
 import { findRequirementSubmission } from "../ui/requirement-clarification-history";
+import { findSubmittedResourceRefs } from "../ui/nl2agent-unified-draft";
 import { InstalledResourceBindingCard } from "../ui/installed-resource-binding-card";
 import { SuggestedResourceInstallationCard } from "../ui/suggested-resource-installation-card";
 import {
@@ -1911,6 +1912,11 @@ const AssistantMessage: FC<{
       })?.id === s.message.id
   );
   const messageId = useAuiState((s) => s.message.id as string | undefined);
+  const submittedRefs = useAuiState((s) =>
+    nl2a?.content.subtype === "requirement_resources"
+      ? findSubmittedResourceRefs(s.thread.messages, s.message.id, nl2a.content)
+      : undefined
+  );
   const isLatestPromptCard = useAuiState(
     (s) =>
       s.thread.messages.findLast((message) => {
@@ -1973,7 +1979,8 @@ const AssistantMessage: FC<{
     (messageId ? skillFileUploadsRegistry.get(messageId) : undefined);
   const resourceCard = nl2a?.content.subtype === "requirement_resources" ? (
     <InstalledResourceBindingCard
-      key={nl2a.content.card_id}
+      key={`${nl2a.content.card_id}:${submittedRefs ? "submitted" : "draft"}`}
+      submittedRefs={submittedRefs}
       payload={nl2a.content}
       unifiedPayload={nl2a.content}
       disabled={readOnly || !isLatestResourceCard}

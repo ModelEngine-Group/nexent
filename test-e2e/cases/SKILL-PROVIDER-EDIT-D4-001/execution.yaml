@@ -8,6 +8,8 @@ implementations:
 acceptance_bindings:
   AC-SAVED-KNOWLEDGE: [SKILL-PROVIDER-EDIT-D4-001]
   AC-MAIL-PRUNE: [SKILL-PROVIDER-EDIT-D4-001]
+  AC-SHARED-FIELDS: [SKILL-PROVIDER-EDIT-D4-001]
+  AC-LOCAL-CONTROLS: [SKILL-PROVIDER-EDIT-D4-001]
 preparation:
   families: []
   anchors: false
