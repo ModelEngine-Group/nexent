@@ -62,6 +62,7 @@ from infrastructure.rdb.model_invocation import read_invocation_model
 from infrastructure.rdb.model_metadata import read_model_metadata
 from runtime.execution.identity import uses_distributed_runtime
 from runtime.sandbox.ownership import configure_runtime_coordination
+from runtime.sandbox_proxy_lifecycle import start_sandbox_proxy, stop_sandbox_proxy
 from infrastructure.redis.agent_events import journal_follower
 from infrastructure.redis.run_state import runtime_state_service
 
@@ -147,6 +148,17 @@ async def _runtime_services(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
+        async def run_proxy_policy(fn):
+            return await runtime_thread_manager.run(
+                "sandbox-policy", ManagedTaskSpec(task_name="sandbox-policy-refresh", owner="runtime"), fn,
+            )
+
+        async def run_proxy_source(fn):
+            return await runtime_thread_manager.run(
+                "sandbox-source", ManagedTaskSpec(task_name="sandbox-source-verify", owner="runtime"), fn,
+            )
+
+        start_sandbox_proxy(run_proxy_policy, run_source_io=run_proxy_source)
         await _warm_agent_core(NEXENT_AGENT_CORE)
         recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
         first_recovery = asyncio.create_task(recover_first_turns(), name="first-conversation-recovery")
@@ -196,7 +208,10 @@ async def _runtime_services(_app):
                         )
                 finally:
                     try:
-                        await stop_system_configuration()
+                        try:
+                            await stop_sandbox_proxy()
+                        finally:
+                            await stop_system_configuration()
                     finally:
                         try:
                             try:

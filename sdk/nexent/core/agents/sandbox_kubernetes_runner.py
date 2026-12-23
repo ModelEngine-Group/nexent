@@ -25,19 +25,27 @@ if base.is_symlink():
     raise RuntimeError('Unsafe pnpm store parent')
 base.mkdir(mode=0o700, exist_ok=True)
 target = base / key
-if target.is_symlink():
-    raise RuntimeError('Unsafe pnpm store')
-if not target.exists():
-    source = Path('/opt/nexent/pnpm-store')
-    if (source / 'v3').is_dir():
-        shutil.copytree(source, target)
-        for item in target.rglob('*'):
-            if item.is_symlink():
+source = Path('/opt/nexent/pnpm-store')
+
+def seed(src, dst):
+    # The helper runs in its own process. Create private copies directly
+    # instead of copying root-owned metadata and walking the store again.
+    dst.mkdir(mode=0o700)
+    with os.scandir(src) as entries:
+        for entry in entries:
+            out = dst / entry.name
+            if entry.is_dir(follow_symlinks=False):
+                seed(entry.path, out)
+            elif entry.is_file(follow_symlinks=False):
+                shutil.copyfile(entry.path, out)
+            else:
                 raise RuntimeError('Unsafe pnpm seed')
-            item.chmod(0o700 if item.is_dir() else 0o600)
-        target.chmod(0o700)
-    else:
-        target.mkdir(mode=0o700)
+
+os.umask(0o077)
+if (source / 'v3').is_dir():
+    seed(source, target)
+else:
+    target.mkdir(mode=0o700)
 """
 
 
@@ -101,7 +109,8 @@ class KubernetesSkillScriptRunner(SandboxSkillScriptRunner):
         try:
             result = self._process.run(
                 command, cwd=kwargs.get('workdir', self._workspace_path), env=kwargs.get('environment', {}),
-                timeout_seconds=self._timeout_seconds + 3, stop_on_cancel=kwargs.get('stop_on_cancel', False),
+                timeout_seconds=kwargs.get('timeout_seconds', self._timeout_seconds + 3),
+                stop_on_cancel=kwargs.get('stop_on_cancel', False),
             )
         finally:
             if kwargs.get('stop_on_cancel'):
@@ -141,9 +150,13 @@ class KubernetesSkillScriptRunner(SandboxSkillScriptRunner):
     def _ensure_network_pnpm_store(self, workspace_dir):
         path = self._resolve_network_pnpm_store(workspace_dir)
         if not self._pnpm_store_seeded:
-            result = self._execute_process(['python', '-c', _PREPARE_STORE, path.rsplit('/', 1)[1]])
+            # Copying the image store can outlast a short script's execution budget.
+            result = self._execute_process(
+                ['python', '-c', _PREPARE_STORE, path.rsplit('/', 1)[1]],
+                timeout_seconds=max(30, self._timeout_seconds + 3),
+            )
             if result.exit_code != 0:
-                raise RuntimeError('Failed to prepare nonroot pnpm store')
+                raise RuntimeError(f'Failed to prepare nonroot pnpm store (exit {result.exit_code})')
             self._pnpm_store_seeded = True
 
     def cleanup(self):

@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: NSC-RECEIPT-001
+  change_type: bugfix
+  bug_id: NSC-RECEIPT-001
+  title: Preserve authorized transfers across concurrent allowlist updates
+  description: Recover from a superseded receipt within the original lease and isolate attachment checks from renewal.
+  observed_behavior: Writing a new version after policy read can terminate every tunnel. Slow Docker checks contend with renewal.
+  expected_behavior: Confirm only a current policy. Keep authorized streams while withdrawing removed access and fence expired owners.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: Selective withdrawal did not force an update between authority read and receipt.
+  feature_contract_changed: false
+  affected_features:
+    existing: [NSC-NETWORK]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NSC-PROXY-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/agents/test_sandbox_proxy_selective.py
+      - test/backend/agents/test_sandbox_proxy_lease.py
+      - test/backend/app/test_runtime_application_lifespan.py
+      - test/sdk/core/agents/test_sandbox_system_network.py
+    behaviors:
+      - Reconcile only a strictly newer authority version within the original lease.
+      - Check Docker attachment freshness and bound source work separately from policy renewal.
+    reason: Controlled deadlines and error paths require UT. Real sockets and receipts require D5.
+  notes: >-
+    NSC-NETWORK-R6. Strengthen AC-04 in the existing self-contained Sandbox D5.
+    Reuse outage and ownership proofs. No changes to D2 or D4 user permissions or UI.
