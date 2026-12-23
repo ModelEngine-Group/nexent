@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Publish immutable resources and explicitly adopt them on one editable draft."""
 
+from datetime import timezone
+
 from sqlalchemy import func, select
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_PRIVATE
@@ -280,7 +282,7 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
                        dict(id=v.id, number=v.version_no, parent=numbers.get(v.parent_id),
                             references=references.get(v.id, 0) if manager and v.agent_id == agent else None,
                             shared=v.shared, disabled=v.disabled, own=v.agent_id == agent,
-                            managed=manager and v.agent_id == agent, created=v.create_time.isoformat(),
+                            managed=manager and v.agent_id == agent, created=v.create_time.replace(tzinfo=timezone.utc).isoformat(),
                             manual=v.agent_id is None and v.candidate_id is None, evolved=v.candidate_id is not None) for v in visible
                    ])
     if not request:

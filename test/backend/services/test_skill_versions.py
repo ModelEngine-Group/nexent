@@ -2,8 +2,9 @@
 """Catalog snapshot content and save failure boundaries."""
 
 import json
-from pathlib import Path
 from contextlib import nullcontext
+from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -74,3 +75,15 @@ def test_skill_history_requires_session_at_gateway():
     assert [(r["method"], r["target"], r["credential_kinds"]) for r in entries] == [
         ("GET", "management", ["session"])
     ]
+
+
+def test_history_marks_database_time_as_utc(mocker):
+    mocker.patch.object(sv, "get_skill_by_id", return_value=dict(tenant_id="t"))
+    mocker.patch.object(sv, "_can_edit_skill", return_value=True)
+    session = mocker.Mock()
+    mocker.patch.object(sv, "get_db_session", return_value=nullcontext(session))
+    session.scalars.return_value.all.return_value = [
+        SimpleNamespace(id=8, version_no=3, parent_id=None, catalog=True, agent_id=None,
+                        candidate_id=None, manifest={"files": {}}, create_time=datetime(2026, 12, 22, 20, 1))
+    ]
+    assert sv.history("t", "editor", 17)[0]["created"] == "2026-12-22T20:01:00+00:00"

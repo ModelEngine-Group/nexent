@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import dayjs from "dayjs";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -175,7 +176,7 @@ function Picker({
                       : "external"
                 ),
                 v.disabled && t("disabled"),
-                v.created.slice(0, 10),
+                dayjs(v.created).format("YYYY-MM-DD"),
               ]
                 .filter(Boolean)
                 .join(" · "),

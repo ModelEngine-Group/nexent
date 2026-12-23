@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Catalog writes and agent publications share one immutable skill history."""
 
+from datetime import timezone
 from pathlib import Path
 
 from sqlalchemy import select
@@ -102,7 +103,7 @@ def history(tenant, user, rid, version_id=None):
         versions = session.scalars(releases(tenant, rid).filter_by(shared=True, disabled=False)).all()
         numbers = {v.id: v.version_no for v in versions}
         return [dict(id=v.id, number=v.version_no, parent=numbers.get(v.parent_id),
-                     catalog=v.catalog, created=v.create_time.isoformat(),
+                     catalog=v.catalog, created=v.create_time.replace(tzinfo=timezone.utc).isoformat(),
                      origin="evolved" if v.candidate_id else "manual" if v.agent_id is None else "initial",
                      files=v.manifest["files"]) for v in versions]
 
