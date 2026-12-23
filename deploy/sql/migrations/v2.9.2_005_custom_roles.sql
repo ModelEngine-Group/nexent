@@ -17,13 +17,11 @@ CREATE TABLE IF NOT EXISTS nexent.role_tenant_t (
     create_time TIMESTAMP(6) WITHOUT TIME ZONE DEFAULT NOW(),
     updated_by VARCHAR(100),
     update_time TIMESTAMP(6) WITHOUT TIME ZONE DEFAULT NOW(),
-    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N',
-    CONSTRAINT ck_role_tenant_t_builtin_tenant
-        CHECK (is_builtin = (tenant_id = ''))
+    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N'
 );
 COMMENT ON TABLE nexent.role_tenant_t IS 'Built-in and tenant-defined roles.';
 COMMENT ON COLUMN nexent.role_tenant_t.role_id IS 'Role ID, primary key: a built-in code (SU, ADMIN, DEV, USER, OPS, ASSET_OWNER) or R<number> for a custom role';
-COMMENT ON COLUMN nexent.role_tenant_t.tenant_id IS 'Owning tenant ID; empty string for built-in roles, same marker as role_permission_t.tenant_id';
+COMMENT ON COLUMN nexent.role_tenant_t.tenant_id IS 'Owning tenant ID; empty string for built-in roles, same marker as role_permission_t.tenant_id. The is_builtin <-> empty tenant invariant is enforced in the identity service layer.';
 COMMENT ON COLUMN nexent.role_tenant_t.role_name IS 'Role display name, unique among the active roles of one tenant';
 COMMENT ON COLUMN nexent.role_tenant_t.description IS 'What the role is for, shown when the role is assigned';
 COMMENT ON COLUMN nexent.role_tenant_t.is_builtin IS 'Whether the role is built in; built-in roles cannot be edited or deleted';
@@ -35,7 +33,7 @@ COMMENT ON COLUMN nexent.role_tenant_t.delete_flag IS 'When deleted by user fron
 CREATE INDEX IF NOT EXISTS ix_role_tenant_t_tenant_active
     ON nexent.role_tenant_t (tenant_id, delete_flag);
 
-CREATE SEQUENCE IF NOT EXISTS nexent.role_tenant_t_custom_role_id_seq START WITH 10001;
+CREATE SEQUENCE IF NOT EXISTS nexent.role_tenant_t_custom_role_id_seq;
 
 INSERT INTO nexent.role_tenant_t (role_id, tenant_id, role_name, description, is_builtin, delete_flag)
 VALUES
