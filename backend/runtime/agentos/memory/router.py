@@ -18,12 +18,14 @@ from contracts.constants import environment
 from fastapi import APIRouter, Request
 from nexent.core.concurrency import run_blocking
 from nexent.memory.embedding_model import EmbeddingModelInfo
+from nexent.memory.length import AgentMemoryLengthError, validate_agent_memory_length
 from pydantic import ValidationError
 from runtime.model.inference import ModelService
 from starlette.responses import JSONResponse
 
 from contracts.model.selection import model_record_revision
 from agentos.identity import ServicePrincipal
+from plugins.memory.telemetry import memory_facts, memory_payload, memory_span, memory_text
 from plugins.memory.io import (
     memory_write_deadline,
     remaining_time,
@@ -90,10 +92,19 @@ class AgentMemoryStoreService:
     async def store(
         self, payload: AgentMemoryStore, actor: ServicePrincipal, *, deadline: float | None = None,
     ) -> AgentMemoryReceipt:
+        validate_agent_memory_length(payload.content)
         limit = memory_write_deadline()
         deadline = min(deadline, limit) if deadline is not None else limit
-        async with asyncio.timeout(remaining_time(deadline)):
-            return await self._store(payload, actor, deadline)
+        with memory_span("memory.store", **{"memory.agent_id": payload.agent_id}) as span:
+            memory_facts(span, conversation_id=payload.conversation_id)
+            memory_payload(span, input_value={"agent_id": payload.agent_id, "conversation_id": payload.conversation_id,
+                           "content": memory_text(payload.content)})
+            async with asyncio.timeout(remaining_time(deadline)):
+                receipt = await self._store(payload, actor, deadline)
+            memory_facts(span, record_id=receipt.memory_id, outcome=receipt.event, indexed=receipt.indexed)
+            memory_payload(span, output_value={"id": receipt.memory_id, "event": receipt.event,
+                           "indexed": receipt.indexed})
+            return receipt
 
     async def _store(self, payload, actor, deadline):
         async def control(label, fn, *args, store_deadline=None, io_deadline=None):
@@ -118,7 +129,9 @@ class AgentMemoryStoreService:
             else await self.embed_text(payload.content, model, actor, deadline)
         )
         index_name = model.get_index_name()
-        memory_id, event = await control("memory-write-record", partial(write_agent_memory, agent_version_no=payload.agent_version_no), *scope, payload.content, index_name, store_deadline=deadline)
+        memory_id, event = await control("memory-write-record", partial(
+            write_agent_memory, agent_version_no=payload.agent_version_no,
+        ), *scope, payload.content, index_name, store_deadline=deadline)
         indexed = False
         # Leave time to return the committed SQL receipt before the outer deadline.
         index_deadline = deadline - 0.05
@@ -172,6 +185,8 @@ def create_memory_store_router(model_service=None, index_service=None) -> APIRou
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
         try:
             return await service.store(payload, actor)
+        except AgentMemoryLengthError as exc:
+            return JSONResponse({"code": "MEMORY_CONTENT_TOO_LONG", "detail": str(exc)}, status_code=422)
         except MemoryStoreScopeError:
             return JSONResponse({"code": "MEMORY_SCOPE_NOT_FOUND"}, status_code=404)
         except MemoryStoreConflictError:

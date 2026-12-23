@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-774-rows",
+  "revision": "generated-777-rows",
   "routes": [
     {
       "method": "GET",
@@ -4046,6 +4046,39 @@
       "target": "management",
       "source": "backend/management/api/memory/long_term.py",
       "route_id": "route-2b7ec12438aa604a",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/memory/long-term/{scope}/draft",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/memory/long_term.py",
+      "route_id": "route-9c28bfb65d468e06",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/memory/long-term/{scope}/draft",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/memory/long_term.py",
+      "route_id": "route-904e1d6cf34b3dee",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/memory/long-term/{scope}/draft/publish",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/memory/long_term.py",
+      "route_id": "route-8c566e55eef13bd7",
       "credential_kinds": [
         "session"
       ]

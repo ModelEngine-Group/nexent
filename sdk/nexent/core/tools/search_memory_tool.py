@@ -203,8 +203,7 @@ class SearchMemoryTool(Tool):
                 score = getattr(item, "score", None)
                 score_str = f"{score:.2f}" if isinstance(score, (int, float)) else "n/a"
                 parts.append(
-                    f"[{i}] (score: {score_str}, "
-                    f"source: {getattr(item, 'source', 'n/a')}) "
+                    f"[{i}] (score: {score_str}, source: {getattr(item, 'source', 'n/a')}) "
                     f"{getattr(item, 'content', '')}"
                 )
         return "\n".join(parts)
