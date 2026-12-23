@@ -179,6 +179,22 @@ def test_resource_versions(monkeypatch):
         db.flush()
         assert latest_package(db, "t", 9)["id"] == restored.id
         assert latest_skill_id(db, "t", 9) == restored.id
+
+        # A versioned skill with no accessible release must not fall back to stale files.
+        from contracts.errors.exceptions import ForbiddenError
+        hidden = db.query(ResourceVersion).filter_by(tenant_id="t", kind="skill", resource_id=9,
+                                                     shared=True, disabled=False).all()
+        for row in hidden:
+            row.disabled = True
+        db.flush()
+        with pytest.raises(ValueError, match="resource_version_unavailable"):
+            latest_skill_id(db, "t", 9)
+        with pytest.raises(ForbiddenError):
+            latest_package(db, "t", 9)
+        assert latest_skill_id(db, "t", 999) is None
+        for row in hidden:
+            row.disabled = False
+        db.flush()
         request(a, "disable", target.id)
         with pytest.raises(ValueError):
             checked_version(db, "t", "skill", 9, target.id)

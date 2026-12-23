@@ -115,12 +115,11 @@ def package_data(target):
 
 
 def latest_package(session, tenant, rid):
-    version = latest_release(session, tenant, rid)
-    if version:
-        return package_data(version)
-    if session.scalar(releases(tenant, rid).limit(1)):
-        raise SkillException("No available skill version")
-    return None
+    try:
+        version = latest_release(session, tenant, rid)
+        return package_data(version) if version else None
+    except ValueError as exc:
+        raise ForbiddenError("Skill unavailable") from exc
 
 
 def include_latest(skill, tenant, user):

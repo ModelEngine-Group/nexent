@@ -83,9 +83,13 @@ def checked_version(session, tenant, kind, resource_id, version_id, *, lock=Fals
 
 def latest_skill_id(session, tenant, rid):
     """Resolve a new draft binding without reusing private historical content."""
-    return session.scalar(select(ResourceVersion.id).filter_by(
-        tenant_id=tenant, resource_id=rid, kind="skill", delete_flag="N", shared=True, disabled=False,
-    ).order_by(ResourceVersion.version_no.desc()).limit(1))
+    versions = select(ResourceVersion.id).filter_by(tenant_id=tenant, resource_id=rid, kind="skill")
+    available = versions.filter_by(delete_flag="N", shared=True, disabled=False)
+    key = session.scalar(available.order_by(ResourceVersion.version_no.desc()).limit(1))
+    # Only unversioned skills can fall back to files on disk.
+    if key is None and session.scalar(versions.limit(1)) is not None:
+        raise ValueError("resource_version_unavailable")
+    return key
 
 
 def pinned_files(tenant, row):
