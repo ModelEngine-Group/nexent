@@ -16,7 +16,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from runtime.agentos.evaluation import _collect_final_answer, collect_observer_output
+from runtime.agentos.evaluation.router import _collect_final_answer, collect_observer_output
 
 
 def _evt(etype: str, content, **extra) -> dict:
@@ -92,7 +92,7 @@ async def test_collect_observer_output_skips_unparseable_chunks():
 
 
 def test_evolution_filters_subagents_before_rebuilding_the_answer():
-    from runtime.agentos.evaluation import collect_root_answer
+    from runtime.agentos.evaluation.router import collect_root_answer
 
     events = [
         _complete(accepted="right", invocation_id="child"),

@@ -58,6 +58,7 @@ def project_email_configuration(tools, selected):
                 "required": name in required, "sensitive": _sensitive(name) or name in secret_fields,
                 "configured": name in secret_fields, "value": public.get(name),
                 "depends_on": flag,
+                **({"constraints": spec["constraints"]} if spec.get("constraints") else {}),
                 "description_en": spec.get("description"), "description_zh": spec.get("description_zh"),
             })
     return schemas, values, configured

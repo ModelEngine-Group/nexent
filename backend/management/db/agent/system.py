@@ -5,9 +5,9 @@
 from sqlalchemy import delete, func, insert, select, text, update
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from management.db.agent.models import AgentInfo, AgentRelation, AgentVersion
-from management.db.skill.models import SkillInstance
-from management.db.tool.models import ToolInstance
+from infrastructure.rdb.agent_record import AgentInfo, AgentRelation, AgentVersion
+from infrastructure.rdb.skill_execution_records import SkillInstance
+from infrastructure.rdb.mcp_execution_records import ToolInstance
 
 
 def lock_system_agent_release(session, system_key: str) -> None:

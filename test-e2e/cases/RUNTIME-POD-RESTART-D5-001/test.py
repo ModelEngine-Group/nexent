@@ -99,7 +99,7 @@ def recover_stopped_release(cluster, script):
     for setting in container.get("env", ()):
         if setting["name"] == "NEXENT_SQL_STARTUP_MODE":
             setting["value"] = "off"
-    container["command"] = ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "management.maintenance",
+    container["command"] = ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "deploy.sql.tools.recover_runtime_offline",
                             "--namespace", NAMESPACE, "--release", NAMESPACE]
     template.update(serviceAccountName=name, restartPolicy="Never", automountServiceAccountToken=True)
     job = cluster.create_namespaced_fixture({

@@ -1,13 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Stream one provider connectivity probe within Runtime and own its cancellation."""
 
-import asyncio
 
 async def probe_model_profile(profile, key, *, http_headers=None):
     """Probe through the production streamed sender without mutating configuration."""
     from uuid import uuid4
 
     from nexent.core.model_service.contracts import ModelMessage, ModelRequest
+    from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnostic
     from nexent.core.model_service.registry import AuthenticationRegistry
     from nexent.core.model_service.service import ModelService, ModelServiceError
     from nexent.core.models.retry import DEFAULT_MODEL_RETRY
@@ -33,19 +33,3 @@ async def probe_model_profile(profile, key, *, http_headers=None):
         ok = False
         error = _probe_diagnostic(failure.error)
     return {"ok": ok, "error": error}
-
-from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnostic
-
-async def probe_until_disconnect(profile, key, headers, is_disconnected):
-    task = asyncio.create_task(probe_model_profile(profile, key, http_headers=headers),
-                               name="runtime-model-outlet-connectivity")
-    try:
-        while not task.done():
-            await asyncio.wait({task}, timeout=0.05)
-            if not task.done() and await is_disconnected():
-                raise asyncio.CancelledError()
-        return await task
-    finally:
-        if not task.done():
-            task.cancel()
-        await asyncio.gather(task, return_exceptions=True)

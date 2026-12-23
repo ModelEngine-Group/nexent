@@ -1,8 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from io import BytesIO
-import sys
-import types
 
 import pytest
 
@@ -11,31 +9,8 @@ pytest.importorskip("ebooklib")
 pytest.importorskip("openpyxl")
 pytest.importorskip("pypdf")
 
-fake_unstructured = types.ModuleType("unstructured_inference")
-fake_models = types.ModuleType("unstructured_inference.models")
-fake_tables = types.ModuleType("unstructured_inference.models.tables")
-fake_tables.tables_agent = types.SimpleNamespace(model=None)
-fake_logger = types.ModuleType("unstructured_inference.logger")
-fake_logger.logger = types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None, error=lambda *a, **k: None)
-fake_models.tables = fake_tables
-fake_unstructured.models = fake_models
-fake_partition = types.ModuleType("unstructured.partition")
-fake_partition_auto = types.ModuleType("unstructured.partition.auto")
-fake_partition_auto.partition = lambda *args, **kwargs: []
-fake_partition.auto = fake_partition_auto
-sys.modules.setdefault("unstructured_inference", fake_unstructured)
-sys.modules.setdefault("unstructured_inference.models", fake_models)
-sys.modules.setdefault("unstructured_inference.models.tables", fake_tables)
-sys.modules.setdefault("unstructured_inference.logger", fake_logger)
-sys.modules.setdefault("unstructured", types.ModuleType("unstructured"))
-sys.modules.setdefault("unstructured.partition", fake_partition)
-sys.modules.setdefault("unstructured.partition.auto", fake_partition_auto)
-
-from sdk.nexent.data_process.file_splitter import FileSplitter
-
-
-def test_file_process_docx_single_part_returns_original(monkeypatch):
-    splitter = FileSplitter()
+def test_file_process_docx_single_part_returns_original(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
     monkeypatch.setattr(splitter, "_convert_bytes_with_libreoffice", lambda *args, **kwargs: b"pdf-bytes")
     monkeypatch.setattr(splitter, "split_pdf_by_size", lambda *args, **kwargs: [BytesIO(b"one-part")])
 
@@ -46,8 +21,19 @@ def test_file_process_docx_single_part_returns_original(monkeypatch):
     assert parts[0].getvalue() == original
 
 
-def test_file_process_docx_target_parts_uses_converted_pdf(monkeypatch):
-    splitter = FileSplitter()
+def test_file_process_docx_multi_parts_returns_pdf_parts(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
+    expected_parts = [BytesIO(b"p1"), BytesIO(b"p2")]
+    monkeypatch.setattr(splitter, "_convert_bytes_with_libreoffice", lambda *args, **kwargs: b"pdf-bytes")
+    monkeypatch.setattr(splitter, "split_pdf_by_size", lambda *args, **kwargs: expected_parts)
+
+    parts = splitter.file_process(b"word-bytes", "sample.docx", max_size=128)
+
+    assert parts == expected_parts
+
+
+def test_file_process_docx_target_parts_uses_converted_pdf(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
     captured = {}
     expected_parts = [BytesIO(b"p1"), BytesIO(b"p2"), BytesIO(b"p3")]
     monkeypatch.setattr(
@@ -73,8 +59,8 @@ def test_file_process_docx_target_parts_uses_converted_pdf(monkeypatch):
     }
 
 
-def test_split_pdf_by_parts_caps_output_at_target(monkeypatch):
-    splitter = FileSplitter()
+def test_split_pdf_by_parts_caps_output_at_target(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class FakeReader:
         def __init__(self, *_args, **_kwargs):
@@ -99,8 +85,8 @@ def test_split_pdf_by_parts_caps_output_at_target(monkeypatch):
     assert [len(part.getvalue()) for part in parts] == [3, 2, 2, 2, 2]
 
 
-def test_file_process_csv_routes_to_split_csv(monkeypatch):
-    splitter = FileSplitter()
+def test_file_process_csv_routes_to_split_csv(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
     captured = {}
 
     def _fake_split_csv(csv_bytes, max_size, encoding="utf-8"):
@@ -119,51 +105,51 @@ def test_file_process_csv_routes_to_split_csv(monkeypatch):
     assert captured["encoding"] == "gbk"
 
 
-def test_file_process_unsupported_extension_raises():
-    splitter = FileSplitter()
+def test_file_process_unsupported_extension_raises(file_splitter_module):
+    splitter = file_splitter_module.FileSplitter()
     with pytest.raises(ValueError, match="Unsupported file extension"):
         splitter.file_process(b"abc", "demo.unsupported", max_size=10)
 
 
-def test_split_txt_by_size_basic():
-    splitter = FileSplitter()
+def test_split_txt_by_size_basic(file_splitter_module):
+    splitter = file_splitter_module.FileSplitter()
     data = b"line1\nline2\nline3\n"
     parts = splitter.split_txt_by_size(data, max_size=8)
     assert len(parts) >= 2
     assert b"line1\n" in parts[0].getvalue()
 
 
-def test_split_json_stream_and_batch_bytes():
-    splitter = FileSplitter()
+def test_split_json_stream_and_batch_bytes(file_splitter_module):
+    splitter = file_splitter_module.FileSplitter()
     json_bytes = b'[{"a":1},{"a":2},{"a":3}]'
     parts = splitter.split_json_stream(json_bytes, max_size=10)
     assert len(parts) >= 2
     assert splitter._json_bytes_from_batch([{"x": 1}]).startswith(b"[")
 
 
-def test_split_xml_by_size():
-    splitter = FileSplitter()
+def test_split_xml_by_size(file_splitter_module):
+    splitter = file_splitter_module.FileSplitter()
     xml_bytes = b"<root><a>1</a><b>2</b><c>3</c></root>"
     parts = splitter.split_xml_by_size(xml_bytes, max_size=20)
     assert len(parts) >= 2
 
 
-def test_split_csv_by_size_empty_and_small():
-    splitter = FileSplitter()
+def test_split_csv_by_size_empty_and_small(file_splitter_module):
+    splitter = file_splitter_module.FileSplitter()
     assert splitter.split_csv_by_size(b"", max_size=10) == []
     out = splitter.split_csv_by_size(b"h1,h2\n1,2\n", max_size=1024)
     assert len(out) == 1
 
 
-def test_split_excel_small_returns_original():
-    splitter = FileSplitter()
+def test_split_excel_small_returns_original(file_splitter_module):
+    splitter = file_splitter_module.FileSplitter()
     out = splitter.split_excel(b"abc", max_size=9999)
     assert len(out) == 1
     assert out[0].getvalue() == b"abc"
 
 
-def test_split_pdf_by_size(monkeypatch):
-    splitter = FileSplitter()
+def test_split_pdf_by_size(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class FakeReader:
         def __init__(self, *_a, **_k):
@@ -185,8 +171,8 @@ def test_split_pdf_by_size(monkeypatch):
     assert len(out) >= 2
 
 
-def test_split_epub_by_size(monkeypatch):
-    splitter = FileSplitter()
+def test_split_epub_by_size(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class Doc:
         def __init__(self, n):
@@ -216,8 +202,8 @@ def test_split_epub_by_size(monkeypatch):
     assert len(out) >= 2
 
 
-def test_copy_images_safe_branches(monkeypatch):
-    splitter = FileSplitter()
+def test_copy_images_safe_branches(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
     added = []
 
     class WS:
@@ -238,8 +224,8 @@ def test_copy_images_safe_branches(monkeypatch):
     assert len(added) == 1
 
 
-def test_split_excel_empty_sheet_returns_empty(monkeypatch):
-    splitter = FileSplitter()
+def test_split_excel_empty_sheet_returns_empty(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class WS:
         def iter_rows(self, values_only=True):
@@ -255,8 +241,8 @@ def test_split_excel_empty_sheet_returns_empty(monkeypatch):
     assert splitter.split_excel(b"x" * 100, max_size=10) == []
 
 
-def test_split_markdown_recursive(monkeypatch):
-    splitter = FileSplitter()
+def test_split_markdown_recursive(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class Doc:
         def __init__(self, text, meta):
@@ -277,8 +263,8 @@ def test_split_markdown_recursive(monkeypatch):
     assert len(out) >= 2
 
 
-def test_convert_bytes_with_libreoffice(monkeypatch, tmp_path):
-    splitter = FileSplitter()
+def test_convert_bytes_with_libreoffice(file_splitter_module, monkeypatch, tmp_path):
+    splitter = file_splitter_module.FileSplitter()
     work = tmp_path / "w"
     work.mkdir()
     out_file = work / "input.pdf"
@@ -291,14 +277,14 @@ def test_convert_bytes_with_libreoffice(monkeypatch, tmp_path):
         def __exit__(self, *a):
             return False
 
-    monkeypatch.setattr("sdk.nexent.data_process.file_splitter.tempfile.TemporaryDirectory", lambda: TDir())
-    monkeypatch.setattr("sdk.nexent.data_process.file_splitter.subprocess.run", lambda *a, **k: None)
+    monkeypatch.setattr(file_splitter_module.tempfile, "TemporaryDirectory", lambda: TDir())
+    monkeypatch.setattr(file_splitter_module.subprocess, "run", lambda *a, **k: None)
     data = splitter._convert_bytes_with_libreoffice(b"doc", ".docx", ".pdf")
     assert data == b"pdf"
 
 
-def test_split_excel_grouping_and_rows(monkeypatch):
-    splitter = FileSplitter()
+def test_split_excel_grouping_and_rows(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class WS:
         def __init__(self, rows):
@@ -341,8 +327,8 @@ def test_split_excel_grouping_and_rows(monkeypatch):
     assert len(out) >= 2
 
 
-def test_copy_images_safe_handles_data_fail(monkeypatch):
-    splitter = FileSplitter()
+def test_copy_images_safe_handles_data_fail(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
 
     class WS:
         def __init__(self):
@@ -364,8 +350,8 @@ def test_copy_images_safe_handles_data_fail(monkeypatch):
     assert dst.added == 0
 
 
-def test_convert_bytes_with_libreoffice_no_output_raises(monkeypatch, tmp_path):
-    splitter = FileSplitter()
+def test_convert_bytes_with_libreoffice_no_output_raises(file_splitter_module, monkeypatch, tmp_path):
+    splitter = file_splitter_module.FileSplitter()
     work = tmp_path / "w2"
     work.mkdir()
 
@@ -376,8 +362,8 @@ def test_convert_bytes_with_libreoffice_no_output_raises(monkeypatch, tmp_path):
         def __exit__(self, *a):
             return False
 
-    monkeypatch.setattr("sdk.nexent.data_process.file_splitter.tempfile.TemporaryDirectory", lambda: TDir())
-    monkeypatch.setattr("sdk.nexent.data_process.file_splitter.subprocess.run", lambda *a, **k: None)
+    monkeypatch.setattr(file_splitter_module.tempfile, "TemporaryDirectory", lambda: TDir())
+    monkeypatch.setattr(file_splitter_module.subprocess, "run", lambda *a, **k: None)
     with pytest.raises(RuntimeError, match="produced no output"):
         splitter._convert_bytes_with_libreoffice(b"doc", ".docx", ".pdf")
 
@@ -394,8 +380,8 @@ def test_convert_bytes_with_libreoffice_no_output_raises(monkeypatch, tmp_path):
         ("data.xml", "split_xml_by_size"),
     ],
 )
-def test_file_process_routes_supported_extensions(monkeypatch, filename, method_name):
-    splitter = FileSplitter()
+def test_file_process_routes_supported_extensions(file_splitter_module, monkeypatch, filename, method_name):
+    splitter = file_splitter_module.FileSplitter()
     expected = [BytesIO(b"part")]
     captured = {}
 
@@ -412,15 +398,15 @@ def test_file_process_routes_supported_extensions(monkeypatch, filename, method_
     assert captured["file_data"] == b"source"
 
 
-def test_resolve_max_size_uses_target_parts_and_default():
-    splitter = FileSplitter()
+def test_resolve_max_size_uses_target_parts_and_default(file_splitter_module):
+    splitter = file_splitter_module.FileSplitter()
 
     assert splitter._resolve_max_size(b"123456789", target_parts=4) == 3
     assert splitter._resolve_max_size(b"x", max_size=0) == 5 * 1024 * 1024
 
 
-def test_copy_images_safe_handles_missing_images_and_anchor_copy_failure(monkeypatch):
-    splitter = FileSplitter()
+def test_copy_images_safe_handles_missing_images_and_anchor_copy_failure(file_splitter_module, monkeypatch):
+    splitter = file_splitter_module.FileSplitter()
     added = []
 
     class Source:
@@ -437,7 +423,7 @@ def test_copy_images_safe_handles_missing_images_and_anchor_copy_failure(monkeyp
             added.append((image, anchor))
 
     monkeypatch.setattr("openpyxl.drawing.image.Image", lambda _bio: object())
-    monkeypatch.setattr("sdk.nexent.data_process.file_splitter.copy", lambda _anchor: (_ for _ in ()).throw(ValueError()))
+    monkeypatch.setattr(file_splitter_module, "copy", lambda _anchor: (_ for _ in ()).throw(ValueError()))
 
     splitter.copy_images_safe(Source(), Destination())
     splitter.copy_images_safe(type("WithImage", (), {"_images": [ImageSource()]})(), Destination())
@@ -445,8 +431,8 @@ def test_copy_images_safe_handles_missing_images_and_anchor_copy_failure(monkeyp
     assert added[0][1] is ImageSource.anchor
 
 
-def test_convert_bytes_with_libreoffice_wraps_command_failure(monkeypatch, tmp_path):
-    splitter = FileSplitter()
+def test_convert_bytes_with_libreoffice_wraps_command_failure(file_splitter_module, monkeypatch, tmp_path):
+    splitter = file_splitter_module.FileSplitter()
     work = tmp_path / "w3"
     work.mkdir()
 
@@ -457,9 +443,9 @@ def test_convert_bytes_with_libreoffice_wraps_command_failure(monkeypatch, tmp_p
         def __exit__(self, *args):
             return False
 
-    monkeypatch.setattr("sdk.nexent.data_process.file_splitter.tempfile.TemporaryDirectory", lambda: TDir())
+    monkeypatch.setattr(file_splitter_module.tempfile, "TemporaryDirectory", lambda: TDir())
     monkeypatch.setattr(
-        "sdk.nexent.data_process.file_splitter.subprocess.run",
+        file_splitter_module.subprocess, "run",
         lambda *args, **kwargs: (_ for _ in ()).throw(OSError("missing soffice")),
     )
 

@@ -13,7 +13,7 @@ import {
 } from "@/features/workbench/components/ResourcePagination";
 
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { id: "viewer" } }),
+  useAuthorizationContext: () => ({ user: { id: "viewer", tenantId: "tenant" } }),
 }));
 
 it("preserves the shared card's default button semantics and independent actions", async () => {

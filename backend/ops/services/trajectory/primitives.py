@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from contracts.errors.trajectory import QueryError
-from infrastructure.trace.trajectory_nodes import finite_number as finite_number
+from nexent.monitor.trajectory.trajectory_nodes import finite_number as finite_number
 
 from .cache import ByteCache
 

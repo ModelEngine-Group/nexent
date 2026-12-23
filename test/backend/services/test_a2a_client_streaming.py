@@ -16,7 +16,7 @@ import pytest
     ],
 )
 async def test_discovery_and_refresh_respect_agent_card_streaming(mocker, capabilities, legacy, expected):
-    from management.services.agent.a2a.catalog import A2AClientService
+    from management.services.a2a.catalog import A2AClientService
 
     endpoint = "https://example.com/v1"
     agent = {"source_url": "https://example.com/agent-card.json", "protocol_type": "JSONRPC"}
@@ -27,8 +27,8 @@ async def test_discovery_and_refresh_respect_agent_card_streaming(mocker, capabi
             {"protocolBinding": "JSONRPC", "url": endpoint, "capabilities": legacy},
         ],
     }
-    client = mocker.patch("management.services.agent.a2a.catalog.A2AHttpClient")
-    db = mocker.patch("management.services.agent.a2a.catalog.a2a_agent_db")
+    client = mocker.patch("management.services.a2a.catalog.A2AHttpClient")
+    db = mocker.patch("management.services.a2a.catalog.a2a_agent_db")
     client.return_value.__aenter__.return_value.get_json = AsyncMock(return_value=card)
     db.get_external_agent_by_id.return_value = agent
     service = A2AClientService()

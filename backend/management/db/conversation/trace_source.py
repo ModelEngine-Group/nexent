@@ -8,7 +8,7 @@ from sqlalchemy.orm import aliased
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.client import get_db_session

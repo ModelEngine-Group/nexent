@@ -8,13 +8,13 @@ from contracts.constants import environment
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.reply_trace import ReplySource
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from infrastructure.rdb.client import get_db_session
-from infrastructure.trace.trajectory_io import TrajectoryConflict, TrajectoryCorrupt, prefix_hash
-from infrastructure.trace.trajectory_nodes import parse_nodes
-from infrastructure.trace.trajectory_reader import JSONReader, Text, TrajectoryReadBudgetExceeded, read_text
-from infrastructure.trace.trajectory_runtime import authorize_capture
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore, uuid_string
+from nexent.monitor.trajectory.io import TrajectoryConflict, TrajectoryCorrupt, prefix_hash
+from nexent.monitor.trajectory.trajectory_nodes import parse_nodes
+from nexent.monitor.trajectory.reader import JSONReader, Text, TrajectoryReadBudgetExceeded, read_text
+from infrastructure.rdb.trajectory.capture import authorize_capture
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore, uuid_string
 from management.db.conversation.trace_source import actor_roles, admitted_epoch, resolve_execution, resolve_source
 from nexent.monitor.local_content import local_content_value
 

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import yaml
 
-from contracts.model_names import get_model_name_from_config
+from contracts.model.names import get_model_name_from_config
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.evolution.decisions import field_key, scores, validate_value
 
@@ -649,7 +649,7 @@ async def edit_script(root, field, changes, snapshot, ref, description, behavior
 
 
 async def generate_field(field, changes, snapshot, action, behavior, user, tenant):
-    from management.clients.model import invoke_chat_prompt
+    from management.services.model.runtime_api import invoke_chat_prompt
 
     value = next((d["after"] for d in changes if field_key(d) == field_key(field)), field["value"])
     description = field["component"] in {"skill_description", "tool_description", "tool_parameter_description"}
@@ -915,8 +915,8 @@ async def trace_proposal(snapshot, user, tenant, *, record=lambda **data: None):
     """Choose one permitted field directly from verified evidence, without evaluator scores."""
     from openjiuwen.rsi.harness_rsi.member_optimizer.schema import MemberOptimizationAction
 
-    from management.clients.model import invoke_chat_prompt
-    from management.services.model.text import remove_think_blocks
+    from management.services.model.runtime_api import invoke_chat_prompt
+    from nexent.core.models.response_text import remove_think_blocks
 
     record(planner="nexent_trace")
     options = snapshot["targets"]

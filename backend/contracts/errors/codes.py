@@ -28,20 +28,6 @@ Format: XXYYZZ (6 digits, string)
 from enum import Enum
 
 
-class RuntimeMetadataValidationCode(str, Enum):
-    """Internal runtime metadata validation reason codes."""
-
-    INVALID_METADATA_TYPE = "INVALID_METADATA_TYPE"
-    METADATA_TOO_DEEP = "METADATA_TOO_DEEP"
-    METADATA_TOO_MANY_ITEMS = "METADATA_TOO_MANY_ITEMS"
-    METADATA_TOO_LARGE = "METADATA_TOO_LARGE"
-    # Phase 1: MCP header passthrough
-    MCP_HEADER_TYPE_INVALID = "MCP_HEADER_TYPE_INVALID"
-    MCP_HEADER_KEY_FORBIDDEN = "MCP_HEADER_KEY_FORBIDDEN"
-    MCP_HEADER_VALUE_TOO_LARGE = "MCP_HEADER_VALUE_TOO_LARGE"
-    MCP_HEADER_ROUTE_NOT_FOUND = "MCP_HEADER_ROUTE_NOT_FOUND"
-
-
 class ErrorCode(Enum):
     """Business error codes (stored as strings to preserve leading zeros)."""
 
@@ -86,6 +72,7 @@ class ErrorCode(Enum):
     CHAT_MCP_HEADER_KEY_FORBIDDEN = "010109"  # Reserved _mcp_headers field contains disallowed header keys
     CHAT_MCP_HEADER_VALUE_TOO_LARGE = "010110"  # Reserved _mcp_headers field contains oversized values
     CHAT_MCP_HEADER_ROUTE_NOT_FOUND = "010111"  # _mcp_headers_by_server URL does not match any configured MCP server
+    CHAT_FIRST_TURN_PENDING = "010112"  # The first turn is still preparing conversation settings
 
     # ==================== 02 QuickConfig / 快速配置 ====================
     # 01 - Configuration
@@ -341,6 +328,7 @@ ERROR_CODE_HTTP_STATUS = {
     ErrorCode.CHAT_MCP_HEADER_KEY_FORBIDDEN: 400,
     ErrorCode.CHAT_MCP_HEADER_VALUE_TOO_LARGE: 400,
     ErrorCode.CHAT_MCP_HEADER_ROUTE_NOT_FOUND: 400,
+    ErrorCode.CHAT_FIRST_TURN_PENDING: 409,
     # AgentSpace - Snapshot conflicts with resource registrations
     ErrorCode.AGENTSPACE_AGENT_SNAPSHOT_CONFLICT: 409,
     ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED: 403,

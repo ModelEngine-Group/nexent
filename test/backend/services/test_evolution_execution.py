@@ -24,7 +24,7 @@ def test_prefix_is_shared_only_by_cases_in_one_session():
 
 @pytest.mark.parametrize("score", [None, "bad", True, -1, float("nan"), float("inf"), 101])
 def test_invalid_evaluation_is_not_zero(score):
-    from infrastructure.evaluation_scoring import evaluation_measurement
+    from nexent.core.agents.evaluation.scoring import evaluation_measurement
 
     metric = evaluation_measurement({"evaluator_id": 1, "score_range_max": 100}, {"score": score})
     assert metric["status"] == "INVALID"
@@ -33,7 +33,7 @@ def test_invalid_evaluation_is_not_zero(score):
 
 @pytest.mark.parametrize(("score", "expected"), [(0, 0.0), (36, 0.36), (100, 1.0)])
 def test_score_uses_frozen_range_and_accepts_zero(score, expected):
-    from infrastructure.evaluation_scoring import evaluation_measurement
+    from nexent.core.agents.evaluation.scoring import evaluation_measurement
 
     metric = evaluation_measurement({"evaluator_id": 1, "score_range_max": 100}, {"score": score})
     assert metric["status"] == "VALID"
@@ -68,7 +68,7 @@ def test_bound_description_and_schema_only_change_the_selected_instance():
 
 
 def test_ordinary_evaluation_has_no_evolution_receipt():
-    from contracts.agentos import EvaluationAgentResult
+    from agentos.protocol import EvaluationAgentResult
 
     result = EvaluationAgentResult(answer="root", events=[])
     assert result.model_dump() == {"answer": "root", "events": []}
@@ -105,7 +105,7 @@ def test_cumulative_effects_are_verified_on_original_working_cases():
 
 
 def _prepared():
-    from contracts.agentos import PreparedEvaluationRun
+    from agentos.protocol import PreparedEvaluationRun
 
     return PreparedEvaluationRun.model_validate({
         "mode": "nexent",
@@ -125,8 +125,8 @@ def _prepared():
 async def test_shared_aidp_replay_keeps_the_signed_binding_and_runtime_check(mocker):
     from unittest.mock import AsyncMock
 
-    from contracts.agentos import ToolBinding
-    from infrastructure.local_tool_execution import local_tool_binding_id
+    from agentos.protocol import ToolBinding
+    from tools.local.execution import local_tool_binding_id
     from management.services.evolution import execution
     from nexent.core.agents.contracts.config import ToolConfig
 
@@ -156,7 +156,7 @@ async def test_shared_aidp_replay_keeps_the_signed_binding_and_runtime_check(moc
 
 @pytest.mark.parametrize("name", ["ind_aidp_search", "sdk_local:aidp_search", "send_email"])
 def test_shared_aidp_replay_still_rejects_unapproved_child_tools(name):
-    from contracts.agentos import ToolBinding
+    from agentos.protocol import ToolBinding
     from management.services.evolution.execution import _check_resources
 
     resource = _prepared().resource
@@ -172,7 +172,7 @@ def test_shared_aidp_replay_still_rejects_unapproved_child_tools(name):
 async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatch):
     from unittest.mock import AsyncMock, MagicMock
 
-    from contracts.agentos import EvaluationAgentResult
+    from agentos.protocol import EvaluationAgentResult
     from management.services.evolution import execution
     from runtime.agentos.evolution import EvaluationProbe, runtime_profile
 
@@ -183,7 +183,7 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
         {"evaluation_set_case_id": cid, "agent_evaluation_case_id": 100 + cid} for cid in [2, 3]
     ]}
     monkeypatch.setattr(execution, "runs", report)
-    monkeypatch.setattr("infrastructure.agent_snapshot_input.validate_attachment_references", MagicMock())
+    monkeypatch.setattr("web.server.agent_attachment_input.validate_attachment_references", MagicMock())
     monkeypatch.setattr(execution, "_files_for", AsyncMock(return_value={
         "s3://tenant/first.txt": "first", "s3://tenant/second.txt": "second",
     }))
@@ -243,10 +243,10 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
 
 
 def test_new_skill_is_staged_only_in_the_disposable_execution(monkeypatch, tmp_path):
-    from contracts.agentos import EvolutionScope
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.protocol import EvolutionScope
+    from agentos.identity import ServicePrincipal
     from runtime.agentos.evolution import EvaluationProbe, digest
-    from runtime.agentos.prepared_skills import materialize_skill_tools
+    from runtime.agentos.prepared.skills import materialize_skill_tools
     from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
 
     candidate = {"name": "refund-guide", "description": "Refunds", "content": "Deduplicate IDs."}
@@ -254,7 +254,7 @@ def test_new_skill_is_staged_only_in_the_disposable_execution(monkeypatch, tmp_p
     scope = EvolutionScope(task_id=2, attempt_id=4, phase="FULL_EVAL", case_id=6, expected_core="jiuwen",
                            expected_runtime_build="1", asset_digest="snapshot", new_skill=candidate)
     probe = EvaluationProbe(scope, prepared.resource)
-    monkeypatch.setattr("runtime.agentos.prepared_skills.skill_stage_path", lambda *a, **kw: tmp_path)
+    monkeypatch.setattr("runtime.agentos.prepared.skills.skill_stage_path", lambda *a, **kw: tmp_path)
     configs, mounted = materialize_skill_tools(
         prepared.resource, ServicePrincipal("u", "t"), "workspace", evaluation_probe=probe,
     )
@@ -393,7 +393,7 @@ def test_effect_summary_restricts_values_to_edited_numeric_fields():
 
 
 def test_runtime_mismatch_is_specific_to_the_agentos_contract():
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
     from management.services.evolution.execution import is_runtime_mismatch
 
     payload = b'{"message":{"code":"AGENTOS_RUNTIME_MISMATCH"}}'
@@ -428,7 +428,8 @@ def _lookup(cid, term="item", page=1, content="same", kind="tool_result"):
 
 
 def test_process_template_handles_parallel_calls_denials_and_execution_exceptions():
-    from infrastructure.evaluation_scoring import evaluate_code, validate_code_evaluator
+    from nexent.core.agents.evaluation.scoring import evaluate_code
+    from management.services.evaluation.rules import validate_code_evaluator
 
     code = _process_template()
     validate_code_evaluator(code)
@@ -624,7 +625,7 @@ def test_tool_discovery_errors_are_distinct_from_unsafe_replay(monkeypatch):
     from unittest.mock import AsyncMock
 
     from nexent.core.agents.resources import mcp
-    from runtime.agentos import prepared_mcp
+    from runtime.agentos.prepared import mcp as prepared_mcp
     from runtime.agentos.evolution import ToolDiscoveryError, verify_replay
 
     payload = SimpleNamespace(resource=SimpleNamespace(tools=[], subagents=[]))
@@ -643,7 +644,8 @@ async def test_runtime_profile_reports_discovery_failure_without_transport_detai
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from runtime.agentos import evaluation, evolution
+    from runtime.agentos import evolution
+    from runtime.agentos.evaluation import router as evaluation
 
     route = next(r for r in evaluation.create_evaluation_router().routes
                  if r.path == evaluation.AgentOperation.EVALUATION_PROFILE.value)

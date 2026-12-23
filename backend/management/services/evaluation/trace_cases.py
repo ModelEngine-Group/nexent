@@ -10,8 +10,8 @@ from contracts.constants.constants import MAX_CASES_PER_SET, MAX_EVALUATION_SETS
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.reply_trace import TraceExecutionSource, TraceImport, TracePreview
-from contracts.roles import has_any_role
-from infrastructure.agent_attachments import _build_internal_s3_url, validate_attachment_references
+from contracts.access.roles import has_any_role
+from web.server.agent_attachments import _build_internal_s3_url, validate_attachment_references
 from infrastructure.rdb.client import bound_ambient_session, get_db_session
 from management.db.conversation.trace_source import actor_roles, resolve_execution, resolve_source
 from management.db.evaluation.trace_cases import insert_reviewed, previous_turns, target_cases

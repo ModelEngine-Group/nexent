@@ -7,11 +7,11 @@ from typing import Literal
 
 from pydantic import Field
 
-from contracts.agent import NL2ModelControlsRequest
+from contracts.agent.requests import NL2ModelControlsRequest
 from contracts.reply_trace import StrictBody
-from management.clients.model import invoke_chat_prompt
+from management.services.model.runtime_api import invoke_chat_prompt
 from management.services.model.creator_snapshot import prepare_creator_model
-from management.services.model.text import remove_think_blocks
+from nexent.core.models.response_text import remove_think_blocks
 from nexent.core.concurrency import run_blocking
 from nexent.monitor.local_content import local_content_value
 

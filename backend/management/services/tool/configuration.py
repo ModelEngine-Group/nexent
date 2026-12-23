@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.tool.repository import update_tool_labels
 import asyncio
 import importlib
 import inspect
@@ -11,19 +12,19 @@ from urllib.parse import urljoin
 
 import jsonref
 import requests
-from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, DATA_PROCESS_SERVICE, LOCAL_MCP_SERVER, MCP_MANAGEMENT_API
+from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, LOCAL_MCP_SERVER, MCP_MANAGEMENT_API, MCP_REQUEST_TIMEOUT_SECONDS, RUNTIME_MCP_TOOL_TIMEOUT_SECONDS
 from contracts.errors.messages import ErrorMessage
 from contracts.errors.exceptions import AgentDraftEditError, MCPConnectionError, NotFoundException, ResourceBindingError, ToolExecutionException, ValidationError
-from contracts.tool import ToolInfo, ToolInstanceInfoRequest, ToolSourceEnum, ToolValidateRequest
+from contracts.agent.tool import ToolInfo, ToolInstanceInfoRequest, ToolSourceEnum, ToolValidateRequest
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from infrastructure.knowledge_tool_parameters import (
     knowledge_tool_name, project_knowledge_params, project_knowledge_tool, storage_knowledge_params,
 )
-from infrastructure.local_tool_catalog import project_catalog_tool
+from tools.local.catalog import project_catalog_tool
 from infrastructure.shared_tool_configuration import (
-    _apply_param_constraints as _apply_param_constraints,
-    _coerce_param_value as _coerce_param_value,
-    _format_constraint_message as _format_constraint_message,
+    _apply_param_constraints,
+    _coerce_param_value,
+    _format_constraint_message,
 )
 from infrastructure.object_storage.client import minio_client
 from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names
@@ -32,19 +33,13 @@ from management.db.tool.outer_api import query_openapi_services_by_tenant, upser
 from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_records_by_tenant, get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import check_tool_list_initialized, create_or_update_tool_by_tool_info, query_all_tools, query_tool_instances_by_id, query_tools_by_ids, query_tools_by_labels, search_last_tool_instance_by_tool_id, update_tool_table_from_scan_tool_list
 from management.db.identity.user_tenant import get_user_email_map
+from management.services.tool.display_text import attach_display_text, attach_editable_flags, capture_protocol_titles
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from backend.http.client import create_httpx_client
+from web.client import create_httpx_client
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.file.service import validate_urls_access
-from management.services.knowledge_base.service import (
-    get_embedding_model_by_index_name,
-    get_vector_db_core,
-)
-from management.services.mcp.addressing import get_tenant_local_mcp_server
-from management.services.model.adapter import get_llm_adapter, get_vlm_adapter
-from management.services.model.resolver import get_rerank_model
-from management.services.tool.catalog import (
+from tools.snapshot.mcp import get_tenant_local_mcp_server
+from tools.local.catalog import (
     get_local_tools_classes,
     get_local_tools_description_zh,
 )
@@ -57,7 +52,6 @@ from mcpadapt.smolagents_adapter import _sanitize_function_name
 from nexent.core.concurrency import run_blocking
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_NAMES
 from nexent.core.ext_components.aidp.retrieval_config import prepare_config
-from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
 
@@ -328,22 +322,24 @@ async def update_tool_list(tenant_id: str, user_id: str):
         tool_list=local_tools + mcp_tools + langchain_tools,
         enabled_mcp_names=enabled_mcp_names,
     )
+    capture_protocol_titles(mcp_tools, tenant_id, user_id)
 
 
-async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, *, canonical_schema: bool = False):
+async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, user_id: Optional[str] = None, *, canonical_schema: bool = False):
     """
     List all tools for a given tenant, optionally filtered by labels (OR match).
 
     Args:
         tenant_id: Tenant ID
         labels: Optional labels to filter tools by (OR match)
+        user_id: Optional user ID used to compute per-tool display text editability
     """
     if labels:
         tools_info = query_tools_by_labels(tenant_id, labels)
     else:
         tools_info = query_all_tools(tenant_id)
 
-    from management.services.configuration.resource_denylist import load_tool_denylist
+    from permission.resources.denylist import load_tool_denylist
     from management.services.skill.shared_tool import shared_catalog_tool_ids
 
     denylist = load_tool_denylist(tenant_id) if tools_info else None
@@ -393,11 +389,14 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, *, 
         if tool["tool_id"] in shared_ids:
             formatted_tool["config_source"] = "tool"
         formatted_tools.append(formatted_tool)
-    from management.services.permission.identity.display import enrich_cas_usernames
+    from management.services.identity.display import enrich_cas_usernames
 
-    return enrich_cas_usernames(
+    formatted_tools = enrich_cas_usernames(
         formatted_tools, {"updated_by_cas_username": "updated_by"}
     )
+    attach_display_text(formatted_tools)
+    attach_editable_flags(formatted_tools, tenant_id, user_id)
+    return formatted_tools
 
 
 def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str, *, canonical_schema: bool = False):
@@ -450,3 +449,15 @@ from management.services.tool.validation import (
     _validate_mcp_tool_remote,
     validate_tool_impl,
 )
+
+
+def replace_tool_labels(tool_id, tenant_id, labels, user_id):
+    from management.services.identity.display import load_cas_identities
+
+    if not update_tool_labels(tool_id, tenant_id, labels, user_id):
+        return None
+    return {
+        "labels": labels,
+        "updated_by_name": get_user_email_map([user_id]).get(user_id, ""),
+        "updated_by_cas_username": load_cas_identities([user_id]).get(user_id, {}).get("cas_username"),
+    }

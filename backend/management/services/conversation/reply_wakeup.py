@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 from contracts.constants import environment
 from contracts.errors.exceptions import AppException
-from infrastructure.trace.trajectory_notifications import PublicationSubscriber
+from infrastructure.redis.trajectory_notifications import PublicationSubscriber
 from management.db.conversation.trace_source import eligible_source
 from nexent.core.concurrency import run_blocking
 

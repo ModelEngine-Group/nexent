@@ -26,7 +26,11 @@ import { type ModelOption, type ModelType } from "@/types/modelConfig";
 import { MODEL_TYPES } from "@/const/modelConfig";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
-import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import {
+  DEFAULT_PAGE_SIZE,
+  PAGE_SIZE_OPTIONS,
+  PAGE_SIZE_SELECT_PROPS,
+} from "@/lib/pagination";
 import { ModelAddDialog } from "../../../models/components/model/ModelAddDialog";
 import { ModelEditDialog } from "../../../models/components/model/ModelEditDialog";
 import ModelCapacityCoverageWidget from "./ModelCapacityCoverageWidget";
@@ -394,7 +398,7 @@ export default function ModelList({
           current: page,
           pageSize: pageSize,
           total: total,
-          showSizeChanger: true,
+          showSizeChanger: PAGE_SIZE_SELECT_PROPS,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
         }}
         onChange={handlePageChange}

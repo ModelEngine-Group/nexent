@@ -13,7 +13,7 @@ import uuid
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from threading import Event
 
 from nexent.core.concurrency.cancellation import RunCancellationScope, RunTerminated
@@ -328,18 +328,25 @@ class _Call:
             "request_id": self.request.request_id, "attempt": self.attempt,
             "category": normalized.category, "will_retry": delay is not None,
         })
-        if normalized.category in {"MODEL_TIMEOUT", "MODEL_CONCURRENCY_TIMEOUT", "MODEL_RUN_DEADLINE"}:
+        diagnostic = error.diagnostics if isinstance(error, ModelTransportError) else None
+        timeout = normalized.category in {"MODEL_TIMEOUT", "MODEL_CONCURRENCY_TIMEOUT", "MODEL_RUN_DEADLINE"}
+        if timeout or diagnostic is not None:
+            facts = {
+                "request_id": self.request.request_id,
+                "outlet_id": self.profile.outlet_id,
+                "attempt": self.attempt,
+                "max_attempts": self.policy.max_attempts,
+                "will_retry": delay is not None,
+                "category": normalized.category,
+                "phase": "after_output" if self.visible else "before_output",
+                "timeout_seconds": self.profile.connection.timeout_seconds,
+                "exception_type": type(error).__name__,
+            }
+            if diagnostic is not None:
+                facts.update({"transport_" + key: value for key, value in asdict(diagnostic).items()})
             logger.warning(
-                "model_request_timeout",
-                extra={
-                    "request_id": self.request.request_id,
-                    "outlet_id": self.profile.outlet_id,
-                    "attempt": self.attempt,
-                    "category": normalized.category,
-                    "phase": "after_output" if self.visible else "before_output",
-                    "timeout_seconds": self.profile.connection.timeout_seconds,
-                    "exception_type": type(error).__name__,
-                },
+                "%s %s", "model_request_timeout" if timeout else "model_http_transport_failure",
+                json.dumps(facts, sort_keys=True), extra=facts,
             )
         if delay is not None:
             logger.info(

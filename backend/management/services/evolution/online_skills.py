@@ -4,21 +4,21 @@
 
 import json
 
-from contracts.agent import NL2ModelControlsRequest, NL2SkillRunRequest
-from contracts.agentos import ChatMessage, ChatOptions
+from contracts.agent.requests import NL2ModelControlsRequest, NL2SkillRunRequest
+from agentos.protocol import ChatMessage, ChatOptions
 from contracts.evolution_skill import SkillDraft
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_skill_rows
 from infrastructure.rdb.resource_versions import pinned_files
-from infrastructure.skill_execution import capture_skill_files
-from management.clients.model import invoke_chat_messages, invoke_chat_prompt
+from tools.skill.execution import capture_skill_files
+from management.services.model.runtime_api import invoke_chat_messages, invoke_chat_prompt
 from management.db.skill.repository import get_skill_by_id
 from management.services.evolution import trace_agent
 from management.services.evolution.context import publishable_skill, require_edit
 from management.services.evolution.decisions import apply_edit
 from management.services.model.creator_snapshot import prepare_creator_model
-from management.services.model.text import remove_think_blocks
+from nexent.core.models.response_text import remove_think_blocks
 from management.services.skill.creation import create_nl2skill_stream, prepare_nl2skill_snapshot
 from management.services.skill.permission import _can_edit_skill
 from nexent.core.concurrency import run_blocking

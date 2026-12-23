@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Verify the repository's unmodified Mem0Provider against the memory fixture."""
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ async def verify(repo: Path, url: str, token: str) -> dict:
     from nexent.memory.models import MemoryIngestRequest, MemoryIngestUnit, MemorySearchRequest
     from nexent.memory.providers.retry import NonRetryableProviderError, RetryableProviderError
 
-    provider_type = module(repo / "backend/memory_provider_plugins/mem0/provider.py", "mem0_plugin").Mem0Provider
+    provider_type = module(repo / "backend/plugins/memory/mem0/provider.py", "mem0_plugin").Mem0Provider
     run_id = uuid.uuid4().hex
     user, marker, org = f"mock-smoke-{run_id}", f"MEMORY-{run_id}", f"org-{run_id}"
     config = {"api_key": token, "base_url": url, "org_id": org, "timeout_seconds": 3}

@@ -14,6 +14,7 @@ import {
   Modal,
   Pagination,
   Input,
+  Image,
 } from "antd";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
@@ -28,6 +29,8 @@ import {
   X,
 } from "lucide-react";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
+import { API_ENDPOINTS } from "@/services/api";
+import { withoutBasePath } from "@/lib/basePath";
 import { Document } from "@/types/knowledgeBase";
 import log from "@/lib/logger";
 import { formatScoreAsPercentage, getScoreColor } from "@/lib/utils";
@@ -47,6 +50,7 @@ interface Chunk {
   create_time?: string;
   score?: number; // Search score (0-1 range) - only present in search results
   source_type?: string; // Source type: "file" (nexent) or "datamate"
+  image_url?: string;
 }
 
 interface ChunkFormValues {
@@ -69,6 +73,16 @@ const PAGE_SIZE = 10;
 
 const { TextArea } = Input;
 
+function chunkImageSource(value?: string): string | undefined {
+  const endpoint = API_ENDPOINTS.storage.knowledgeContent;
+  const path = `${withoutBasePath(endpoint)}?`;
+  if (typeof value !== "string" || !value.startsWith(path)) return;
+  const ticket = new URLSearchParams(value.slice(path.length)).get("ticket");
+  if (ticket?.startsWith("nxki1.")) {
+    return `${endpoint}?${new URLSearchParams({ ticket })}`;
+  }
+}
+
 const DocumentChunk: React.FC<DocumentChunkProps> = ({
   knowledgeBaseName,
   knowledgeBaseId,
@@ -79,6 +93,21 @@ const DocumentChunk: React.FC<DocumentChunkProps> = ({
   permission,
 }) => {
   const { t } = useTranslation();
+  const renderChunkContent = (chunk: Chunk) => {
+    const image = chunkImageSource(chunk.image_url);
+    return image ? (
+      <Image
+        src={image}
+        alt={t("document.chunk.image")}
+        loading="lazy"
+        className="max-h-64 max-w-full object-contain"
+      />
+    ) : (
+      <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed">
+        {chunk.content || ""}
+      </div>
+    );
+  };
   const { message } = App.useApp();
   const { confirm } = useConfirmModal();
   const [chunks, setChunks] = useState<Chunk[]>([]);
@@ -321,6 +350,7 @@ const DocumentChunk: React.FC<DocumentChunkProps> = ({
           return {
             id: item.id || "",
             content: item.content || "",
+            image_url: item.metadata?.image_url,
             path_or_url: item.path_or_url || item.url || item.pathOrUrl,
             filename: item.filename,
             create_time: item.create_time,
@@ -778,9 +808,7 @@ const DocumentChunk: React.FC<DocumentChunkProps> = ({
                               </Tag>
                             )}
                           </div>
-                          <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed">
-                            {chunk.content || ""}
-                          </div>
+                          {renderChunkContent(chunk)}
                           <div className="mt-2 flex justify-end gap-1">
                             {!isReadOnlyMode && (
                               <Button

@@ -3,7 +3,7 @@
 
 from sqlalchemy import func, select
 
-from contracts.conversation import OpinionRequest
+from contracts.conversation.messages import OpinionRequest
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import get_db_session

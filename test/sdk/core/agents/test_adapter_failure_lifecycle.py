@@ -78,3 +78,25 @@ def test_factory_failure_keeps_the_original_error_and_closes_initialization(mock
     assert found.value is error
     detail.assert_called_once_with("agent.execution.initialize")
     assert detail.return_value.__exit__.call_args.args[1] is error
+
+
+def test_factory_failure_still_closes_the_supplied_host_context(mocker):
+    error = ValueError("invalid configuration")
+    context = SimpleNamespace(close=Mock())
+    mocker.patch("nexent.core.agents.factory.AgentCoreFactory.create", side_effect=error)
+    with pytest.raises(ValueError) as found:
+        execute_adapter(SimpleNamespace(local_tool_context=context))
+    assert found.value is error
+    context.close.assert_called_once_with()
+
+
+def test_adapter_cleanup_failure_still_closes_the_supplied_host_context(mocker):
+    error = RuntimeError("cleanup failure")
+    context = SimpleNamespace(close=Mock())
+    adapter = SimpleNamespace(validate=Mock(), prepare=Mock(), run=Mock(), close=Mock(side_effect=error))
+    mocker.patch("nexent.core.agents.factory.AgentCoreFactory.create", return_value=adapter)
+    with pytest.raises(RuntimeError) as found:
+        execute_adapter(SimpleNamespace(local_tool_context=context))
+    assert found.value is error
+    adapter.close.assert_called_once_with()
+    context.close.assert_called_once_with()

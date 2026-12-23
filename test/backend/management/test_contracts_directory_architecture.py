@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Business ownership and import boundaries of shared backend contracts."""
-import management.services.model.catalog as _relocated_management_services_model_catalog
+import nexent.core.models.capacity_catalog as _relocated_management_services_model_catalog
 
 import ast
 import os
@@ -8,20 +8,15 @@ from pathlib import Path
 import subprocess
 import sys
 
-import pytest
-from pydantic import ValidationError
 
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS = ROOT / "backend/contracts"
 
 
-def test_a2a_settings_keep_distinct_public_validation_rules():
-    from contracts.a2a import GatewayA2AServerSettings, ManagementA2AServerSettings
+def test_management_a2a_settings_parse_boolean_input():
+    from contracts.integration.a2a import ManagementA2AServerSettings
 
-    with pytest.raises(ValidationError):
-        GatewayA2AServerSettings(is_enabled="true")
-    assert GatewayA2AServerSettings(is_enabled=True).is_enabled is True
     assert ManagementA2AServerSettings(is_enabled="true").is_enabled is True
 
 
@@ -60,50 +55,11 @@ def test_typed_catalog_keeps_one_shared_sdk_profile_mapping():
     assert all(isinstance(profile, CapabilityProfile) for profile in catalog.values())
 
 
-def test_contracts_use_business_files_and_two_shared_subdirectories():
-    assert {
-        p.name for p in CONTRACTS.iterdir() if p.is_dir() and p.name != "__pycache__"
-    } == {
-        "constants",
-        "errors",
-    }
-    assert {p.stem for p in CONTRACTS.glob("*.py") if p.name != "__init__.py"} == {
-        "a2a",
-        "agent",
-        "agent_prompt",
-        "agentos",
-        "model_names",
-        "model_administration",
-        "runtime_metadata",
-        "resource_denylist",
-        "authentication",
-        "automation",
-        "automation_ingress",
-        "clarification",
-        "configuration",
-        "conversation",
-        "creator_ingress",
-        "northbound_a2a",
-        "northbound_chat",
-        "northbound_exposure",
-        "evaluation",
-        "evaluation_trial",
-        "file",
-        "identity",
-        "roles",
-        "review",
-        "knowledge",
-        "memory",
-        "model",
-        "nl2agent_configuration",
-        "nl2agent_resources",
-        "nl2agent_resource_tools",
-        "skill",
-        "tag",
-        "tool",
-        "trajectory",
-            "turn_metrics",
-        "voice",
+def test_contracts_are_grouped_by_business_domain():
+    assert {p.name for p in CONTRACTS.glob("*.py")} == {"__init__.py"}
+    assert {p.parent.name for p in CONTRACTS.glob("*/*.py")} == {
+        "access", "agent", "constants", "conversation", "errors", "evaluation",
+        "file", "integration", "knowledge", "model", "monitoring", "nl2agent", "system",
     }
 
 

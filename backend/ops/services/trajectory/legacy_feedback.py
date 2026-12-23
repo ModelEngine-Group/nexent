@@ -5,11 +5,11 @@ import json
 import re
 from collections import Counter
 
-from contracts.agentos import RUN_ID_PATTERN
+from agentos.protocol import RUN_ID_PATTERN
 from contracts.constants import environment as config
 
-from infrastructure.trace.trajectory_reader import JSONReader
-from infrastructure.trace.trajectory_store import business_id, uuid_string
+from nexent.monitor.trajectory.reader import JSONReader
+from nexent.monitor.trajectory.store import business_id, uuid_string
 
 from .archive import Archive
 from .primitives import Budget, QueryError

@@ -40,6 +40,14 @@ export function createFinalAnswerProjection(
   const scope = (event: AnswerEvent) => event.invocation_id ?? "parent";
   const step = (event: AnswerEvent) => `${scope(event)}/${event.step_id ?? ""}`;
   return {
+    replaceReasoningPart(previous: unknown, next: unknown) {
+      const rebind = (entry: { part: unknown }) => {
+        if (entry.part === previous) entry.part = next;
+      };
+      for (const entry of reasoning.values()) rebind(entry);
+      for (const checkpoint of attempts.values())
+        for (const [, entry] of checkpoint.reasoning) rebind(entry);
+    },
     recordStep(event: AnswerEvent) {
       labels.set(step(event), event.content);
     },

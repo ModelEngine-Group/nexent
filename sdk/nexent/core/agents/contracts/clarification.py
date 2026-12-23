@@ -110,7 +110,9 @@ def choose_clarification_tool_name(occupied: set[str]) -> str:
     return candidate
 
 
-def _terminal_clarification_call(tree: ast.Module, tool_name: str) -> ast.Call:
+def _terminal_clarification_call(
+    tree: ast.Module, tool_name: str, allowed_keywords: set[str] | None = None,
+) -> ast.Call:
     """Unwrap only a terminal call or its inert assignment/print presentation."""
     if not 1 <= len(tree.body) <= 2:
         raise ValueError("Expected one terminal clarification")
@@ -132,8 +134,10 @@ def _terminal_clarification_call(tree: ast.Module, tool_name: str) -> ast.Call:
     else:
         raise ValueError("Expected a simple clarification call or assignment")
     if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name)
-            or call.func.id != tool_name or call.args or len(call.keywords) != 1
-            or call.keywords[0].arg != "questions"):
+            or call.func.id != tool_name or call.args
+            or any(item.arg not in (allowed_keywords or {"questions"}) for item in call.keywords)
+            or len({item.arg for item in call.keywords}) != len(call.keywords)
+            or (allowed_keywords is None and len(call.keywords) != 1)):
         raise ValueError("Expected only the questions keyword")
     return call
 

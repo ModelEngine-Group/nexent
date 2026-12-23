@@ -77,40 +77,24 @@ def test_tfp_d1_005(monkeypatch):
     wrapper.cleanup()
     assert releases == [ordinary]
 
-@pytest.mark.parametrize("failure", ["workspace", "workspace_cancel", "binding_cancel"])
+@pytest.mark.parametrize("failure", ["workspace", "workspace_cancel", "acquire_cancel"])
 def test_tfp_d1_005_deferred_setup(monkeypatch, tmp_path, failure):
-    """TFP-D1-005: failed setup releases leases and a retry uses a fresh group."""
+    """Failed activation releases the kernel; retry in the same run gets a fresh executor."""
     import nexent.core.agents.cores.smolagents.agent as factory_module
     import nexent.core.agents.sandbox.execution as sandbox_module
 
-    builds, closed, runner_cleanup, executors = [], [], [], []
+    sessions, released, executors = [], [], []
 
-    def build(**kwargs):
-        builds.append(kwargs)
-        group = kwargs["session_container_group"]
-        if group is None:
-            group = sandbox_module._SessionDockerContainerGroup(
-                SimpleNamespace(cleanup=lambda: closed.append(True)),
-            )
-        group.acquire()
-        raw = OrdinaryExecutor(group=group)
+    def build(*, session, **kwargs):
+        sessions.append(session)
+        raw = OrdinaryExecutor()
         executors.append(raw)
+        if failure == "acquire_cancel" and len(executors) == 1:
+            event.set()
         return raw
 
-    class ScriptRunner:
-        def __init__(self, *args, **kwargs):
-            if failure == "binding_cancel" and len(builds) == 1:
-                event.set()
-
-        def cleanup(self):
-            runner_cleanup.append(True)
-
     monkeypatch.setattr(sandbox_module, "build_python_executor", build)
-    monkeypatch.setattr(sandbox_module, "SandboxSkillScriptRunner", ScriptRunner)
-    monkeypatch.setattr(
-        sandbox_module, "cleanup_executor",
-        lambda ex, *args, **kwargs: ex._nexent_session_container_group.release(),
-    )
+    monkeypatch.setattr(sandbox_module, "cleanup_executor", lambda ex, *args, **kwargs: released.append(ex))
     monkeypatch.setattr(
         factory_module, "CoreAgent", lambda **kwargs: SimpleNamespace(**kwargs, python_executor=kwargs["executor"]),
     )
@@ -132,23 +116,23 @@ def test_tfp_d1_005_deferred_setup(monkeypatch, tmp_path, failure):
     root = runtime.create_single_agent(AgentConfig(name="root", description="Fixture", model_name="test", tools=[]))
     runtime.agent = root
     wrapper = root.python_executor
-    expected_error = CancelledError if failure == "binding_cancel" else RuntimeError
+    expected_error = CancelledError if failure == "acquire_cancel" else RuntimeError
     with pytest.raises(expected_error, match="controlled workspace error" if failure == "workspace" else "cancelled"):
         wrapper("import math")
     assert runtime._sandbox_executors == []
     assert wrapper.remote is None
-    assert closed == [True]
-    if failure == "binding_cancel":
-        assert executors[0].calls == []
+    assert released == [executors[0]]
+    assert executors[0].calls == ([] if failure == "acquire_cancel" else ["[0, None]"])
     event.clear()
     monkeypatch.setattr(runtime, "_initialize_sandbox_workspaces", lambda **kwargs: None)
     wrapper("import math")
-    assert len(builds) == 2
-    assert all(kwargs["session_container_group"] is None for kwargs in builds)
+    assert len(sessions) == 2 and sessions[0] is sessions[1]
+    assert isinstance(sessions[0], sandbox_module.SandboxSession)
+    assert wrapper.remote is executors[1] and executors[1] is not executors[0]
+    assert executors[1].calls == ["[0, None]", "import math"]
     runtime._cleanup_sandbox()
     runtime._cleanup_sandbox()
-    assert closed == [True, True]
-    assert runner_cleanup == [True, True]
+    assert released == executors
 
 def test_tfp_d1_005_aidp(aidp_runtime):
     """TFP-D1-005: AIDP transport errors do not initialize Docker or replay requests."""

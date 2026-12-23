@@ -65,7 +65,7 @@ def _prior_context(record):
 def authorize_history(snapshot, user, tenant):
     """Recheck the original sources without rereading archive bodies or invoking a model."""
     from contracts.constants import environment
-    from contracts.roles import has_any_role
+    from contracts.access.roles import has_any_role
     from infrastructure.rdb.client import get_db_session
     from management.db.conversation.trace_source import actor_roles, resolve_execution, resolve_source
     from management.db.evaluation.runs import get_agent_evaluation, get_agent_evaluation_case

@@ -38,6 +38,9 @@ def _reset_captured():
 
 # Stub sqlalchemy with minimal API used by conversation_db
 sa_mod = types.ModuleType("sqlalchemy")
+sa_exc = types.ModuleType("sqlalchemy.exc")
+sa_exc.SQLAlchemyError = type("SQLAlchemyError", (Exception,), {})
+sys.modules["sqlalchemy.exc"] = sa_exc
 sa_mod.and_ = MagicMock(name="and_")
 sa_mod.case = MagicMock(name="case")
 sa_mod.asc = MagicMock(name="asc")
@@ -131,6 +134,7 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
 # Stub db_models with attributes referenced by the module
 db_models_mod = types.ModuleType("management.db.models")
+db_models_mod.conversation_history_turn_key = MagicMock()
 
 
 class ConversationRecord:
@@ -216,21 +220,23 @@ db_models_mod.ConversationSourceImage = ConversationSourceImage
 db_models_mod.AgentAutomationProposal = AgentAutomationProposal
 db_models_mod.KnowledgeRecord = MagicMock(name="KnowledgeRecord")
 db_models_mod.AgentInfo = MagicMock(name="AgentInfo")
+db_models_mod.UserAccount = MagicMock(name="UserAccount")
 db_models_mod.UserTenant = MagicMock(name="UserTenant")
 
 for model_module in (
-    "management.db.agent.models",
-    "management.db.automation.models",
-    "management.db.conversation.models",
-    "management.db.identity.models",
-    "management.db.knowledge_base.models",
+    "infrastructure.rdb.agent_record",
+    "infrastructure.rdb.automation_proposal",
+    "infrastructure.rdb.conversation_record",
+    "infrastructure.rdb.conversation_source",
+    "infrastructure.rdb.account_record",
+    "infrastructure.rdb.knowledge_search_records",
     "management.db.models",
 ):
     sys.modules[model_module] = db_models_mod
 
 
-# Stub management.utils.audit_fields with the tracking helpers used by conversation_db
-utils_mod = types.ModuleType("management.utils.audit_fields")
+# Stub infrastructure.rdb.audit_fields with the tracking helpers used by conversation_db
+utils_mod = types.ModuleType("infrastructure.rdb.audit_fields")
 
 
 def _add_creation_tracking(data, user_id):
@@ -248,8 +254,8 @@ def _add_update_tracking(data, user_id):
 
 utils_mod.add_creation_tracking = _add_creation_tracking
 utils_mod.add_update_tracking = _add_update_tracking
-sys.modules["management.utils.audit_fields"] = utils_mod
-sys.modules["management.utils.audit_fields"] = utils_mod
+sys.modules["infrastructure.rdb.audit_fields"] = utils_mod
+sys.modules["infrastructure.rdb.audit_fields"] = utils_mod
 
 
 # Isolate the explicit membership lookup from unrelated account persistence.
@@ -258,7 +264,49 @@ sys.modules["management.db.identity.user_tenant"] = MagicMock()
 # Import module under test after stubbing
 
 from contracts.errors.exceptions import HistorySummaryPersistenceError
-from management.db.conversation.repository import _parse_history_summary_content, create_conversation, create_conversation_message, create_message_unit, create_message_units, create_source_image, create_source_search, delete_conversation, delete_conversations_batch, delete_source_image, delete_source_search, get_conversation, get_conversation_history, get_historical_context, get_conversation_list, get_conversation_list_page, get_conversation_messages, get_last_unit_for_message, get_latest_assistant_message, get_latest_assistant_message_id, get_message, get_message_id_by_index, get_message_units, get_source_images_by_conversation, get_source_images_by_message, get_source_searches_by_conversation, get_source_searches_by_message, persist_assistant_run_batch, rename_conversation, resolve_conversation_runtime_metadata, save_history_summary, soft_delete_all_conversations_by_user, update_conversation_agent_id, update_conversation_chat_mode, update_conversation_knowledge_scope, update_conversation_message_content, update_conversation_message_status, update_message_minio_files, update_message_opinion, update_message_unit_content, update_message_unit_status
+from management.db.conversation.repository import (
+    _parse_history_summary_content,
+    create_conversation,
+    create_conversation_message,
+    create_message_unit,
+    create_message_units,
+    create_source_image,
+    create_source_search,
+    delete_conversation,
+    delete_conversations_batch,
+    delete_source_image,
+    delete_source_search,
+    get_conversation,
+    get_conversation_history,
+    get_historical_context,
+    get_conversation_list,
+    get_conversation_list_page,
+    get_conversation_messages,
+    get_last_unit_for_message,
+    get_latest_assistant_message,
+    get_latest_assistant_message_id,
+    get_message,
+    get_message_id_by_index,
+    get_message_units,
+    get_source_images_by_conversation,
+    get_source_images_by_message,
+    get_source_searches_by_conversation,
+    get_source_searches_by_message,
+    rename_conversation,
+    resolve_conversation_runtime_metadata,
+    save_history_summary,
+    soft_delete_all_conversations_by_user,
+    update_conversation_agent_id,
+    update_conversation_chat_mode,
+    update_conversation_knowledge_scope,
+    update_conversation_message_content,
+    update_conversation_message_status,
+    update_message_minio_files,
+    update_message_opinion,
+    update_message_unit_content,
+    update_message_unit_status,
+)
+from infrastructure.rdb.conversation_projection import persist_assistant_run_batch
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, RuntimeMetadataVersionConflict
 
 
@@ -417,7 +465,11 @@ def test_workbench_topology_can_change_without_leaving_its_conversation(monkeypa
 def test_ordinary_chat_cannot_be_converted_into_workbench(monkeypatch, mock_session_ctx, joint):
     from copy import deepcopy
     from types import SimpleNamespace
-    from management.db.conversation.repository import replace_conversation_workbench_config, replace_conversation_workbench_and_metadata, WorkbenchError
+    from management.db.conversation.repository import (
+        replace_conversation_workbench_config,
+        replace_conversation_workbench_and_metadata,
+    )
+    from contracts.errors.exceptions import WorkbenchError
 
     session, ctx = mock_session_ctx
     record = SimpleNamespace(
@@ -441,7 +493,8 @@ def test_ordinary_chat_cannot_be_converted_into_workbench(monkeypatch, mock_sess
 
 def test_creation_workflow_cannot_switch_to_chat_in_place(monkeypatch, mock_session_ctx):
     from types import SimpleNamespace
-    from management.db.conversation.repository import replace_conversation_workbench_config, WorkbenchError
+    from management.db.conversation.repository import replace_conversation_workbench_config
+    from contracts.errors.exceptions import WorkbenchError
 
     session, ctx = mock_session_ctx
     record = SimpleNamespace(
@@ -1027,6 +1080,7 @@ def test_persist_assistant_run_batch_uses_one_transaction(monkeypatch):
             "source_content": "content",
             "aidp_metadata": {"count": 0, "enabled": False, "nested": {"tags": [0, False]}},
             "aidp_source_reference": {"chunk_id": "chunk-first", "retrieval_source": "vector"},
+            "knowledge_reference": {"file_ref": {"knowledge_id": 1, "file_id": "a" * 32, "file_version": 2}, "location": {"page": 1}},
             "cite_index": 1,
             "search_type": "web_search",
             "tool_sign": "web",
@@ -1046,6 +1100,7 @@ def test_persist_assistant_run_batch_uses_one_transaction(monkeypatch):
     source_row = session.execute.call_args_list[2].args[1][0]
     assert source_row["aidp_metadata"] == {"count": 0, "enabled": False, "nested": {"tags": [0, False]}}
     assert source_row["aidp_source_reference"] == {"chunk_id": "chunk-first", "retrieval_source": "vector"}
+    assert source_row["knowledge_reference"] == {"file_ref": {"knowledge_id": 1, "file_id": "a" * 32, "file_version": 2}, "location": {"page": 1}}
     assert source_row["unit_id"] == 101
     assert parent.message_content == "done"
     assert parent.status == "completed"
@@ -1943,6 +1998,7 @@ def test_create_source_search_with_optional_fields(monkeypatch, fresh_insert_moc
             "score_accuracy": 0.90,
             "score_semantic": 0.88,
             "retrieval_highlight_terms": ["RFT-2026-042"],
+            "knowledge_reference": {"file_ref": {"knowledge_id": 1, "file_id": "a" * 32, "file_version": 2}},
         },
         user_id="actor",
     )
@@ -1951,6 +2007,7 @@ def test_create_source_search_with_optional_fields(monkeypatch, fresh_insert_moc
     assert fresh_insert_mock["score_overall"] == 0.95
     assert fresh_insert_mock["score_accuracy"] == 0.90
     assert fresh_insert_mock["retrieval_highlight_terms"] == ["RFT-2026-042"]
+    assert fresh_insert_mock["knowledge_reference"] == {"file_ref": {"knowledge_id": 1, "file_id": "a" * 32, "file_version": 2}, "location": {}}
 
 
 # =============================================================================

@@ -1,23 +1,24 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Shared storage operations for a staged conversation turn."""
 
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 import json
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select, update
 
-from contracts.agentos import AgentRunReference
-from contracts.automation import AutomationProposalStatus
+from agentos.protocol import AgentRunReference
+from contracts.agent.automation import AutomationProposalStatus
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    AppException, AutomationNotFoundError, ConversationNotFoundError, RuntimeMetadataVersionConflict,
+    AppException, AutomationNotFoundError, ConversationNotFoundError, FirstTurnPendingError, RuntimeMetadataVersionConflict,
     WorkbenchConfigVersionConflict, WorkbenchError,
 )
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 from infrastructure.rdb.client import get_db_session
@@ -57,7 +58,6 @@ class LegacyTerminalMessage:
     status: str
 
 
-NO_ASSISTANT_MESSAGE = "no_assistant_message"
 _TERMINAL_RESUME_STATUSES = ("completed", "failed", "stopped")
 
 
@@ -76,6 +76,25 @@ def next_message_index_in_session(session, conversation_id):
         ConversationMessage.conversation_id == conversation_id, ConversationMessage.delete_flag == "N",
     ))
     return 0 if last is None else 2 * (last // 2 + 1)
+
+
+def first_turn_pending(conversation_id: int):
+    """SQL predicate for an owned conversation between the first receipt and confirmation."""
+    admission = ConversationRunAdmission
+    return select(1).where(
+        admission.conversation_id == conversation_id,
+        admission.delete_flag == "N",
+        or_(
+            admission.status.in_(("first_queued", "first_preparing")),
+            (admission.status == "dispatching") & admission.prepared_user_turn["first_submission"].as_boolean().is_(True),
+        ),
+    ).exists()
+
+
+def require_configuration_ready(session, conversation_id: int) -> None:
+    """Check after locking the conversation. Staging locks the admission first, so never lock it here."""
+    if session.scalar(select(first_turn_pending(conversation_id))) is True:
+        raise FirstTurnPendingError()
 
 
 def pending_prepared_turn(*conditions):
@@ -126,13 +145,18 @@ def close_prepared_turn(
     row.prepared_user_turn = {
         key: memory_context[key] for key in (
             "omitted_user_query", "memory_agent_id", "background_run", "source_user_message_source",
+            "source_user_message_id", "memory_turn_time",
         ) if key in memory_context
-    } if (row.prepared_assistant_id is not None and "omitted_user_query" in memory_context
-          and memory_context.get("memory_agent_id") is not None) else None
-    if row.status == "rejected" and memory_context.get("first_submission") and error_code is not None:
+    } if (row.prepared_assistant_id is not None
+          and ("memory_turn_time" in memory_context or (
+              "omitted_user_query" in memory_context and memory_context.get("memory_agent_id") is not None
+          ))) else None
+    if row.status == "rejected" and memory_context.get("first_submission"):
+        # Staging committed model and knowledge choices. Runtime metadata requires admission.
         row.prepared_user_turn = {
             "first_user_message_id": memory_context.get("source_user_message_id"),
-            "first_error_code": error_code,
+            "configuration_saved": True,
+            **({"first_error_code": error_code} if error_code is not None else {}),
         }
     row.prepared_automation_context = None
     row.prepared_message_index = None
@@ -287,6 +311,7 @@ class SavedUserTurn:
     message_id: int
     message_index: int
     message_source: str
+    memory_turn_time: datetime | None = field(default=None, compare=False)
 
 
 def saved_user_message(session, conversation_id, user_id, message_index, query, files):
@@ -345,8 +370,9 @@ def _retry_user_turn(session, conversation_id, user_id, message_id, message_inde
     resolved_id, resolved_index = resolve_conversation_retry_user(
         session, conversation_id, user_id, message_id, message_index, query, files,
     )
-    source = session.get(ConversationMessage, resolved_id).message_source or MessageSource.CHAT
-    return SavedUserTurn(resolved_id, resolved_index, source)
+    message = session.get(ConversationMessage, resolved_id)
+    turn_time = message.create_time.replace(tzinfo=timezone.utc, microsecond=0) if message.create_time else None
+    return SavedUserTurn(resolved_id, resolved_index, message.message_source or MessageSource.CHAT, turn_time)
 
 
 def read_retry_user_turn(conversation_id, user_id, tenant_id, message_id, message_index, query, files) -> SavedUserTurn:
@@ -357,7 +383,32 @@ def read_retry_user_turn(conversation_id, user_id, tenant_id, message_id, messag
         lock_conversation_limit_scope(session, f"conversation-turn-limit:{conversation_id}")
         if owned_conversation(session, conversation_id, user_id) is None:
             raise AdmissionScopeError
-        return _retry_user_turn(session, conversation_id, user_id, message_id, message_index, query, files)
+        source = _retry_user_turn(session, conversation_id, user_id, message_id, message_index, query, files)
+        admission = ConversationRunAdmission
+        context = admission.prepared_user_turn
+        time_value = context["memory_turn_time"].as_string()
+        source_id = context["source_user_message_id"].as_integer()
+        assistant = ConversationMessage
+        # Older projections kept the clock but cleared the source ID when closing.
+        legacy_reply = select(assistant.message_id).where(
+            assistant.message_id == admission.prepared_assistant_id, assistant.message_id > source.message_id,
+            assistant.conversation_id == conversation_id, assistant.created_by == user_id,
+            assistant.message_index == source.message_index + 1, assistant.message_role == "assistant",
+            assistant.message_source == source.message_source,
+        ).exists()
+        original_time = session.scalar(select(time_value).where(
+            admission.conversation_id == conversation_id, admission.created_by == user_id,
+            admission.tenant_id == tenant_id, admission.status == "admitted", admission.delete_flag == "N",
+            or_(source_id == source.message_id, source_id.is_(None) & legacy_reply), time_value.is_not(None),
+        ).order_by(admission.create_time, admission.scope_sha256).limit(1))
+        if original_time:
+            try:
+                turn_time = datetime.fromisoformat(original_time)
+            except (TypeError, ValueError):
+                return source
+            if turn_time.tzinfo is not None:
+                return replace(source, memory_turn_time=turn_time)
+        return source
 
 
 def require_retry_user(session, conversation_id, user_id, source, user_turn):
@@ -491,7 +542,7 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
         row.prepared_user_turn = {
             key: user_turn[key]
             for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source",
-                        "background_run", "first_opening_events", "metrics_started_ns")
+                        "background_run", "first_opening_events", "metrics_started_ns", "memory_turn_time")
             if key in user_turn
         } or None
         if source_message_id is not None:

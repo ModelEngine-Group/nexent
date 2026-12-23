@@ -238,7 +238,7 @@ def test_default_sandbox_policy_and_explicit_restrictions(monkeypatch):
 
 def test_shared_case_standards_check_each_evaluator():
     from management.services.evaluation.standards import case_issue
-    from infrastructure.evaluation_scoring import judge_reference
+    from nexent.core.agents.evaluation.scoring import judge_reference
 
     process = {"evaluator_type": "code", "code": "def evaluate(q,e,a,events): return len(events)"}
     exact = {"evaluator_type": "code", "code": "def evaluate(q,e,a,events): return e == a"}

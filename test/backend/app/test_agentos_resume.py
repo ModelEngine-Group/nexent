@@ -12,11 +12,11 @@ from fastapi import HTTPException
 from redis.exceptions import ConnectionError, ResponseError, TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityStop
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import AgentResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityStop
+from agentos.identity import ServicePrincipal
 from infrastructure.redis import agent_events
 from infrastructure.redis.agent_events import RunJournal
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -56,11 +56,11 @@ async def test_legacy_resume_has_a_signed_lifecycle_route_without_startup(mocker
     from fastapi import FastAPI
     from starlette.responses import JSONResponse
 
-    from contracts.agentos import AgentLegacyResume, AgentOperation
+    from agentos.protocol import AgentLegacyResume, AgentOperation
     from contracts.constants import environment
     from contracts.errors.exceptions import ForbiddenError
-    from management.clients.agentos import AgentOSClient
-    from runtime.agentos import legacy_resume
+    from web.agentos_client import AgentOSClient
+    from runtime.agentos.conversation import legacy_replay as legacy_resume
     from runtime.agentos.middleware import AgentOSMiddleware
 
     async def replay(conversation_id, actor, *, workbench):
@@ -95,10 +95,10 @@ async def test_signed_inspect_supports_owned_terminal_message_reference(mocker):
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentMessageRunLookup, AgentOperation
+    from agentos.protocol import AgentMessageRunLookup, AgentOperation
     from contracts.constants import environment
-    from contracts.errors.exceptions import RuntimeUpstreamError
-    from management.clients.agentos import AgentOSClient
+    from agentos.errors import RuntimeUpstreamError
+    from web.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
     def read(conversation_id, assistant_message_id, user_id, tenant_id):
@@ -140,11 +140,11 @@ async def test_scheduler_reads_recovery_cutoff_through_the_signed_route(mocker):
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentOperation
+    from agentos.protocol import AgentOperation
     from contracts.constants import environment
-    from contracts.errors.exceptions import RuntimeUpstreamError
-    from infrastructure.agentos_identity import sign_call
-    from management.clients.agentos import AgentOSClient
+    from agentos.errors import RuntimeUpstreamError
+    from permission.identity.agentos import sign_call
+    from web.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-recovery-status-key")
@@ -179,11 +179,11 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentOperation
+    from agentos.protocol import AgentOperation
     from contracts.constants import environment
-    from infrastructure.agentos_identity import sign_call
-    from management.clients.agentos import AgentOSClient
-    from runtime.agentos import debug
+    from permission.identity.agentos import sign_call
+    from web.agentos_client import AgentOSClient
+    from runtime.agentos.debug import ownership as debug
     from runtime.agentos.middleware import AgentOSMiddleware
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-debug-stop-key")
@@ -216,13 +216,14 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
 @pytest.fixture
 def journal(mocker):
     async def control_io(_task, function, *args, **kwargs):
+        assert _task in {"agentos-run-ownership", "agentos-read-execution", "agentos-active-execution"}
         return function(*args, **kwargs)
 
     mocker.patch.object(resume, "_control_io", side_effect=control_io)
     mocker.patch.object(resume, "conversation_belongs_to", return_value=True)
     mocker.patch.object(resume, "read_execution", return_value=None)
     mocker.patch.object(resume, "runtime_state_service", MagicMock(enabled=True))
-    return mocker.patch.object(resume, "RunJournal", autospec=True).return_value
+    return mocker.patch.object(resume, "AsyncRunJournal", autospec=True).return_value
 
 
 @pytest.mark.parametrize("error,status,code", [
@@ -409,7 +410,7 @@ def test_journal_key_binds_all_scope_fields():
 
 @pytest.mark.asyncio
 async def test_legacy_channel_records_complete_sse_frames(mocker):
-    from infrastructure import agent_stream_channels as channels
+    from web.server import stream_channels as channels
 
     async def control_io(_task, function, *args, **_kwargs):
         return function(*args)
@@ -432,7 +433,7 @@ async def test_legacy_channel_records_complete_sse_frames(mocker):
 
 @pytest.mark.asyncio
 async def test_legacy_channel_marks_gap_and_keeps_serving_when_journal_fails(mocker):
-    from infrastructure import agent_stream_channels as channels
+    from web.server import stream_channels as channels
 
     async def control_io(_task, function, *args, **_kwargs):
         return function(*args)
@@ -469,7 +470,7 @@ async def test_run_state_returns_status_and_exact_cursor(journal, request_stop, 
     assert (result.run_id, result.status, result.latest_event_id, result.cancellation_requested) == (
         RUN_ID, status, cursor, requested,
     )
-    resume.RunJournal.assert_called_once_with("tenant", "actor", 42, RUN_ID)
+    resume.AsyncRunJournal.assert_called_once_with("tenant", "actor", 42, RUN_ID)
     journal.run_state.assert_called_once_with(request_stop=request_stop)
 
 
@@ -495,7 +496,7 @@ async def test_stop_denial_has_no_conversation_wide_fallback(journal, owned, ena
 
 @pytest.mark.asyncio
 async def test_durable_status_returns_resolved_versions_without_redis(journal):
-    from contracts.agentos import AgentRunLookup
+    from agentos.protocol import AgentRunLookup
 
     resume.runtime_state_service.enabled = False
     resume.read_execution.return_value = {

@@ -6,9 +6,9 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import desc, func, insert, select, text, update
 
-from contracts.clarification import ClarificationResponse, normalize_form
+from contracts.agent.clarification import ClarificationResponse, normalize_form
 from contracts.constants.constants import MESSAGE_ROLE
-from contracts.conversation import MESSAGE_ANNOTATIONS_UNIT_TYPE, MessageSource, normalize_message_annotations
+from contracts.conversation.messages import MESSAGE_ANNOTATIONS_UNIT_TYPE, MessageSource, normalize_message_annotations
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, WorkbenchError
 from infrastructure.rdb.audit_fields import add_creation_tracking
@@ -130,10 +130,12 @@ def resolve_clarification_response(session, conversation_id, user_id, role, raw)
                     and saved['schema_version'] == 1 and saved.get('runtime_mode') == 'native_agent'
                     and saved.get('type') == unit.unit_type == 'human_interaction'
                     and isinstance(saved.get('turn_id'), str) and saved['turn_id'].strip()
-                    and isinstance(saved.get('content'), str)):
+                    and isinstance(saved.get('content'), (str, dict))):
                 # Only the owned persisted event may carry a single public envelope.
-                # Client forms remain strict data; nested envelopes are not interpreted.
-                saved = json.loads(saved['content'])
+                # Native events allow structured content; client forms stay strict.
+                # Nested envelopes are not interpreted.
+                content = saved['content']
+                saved = json.loads(content) if isinstance(content, str) else content
             if normalize_form(saved) == response.form:
                 matches.append(unit)
         except (TypeError, ValueError):

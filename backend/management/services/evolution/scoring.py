@@ -8,10 +8,10 @@ import re
 from contracts.evolution_skill import script_digest
 
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
-from infrastructure.evaluation_scoring import judge_reference
-from infrastructure.evaluation_scoring import _build_evaluator_prompt, evaluate_code, evaluation_measurement
-from management.clients.model import invoke_chat_prompt
-from management.services.model.text import remove_think_blocks
+from nexent.core.agents.evaluation.scoring import judge_reference
+from nexent.core.agents.evaluation.scoring import _build_evaluator_prompt, evaluate_code, evaluation_measurement
+from management.services.model.runtime_api import invoke_chat_prompt
+from nexent.core.models.response_text import remove_think_blocks
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 
 

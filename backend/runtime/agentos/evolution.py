@@ -11,7 +11,7 @@ import yaml
 
 from contracts.constants import environment
 from contracts.evolution_skill import check_script, script_digest
-from infrastructure.skill_execution import overlay_skill
+from tools.skill.execution import overlay_skill
 from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
 from nexent.skills.skill_loader import SkillLoader
 
@@ -48,7 +48,7 @@ async def verify_replay(payload, actor):
     import asyncio
     from nexent.core.agents.resources.mcp import supports_read_only_replay
     from nexent.core.concurrency import run_blocking
-    from runtime.agentos.prepared_mcp import PreparedMCP
+    from runtime.agentos.prepared.mcp import PreparedMCP
 
     tools = PreparedMCP(actor)
     resources = [payload.resource]
@@ -170,10 +170,10 @@ class EvaluationProbe:
 
     def install_skill(self, tenant_id):
         """Materialize a not-yet-published guide in the run-local Skill directory."""
-        from contracts.agentos import EvaluationSkillTool
-        from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
-        from infrastructure.agent_snapshot import _builtin_binding
-        from infrastructure.skill_execution import skill_path_segment
+        from agentos.protocol import EvaluationSkillTool
+        from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
+        from tools.snapshot.compiler import _builtin_binding
+        from tools.skill.execution import skill_path_segment
         from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 
         draft = self.scope.new_skill.model_dump(exclude_none=True)
@@ -186,7 +186,9 @@ class EvaluationProbe:
         ))
         tools = {}
         if not (resource.skill_refs or resource.workbench_skill_refs):
-            for tool in build_fixed_skill_tools(resource.agent_id, tenant_id, resource.version_no, [record]):
+            for tool in build_fixed_skill_tools(
+                resource.agent_id, tenant_id, resource.version_no, [record], skills_path=environment.CONTAINER_SKILLS_PATH,
+            ):
                 if tool.name in set(EvaluationSkillTool):
                     tools[tool.name] = tool
                     resource.tools.append(_builtin_binding(tool))
@@ -357,7 +359,7 @@ class EvaluationProbe:
             })
 
     def receipt(self, execution_id, events):
-        from runtime.agentos.evaluation import collect_root_answer
+        from runtime.agentos.evaluation.router import collect_root_answer
 
         for event in events:
             if event.get("invocation_id") is not None or event.get("type") != "tool":

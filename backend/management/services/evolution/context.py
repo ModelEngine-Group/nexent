@@ -7,7 +7,7 @@ from contracts.evolution_skill import check_script, script_digest
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AgentDraftEditError, AgentNotFoundError, AppException, ForbiddenError
 from infrastructure.rdb.resource_versions import pinned_files
-from infrastructure.skill_execution import capture_skill_files
+from tools.skill.execution import capture_skill_files
 from management.db.agent.version import query_agent_snapshot, query_current_version_no, search_version_by_version_no
 from management.db.evaluation.evaluator import get_evaluator
 from management.db.evaluation.runs import get_agent_evaluation
@@ -82,7 +82,7 @@ def publishable_skill(binding):
 
 def script_sandbox_available(resource):
     from contracts.constants import environment
-    from infrastructure.sandbox_deployment import default_sandbox_policy
+    from runtime.sandbox.deployment import default_sandbox_policy
 
     if not environment.NEXENT_SANDBOX_ENABLED:
         return False
@@ -317,7 +317,7 @@ def _verify_trace_issues(request, selected):
 
 
 async def trace_plan(request, agent, tools, user, tenant, evaluation=()):
-    from contracts.agentos import EvaluationAgentRun
+    from agentos.protocol import EvaluationAgentRun
     from management.services.agent.preparation.evaluation_snapshot import prepare_evaluation_snapshot
     from management.services.evolution.attribution import _load
 

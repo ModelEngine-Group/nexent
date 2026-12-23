@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: MEM-DREAMING-WINDOW-20261217
+  change_type: requirement
+  requirement_id: MEM-DREAMING-WINDOW-20261217
+  title: Process Dreaming evidence with time windows and budgets
+  description: Select fresh and deferred evidence by time and value, bound work with token and time budgets, and preserve unfinished evidence.
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-122]
+    retired: []
+  affected_cases:
+    existing: [AGT-049, AGT-050]
+    added: [MEM-DREAMING-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Use the previous successful timestamp for input eligibility and retain the scoring lookback.
+    - Preserve summary constraints and stop retries when the scheduling budget expires.
+    test_selectors:
+    - test/backend/services/test_memory_dreaming_service.py
+    - test/sdk/memory/test_dreaming_version_builder.py
+    reason: Unit tests isolate timing and summarize policy while D3 verifies persistence and carryover.

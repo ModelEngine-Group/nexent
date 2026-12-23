@@ -12,7 +12,7 @@ from contracts.evolution_skill import SkillDraft
 from contracts.reply_trace import ReplySource, StrictBody
 from management.services.evolution import context, mutations, runner, views
 from management.services.evolution.preflight import StartInput, TaskCase, TaskInput, TraceInput, TraceStart, TrialInput
-from management.services.permission.identity.session import get_current_user_info
+from permission.authentication.session import get_current_user_info
 
 router = APIRouter(prefix="/evolution")
 

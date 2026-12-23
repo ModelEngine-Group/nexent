@@ -9,19 +9,19 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from contracts.evolution_skill import ScriptGrant, script_digest
-from contracts.agentos import (
+from agentos.protocol import (
     ANALYSIS_TOOL_BINDING_PREFIX, KNOWLEDGE_TOOL_BINDING_PREFIX, EvaluationAgentRun, EvaluationAnalysisTool,
     EvaluationFileTool, EvaluationSkillTool, EvolutionScope, PreparedEvaluationRun,
 )
 from contracts.constants.constants import MAX_TURNS_PER_SESSION
-from contracts.errors.exceptions import RuntimeUpstreamError
-from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
-from infrastructure.agent_attachments import validate_attachment_references
-from infrastructure.agent_snapshot_input import build_evaluation_input
-from infrastructure.local_tool_execution import LOCAL_SDK_TOOL_CLASSES, local_tool_binding_name
+from agentos.errors import RuntimeUpstreamError
+from contracts.evaluation.requests import EvalCaseStatus, EvalPassStatus, EvalRunStatus
+from web.server.agent_attachments import validate_attachment_references
+from web.server.agent_attachment_input import build_evaluation_input
+from tools.local.execution import LOCAL_SDK_TOOL_CLASSES, local_tool_binding_name
 from management.db.evaluation import runs
 from management.services.agent.preparation.evaluation_snapshot import prepare_evaluation_snapshot
-from management.services.agent.runtime_client import _agentos_client, _run_prepared_evaluation_with_auth_retry
+from management.services.agent.runtime.client import _agentos_client, _run_prepared_evaluation_with_auth_retry
 from management.services.evolution.preflight import digest, expand_cases
 from management.services.evolution.scoring import assess_case, check_effects, check_joint_skill
 from nexent.core.agents.cores.jiuwen.parallel import is_read_only_tool
@@ -114,7 +114,7 @@ def _assets(prepared, attachments):
 
 
 async def _freeze_workbench(target, user_id, tenant_id):
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     from management.db.conversation.repository import get_conversation
     from management.services.agent.preparation.evaluation_snapshot import prepare_debug_snapshot
 
@@ -140,9 +140,9 @@ async def _freeze_workbench(target, user_id, tenant_id):
 async def _run_case(client, payload, workbench, user_id, tenant_id):
     if not workbench or not payload.resource.workbench_skill_refs:
         return await _run_prepared_evaluation_with_auth_retry(client, payload, user_id, tenant_id)
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
     from infrastructure.redis.workbench_debug_grant import close_workbench_debug_grant
-    from management.services.agent.runtime_client import grant_prepared_debug
+    from management.services.agent.runtime.client import grant_prepared_debug
 
     prepared = SimpleNamespace(
         payload=SimpleNamespace(run_id=payload.evolution_scope.workbench_run_id, resource=payload.resource),

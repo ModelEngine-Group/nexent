@@ -14,12 +14,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 
-from infrastructure.rdb.evaluation_ownership import (
-    AgentEvaluation as AgentEvaluation,
-    AgentEvaluationCase as AgentEvaluationCase,
-    Evaluator as Evaluator,
-)
-from management.db.base import SCHEMA, TableBase, _PRIMARY_KEY_DOC, _TENANT_ID_DOC
+from infrastructure.rdb.base import SCHEMA, TableBase
+from management.db.schema.base import _PRIMARY_KEY_DOC, _TENANT_ID_DOC
 
 
 class EvaluationSet(TableBase):

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Header, Path
 
 from contracts.reply_trace import OnlineSwitch
 from management.db.conversation.reply import update_switch
-from management.services.permission.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 
 router = APIRouter(prefix="/conversations")
 

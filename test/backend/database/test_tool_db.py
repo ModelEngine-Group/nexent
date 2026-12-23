@@ -21,7 +21,7 @@ def _default_to_ordinary_agent(monkeypatch, _isolated_imports):
         raising=False,
     )
     from management.db.tool import repository
-    from management.services.configuration import resource_denylist
+    from permission.authorization import tool_access as resource_denylist
 
     monkeypatch.setattr(repository, "select", lambda *args: MagicMock())
     monkeypatch.setattr(resource_denylist, "require_tool_allowed", MagicMock())
@@ -42,7 +42,7 @@ consts_mock.const.POSTGRES_DB = "test_db"
 consts_mock.const.POSTGRES_PORT = 5432
 consts_mock.const.DEFAULT_TENANT_ID = "default_tenant"
 
-# Mock contracts.agent module and ToolSourceEnum
+# Mock contracts.agent.requests module and ToolSourceEnum
 # Create a mock ToolSourceEnum that supports .value attribute access
 
 class MockEnumMember:
@@ -55,7 +55,7 @@ class MockToolSourceEnum:
     MCP = MockEnumMember("mcp")
     LANGCHAIN = MockEnumMember("langchain")
 
-# Create contracts.agent as a proper module-like object
+# Create contracts.agent.requests as a proper module-like object
 
 
 class MockModelModule:
@@ -88,7 +88,7 @@ utils_mock.auth_utils.get_current_user_id_from_token = MagicMock(
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -137,7 +137,7 @@ agent_db_mock.is_system_agent = MagicMock(return_value=False)
 sys.modules['management.db.agent.repository'] = agent_db_mock
 sys.modules['management.db.agent.repository'] = agent_db_mock
 
-# Mock management.services.tool.catalog module
+# Mock tools.local.catalog module
 tool_utils_mock = MagicMock()
 tool_utils_mock.get_local_tools_description_zh = MagicMock(return_value={})
 
@@ -145,8 +145,8 @@ utils_mock.tool_utils = tool_utils_mock
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
-sys.modules['management.services.tool.catalog'] = tool_utils_mock
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
+
 
 # Now we can safely import the module being tested
 from management.db.tool.repository import create_tool, create_or_update_tool_by_tool_info, query_all_tools, query_tools_by_labels, update_tool_labels, query_tool_instances_by_id, query_tool_instances_by_agent_id, query_tools_by_ids, query_all_enabled_tool_instances, update_tool_table_from_scan_tool_list, add_tool_field, search_tools_for_sub_agent, check_tool_is_available, delete_tools_by_agent_id, search_last_tool_instance_by_tool_id, check_tool_list_initialized, set_mcp_tools_unavailable, ToolInstance
@@ -316,7 +316,7 @@ def test_create_or_update_tool_by_tool_info_create_new(monkeypatch, mock_session
     tool_info.__dict__ = {"agent_id": 1, "tool_id": 1, "enabled": True}
     session.scalar.return_value = "search"
     allow_tool = MagicMock()
-    monkeypatch.setattr("management.services.configuration.resource_denylist.require_tool_allowed", allow_tool)
+    monkeypatch.setattr("permission.authorization.tool_access.require_tool_allowed", allow_tool)
 
     result = create_or_update_tool_by_tool_info(tool_info, "tenant1", "user1")
 
@@ -1156,3 +1156,27 @@ _install_module_stubs = capture_module_stubs(_modules_before_stubs)
 @pytest.fixture(autouse=True)
 def _isolated_imports(monkeypatch):
     _install_module_stubs(monkeypatch)
+
+
+def test_query_tools_by_source_and_usage(monkeypatch, mock_session):
+    """Test querying active tenant tools by source and usage."""
+    from management.db.tool.repository import query_tools_by_source_and_usage
+    session, query = mock_session
+    mock_tool_info = MockToolInfo()
+
+    mock_filter = MagicMock()
+    mock_filter.all.return_value = [mock_tool_info]
+    query.filter.return_value = mock_filter
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr(
+        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("management.db.tool.repository.as_dict",
+                        lambda obj: obj.__dict__)
+
+    result = query_tools_by_source_and_usage("t", "mcp", "svc")
+
+    assert len(result) == 1
+    assert result[0]["tool_id"] == 1

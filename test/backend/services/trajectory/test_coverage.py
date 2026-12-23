@@ -12,7 +12,7 @@ from ops.services.trajectory.access import Actor
 from ops.services.trajectory.archive import Archive
 from ops.services.trajectory.pg_collection import records
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 
 @pytest.fixture

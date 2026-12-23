@@ -14,8 +14,8 @@ pytestmark = [pytest.mark.case_id("USER-IMPORT-D3-004"), pytest.mark.stage("D3")
 @pytest.mark.asyncio
 async def test_gateway_requires_password_change_for_both_import_password_sources(import_client):
     from gateway.application import create_gateway_app
-    from gateway.configuration import load_settings
-    from gateway.identity.middleware import GatewayIdentityMiddleware
+    from gateway.utils.configuration import load_settings
+    from permission.identity.middleware import GatewayIdentityMiddleware
 
     client, _ = import_client
     _, admin = create_user(client, "gateway-import-admin", "ADMIN")

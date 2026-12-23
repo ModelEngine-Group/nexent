@@ -173,6 +173,7 @@ export interface StreamingMessage {
 export interface ApiConversationDetail {
   online_evolution_enabled?: boolean;
   online_evolution_epoch?: number;
+  first_turn_pending?: boolean;
   create_time: number;
   last_activity_time?: number;
   // The history endpoint currently serializes this id as a string, while

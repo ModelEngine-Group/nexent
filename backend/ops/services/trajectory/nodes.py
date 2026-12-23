@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Apply Ops-only grouping and display folding to normalized execution nodes."""
 
-from infrastructure.trace.trajectory_nodes import parse_nodes
+from nexent.monitor.trajectory.trajectory_nodes import parse_nodes
 
 from .code_nodes import simplify_code_nodes
 from .pre_call import group_call_phases

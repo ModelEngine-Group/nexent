@@ -37,28 +37,30 @@ export const chatRehypePlugins: PluggableList = [
   [rehypeKatex, { throwOnError: false, strict: false, trust: false }],
 ];
 
-const markdown = unified().use(remarkParse);
-const normalizeProse = (text: string) =>
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
+const mathDelimiter = /\\[()[\]]|\[\/(?:inline|math)\]|\$/;
+const preprocessProse = (text: string): string =>
   escapeCurrencyDollars(normalizeMathDelimiters(text));
 
 export function preprocessChatMarkdown(text: string): string {
-  if (
-    !/[$\\]|\[\/(?:math|inline)\]/.test(text) ||
-    !/`|~~~|^ {4}|^\t/m.test(text)
-  )
-    return normalizeProse(text);
+  const processed = preprocessProse(text);
+  // Skip the extra parse for unchanged stream updates and plain prose.
+  if (processed === text || !/[`\t]|~~~| {4}/.test(text)) return processed;
 
-  // Use Markdown's own code boundaries so literal examples keep their delimiters.
-  let result = "";
-  let cursor = 0;
-  visit(markdown.parse(text), (node) => {
+  // Preserve the original code slices, including fences still being streamed.
+  let offset = 0;
+  let output = "";
+  visit(markdownParser.parse(text), (node) => {
     if (node.type !== "code" && node.type !== "inlineCode") return;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) return;
-    result +=
-      normalizeProse(text.slice(cursor, start)) + text.slice(start, end);
-    cursor = end;
+    const code = text.slice(start, end);
+    // TeX quotes can resemble inline code. Only split at spans containing
+    // math delimiters, including a lone opening or closing delimiter.
+    if (node.type === "inlineCode" && !mathDelimiter.test(code)) return;
+    output += preprocessProse(text.slice(offset, start)) + code;
+    offset = end;
   });
-  return result + normalizeProse(text.slice(cursor));
+  return offset ? output + preprocessProse(text.slice(offset)) : processed;
 }

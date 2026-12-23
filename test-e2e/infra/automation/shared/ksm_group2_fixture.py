@@ -371,7 +371,7 @@ print('FILE_PERMISSIONS_OK')
 
 def exec_disconnect(coordinator, lease, process, workspace, mapping):
     import nexent.core.agents.sandbox_kubernetes_exec as module
-    from runtime.sandbox_coordination import SandboxRunLifecycle
+    from runtime.sandbox.coordination import SandboxRunLifecycle
     original = module.stream
     calls = []
     marker = workspace / 'outputs' / 'exec-count.txt'
@@ -415,7 +415,7 @@ def cleanup(config):
 
 
 def start_exit_probe(prepare):
-    from runtime.thread_management import runtime_thread_manager
+    from runtime.execution.threads import runtime_thread_manager
     from nexent.core.concurrency import ManagedTaskSpec
     owned = {}
     coordinator, run_id, scope, config, workspace = prepare(owned)
@@ -517,7 +517,7 @@ def replacement(backend, owner, profile, gateway, workspace, mapping):
             for c in api.read_namespaced_pod(backend.resource_name(owner), owner.namespace).status.conditions or []))
     rejected(lambda: kernel.run_code_raise_errors('print(g2_old_state)'), (SandboxGenerationChangedError,))
     rejected(lambda: backend.ensure_system(owner, profile), (SandboxGenerationChangedError,))
-    from runtime.sandbox_coordination import SandboxCoordinationUnknown
+    from runtime.sandbox.coordination import SandboxCoordinationUnknown
     rejected(lambda: backend.ensure_system(owner, profile), (SandboxCoordinationUnknown,))
     # Verify the new transport independently; owner admission correctly remains blocked.
     from nexent.core.agents.sandbox_kubernetes import KubernetesGateway

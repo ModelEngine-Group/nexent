@@ -13,18 +13,18 @@ import pytest
 from fastapi import HTTPException
 from opentelemetry.sdk.trace import TracerProvider
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentRunReference,
     CompatibilityConversationRun,
     PreparedAgentRun,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import RunIdentity
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
-from infrastructure.trace.trajectory_execution import execution_observer
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from runtime.execution.trajectory_observer import execution_observer
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
 from nexent.consts.mcp_errors import MCPConnectionTimeoutError
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
@@ -54,8 +54,9 @@ from nexent.monitor import (
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.exchange import export_conversation, import_archive
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
-from runtime.agentos import first_conversation, prepared_run
+from ops.services.trajectory.inspection import TrajectoryService
+from runtime.agentos.conversation import first_turn as first_conversation
+from runtime.agentos.prepared import run as prepared_run
 from shared.trajectory_exchange import Catalog
 
 pytestmark = [pytest.mark.case_id("CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001"), pytest.mark.stage("D3")]

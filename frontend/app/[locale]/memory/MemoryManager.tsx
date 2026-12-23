@@ -38,11 +38,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
+import { useBlocker } from "react-router";
 
 import { Can } from "@/components/permission/Can";
 import { useTenantMemorySettings } from "@/hooks/memory/useTenantMemorySettings";
 import { DreamingConfigCards } from "./DreamingConfigCards";
-import { LongTermMemoryPanel } from "./LongTermMemoryPanel";
+import { LongTermMemoryPanel, type DraftSaveState } from "./LongTermMemoryPanel";
 import { ProviderConfigCard } from "./ProviderConfigCard";
 import {
   loadMemoryConfig,
@@ -50,12 +51,12 @@ import {
   setMemorySwitch,
   subscribeMemorySwitch,
   type MemoryConfig,
+  type LongTermScope,
 } from "@/services/memoryService";
 import {
   createMemoryRecord,
   deleteMemoryRecord,
   listMemoryRecords,
-  synchronizeMemoryRecordStatuses,
   updateMemoryRecord,
   type MemoryRecord,
   type MemoryScope,
@@ -131,6 +132,27 @@ export function MemoryManager() {
   const { token } = theme.useToken();
   const { t } = useTranslation("common");
   const [activeTab, setActiveTab] = useState<TabKey>("base");
+  const [visitedLongTerm, setVisitedLongTerm] = useState({ tenant: false, user: false });
+  const [draftSaveStates, setDraftSaveStates] = useState<Record<LongTermScope, DraftSaveState>>({
+    tenant: "idle",
+    user: "idle",
+  });
+  const reportDraftSaveState = useCallback((scope: LongTermScope, state: DraftSaveState) => {
+    setDraftSaveStates((previous) => ({ ...previous, [scope]: state }));
+  }, []);
+  const hasPendingDraft = Object.values(draftSaveStates).some((state) => state !== "idle");
+  const hasFailedDraft = Object.values(draftSaveStates).includes("failed");
+  const blocker = useBlocker(hasPendingDraft);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (hasFailedDraft) {
+      blocker.reset();
+      message.error(t("memory.longTerm.draftSaveFailed"));
+    } else if (!hasPendingDraft) {
+      blocker.proceed();
+    }
+  }, [blocker, hasFailedDraft, hasPendingDraft, message, t]);
+
   const [recordsByScope, setRecordsByScope] = useState(emptyRecordsByScope);
   const [config, setConfig] = useState<MemoryConfig>(defaultConfig);
   const [query, setQuery] = useState("");
@@ -163,14 +185,10 @@ export function MemoryManager() {
       setLoadingByScope((current) => ({ ...current, [targetScope]: true }));
       try {
         const nextRecords = await listMemoryRecords(targetScope);
-        const syncResult = await synchronizeMemoryRecordStatuses(nextRecords);
         setRecordsByScope((current) => ({
           ...current,
-          [targetScope]: syncResult.records,
+          [targetScope]: nextRecords,
         }));
-        if (syncResult.failedCount > 0) {
-          message.warning(t("memory.manager.refreshPartialFail"));
-        }
       } catch {
         message.error(t("memory.manager.loadListFailed"));
       } finally {
@@ -180,7 +198,7 @@ export function MemoryManager() {
         }));
       }
     },
-    [message]
+    [message, t]
   );
 
   useEffect(() => {
@@ -726,6 +744,9 @@ export function MemoryManager() {
         activeKey={activeTab}
         onChange={(key) => {
           setActiveTab(key as TabKey);
+          if (key === "tenant" || key === "user") {
+            setVisitedLongTerm((visited) => ({ ...visited, [key]: true }));
+          }
           setQuery("");
           setStatusFilter("all");
           setAgentFilter("all");
@@ -761,13 +782,13 @@ export function MemoryManager() {
           }),
         ]}
       />
-      {activeTab === "base" ? (
-        renderBaseSettings()
-      ) : activeTab === "tenant" || activeTab === "user" ? (
-        <LongTermMemoryPanel scope={activeTab} />
-      ) : (
-        renderRecordTable()
-      )}
+      {activeTab === "base" && renderBaseSettings()}
+      {activeTab === "agent" && renderRecordTable()}
+      {(["tenant", "user"] as const).map((scope) => visitedLongTerm[scope] && (
+        <div key={scope} className="long-term-memory-tab" hidden={activeTab !== scope}>
+          <LongTermMemoryPanel scope={scope} onDraftSaveStateChange={reportDraftSaveState} />
+        </div>
+      ))}
 
       <Modal
         open={editorOpen}

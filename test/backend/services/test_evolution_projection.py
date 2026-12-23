@@ -10,14 +10,14 @@ from redis.exceptions import RedisError
 from sqlalchemy import text
 
 from contracts.constants import environment
-from contracts.conversation import MessageSource
-from infrastructure.agentos_identity import ServicePrincipal
+from contracts.conversation.messages import MessageSource
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.trajectory import repository
-from infrastructure.trace.trajectory_store import CaptureIdentity
+from nexent.monitor.trajectory.store import CaptureIdentity
 from management.db.conversation import prepared_turn
-from runtime import trajectory
-from runtime.agentos import conversation_projection as projection
+from runtime.execution import trajectory
+from runtime.agentos.conversation import projection
 from test.backend.database import test_prepared_saved_user as turns
 
 reply_db = turns.database

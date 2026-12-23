@@ -15,7 +15,7 @@ with (
     ),
     patch("nexent.storage.minio_config.MinIOStorageConfig.validate", lambda self: None),
 ):
-    from management.services.conversation import creator_histories as service
+    from management.services.conversation.creator import histories as service
 
 
 @pytest.mark.parametrize("offset,limit", [(0, 20), (1, 1), (2, 3)])

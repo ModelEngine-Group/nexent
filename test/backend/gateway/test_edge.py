@@ -1,11 +1,26 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Independent edge transport regressions (UT-BE-MGWI-001 through 004)."""
 
+from unittest.mock import patch
+
 import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.routing import select_upstream, filtered_headers
+from gateway.proxy.routing import select_upstream, filtered_headers
+
+
+@pytest.mark.asyncio
+async def test_gateway_upstream_pool_limits_and_lifetime():
+    app = create_gateway_app(authentication=False)
+    with patch("gateway.application.httpx.AsyncClient", wraps=httpx.AsyncClient) as create_client:
+        async with app.router.lifespan_context(app):
+            client = app.state.client
+            limits = create_client.call_args.kwargs["limits"]
+            assert limits.max_connections == 200
+            assert limits.max_keepalive_connections == 20
+            assert client.timeout == httpx.Timeout(connect=10, read=None, write=30, pool=10)
+    assert client.is_closed
 
 
 @pytest.mark.asyncio
@@ -68,7 +83,7 @@ async def test_http_preserves_body_query_status_and_cookies():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error,status", [(httpx.ConnectError, 502), (httpx.ReadTimeout, 504)])
+@pytest.mark.parametrize("error,status", [(httpx.ConnectError, 502), (httpx.ReadTimeout, 504), (httpx.PoolTimeout, 504)])
 async def test_upstream_errors(error, status):
     calls = []
 

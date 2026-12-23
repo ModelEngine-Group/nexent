@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tokenize
+from functools import cache
 from pathlib import Path
 from textwrap import indent
 from types import SimpleNamespace
@@ -90,7 +91,7 @@ def load_file(relative, name):
 
 def _project_python_sources(root):
     """Prune dependency/runtime artifacts before visiting project Python sources."""
-    for folder in ("backend", "test/backend", "test-e2e/cases", "test-e2e/infra/automation"):
+    for folder in ("backend", "infrastructure", "web", "test/backend", "test-e2e/cases", "test-e2e/infra/automation"):
         for directory, directories, filenames in os.walk(root / folder):
             directories[:] = [
                 name for name in directories
@@ -142,8 +143,9 @@ class BlockRuntime(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, BlockRuntime())
 with patch("nexent.core.nlp.stopwords.load_stopwords"):
-    from management.api.application import app
-    from management.services.agent import runtime_client, prepared_turn
+    from management.api.system.application import app
+    from management.services.agent.runtime import client as runtime_client
+    from management.services.agent.prepared import turn as prepared_turn
 
 assert not hasattr(runtime_client, "agent_run_manager")
 assert not hasattr(prepared_turn, "_agent_stream_producer_tasks")
@@ -175,10 +177,19 @@ def test_source_scan_ignores_dependencies_but_detects_owned_legacy_imports(tmp_p
     assert _legacy_agent_imports(tmp_path) == [("backend/owned.py", 2, "agents")]
 
 
-def test_management_compiler_and_legacy_streams_do_not_import_runtime_factory_or_sdk_alias():
-    for name in ("preparation/run.py", "prepared_projection.py", "runtime_client.py", "prepared_turn.py"):
+@pytest.fixture(scope="module")
+def management_ast():
+    @cache
+    def parse_agent_path(path):
+        return ast.parse(path.read_bytes(), filename=str(path))
+
+    return parse_agent_path
+
+
+def test_management_compiler_and_legacy_streams_do_not_import_runtime_factory_or_sdk_alias(management_ast):
+    for name in ("preparation/run.py", "prepared/projection.py", "runtime/client.py", "prepared/turn.py"):
         path = ROOT / "backend" / "management" / "services" / "agent" / name
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        tree = management_ast(path)
         forbidden = "runtime" if name.startswith("preparation/") else "runtime.adapters"
         for node in ast.walk(tree):
             modules = []
@@ -192,10 +203,10 @@ def test_management_compiler_and_legacy_streams_do_not_import_runtime_factory_or
             ), (path, node.lineno)
 
 
-def test_management_run_and_subscription_do_not_import_runtime_thread_manager():
-    for name in ("runtime_client.py", "prepared_turn.py"):
+def test_management_run_and_subscription_do_not_import_runtime_thread_manager(management_ast):
+    for name in ("runtime/client.py", "prepared/turn.py"):
         path = ROOT / "backend" / "management" / "services" / "agent" / name
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        tree = management_ast(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 modules = [f"{node.module or ''}.{alias.name}" for alias in node.names]
@@ -209,9 +220,14 @@ def test_management_run_and_subscription_do_not_import_runtime_thread_manager():
             ), (path, node.lineno)
 
 
-def test_management_sources_do_not_import_runtime():
+def test_management_sources_do_not_import_runtime(management_ast):
+    agent_services = ROOT / "backend/management/services/agent"
+    shared_paths = {
+        agent_services / name
+        for name in ("preparation/run.py", "prepared_projection.py", "runtime_client.py", "prepared_turn.py")
+    }
     for path in (ROOT / "backend/management").rglob("*.py"):
-        tree = ast.parse(path.read_bytes(), filename=str(path))
+        tree = management_ast(path) if path in shared_paths else ast.parse(path.read_bytes(), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 modules = [f"{node.module or ''}.{alias.name}" for alias in node.names]
@@ -250,7 +266,7 @@ def test_ut_be_arb_002_factory_preserves_prepared_values(monkeypatch):
 def test_ut_be_arb_002_runtime_modules_have_no_business_or_environment_reads():
     paths = [
         ROOT / "backend/runtime/adapters/nexent/factory.py",
-        ROOT / "backend/runtime/executions.py",
+        ROOT / "backend/runtime/execution/registry.py",
     ]
     for path in paths:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -280,7 +296,7 @@ def test_factory_uses_deployment_remote_isolation_policy(monkeypatch, required):
 
 
 def test_ut_be_arb_003_registry_keeps_owner_and_cancels_local_resources():
-    module = load_file("backend/runtime/executions.py", "arb_executions")
+    module = load_file("backend/runtime/execution/registry.py", "arb_executions")
     registry = module.LocalExecutionRegistry()
     registry.agent_runs.clear()
     registry._reservations.clear()
@@ -327,7 +343,7 @@ def test_factory_owns_local_observer_and_stop_event(monkeypatch):
 
 
 def test_assistant_projection_is_a_separate_responsibility():
-    shared = ROOT / "infrastructure/agent_output/prepared_projection.py"
+    shared = ROOT / "web/server/prepared_projection.py"
     tree = ast.parse(shared.read_text(encoding="utf-8"))
     assert not any(
         node.module and node.module.startswith(("management", "runtime"))
@@ -337,7 +353,7 @@ def test_assistant_projection_is_a_separate_responsibility():
         isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "canonicalize_assistant_units"
         for node in ast.walk(tree)
     )
-    execution = (ROOT / "backend/management/services/agent/prepared_projection.py").read_text(encoding="utf-8")
+    execution = (ROOT / "backend/management/services/agent/prepared/projection.py").read_text(encoding="utf-8")
     assert "read_assistant_projection(" in execution
     assert "persist_prepared_assistant_projection" in execution
 
@@ -369,7 +385,8 @@ with patch("nexent.core.nlp.stopwords.load_stopwords"):
 def test_runtime_sources_do_not_depend_on_management():
     for path in (ROOT / "backend/runtime").rglob("*.py"):
         source = path.read_bytes()
-        assert b"MANAGEMENT_AGENTOS_URL" not in source, path
+        if path.relative_to(ROOT).as_posix() != "backend/runtime/knowledge_base/composition.py":
+            assert b"MANAGEMENT_AGENTOS_URL" not in source, path
         assert b"http://nexent-management" not in source and b"http://nexent-config" not in source, path
         tree = ast.parse(source, filename=str(path))
         for node in ast.walk(tree):

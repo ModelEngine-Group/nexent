@@ -2,13 +2,10 @@
 
 """Register every domain table on the shared SQLAlchemy metadata."""
 
-from management.db.base import (
+from management.db.schema.base import (
     PROTOCOL_GRPC,
     PROTOCOL_HTTP_JSON,
     PROTOCOL_JSONRPC,
-    SCHEMA,
-    SimpleTableBase,
-    TableBase,
     _INGROUP_PERMISSION_DOC,
     _MCP_NAME_DOC,
     _PRIMARY_KEY_DOC,
@@ -17,22 +14,23 @@ from management.db.base import (
     _TENANT_ID_DOC,
 )
 from management.db.evolution.models import EvolutionAttempt, EvolutionCandidate, EvolutionTask
-from management.db.conversation.models import (
-    ConversationRecord,
-    ConversationMessage,
-    ConversationMessageUnit,
-    ConversationSourceImage,
-    ConversationSourceSearch,
-    ConversationShare,
-    ConversationShareAsset,
-)
-from management.db.automation.models import AgentAutomationTask, AgentAutomationRun, AgentAutomationProposal
-from management.db.model.models import ModelRecord
-from management.db.monitoring.models import ModelMonitoringRecord
-from management.db.tool.models import ToolInfo, ToolInstance, OuterApiService, OuterApiTool
-from management.db.agent.models import AgentInfo, AgentRelation, AgentVersion, AgentRepository
-from management.db.knowledge_base.models import KnowledgeRecord, KnowledgeStorageObject, KnowledgeFileLifecycle
-from management.db.configuration.models import TenantConfig
+from infrastructure.rdb.base import SCHEMA, SimpleTableBase, TableBase
+from infrastructure.rdb.conversation_record import ConversationRecord, ConversationMessage, ConversationMessageUnit
+from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
+from management.db.conversation.models import ConversationShare, ConversationShareAsset
+from infrastructure.rdb.automation_ownership import AgentAutomationTask, AgentAutomationRun
+from infrastructure.rdb.automation_proposal import AgentAutomationProposal
+from infrastructure.rdb.model_record import ModelRecord
+from infrastructure.rdb.model_monitoring import ModelMonitoringRecord
+from management.db.tool.models import ToolDisplayText
+from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
+from management.db.tool.models import OuterApiService, OuterApiTool
+from infrastructure.rdb.agent_record import AgentInfo, AgentRelation, AgentVersion
+from management.db.agent.models import AgentRepository
+from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+from infrastructure.rdb.knowledge_storage_record import KnowledgeStorageObject
+from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
+from infrastructure.rdb.tenant_config_record import TenantConfig
 from management.db.memory.models import (
     MemoryUserConfig,
     MemoryRecord,
@@ -45,50 +43,41 @@ from management.db.memory.models import (
     MemoryProviderConfigParam,
     MemoryExternalIngestEventLog,
 )
-from management.db.mcp.models import McpRecord, McpCommunityRecord, McpMarketRecord
+from infrastructure.rdb.mcp_execution_records import McpRecord, McpMarketRecord
+from management.db.mcp.models import McpCommunityRecord
+from infrastructure.rdb.account_record import UserTenant, TenantGroupInfo, TenantGroupUser, RolePermission
 from management.db.identity.models import (
-    UserTenant,
     PartnerMappingId,
     TenantInvitationCode,
     TenantInvitationRecord,
-    TenantGroupInfo,
-    TenantGroupUser,
-    RolePermission,
-    UserTokenInfo,
-    UserTokenUsageLog,
     UserOAuthAccount,
-    UserCasSession,
 )
-from management.db.skill.models import SkillRepository, SkillInfo, SkillToolRelation, SkillInstance
-from management.db.a2a.models import (
-    A2ANacosConfig,
-    A2AExternalAgent,
-    A2AExternalAgentRelation,
-    A2AServerAgent,
-    A2ATask,
-    A2AMessage,
-    A2AArtifact,
-)
+from infrastructure.rdb.credential_records import UserTokenInfo, UserCasSession
+from infrastructure.rdb.token_usage import UserTokenUsageLog
+from infrastructure.rdb.skill_execution_records import SkillRepository, SkillInfo, SkillToolRelation, SkillInstance
+from management.db.a2a.models import A2ANacosConfig, A2AArtifact
+from infrastructure.rdb.a2a_execution_records import A2AExternalAgent, A2AExternalAgentRelation, A2AServerAgent
+from infrastructure.rdb.a2a_task_records import A2ATask, A2AMessage
 from management.db.evaluation.models import (
     EvaluationSet,
     EvaluationSetCase,
-    Evaluator,
     EvaluationAnnotationSchema,
     EvaluationAnnotation,
 )
+from infrastructure.rdb.evaluation_ownership import Evaluator
 from management.db.notification.models import Notification, NotificationReceiver
-from management.db.tag.models import (
+from infrastructure.rdb.tag_records import (
     TagBucket,
-    DocumentTagProjection,
     TagBucketResourceType,
     TagDefinition,
     TagValue,
     ResourceTagAssignment,
 )
+from management.db.tag.models import DocumentTagProjection
 
-from management.db.evaluation.models import AgentEvaluation, AgentEvaluationCase
+from infrastructure.rdb.evaluation_ownership import AgentEvaluation, AgentEvaluationCase
 
-from management.db.resource_review_model import ResourceReview
-from management.db.identity.models import UserAccount
+from infrastructure.rdb.resource_review_model import ResourceReview
+from infrastructure.rdb.account_record import UserAccount
 
 from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics

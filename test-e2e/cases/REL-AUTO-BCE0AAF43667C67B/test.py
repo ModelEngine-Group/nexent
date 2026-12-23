@@ -8,7 +8,7 @@ from fastapi.encoders import jsonable_encoder
 from contracts.constants.environment import RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 from contracts.constants.constants import CONFIG_SERVICE_NAME, NORTHBOUND_SERVICE_NAME
 from nexent.core.concurrency import ManagerState, get_default_thread_manager
-from management import recovery as startup_recovery_service
+from management.services.system import recovery as startup_recovery_service
 from infrastructure.redis.run_state import runtime_state_service
 from management.thread_management import config_thread_manager
 
@@ -17,7 +17,7 @@ from management.thread_management import config_thread_manager
 @pytest.mark.case_id('REL-AUTO-BCE0AAF43667C67B')
 @pytest.mark.stage('D5')
 async def test_northbound_lifespan_start_snapshot_and_graceful_shutdown(monkeypatch):
-    from management.api import northbound_application as northbound_base_app
+    from management.api.northbound import application as northbound_base_app
 
     assert config_thread_manager.state is ManagerState.CREATED
 

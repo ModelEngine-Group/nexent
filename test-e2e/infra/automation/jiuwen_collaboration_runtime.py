@@ -107,7 +107,9 @@ async def collaboration_provider(parent_core, child_core, protocol, remote_proto
                 content, calls = "MISSING_INPUT: birth date", []
                 if core == "smolagents":
                     content = '<final_answer>' + content + '</final_answer>'
-            elif fault == "missing_information" and key == "parent" and not first:
+            elif key == "parent" and (
+                (fault == "missing_information" and not first) or (fault == "pre_delegation_clarification" and first)
+            ):
                 form = {"questions": [{"id": "birth", "type": "text", "title": "Please provide your birth date", "required": True}]}
                 if core == "jiuwen" and protocol == "native":
                     content = ""

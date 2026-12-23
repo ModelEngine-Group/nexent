@@ -19,8 +19,8 @@ case:
     parameters: Legacy Agent thinking true and auto; saved server thinking false; declared effort low, medium and high.
   steps:
   - order: 1
-    action: Open the saved conversation in each locale, inspect its summary and model controls, then enable thinking.
-    expected: Initial thinking is off with no degree summary; enabling saves true and declared low without legacy auto or unrelated parameter changes.
+    action: Open the saved conversation in each locale, inspect its summary and model controls, then enable thinking and select low effort.
+    expected: Initial thinking is off with no degree summary; enabling saves only the switch. Selecting low saves the declared effort separately without legacy auto or unrelated changes.
   - order: 2
     action: Reject a subsequent effort edit with a structured dependency error and an advanced temperature edit with a fixed-parameter error.
     expected: Both controls show localized field-specific errors, preserve prior preferences and do not mislabel validation as a version conflict.

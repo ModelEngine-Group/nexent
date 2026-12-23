@@ -1,6 +1,6 @@
 {
   "models": {
-    "contracts.agent": {
+    "contracts.agent.requests": {
       "_validated_context_policy": "_validated_context_policy",
       "RuntimeAgentMount": "RuntimeAgentMount",
       "RuntimeSkillMount": "RuntimeSkillMount",
@@ -32,42 +32,34 @@
       "OfficialAgentInstallStatus": "OfficialAgentInstallStatus",
       "OfficialAgentInstallStepStatus": "OfficialAgentInstallStepStatus",
       "OfficialAgentInstallStep": "OfficialAgentInstallStep",
-      "OfficialAgentInstallRequest": "OfficialAgentInstallRequest",
       "OfficialAgentInstallItem": "OfficialAgentInstallItem",
-      "OfficialAgentInstallResponse": "OfficialAgentInstallResponse",
       "RepositoryImportRequirementType": "RepositoryImportRequirementType",
       "RepositoryImportRequirementItem": "RepositoryImportRequirementItem",
       "RepositoryImportPrecheckResponse": "RepositoryImportPrecheckResponse",
       "AgentRepositoryListingCreateRequest": "AgentRepositoryListingCreateRequest",
-      "AgentRepositoryListingDetailResponse": "AgentRepositoryListingDetailResponse",
       "SkillConflictCheckRequest": "SkillConflictCheckRequest",
       "AgentImportRequest": "AgentImportRequest",
       "AgentNameBatchRegenerateItem": "AgentNameBatchRegenerateItem",
       "AgentNameBatchRegenerateRequest": "AgentNameBatchRegenerateRequest",
       "AgentNameBatchCheckItem": "AgentNameBatchCheckItem",
       "AgentNameBatchCheckRequest": "AgentNameBatchCheckRequest",
-      "ConvertStateRequest": "ConvertStateRequest",
       "VersionPublishRequest": "VersionPublishRequest",
       "VersionListItemResponse": "VersionListItemResponse",
       "VersionListResponse": "VersionListResponse",
       "VersionDetailResponse": "VersionDetailResponse",
-      "VersionRollbackRequest": "VersionRollbackRequest",
       "VersionStatusRequest": "VersionStatusRequest",
       "VersionUpdateRequest": "VersionUpdateRequest",
       "VersionCompareRequest": "VersionCompareRequest",
       "CurrentVersionResponse": "CurrentVersionResponse"
     },
-    "contracts.model": {
+    "contracts.model.requests": {
       "ModelConnectStatusEnum": "ModelConnectStatusEnum",
-      "ModelResponse": "ModelResponse",
       "ModelRequest": "ModelRequest",
       "BackfillDefaultsRequest": "BackfillDefaultsRequest",
       "ModelProbeRequest": "ModelProbeRequest",
       "CapacitySuggestionFields": "CapacitySuggestionRequestFields",
       "ModelCapacitySuggestionRequest": "ModelCapacitySuggestionRequest",
       "ModelCapacitySuggestionResponse": "ModelCapacitySuggestionResponse",
-      "CapacityCoverageBareModel": "CapacityCoverageBareModel",
-      "CapacityCoverageResponse": "CapacityCoverageResponse",
       "ProviderModelRequest": "ProviderModelRequest",
       "BatchCreateModelsRequest": "BatchCreateModelsRequest",
       "ModelApiConfig": "ModelApiConfig",
@@ -111,13 +103,12 @@
       "_infer_visual_model_type": "_infer_visual_model_type",
       "_infer_model_type_from_name": "_infer_model_type_from_name"
     },
-    "contracts.identity": {
+    "contracts.access.identity": {
       "UserSignUpRequest": "UserSignUpRequest",
       "UserSignInRequest": "UserSignInRequest",
       "OAuthCompleteRequest": "OAuthCompleteRequest",
       "UpdatePasswordRequest": "UpdatePasswordRequest",
       "UserUpdateRequest": "UserUpdateRequest",
-      "UserDeleteRequest": "UserDeleteRequest",
       "ApiUserBatchCreateRequest": "ApiUserBatchCreateRequest",
       "ApiKeyTargetRequest": "ApiKeyTargetRequest",
       "OAuthProviderDefinition": "OAuthProviderDefinition",
@@ -133,11 +124,9 @@
       "SetDefaultGroupRequest": "SetDefaultGroupRequest",
       "InvitationCreateRequest": "InvitationCreateRequest",
       "InvitationUpdateRequest": "InvitationUpdateRequest",
-      "InvitationResponse": "InvitationResponse",
-      "InvitationListRequest": "InvitationListRequest",
-      "InvitationUseResponse": "InvitationUseResponse"
+      "InvitationListRequest": "InvitationListRequest"
     },
-    "contracts.tag": {
+    "contracts.system.tag": {
       "TagDefinitionCreateRequest": "TagDefinitionCreateRequest",
       "TagDefinitionUpdateRequest": "TagDefinitionUpdateRequest",
       "TagValueCreateRequest": "TagValueCreateRequest",
@@ -175,7 +164,7 @@
       "TagDocumentBatchStatusRequest": "TagDocumentBatchStatusRequest",
       "TagDocumentBatchStatusResponse": "TagDocumentBatchStatusResponse"
     },
-    "contracts.conversation": {
+    "contracts.conversation.messages": {
       "HistoryItem": "HistoryItem",
       "MessageUnit": "MessageUnit",
       "MessageRequest": "MessageRequest",
@@ -187,7 +176,7 @@
       "GenerateTitleRequest": "GenerateTitleRequest",
       "MessageIdRequest": "MessageIdRequest"
     },
-    "contracts.tool": {
+    "contracts.agent.tool": {
       "AgentToolParamsRequest": "AgentToolParamsRequest",
       "ToolParamsRequest": "ToolParamsRequest",
       "ToolInstanceInfoRequest": "ToolInstanceInfoRequest",
@@ -206,51 +195,43 @@
       "DisableMcpServiceRequest": "DisableMcpServiceRequest",
       "HealthcheckMcpServiceRequest": "HealthcheckMcpServiceRequest",
       "TestMcpConnectionRequest": "TestMcpConnectionRequest",
-      "ListMcpToolsRequest": "ListMcpToolsRequest",
-      "PortConflictCheckRequest": "PortConflictCheckRequest",
       "ListMcpServicesQuery": "ListMcpServicesQuery",
       "CommunityListRequest": "CommunityListRequest",
       "CommunityReviewListRequest": "CommunityReviewListRequest",
       "CommunityReviewActionRequest": "CommunityReviewActionRequest",
       "CommunityPublishRequest": "CommunityPublishRequest",
       "CommunityUpdateRequest": "CommunityUpdateRequest",
-      "CommunityStatusUpdateRequest": "CommunityStatusUpdateRequest",
-      "DeleteMcpServiceRequest": "DeleteMcpServiceRequest"
+      "CommunityStatusUpdateRequest": "CommunityStatusUpdateRequest"
     },
-    "contracts.knowledge": {
+    "contracts.knowledge.scope": {
       "KnowledgeScopeMode": "KnowledgeScopeMode",
       "LocalKnowledgeScopeRequest": "LocalKnowledgeScopeRequest",
       "AidpKnowledgeScopeRequest": "AidpKnowledgeScopeRequest",
       "ConversationKnowledgeScopeRequest": "ConversationKnowledgeScopeRequest",
       "ConversationKnowledgeScopeUpdateRequest": "ConversationKnowledgeScopeUpdateRequest",
       "WorkbenchMode": "WorkbenchMode",
-      "TaskRequest": "TaskRequest",
-      "BatchTaskRequest": "BatchTaskRequest",
       "IndexingResponse": "IndexingResponse",
       "ChunkCreateRequest": "ChunkCreateRequest",
       "ChunkUpdateRequest": "ChunkUpdateRequest",
       "HybridSearchRequest": "HybridSearchRequest",
       "ProcessParams": "ProcessParams",
       "ChangeSummaryRequest": "ChangeSummaryRequest",
-      "KnowledgeBaseResolution": "KnowledgeBaseResolution",
-      "UpdateKnowledgeListRequest": "UpdateKnowledgeListRequest"
+      "KnowledgeBaseResolution": "KnowledgeBaseResolution"
     },
-    "contracts.skill": {
+    "contracts.agent.skill": {
       "SkillInstanceInfoRequest": "SkillInstanceInfoRequest",
       "SkillRepositoryListingCreateRequest": "SkillRepositoryListingCreateRequest",
       "SkillRepositoryInstallRequest": "SkillRepositoryInstallRequest",
-      "SkillRepositoryListingDetailResponse": "SkillRepositoryListingDetailResponse",
       "SkillZipEntry": "SkillZipEntry",
       "SkillResolution": "SkillResolution",
       "SkillCreateRequest": "SkillCreateRequest",
       "SkillFileData": "SkillFileData",
-      "SkillUpdateRequest": "SkillUpdateRequest",
-      "SkillResponse": "SkillResponse"
+      "SkillUpdateRequest": "SkillUpdateRequest"
     },
-    "contracts.memory": {
+    "contracts.conversation.memory": {
       "MemoryAgentShareMode": "MemoryAgentShareMode"
     },
-    "contracts.voice": {
+    "contracts.conversation.voice": {
       "VoiceConnectivityRequest": "VoiceConnectivityRequest",
       "VoiceConnectivityResponse": "VoiceConnectivityResponse"
     }
@@ -339,7 +320,6 @@
         "AgentDraftEditError": "AgentDraftEditError",
         "AgentNotFoundError": "AgentNotFoundError",
         "AgentRelationValidationError": "AgentRelationValidationError",
-        "AgentRunException": "AgentRunException",
         "AgentToolImportError": "AgentToolImportError",
         "AppException": "AppException",
         "AutomationCapabilityBindingInvalidError": "AutomationCapabilityBindingInvalidError",
@@ -366,13 +346,11 @@
         "MCPConnectionError": "MCPConnectionError",
         "MCPContainerError": "MCPContainerError",
         "MCPNameIllegal": "MCPNameIllegal",
-        "MEConnectionException": "MEConnectionException",
         "McpNameConflictError": "McpNameConflictError",
         "McpNotFoundError": "McpNotFoundError",
         "McpPortConflictError": "McpPortConflictError",
         "McpValidationError": "McpValidationError",
         "MemoryNotFoundError": "MemoryNotFoundError",
-        "MemoryPreparationException": "MemoryPreparationException",
         "ModelNotFoundError": "ModelNotFoundError",
         "ModelProviderError": "ModelProviderError",
         "NoInviteCodeException": "NoInviteCodeException",
@@ -425,12 +403,11 @@
         "WorkbenchAgentError": "WorkbenchAgentError",
         "WorkbenchConfigVersionConflict": "WorkbenchConfigVersionConflict",
         "WorkbenchError": "WorkbenchError",
-        "raise_error": "raise_error",
         "tenant_resource_limit_error_payload": "tenant_resource_limit_error_payload"
       }
     },
     "model_catalog": {
-      "management.services.model.catalog": {
+      "nexent.core.models.capacity_catalog": {
         "CATALOG": "CATALOG"
       }
     },
@@ -510,7 +487,7 @@
       }
     },
     "evaluation_status": {
-      "contracts.evaluation": {
+      "contracts.evaluation.requests": {
         "EvalCaseStatus": "EvalCaseStatus",
         "EvalPassStatus": "EvalPassStatus",
         "EvalRunStatus": "EvalRunStatus"
@@ -520,7 +497,7 @@
       }
     },
     "agent_unavailable_reasons": {
-      "contracts.agent": {
+      "contracts.agent.requests": {
         "AgentUnavailableReason": "AgentUnavailableReason"
       }
     },
@@ -536,7 +513,7 @@
         "TOKENPONY_BASE_URL": "TOKENPONY_BASE_URL",
         "TOKENPONY_GET_URL": "TOKENPONY_GET_URL"
       },
-      "contracts.model": {
+      "contracts.model.requests": {
         "ProviderEnum": "ProviderEnum"
       }
     }

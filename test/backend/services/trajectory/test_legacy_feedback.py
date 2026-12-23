@@ -14,7 +14,7 @@ from ops.services.trajectory.legacy_feedback import (
 )
 from ops.services.trajectory.projection import Projector
 
-from infrastructure.trace.trajectory_store import CaptureIdentity
+from nexent.monitor.trajectory.store import CaptureIdentity
 
 
 def run(**extra):

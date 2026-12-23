@@ -127,12 +127,26 @@ def test_analyze_long_text_exception(long_context_model):
         long_context_model.analyze_long_text("t", "sp", "up")
 
 
-def test_edge_cases(long_context_model):
+@pytest.mark.parametrize("has_tokenizer", [False, True], ids=["fallback", "tokenizer"])
+def test_edge_cases(long_context_model, mock_tokenizer, monkeypatch, has_tokenizer):
+    mock_tokenizer.encode.return_value = [1]
+
+    def get_encoding(_name):
+        if has_tokenizer:
+            return mock_tokenizer
+        raise OSError("tokenizer encoding unavailable")
+
+    monkeypatch.setattr(openai_long_context_model.tiktoken, "get_encoding", get_encoding)
     long_context_model.count_tokens = MagicMock(return_value=0)
     assert long_context_model.truncate_text("", 100) == ""
 
     long_context_model.count_tokens = MagicMock(return_value=10)
-    assert len(long_context_model.truncate_text("test", 1)) > 0
+    assert long_context_model.truncate_text("test", 1) == "test"
+    mock_tokenizer.decode.assert_not_called()
+    if has_tokenizer:
+        mock_tokenizer.encode.assert_called_once_with("test")
+    else:
+        assert long_context_model.truncate_text("testing", 1) == "test"
 
     long_context_model.count_tokens = MagicMock(return_value=100)
     assert long_context_model.truncate_text("test", 100) == "test"

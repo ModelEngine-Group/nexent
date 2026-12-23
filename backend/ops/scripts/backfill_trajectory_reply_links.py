@@ -6,8 +6,8 @@ import json
 
 from contracts.constants import environment as config
 from infrastructure.rdb.trajectory.repository import ExecutionRepository
-from infrastructure.trace.trajectory_runtime import authorize_capture
-from infrastructure.trace.trajectory_store import TrajectoryFileStore, business_id
+from infrastructure.rdb.trajectory.capture import authorize_capture
+from nexent.monitor.trajectory.store import TrajectoryFileStore, business_id
 from ops.services.trajectory.legacy_feedback import backfill_identity
 
 

@@ -12,7 +12,7 @@ from contracts.constants.constants import PERMISSION_PRIVATE
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, WorkbenchConfigVersionConflict
 from infrastructure.rdb.resource_versions import pinned_files
-from infrastructure.skill_execution import capture_skill_files, derived_skill_name, overlay_skill, skill_path_segment
+from tools.skill.execution import capture_skill_files, derived_skill_name, overlay_skill, skill_path_segment
 from management.db.agent.version import (
     draft_bindings, query_current_version_no, require_unmodified_draft, search_version_by_version_no,
 )

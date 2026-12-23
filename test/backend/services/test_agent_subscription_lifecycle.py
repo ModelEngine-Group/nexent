@@ -9,15 +9,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from agentos.errors import ConversationRunError
 from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
-from contracts.agent import AgentRequest
-from contracts.agentos import AgentResume, AgentStop
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentResume, AgentStop
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
-from management.services.agent import prepared_turn
+from management.services.agent.prepared import turn as prepared_turn
 from nexent.monitor import AgentRunMetadata
-from runtime.agentos import ephemeral, prepared_run, resume
+from runtime.agentos.lifecycle import ephemeral, commands as resume
+from runtime.agentos.prepared import run as prepared_run
 from ..app.test_agentos_prepared_run import ACTOR, RUN_ID, payload, runtime
 from .test_prepared_public_turn import ACTOR as OWNER, PAYLOAD, REFERENCE, flow
 
@@ -70,16 +72,14 @@ async def test_lost_ack_during_runtime_admission_settles_one_owned_run(payload, 
     entered = asyncio.Event()
     proceed = asyncio.Event()
 
-    async def io(name, function, *args):
-        if name == "agentos-prepared-journal":
-            entered.set()
-            await proceed.wait()
-        return function(*args)
+    async def start():
+        entered.set()
+        await proceed.wait()
 
     async def source(_info, **_kwargs):
         yield '{"type":"final_answer","content":"answer"}'
 
-    mocker.patch.object(prepared_run, "_control_io", side_effect=io)
+    runtime.journal.return_value.start.side_effect = start
     mocker.patch.object(prepared_run, "agent_run", side_effect=source)
     request = asyncio.create_task(prepared_run.start_prepared_run(payload, ACTOR))
     try:
@@ -236,7 +236,7 @@ async def test_confirmation_failure_stops_owned_run_before_releasing_admission(f
         operations.append("stop")
 
     client.stop_run = AsyncMock(side_effect=stop)
-    with pytest.raises(HTTPException) as conflict:
+    with pytest.raises(ConversationRunError) as conflict:
         await prepared_turn.start_turn(PAYLOAD, AgentRequest.model_validate(PAYLOAD.request), *OWNER, client)
 
     assert conflict.value.status_code == 409

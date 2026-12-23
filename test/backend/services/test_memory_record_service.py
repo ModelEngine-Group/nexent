@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nexent.memory.length import AgentMemoryLengthError
+
 
 # Path setup
 sys.path.insert(
@@ -30,7 +32,7 @@ database_pkg.model_management_db = MagicMock(name="model_management_db")
 sys.modules["database"] = database_pkg
 sys.modules["backend.database"] = database_pkg
 sys.modules["management.db.memory.record"] = database_pkg.memory_record_db
-sys.modules["management.db.model.repository"] = database_pkg.model_management_db
+sys.modules["infrastructure.rdb.model_records"] = database_pkg.model_management_db
 
 
 # ---------------------------------------------------------------------------
@@ -801,7 +803,7 @@ def test_update_memory_content_change_on_agent_reindexes(service, fake_db, monke
     monkeypatch.setattr(memory_record_service, "_compute_content_embedding", fake_compute)
 
     ok = service.update_memory(
-        1, "t1", {"content": "new"}, actor="system"
+        1, "t1", {"content": "new", "status": "disabled"}, actor="system"
     )
     assert ok is True
     fake_compute.assert_called_once()
@@ -809,6 +811,30 @@ def test_update_memory_content_change_on_agent_reindexes(service, fake_db, monke
     call_kwargs = service.index_service.index_record.call_args.kwargs
     assert call_kwargs["embedding"] == [0.9, 0.8]
     assert call_kwargs["embedding_model_info"] == fake_info
+    assert call_kwargs["record"]["status"] == "disabled"
+    service.index_service.update_record_status.assert_not_called()
+
+
+@pytest.mark.parametrize("include_content", [False, True])
+@pytest.mark.parametrize("status", ["disabled", "active"])
+def test_update_memory_status_updates_existing_document_without_embedding(
+    service, fake_db, monkeypatch, status, include_content,
+):
+    fake_db.get_memory_record.return_value = {
+        "layer": "agent", "es_index_name": "mem_idx", "content": "Existing content",
+    }
+    resolve_embedding = MagicMock()
+    monkeypatch.setattr(memory_record_service, "_resolve_tenant_embedding_model_info", resolve_embedding)
+    update = {"status": status}
+    if include_content:
+        update["content"] = "Existing content"
+
+    assert service.update_memory(1, "t1", update)
+
+    fake_db.update_memory_record.assert_called_once_with(1, "t1", update)
+    service.index_service.update_record_status.assert_called_once_with(1, "mem_idx", status)
+    service.index_service.index_record.assert_not_called()
+    resolve_embedding.assert_not_called()
 
 
 def test_update_memory_user_layer_content_change_skips_index(service, fake_db):
@@ -979,3 +1005,17 @@ def test_now_iso_returns_isoformat_string():
     assert isinstance(iso, str)
     # ISO-8601 timestamp shape ``YYYY-MM-DDTHH:MM:SS.ffffff``.
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", iso)
+
+
+def test_oversized_agent_content_is_rejected_before_create_or_edit(monkeypatch):
+    service = memory_record_service.MemoryRecordService(index_service=MagicMock())
+    db = MagicMock()
+    db.get_memory_record.return_value = {"layer": "agent", "content": "legacy"}
+    monkeypatch.setattr(memory_record_service, "memory_record_db", db)
+
+    with pytest.raises(AgentMemoryLengthError, match="1050"):
+        service.create_memory(tenant_id="t", user_id="u", content="记" * 1051)
+    with pytest.raises(AgentMemoryLengthError, match="1050"):
+        service.update_memory(7, "t", {"content": "记" * 1051})
+    db.upsert_memory_record_by_idempotency.assert_not_called()
+    db.update_memory_record.assert_not_called()

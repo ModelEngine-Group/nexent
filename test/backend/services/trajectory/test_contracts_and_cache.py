@@ -4,12 +4,12 @@
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from contracts.trajectory import CleanupRequest, RecordsQuery
+from contracts.system.trajectory import CleanupRequest, RecordsQuery
 from ops.services.trajectory.archive import Archive, storage_error
 from ops.services.trajectory.cache import ByteCache
 from pydantic import ValidationError
 
-from infrastructure.trace.trajectory_io import (
+from nexent.monitor.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
@@ -172,10 +172,11 @@ def test_read_configuration_is_independent_and_shared_per_process(
     tmp_path, monkeypatch
 ):
     from contracts.constants import environment
-    from ops.services.trajectory import runtime
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
+    from ops.services.trajectory import dependencies as runtime
     from ops.services.trajectory.primitives import QueryError
 
-    from infrastructure.trace.trajectory_store import TrajectoryFileStore
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
 
     monkeypatch.setattr(runtime, "_service", None)
     monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)
@@ -209,7 +210,7 @@ def test_read_configuration_is_independent_and_shared_per_process(
 )
 def test_missing_body_preserves_capture_availability(availability):
     from ops.services.trajectory.primitives import ReferenceStore
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
 
     service = TrajectoryService(Mock(), Mock(), ReferenceStore())
     body = service._body(

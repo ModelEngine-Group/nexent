@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { type FC } from "react";
@@ -11,6 +13,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
+import { getToolDisplayText } from "@/lib/utils";
 import type {
   Nl2aLocalMcpRecommendationPayload,
   Nl2aToolRecommendation,
@@ -100,6 +103,7 @@ export const ToolRecommendations: FC<{
         ) : (
           <div className="space-y-3">
             {recommendations.map((tool) => {
+              const display = getToolDisplayText(tool);
               return (
                 <div
                   key={tool.tool_id}
@@ -113,7 +117,7 @@ export const ToolRecommendations: FC<{
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <h4 className="truncate text-sm font-semibold text-foreground">
-                            {tool.name}
+                            {display.name}
                           </h4>
                           {tool.origin_name &&
                             tool.origin_name !== tool.name && (
@@ -130,7 +134,7 @@ export const ToolRecommendations: FC<{
                       </div>
 
                       <p className="mt-2 text-sm text-muted-foreground">
-                        {tool.description}
+                        {display.description}
                       </p>
 
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">

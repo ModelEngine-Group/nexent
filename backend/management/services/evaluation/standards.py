@@ -3,7 +3,7 @@
 
 from functools import lru_cache
 
-from infrastructure.evaluation_scoring import scoring_requirements
+from nexent.core.agents.evaluation.scoring import scoring_requirements
 
 
 @lru_cache(maxsize=128)

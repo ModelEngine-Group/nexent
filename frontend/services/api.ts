@@ -315,6 +315,8 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/tool/openapi_service/${encodeURIComponent(serviceName)}`,
     labels: `${API_BASE_URL}/tool/labels`,
     updateLabels: `${API_BASE_URL}/tool/labels`,
+    displayText: `${API_BASE_URL}/tool/display_text`,
+    managedDisplayText: `${API_BASE_URL}/tool/managed_display_text`,
   },
   evaluationSets: {
     tracePreview: API_BASE_URL + "/evaluation-sets/trace-preview",
@@ -380,6 +382,7 @@ export const API_ENDPOINTS = {
     ws: `${API_BASE_URL}/voice/tts/ws`,
   },
   storage: {
+    knowledgeContent: `${API_BASE_URL}/file/knowledge/content`,
     upload: `${API_BASE_URL}/file/storage`,
     files: `${API_BASE_URL}/file/storage`,
     file: (
@@ -509,12 +512,15 @@ export const API_ENDPOINTS = {
     health: `${API_BASE_URL}/indices/health`,
     summaryFrequencyOptions: `${API_BASE_URL}/indices/summary_frequency_options`,
     indices: `${API_BASE_URL}/indices`,
+    activeDeletions: `${API_BASE_URL}/indices?deletion_status_only=true`,
     checkName: `${API_BASE_URL}/indices/check_exist`,
     boundAgents: (indexName: string) =>
       `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/bound_agents`,
     listFiles: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/files`,
     indexDetail: (indexName: string) => `${API_BASE_URL}/indices/${indexName}`,
+    deletionStatus: (indexName: string, knowledgeId: number) =>
+      `${API_BASE_URL}/indices/${encodeURIComponent(indexName)}/deletion?knowledge_id=${knowledgeId}`,
     chunks: (indexName: string) =>
       `${API_BASE_URL}/indices/${indexName}/chunks`,
     chunk: (indexName: string) => `${API_BASE_URL}/indices/${indexName}/chunk`,
@@ -609,6 +615,18 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/${encodeURIComponent(fileUuid)}/preview`,
     models: `${API_BASE_URL}/aidp-mgmt/models`,
     graphTemplate: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/graph-template`,
+    kbGraphTriples: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples`,
+    kbGraphTriplesExport: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/export`,
+    kbGraphTriplesPreview: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/preview`,
+    kbGraphTriplesQuery: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/query`,
+    kbGraphTriplesDelete: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/delete`,
+    kbGraphAliasMapping: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/alias-mappings`,
     /** PATCH endpoint for the per-KB in-group permission. */
     kbPermission: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/aidp-permissions/${id}`,
@@ -820,6 +838,10 @@ export const API_ENDPOINTS = {
     longTerm: {
       active: (scope: "tenant" | "user") =>
         `${API_BASE_URL}/memory/long-term/${scope}`,
+      draft: (scope: "tenant" | "user") =>
+        `${API_BASE_URL}/memory/long-term/${scope}/draft`,
+      publishDraft: (scope: "tenant" | "user") =>
+        `${API_BASE_URL}/memory/long-term/${scope}/draft/publish`,
       versions: (scope: "tenant" | "user") =>
         `${API_BASE_URL}/memory/long-term/${scope}/versions`,
       detail: (scope: "tenant" | "user", versionId: number) =>
@@ -1162,6 +1184,11 @@ export const fetchWithErrorHandling = async (
           errorMessage = errorData.detail;
         } else if (typeof errorData?.message === "string") {
           errorMessage = errorData.message;
+        } else if (typeof errorDetail?.message === "string") {
+          // Domain endpoints such as tag management wrap their conflicts as
+          // {"message": {message, details}}; without this branch the raw JSON
+          // body leaks into the toast instead of the readable text.
+          errorMessage = errorDetail.message;
         } else {
           errorMessage = errorText || errorMessage;
         }

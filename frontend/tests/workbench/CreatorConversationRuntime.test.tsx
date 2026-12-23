@@ -1,15 +1,16 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { AssistantRuntimeProvider, useLocalRuntime } from "@assistant-ui/react";
 import { ReadableStream } from "node:stream/web";
 import { Nl2AgentFlowProvider } from "@/contexts/nl2AgentFlow";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   SourcesPanelProvider,
   useSourcesPanelState,
 } from "@/app/newchat/ui/sources-panel-context";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThreadMessages } from "@/app/newchat/assistant-ui/thread";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 
@@ -69,20 +70,20 @@ function Scenario() {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <Nl2AgentFlowProvider>
-        <SourcesPanelProvider value={panel}>
-          <TooltipProvider>
-            <button
-              onClick={() => {
-                runtime.thread.composer.setRunConfig(runConfig);
-                runtime.thread.append({
-                  role: "user",
-                  content: [{ type: "text", text: "Create an Agent" }],
-                  runConfig,
-                });
-              }}
-            >
-              Start
-            </button>
+        <TooltipProvider>
+          <button
+            onClick={() => {
+              runtime.thread.composer.setRunConfig(runConfig);
+              runtime.thread.append({
+                role: "user",
+                content: [{ type: "text", text: "Create an Agent" }],
+                runConfig,
+              });
+            }}
+          >
+            Start
+          </button>
+          <SourcesPanelProvider value={panel}>
             <ThreadMessages
               agent={
                 {
@@ -92,8 +93,8 @@ function Scenario() {
                 } as unknown as ComponentProps<typeof ThreadMessages>["agent"]
               }
             />
-          </TooltipProvider>
-        </SourcesPanelProvider>
+          </SourcesPanelProvider>
+        </TooltipProvider>
       </Nl2AgentFlowProvider>
     </AssistantRuntimeProvider>
   );
@@ -104,7 +105,15 @@ it("completes the clarification message and submits the card to start one follow
   service.runAgent
     .mockResolvedValueOnce(reply(card("Round one", "First choice")))
     .mockResolvedValueOnce(reply(card("Round two", "Second choice")));
-  const { container } = render(<Scenario />);
+  // Thread messages read optional playback settings. Keep this scenario offline.
+  const client = new QueryClient({
+    defaultOptions: { queries: { enabled: false } },
+  });
+  const { container } = render(
+    <QueryClientProvider client={client}>
+      <Scenario />
+    </QueryClientProvider>
+  );
   fireEvent.click(screen.getByRole("button", { name: "Start" }));
   const first = await screen.findByRole("radio", { name: "First choice" });
   await waitFor(() =>

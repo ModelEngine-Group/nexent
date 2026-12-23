@@ -9,8 +9,8 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import ForbiddenError, RunModelControlsError
-from contracts.agent import AgentRequest, NL2AgentRunRequest, NL2SkillRunRequest, WorkbenchSessionConfig
-from management.services.model import run_controls
+from contracts.agent.requests import AgentRequest, NL2AgentRunRequest, NL2SkillRunRequest, WorkbenchSessionConfig
+from management.services.model.run import controls as run_controls
 
 
 @pytest.mark.parametrize("dto,required", [

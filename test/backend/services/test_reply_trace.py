@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from contracts.conversation import OpinionRequest
+from contracts.conversation.messages import OpinionRequest
 from contracts.errors.exceptions import AppException
-from contracts.trajectory import RecordsQuery
+from contracts.system.trajectory import RecordsQuery
 
 
 def test_old_opinion_keeps_comments_and_explicit_null_clears():
@@ -115,7 +115,7 @@ def test_shared_execution_facts_before_display_folding():
     assert [n["recovered_by"] for n in nodes if n.get("recovered_by")] == ["b", "b"]
     assert nodes[-1]["parameters_changed"] and nodes[-1]["call_id"] == "b"
     assert nodes[-2]["status"] == "error"
-    from infrastructure.trace.trajectory_nodes import parse_nodes
+    from nexent.monitor.trajectory.trajectory_nodes import parse_nodes
 
     original, *_ = parse_nodes(data, conversation_id="1")
     assert len(original) == len(nodes)
@@ -130,7 +130,7 @@ def test_shared_execution_facts_before_display_folding():
     '{"kwargs":{"query":"q","batch_id":2}}',
 ])
 def test_different_target_or_page_does_not_recover_failure(next_input):
-    from infrastructure.trace.trajectory_nodes import parse_nodes
+    from nexent.monitor.trajectory.trajectory_nodes import parse_nodes
     from test.backend.services.trajectory.test_nodes import request, span
 
     data = request(
@@ -159,8 +159,8 @@ def test_reply_status_is_independent_of_conversation_status():
 
 @pytest.mark.parametrize("incomplete", [None, "preview", "truncated", "unavailable"])
 def test_deferred_recovery_needs_complete_input(incomplete):
-    from infrastructure.trace.trajectory_nodes import parse_nodes
-    from infrastructure.trace.trajectory_reader import Text
+    from nexent.monitor.trajectory.trajectory_nodes import parse_nodes
+    from nexent.monitor.trajectory.reader import Text
     from test.backend.services.trajectory.test_nodes import request, span
 
     raw = '{"query":"q"}'

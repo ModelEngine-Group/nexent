@@ -3,10 +3,10 @@
 
 from datetime import datetime, timezone
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from sqlalchemy import insert, select
 
 from infrastructure.rdb.agent_admission import (

@@ -17,7 +17,7 @@ from nexent.core.agents.cores.smolagents.prompt import (
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 from nexent.core.agents.prompt.policies import with_automation_tool_policy
 from nexent.core.agents.resources.subagents import SubAgentDefinition
-from nexent.core.prompts import load_prompt
+from nexent.core.prompts import load_prompt, render_prompt_text
 from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 from nexent.core.tools.parallel_executor import ParallelExecutorTool
 from nexent.core.utils.observer import MessageObserver
@@ -34,6 +34,7 @@ def test_ut_sdk_fps_025_role_resource_factory_and_override(language, role, porta
     expected = {**load_prompt(language, "agent/common_system"), **load_prompt(language, resource)}
     if not portable:
         code = load_prompt(language, "cores/smolagents/chat")
+        code["system_sections"]["planning_guidance"] = load_prompt(language, "agent/planning")["guidance"]
         expected["system_sections"].update(load_prompt(language, "agent/execution_environment"))
         expected["system_sections"].update(code["system_sections"])
         if role == "managed":
@@ -50,6 +51,8 @@ def test_ut_sdk_fps_025_role_resource_factory_and_override(language, role, porta
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_ut_sdk_fps_026_tool_policies_follow_explicit_flags(language):
     """UT-SDK-FPS-026: SDK does not infer policy activation from tool names."""
+    from nexent.memory.length import AGENT_MEMORY_TARGET_CHARS
+
     composer = AgentPromptComposer(AgentPromptBundle.from_resource(role="manager", language=language))
     disabled = composer.compose_context_inputs(language=language, tools={
         "store_memory": {"description": "available"},
@@ -61,9 +64,10 @@ def test_ut_sdk_fps_026_tool_policies_follow_explicit_flags(language):
         language=language, enable_memory_tool_policy=True, enable_automation_tool_policy=True,
     )
     by_id = {item.id: item for item in enabled}
-    assert by_id["system:memory_tool_policy"].content["text"] == load_prompt(
-        language, "agent/memory_tool_policy",
-    )["policy"]
+    assert by_id["system:memory_tool_policy"].content["text"] == render_prompt_text(
+        load_prompt(language, "agent/memory_tool_policy")["policy"],
+        {"max_chars": AGENT_MEMORY_TARGET_CHARS},
+    )
     assert by_id["system:automation_tool_policy"].content["text"] == load_prompt(
         language, "agent/automation_tool_policy",
     )["policy"]
@@ -208,6 +212,7 @@ def test_role_override_rejects_protocol_sections_from_the_wrong_bundle(portable)
         expected = "system_sections are incomplete"
     else:
         code = load_prompt(language, "cores/smolagents/chat")
+        code["system_sections"]["planning_guidance"] = load_prompt(language, "agent/planning")["guidance"]
         template["system_sections"].update(load_prompt(language, "agent/execution_environment"))
         template["system_sections"].update(code["system_sections"])
         template["final_answer"] = {"post_messages": "{{task}}"}
@@ -243,7 +248,7 @@ def test_smolagents_executes_portable_stage_configuration(mocker, role, language
         "task": stage_templates[f"{role}_agent"]["task"], "report": stage_templates[f"{role}_agent"]["report"],
     }
     assert sections["system:self_verification_guidance"] == expected["system_sections"]["self_verification_guidance"]
-    assert expected["system_sections"]["planning_guidance"] in sections["system:execution_flow"]
+    assert load_prompt(language, "agent/planning")["guidance"] in sections["system:execution_flow"]
     assert "Keep the saved duty" in sections["system:duty"]
     assert "final_answer" not in config.prompt_templates
     assert "system:execution_flow" not in {item.id for item in items}

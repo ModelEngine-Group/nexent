@@ -283,6 +283,12 @@ export interface Tool {
   inputs?: string;
   category?: string;
   labels?: string[];
+  /** Captured MCP protocol title (annotations.title / title); display-only. */
+  protocol_title?: string | null;
+  /** Source-merged human-facing display text per locale; null fields fall back. */
+  display_text?: ToolDisplayTextPack;
+  /** Whether the current user may edit this tool's display text (service permission). */
+  display_text_editable?: boolean;
   /**
    * Knowledge base display names associated with this tool.
    * This is populated when the tool (e.g., knowledge_base_search) has knowledge bases configured.
@@ -294,6 +300,28 @@ export interface Tool {
    * E.g., ["mcp_model_unavailable"] when the selected model has been deleted.
    */
   unavailable_reasons?: string[];
+}
+
+/** Resolved human-facing display text for one locale (source-merged single value). */
+export interface ToolDisplayTextEntry {
+  display_name?: string | null;
+  display_description?: string | null;
+}
+
+/** Display text pack keyed by locale; absent locales/fields fall back to raw tool text. */
+export interface ToolDisplayTextPack {
+  zh?: ToolDisplayTextEntry;
+  en?: ToolDisplayTextEntry;
+}
+
+export type ToolDisplayLocale = "zh" | "en";
+
+/** Request payload for editing one locale of an MCP tool's display text. */
+export interface ToolDisplayTextUpdateRequest {
+  tool_id: number;
+  locale: ToolDisplayLocale;
+  display_name?: string | null;
+  display_description?: string | null;
 }
 
 export interface ToolParam {
@@ -321,6 +349,8 @@ export interface ToolParamConstraints {
 }
 
 export interface AidpKnowledgeBaseItem {
+  bind_lib_type?: string | null;
+  bind_lib_id?: number | string | null;
   kds_id: string;
   kds_name: string;
   description?: string;
@@ -336,7 +366,11 @@ export interface AidpKnowledgeBaseItem {
   created_by?: string;
   /** Lifecycle status; non-ACTIVE rows are still rendered but flagged. */
   resource_status?:
-    "ACTIVE" | "CREATING" | "DELETE_PENDING" | "ORPHANED" | "UNAVAILABLE";
+    | "ACTIVE"
+    | "CREATING"
+    | "DELETE_PENDING"
+    | "ORPHANED"
+    | "UNAVAILABLE";
   /** ISO-8601 creation timestamp from AIDP (normalized from ``create_time``). */
   created_at?: string;
   /** ISO-8601 last-modified timestamp from AIDP (normalized from ``update_time``). */
@@ -361,6 +395,7 @@ export interface AidpKnowledgeBaseListResponse {
 }
 
 export interface SkillParam {
+  constraints?: ToolParamConstraints;
   bindingToolId?: number;
   bindingToolName?: string;
   name: string;
@@ -684,6 +719,12 @@ export interface McpTool {
   name: string;
   description: string;
   parameters?: any;
+  /** Tool registry id; absent when the scanned tool is not yet persisted. */
+  tool_id?: number | null;
+  /** Source-merged human-facing display text per locale. */
+  display_text?: ToolDisplayTextPack;
+  /** Whether the current user may edit this tool's display text. */
+  display_text_editable?: boolean;
 }
 
 // MCP container interface definition

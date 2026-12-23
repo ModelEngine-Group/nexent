@@ -6,47 +6,53 @@ case:
   feature_id: V5-PW-CHAT-03
   business_rule_ids:
   - V5-PW-CHAT-03-RULE-01
-  title: Planning模式→Plan步骤展示→执行→Stop/恢复
+  title: 按需计划→编辑确认→普通新run执行→Stop与历史回放
   type: E2E
   priority: P1
   status: active
   automation: automated
-  objective: 验证frontend真实存在的Planning模式和步骤UI。
+  objective: 验证普通提问自动允许规划、三选一及编辑、原run续轮、步骤更新、Stop与刷新回放。
   preconditions:
   - 适合复杂任务的测试Agent
   - 固定多步骤任务
+  - Local与Jiuwen两个真实部署阶段均运行，runner负责切换、恢复和原有清理。
   test_data:
     legacy_asset_declaration: config/models.yaml；expected/plan_expected.json
   steps:
   - order: 1
     action: 打开newchat选择Agent。
-    expected: Planning按钮真实存在并切mode。
+    expected: 无需手动Planning模式。
   - order: 2
-    action: 点击Composer【Planning】，确认模式切换。
-    expected: 步骤实时更新而非仅最终文本。
+    action: 发送适合协调进度的固定任务。
+    expected: 首轮出现全部pending的计划和选择卡片并正常结束。
   - order: 3
-    action: 输入固定多步骤任务并发送。
-    expected: Stop和刷新恢复正确。
+    action: 确认计划字段只读；输入修改意见但不提交，再提交一次意见，等待完整新计划，最后明确执行新计划。
+    expected: 输入零请求；修改一次原run，只有pending新提案且无业务执行；新计划再次确认后另一次原run执行，携原clarification_response。
   - order: 4
-    action: 等待Plan/Steps区域出现。
-    expected: Stop和刷新恢复正确。
+    action: 等待执行清单与进度。
+    expected: 本轮不重复生成待确认表单，至少一步完成。
   - order: 5
-    action: 观察至少一个步骤进入执行/完成状态。
-    expected: Stop和刷新恢复正确。
+    action: 运行中点击Stop并刷新重开会话。
+    expected: 未完成步骤不假完成，历史恢复实际状态。
   - order: 6
-    action: 在较长Planning运行中点击Stop。
-    expected: Stop和刷新恢复正确。
+    action: 发送新任务并选择不使用plan执行。
+    expected: 普通新run的enable_plan=false，完成原任务。
   - order: 7
-    action: 刷新并重开会话，确认完成/停止步骤恢复。
-    expected: Stop和刷新恢复正确。
+    action: 再提出计划并点击取消。
+    expected: 取消零run，刷新不会自动执行。
   - order: 8
-    action: 切回Execution发普通问题确认模式切换正常。
-    expected: Stop和刷新恢复正确。
-  expected_results:
-  - Planning按钮真实存在并切mode。
-  - 步骤实时更新而非仅最终文本。
-  - Stop和刷新恢复正确。
-  forbidden_side_effects: []
+    action: 发送普通问题。
+    expected: 无需计划可自然完成。
+  - order: 9
+    action: 执行已确认清单并完成首项后，通过update_plan提出重大结构调整；观察完整新候选，明确确认后继续剩余项。
+    expected: 新候选保留已完成事实且有新plan_id，本轮有human_interaction并停止；再次原run确认后不重复提案、不重做已完成项，候选新增项有真实进度。
+  expected_results: &id001
+  - 普通任务按需规划，无手动模式；首轮待确认期间零业务执行。
+  - 计划只读；修改意见重生成后再次确认、两种执行复用原run；取消零请求，两个核心一致。
+  - 步骤状态真实更新，Stop和刷新保留实际结果。
+  - 重大结构调整重新确认；已完成/跳过步骤事实和同run快照一致，未确认不执行新方案，两个核心一致。
+  forbidden_side_effects:
+  - 意见输入或取消不得发run；修改提交不得执行业务或自动确认；不得新增审批接口、擅自恢复旧run或把未完成步骤标为完成。
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 03_Playwright_Journey
@@ -54,17 +60,15 @@ case:
   actor: Nexent browser user
   journey:
   - 打开newchat选择Agent。
-  - 点击Composer【Planning】，确认模式切换。
-  - 输入固定多步骤任务并发送。
-  - 等待Plan/Steps区域出现。
-  - 观察至少一个步骤进入执行/完成状态。
-  - 在较长Planning运行中点击Stop。
-  - 刷新并重开会话，确认完成/停止步骤恢复。
-  - 切回Execution发普通问题确认模式切换正常。
-  final_business_result:
-  - Planning按钮真实存在并切mode。
-  - 步骤实时更新而非仅最终文本。
-  - Stop和刷新恢复正确。
+  - 发送适合协调进度的固定任务。
+  - 确认计划字段只读；输入修改意见但不提交，再提交一次意见，等待完整新计划，最后明确执行新计划。
+  - 等待执行清单与进度。
+  - 运行中点击Stop并刷新重开会话。
+  - 发送新任务并选择不使用plan执行。
+  - 再提出计划并点击取消。
+  - 发送普通问题。
+  - 执行已确认清单并完成首项后，通过update_plan提出重大结构调整；观察完整新候选，明确确认后继续剩余项。
+  final_business_result: *id001
   failure_evidence:
   - '${NEXENT_TEST_HOME}/runs/{run_id}/playwright/PW-CHAT-03/
 
@@ -73,3 +77,29 @@ case:
     - console.log / network.har / failure.json
 
     - 涉及协议时关联 wire/*.jsonl；涉及下载时保留 downloads/'
+  acceptance:
+  - id: AC-01
+    description: 两个核心均按只读计划/修改重生成/再次确认/三选一/Stop/回放流程验证普通run复用。
+    steps:
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    - 7
+    - 8
+    expected_results:
+    - 1
+    - 2
+    - 3
+    forbidden_side_effects:
+    - 1
+  - id: AC-02
+    description: 重大结构变更候选、终结事实保留与原run再次确认。
+    steps:
+    - 9
+    expected_results:
+    - 4
+    forbidden_side_effects:
+    - 1

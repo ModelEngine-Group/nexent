@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_PRIVATE
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AgentNotFoundError
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from infrastructure.rdb.client import bound_ambient_session, get_db_session
@@ -17,15 +17,16 @@ from infrastructure.rdb.resource_versions import (
     ResourceEvent, ResourceVersion, checked_version, encode_files, file_manifest, fingerprint, tool_signature, unpack,
 )
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
-from infrastructure.skill_execution import capture_skill_files
-from infrastructure.workbench_skill_execution import _to_group_id_set
+from tools.skill.execution import capture_skill_files
+from permission.authorization.workbench_skills import _to_group_id_set
 from management.db.agent.version import lock_agent_versions
 from management.db.evolution.repository import bound_tools
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_role_by_tenant
 from management.db.skill.repository import get_skill_by_id
 from management.services.evolution.context import conflict, fail, require_edit, tool_targets
-from management.services.skill.permission import _can_edit_skill, _can_manage_skill_access, can_view_skill
+from management.services.skill.permission import _can_edit_skill, _can_manage_skill_access
+from permission.authorization.workbench_skills import can_view_skill
 from nexent.skills.skill_loader import SkillLoader
 
 KINDS = {

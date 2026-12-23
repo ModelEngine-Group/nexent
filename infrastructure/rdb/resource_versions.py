@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import deferred
 
 from infrastructure.rdb.base import SCHEMA, TableBase
-from infrastructure.skill_execution import MAX_SKILL_BYTES, MAX_SKILL_FILES, skill_path_segment
+from tools.skill.execution import MAX_SKILL_BYTES, MAX_SKILL_FILES, skill_path_segment
 
 
 class ResourceVersion(TableBase):

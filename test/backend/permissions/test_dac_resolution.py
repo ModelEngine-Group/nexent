@@ -4,8 +4,8 @@
 import pytest
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from permissions.dac import ResourceAccessControl, resolve_knowledge_permissions
-from permissions.models import Resource
+from permission.authorization.dac import ResourceAccessControl, resolve_knowledge_permissions
+from permission.authorization.models import Resource
 
 
 def _record(index_name="kb-1", **overrides):

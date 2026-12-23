@@ -338,7 +338,7 @@ async def test_trace_single_field_without_scores(monkeypatch, index):
 
     monkeypatch.setattr(native, "create_action_execution_agent", create)
     monkeypatch.setattr(jiuwen, "model_config", lambda *args: "config")
-    monkeypatch.setattr("management.clients.model.invoke_chat_prompt", edit)
+    monkeypatch.setattr("management.services.model.runtime_api.invoke_chat_prompt", edit)
     snapshot = dict(targets=[field], diagnosis_fields=fields(), model_ref={"model_id": 3},
                     issues=[dict(cause="order", expected="reconcile", verification="compare")], evidence=[])
     result = await jiuwen.trace_proposal(snapshot, "user", "tenant")
@@ -355,7 +355,7 @@ async def test_description_requires_single_value(monkeypatch, response):
     async def edit(**kwargs):
         return response
 
-    monkeypatch.setattr("management.clients.model.invoke_chat_prompt", edit)
+    monkeypatch.setattr("management.services.model.runtime_api.invoke_chat_prompt", edit)
     for field in fields()[2:5]:
         with pytest.raises(ValueError, match="invalid_replacement"):
             await generate_field(field, [], {"model_ref": {"model_id": 3}},
@@ -379,7 +379,7 @@ async def test_preset_requires_bare_number(monkeypatch, kind, raw):
         assert ("without a decimal point" in kwargs["system_prompt"]) == (kind == "integer")
         return response
 
-    monkeypatch.setattr("management.clients.model.invoke_chat_prompt", edit)
+    monkeypatch.setattr("management.services.model.runtime_api.invoke_chat_prompt", edit)
     args = (field, [], {"model_ref": {"model_id": 3}}, action, "expected", "u", "t")
     _, value, _ = await generate_field(*args)
     assert str(value) == raw
@@ -413,7 +413,7 @@ async def test_dispatch_by_actual_planned_action(monkeypatch, tmp_path, index, s
         planner = AsyncMock(return_value=[action])
         monkeypatch.setattr(jiuwen, "plan_field", planner)
         choose = AsyncMock(return_value=str(scope.index(selected)))
-        monkeypatch.setattr("management.clients.model.invoke_chat_prompt", choose)
+        monkeypatch.setattr("management.services.model.runtime_api.invoke_chat_prompt", choose)
         call = Mock()
         field = AsyncMock(return_value=(selected, "new", "why"))
         async def script_edit(*args):

@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: MCP-DISPLAY-TEXT-MIGRATION-D5-001
+preparation:
+  anchors: false
+  families: []
+implementations:
+  - framework: pytest
+    file: test_migration.py
+    selector: test_
+timeout_seconds: 300
+acceptance_bindings:
+  AC-01: [test_structure_and_seed_coverage]
+  AC-02: [test_idempotent_replay]
+  AC-03: [test_seed_preserves_manual_row]

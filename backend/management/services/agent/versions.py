@@ -3,7 +3,7 @@
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from contracts.agent import AgentUnavailableReason
+from contracts.agent.requests import AgentUnavailableReason
 from contracts.constants.constants import (
     CAN_EDIT_ALL_USER_ROLES,
     SOURCE_TYPE_NORMAL,
@@ -12,7 +12,8 @@ from contracts.constants.constants import (
     STATUS_RELEASED,
 )
 from contracts.errors.exceptions import ValidationError
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
 from management.db.agent.repository import (
@@ -44,7 +45,6 @@ from management.db.agent.version import (
     query_published_discovery_cards,
     query_published_discovery_snapshots,
     query_version_lists,
-    query_current_version_no,
     query_version_list,
     restore_agent_draft,
     search_version_by_version_no,
@@ -52,26 +52,26 @@ from management.db.agent.version import (
     update_version,
     update_version_status,
 )
-from management.db.identity.conversation_agent_history_db import list_recent_conversation_agent_ids
+from infrastructure.rdb.conversation_agent_history import list_recent_conversation_agent_ids
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.db.model.repository import get_model_by_model_id, get_valid_model_ids
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.model_records import get_model_by_model_id, get_valid_model_ids
 from management.db.skill import repository as skill_db_module
-from management.services.agent.a2a.validation import validate_a2a_agent_name
+from management.services.a2a.validation import validate_a2a_agent_name
 from management.services.agent.read import (
     apply_duplicate_name_availability_rules,
     check_agent_availability,
     load_agent_list_context,
 )
 from management.services.model.resolver import is_model_configured
-from management.services.permission.asset_owner import (
+from permission.authorization.agent_debug import (
     resolve_agent_list_permission,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.identity.display import enrich_cas_usernames
 from management.services.tag.projection import (
     project_authorized_resource_tags,
 )
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 from nexent.core.agent_names import validate_agent_name
 
 logger = logging.getLogger("agent_version_service")

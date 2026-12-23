@@ -2,7 +2,7 @@
 
 """Actual router/DTO/RBAC contracts with an isolated service boundary."""
 
-import management.services.permission.identity.session as depends_dependencies
+import permission.authentication.session as depends_dependencies
 import json
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -12,21 +12,20 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from management.api.agent import conversation_run as conversation_run_api
-from management.api.agent import creator as agent_creator_api
+from management.api.agent.creator import routes as agent_creator_api
 from management.api.skill import creation as skill_app_creation
 from management.services.skill import creation as skill_service
 from management.services.conversation.model_preferences import merge_model_preferences
 from management.services.model import creator_snapshot
-from gateway.identity.context import identity_context
-from infrastructure import agent_model_config
-from management.services.model import run_bindings
-from contracts.agent import AgentRequest
+from permission.identity.context import identity_context
+from tools.snapshot import model_bindings as agent_model_config
+from contracts.agent.requests import AgentRequest
 from contracts.errors.exceptions import ForbiddenError
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
-import permissions.depends as depends
-from permissions import rbac
-from permissions.models import CurrentUser
+import permission.authorization.dependencies as depends
+from permission.authorization import rbac
+from permission.authorization.models import CurrentUser
 
 EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 CAPABILITY = {"status": "supported", "control": "effort", "levels": EFFORTS,
@@ -110,16 +109,15 @@ def api_fixture(monkeypatch):
     monkeypatch.setattr(creator_snapshot, "get_model_by_model_id", lookup)
     monkeypatch.setattr(creator_snapshot, "_resolve_input_budget", lambda _: (32768, {}, None))
     monkeypatch.setattr(creator_snapshot, "_resolve_context_budget", lambda **_: None)
-    for module in (run_bindings, agent_model_config):
-        monkeypatch.setattr(module, "_resolve_reasoning_capability",
-                            lambda model_name, **kwargs: BUDGET if model_name == "budget" else
-                            {"status": "unsupported", "levels": []} if model_name == "plain" else CAPABILITY)
+    monkeypatch.setattr(agent_model_config, "_resolve_reasoning_capability",
+                        lambda model_name, **kwargs: BUDGET if model_name == "budget" else
+                        {"status": "unsupported", "levels": []} if model_name == "plain" else CAPABILITY)
 
     from model_controls.profiles import frozen_fixture_profile
     profiles = {row["model_id"]: frozen_fixture_profile(row, BUDGET if label == "budget" else
         {"status": "unsupported"} if label == "plain" else CAPABILITY)
         for label, row in records.items() if label != "embedding"}
-    from management.db.model import outlets as model_outlet_db
+    from infrastructure.rdb import outlets as model_outlet_db
     monkeypatch.setattr(model_outlet_db, "get_resolved_model_record", lambda identifier, *args, **kwargs: profiles.get(identifier))
 
     async def stream(request, ordinary=False):
@@ -137,7 +135,7 @@ def api_fixture(monkeypatch):
             yield f"data: {json.dumps(payload)}\n\n"
         return chunks()
 
-    async def forward_conversation_run(payload, user_id, tenant_id):
+    async def forward_conversation_run(payload, user_id, tenant_id, *, metrics_started_ns=None):
         assert (user_id, tenant_id) == ("fixture-owner", "tenant")
         request = AgentRequest.model_validate(payload.request)
         return StreamingResponse(await stream(request, True), media_type="text/event-stream")
@@ -147,7 +145,7 @@ def api_fixture(monkeypatch):
 
     async def creation_turn(request, *, kind, user_id, tenant_id, stream_factory, resume=False):
         # The real history service validates this resource declaration before saving it.
-        from contracts.agent import WorkbenchSessionConfig
+        from contracts.agent.requests import WorkbenchSessionConfig
         if request.workbench_config is not None:
             WorkbenchSessionConfig.model_validate(request.workbench_config)
         return await stream_factory(request, None), 1

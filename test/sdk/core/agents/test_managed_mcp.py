@@ -13,6 +13,8 @@ from unittest.mock import MagicMock
 import mcp.types
 import mcpadapt.core
 import pytest
+from mcp.shared.exceptions import McpError
+from mcp.types import ErrorData
 from nexent.consts.mcp_errors import (
     MCPConnectionFailure,
     MCPConnectionTimeoutError,
@@ -527,6 +529,38 @@ def test_tool_missing_from_live_server_raises_not_found():
     asyncio.run(manager.shutdown(timeout=1))
 
 
+@pytest.mark.parametrize("code", [-32603, -32601])
+def test_mcp_internal_server_error_is_wrapped_with_attribution(code):
+    """JSON-RPC internal errors surface at the tool-call boundary as
+    MCPToolResultError carrying sanitized tool/server attribution, matching
+    the Jiuwen native client; other protocol codes propagate unchanged."""
+    manager = _manager()
+    scope = RunCancellationScope()
+    exited = threading.Event()
+
+    class _FailingSession:
+        async def call_tool(self, name, arguments):
+            raise McpError(ErrorData(code=code, message="private server response", data=None))
+
+    context = _AsyncMCPContext(_FailingSession(), exited)
+
+    with _blocking_collection(manager, scope, context, tool_timeout_seconds=1) as collection:
+        tool = collection.create_tool(_tool_config())
+        if code == -32603:
+            with pytest.raises(MCPToolResultError) as exc_info:
+                tool.forward({})
+            failure = exc_info.value
+            assert (failure.tool, failure.server) == ("blocking_tool", "http://mcp.invalid/mcp")
+            assert isinstance(failure.__cause__, McpError)
+            assert "private server response" not in str(failure)
+        else:
+            with pytest.raises(McpError):
+                tool.forward({})
+
+    assert manager.snapshot().active_count == 0
+    asyncio.run(manager.shutdown(timeout=1))
+
+
 def test_close_cancels_pending_lazy_connect():
     """Closing the run while a lazy connect is in flight cancels the caller
     and tears the session loop down cleanly."""
@@ -586,7 +620,7 @@ class _TaskGuardContext:
         return False
 
 
-def test_session_worker_opens_and_closes_connection_in_one_task():
+def test_session_worker_opens_and_closes_connection_in_one_task(mocker):
     """The session worker owns the connection end to end (review P1).
 
     The connect enter and the close exit must run in the same task; the old
@@ -605,6 +639,13 @@ def test_session_worker_opens_and_closes_connection_in_one_task():
         assert context.exited.wait(1), "worker did not close the session on close()"
         assert context.enter_task is context.exit_task
         assert manager.snapshot().active_count == 0
+
+        # A second close after the worker has exited must neither cancel nor wait again.
+        cancel = mocker.patch.object(manager, "cancel")
+        result = mocker.patch.object(collection._execution.future, "result")
+        collection.close()
+        cancel.assert_not_called()
+        result.assert_not_called()
     finally:
         asyncio.run(manager.shutdown(timeout=1))
 

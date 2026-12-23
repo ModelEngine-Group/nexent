@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletValidationError
-from contracts.model import ModelOutletPatchRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 from management.services.model.profiles import apply_outlet_patch, build_outlet_draft, update_model_outlet
 
 from test.backend.services.test_model_profile_service import draft_request, outlet_database  # noqa: F401

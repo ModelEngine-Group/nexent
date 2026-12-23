@@ -4,7 +4,7 @@
 from sqlalchemy import BigInteger, Column, Index, Integer, String, Text, TIMESTAMP
 from sqlalchemy.dialects.postgresql import JSONB
 
-from management.db.base import SCHEMA, TableBase
+from infrastructure.rdb.base import SCHEMA, TableBase
 
 
 class DiagnosisHistory(TableBase):

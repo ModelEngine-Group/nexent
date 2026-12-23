@@ -12,8 +12,8 @@ from pathlib import Path
 import psycopg2
 import pytest
 from psycopg2.extensions import parse_dsn
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from infrastructure.system_configuration.env_import import (
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from deploy.common.bootstrap.environment_values import (
     ENV_IMPORT_KEYS,
     import_environment_values,
 )
@@ -833,7 +833,7 @@ def test_invalid_environment_value_keeps_the_startup_command_successful(
 ):
     """A bad environment value falls back to its own default, not a failed import."""
     _reset(engine)
-    from backend.management.cli import import_env_system_config
+    from deploy.common.bootstrap import import_env_system_config
     from infrastructure.system_configuration.database import ConfigurationDatabase
 
     monkeypatch.setattr(
@@ -893,7 +893,7 @@ def test_stalled_database_does_not_hang_the_startup_command(engine):
     environment = _command_environment()
     environment["MAX_TENANT_COUNT"] = "500"
     program = (
-        "import backend.management.cli.import_env_system_config as module\n"
+        "import deploy.common.bootstrap.import_env_system_config as module\n"
         "module.DATABASE_WAIT_TIMEOUT_SECONDS = 0\n"
         "module.IMPORT_DEADLINE_SECONDS = 1\n"
         "raise SystemExit(module.main())\n"
@@ -930,7 +930,7 @@ def test_startup_command_failure_log_hides_connection_secrets(engine):
     environment["NEXENT_POSTGRES_PASSWORD"] = "s3cr3t-do-not-log"
     environment["MAX_TENANT_COUNT"] = "500"
     program = (
-        "import backend.management.cli.import_env_system_config as module\n"
+        "import deploy.common.bootstrap.import_env_system_config as module\n"
         "module.DATABASE_WAIT_TIMEOUT_SECONDS = 1\n"
         "raise SystemExit(module.main())\n"
     )
@@ -1061,7 +1061,7 @@ def test_launcher_continues_when_the_import_command_fails(engine, tmp_path):
 
 def _run_command(environment, program=None):
     program = program or (
-        "import backend.management.cli.import_env_system_config as module\n"
+        "import deploy.common.bootstrap.import_env_system_config as module\n"
         "raise SystemExit(module.main())\n"
     )
     return subprocess.run(

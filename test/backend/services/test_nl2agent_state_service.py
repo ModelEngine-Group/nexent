@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from redis.exceptions import RedisError, WatchError
 
-from contracts.nl2agent_resources import ResourceCardAction
+from contracts.nl2agent.resources import ResourceCardAction
 from infrastructure.redis import nl2agent_state as service
 
 

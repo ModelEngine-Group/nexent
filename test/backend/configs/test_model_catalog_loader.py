@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Unit tests for backend/configs/model_catalog_loader.py.
+"""Unit tests for backend/contracts/model/catalog.py.
 
 Covers:
 - JSON catalog load / graceful degradation when file is missing.
@@ -29,33 +29,28 @@ class TestModelCatalogLoaderSmoke:
     """Minimal smoke-level tests that don't require a full venv sync."""
 
     def test_json_file_exists_and_is_readable(self):
-        from contracts.constants.environment import MODEL_CATALOG_JSON_PATH
+        from contracts.model.catalog import MODEL_CATALOG_JSON_PATH
 
         path = Path(MODEL_CATALOG_JSON_PATH)
         assert path.exists(), (
             f"MODEL_CATALOG_JSON_PATH={MODEL_CATALOG_JSON_PATH} should exist. "
-            "Create backend/configs/model_catalog.json or set env var to a valid file."
+            "Create backend/management/services/model/configs/model_catalog.json or set env var to a valid file."
         )
         assert path.stat().st_size > 0, "Model catalog JSON file is empty."
 
     def test_loader_imports_and_exports_expected_symbols(self):
-        from configs import model_catalog_loader
+        from contracts.model import catalog as model_catalog_loader
 
         for name in (
             "load_model_catalog",
-            "list_catalog_providers",
             "get_model_profile",
-            "list_models_by_provider",
-            "apply_catalog_defaults",
             "infer_provider_from_base_url",
             "MODEL_CATALOG_JSON_PATH",
         ):
-            # Note: MODEL_CATALOG_JSON_PATH lives in contracts.constants.environment; the loader
-            # re-exports it from the consts module so tests/mocks can patch it.
             assert hasattr(model_catalog_loader, name), f"Missing symbol: {name}"
 
     def test_load_catalog_succeeds_with_current_json(self):
-        from configs.model_catalog_loader import load_model_catalog
+        from contracts.model.catalog import load_model_catalog
 
         catalog = load_model_catalog(force_reload=True)
         assert isinstance(catalog, dict)
@@ -78,8 +73,63 @@ class TestModelCatalogLoaderSmoke:
                     else:
                         assert getattr(model_cfg, "model_type", None)
 
+    def test_openai_reasoning_presets_declare_supported_efforts(self):
+        from contracts.model.catalog import get_model_profile
+
+        expected_levels = {
+            "o3": ["low", "medium", "high"],
+            "o3-mini": ["low", "medium", "high"],
+            "o4-mini": ["low", "medium", "high"],
+            "gpt-5": ["minimal", "low", "medium", "high"],
+            "gpt-5-mini": ["minimal", "low", "medium", "high"],
+            "gpt-5.1": ["none", "low", "medium", "high"],
+        }
+
+        for model_name, levels in expected_levels.items():
+            profile = get_model_profile("openai", model_name)
+            assert profile is not None, f"Missing OpenAI preset: {model_name}"
+            assert profile.reasoning_capability is not None
+            assert profile.reasoning_capability.status == "supported"
+            assert profile.reasoning_capability.control == "effort"
+            assert profile.reasoning_capability.levels == levels
+            assert profile.reasoning_capability.default in levels
+
+    def test_major_vendor_reasoning_presets_declare_wire_formats(self):
+        from contracts.model.catalog import get_model_profile
+
+        expected = {
+            ("deepseek", "deepseek-v4-pro"): (["low", "high", "max"], "reasoning_effort"),
+            ("zhipu", "glm-4.7"): (["none", "high"], "thinking_toggle"),
+            ("anthropic", "claude-sonnet-4-5-20250929"): (
+                ["none", "low", "medium", "high"],
+                "thinking_budget",
+            ),
+            ("google", "gemini-3.8-flash"): (["low", "medium", "high"], "reasoning_effort"),
+            ("mistral", "mistral-medium-3-5"): (["none", "high"], "reasoning_effort"),
+            ("xai", "grok-4.6"): (["low", "medium", "high", "xhigh"], "reasoning_effort"),
+            ("dashscope", "qwen3.8-max"): (["low", "medium", "xhigh"], "reasoning_effort"),
+            ("volcengine", "doubao-seed-2-1-pro-260628"): (["none", "high"], "thinking_toggle"),
+        }
+
+        for (provider, model_name), (levels, wire_format) in expected.items():
+            profile = get_model_profile(provider, model_name)
+            assert profile is not None, f"Missing preset: {provider}/{model_name}"
+            assert profile.model_factory == provider
+            assert profile.reasoning_capability is not None
+            assert profile.reasoning_capability.levels == levels
+            assert profile.reasoning_capability.wire_format == wire_format
+
+        claude = get_model_profile("anthropic", "claude-sonnet-4-5-20250929")
+        assert claude is not None
+        assert claude.reasoning_capability is not None
+        assert claude.reasoning_capability.effort_budgets == {
+            "low": 2048,
+            "medium": 8192,
+            "high": 16384,
+        }
+
     def test_historical_and_new_model_ids_use_conservative_reasoning_fallbacks(self):
-        from configs.model_catalog_loader import resolve_reasoning_capability
+        from contracts.model.catalog import resolve_reasoning_capability
 
         historical = resolve_reasoning_capability(
             "deepseek-reasoner", provider_hint="OpenAI-API-Compatible"
@@ -119,6 +169,28 @@ class TestModelCatalogLoaderSmoke:
         assert known_non_reasoning is None
 
     @pytest.mark.parametrize(
+        ("model_name", "provider_hint", "expected_wire_format"),
+        [
+            ("glm-4.99", "zhipu", "thinking_toggle"),
+            ("claude-4.99-preview", "anthropic", "thinking_budget"),
+            ("gemini-4-pro", "google", "reasoning_effort"),
+            ("grok-4.99", "xai", "reasoning_effort"),
+            ("qwen3.99-max", "dashscope", "reasoning_effort"),
+            ("magistral-next", "mistral", "reasoning_effort"),
+        ],
+    )
+    def test_unknown_vendor_model_ids_use_family_fallbacks(
+        self, model_name, provider_hint, expected_wire_format
+    ):
+        from contracts.model.catalog import resolve_reasoning_capability
+
+        capability = resolve_reasoning_capability(model_name, provider_hint=provider_hint)
+
+        assert capability is not None
+        assert capability["wire_format"] == expected_wire_format
+        assert capability["status"] == "supported"
+
+    @pytest.mark.parametrize(
         ("model_name", "expected_provider"),
         [
             ("claude-4.99-preview", "anthropic"),
@@ -130,7 +202,7 @@ class TestModelCatalogLoaderSmoke:
         ],
     )
     def test_model_id_inference_recognizes_known_vendors(self, model_name, expected_provider):
-        from configs.model_catalog_loader import resolve_reasoning_capability
+        from contracts.model.catalog import resolve_reasoning_capability
 
         capability = resolve_reasoning_capability(model_name)
 
@@ -139,7 +211,7 @@ class TestModelCatalogLoaderSmoke:
             assert capability["control"] == "toggle"
 
     def test_empty_and_unknown_model_ids_have_no_capability(self):
-        from configs.model_catalog_loader import resolve_reasoning_capability
+        from contracts.model.catalog import resolve_reasoning_capability
 
         assert resolve_reasoning_capability("") is None
         assert resolve_reasoning_capability("unknown-model", provider_hint="custom") is None
@@ -160,16 +232,14 @@ class TestModelCatalogLoaderSmoke:
     def test_vendor_fallbacks_leave_unsupported_families_disabled(
         self, model_name, provider_hint
     ):
-        from configs.model_catalog_loader import resolve_reasoning_capability
+        from contracts.model.catalog import resolve_reasoning_capability
 
         assert resolve_reasoning_capability(model_name, provider_hint=provider_hint) is None
 
     def test_pydantic_models_match_catalog(self):
-        from contracts.model import ModelCatalogProfile, ModelCatalogProviderInfo
-        from configs.model_catalog_loader import (
-            list_catalog_providers,
-            get_model_profile,
-        )
+        from contracts.model.requests import ModelCatalogProfile, ModelCatalogProviderInfo
+        from contracts.model.catalog import get_model_profile
+        from management.services.model.catalog import list_catalog_providers
 
         providers = list_catalog_providers()
         # All providers must serialize via the Pydantic model without raising.
@@ -183,7 +253,7 @@ class TestModelCatalogLoaderSmoke:
             assert p.model_count > 0
 
             # Spot-check: get a model profile and validate it
-            from configs.model_catalog_loader import list_models_by_provider
+            from management.services.model.catalog import list_models_by_provider
 
             entries = list_models_by_provider(p.id)
             if entries:
@@ -192,21 +262,56 @@ class TestModelCatalogLoaderSmoke:
                 assert isinstance(prof, ModelCatalogProfile)
                 assert prof.model_type  # required field
 
+    def test_apply_catalog_defaults_preserves_user_values(self):
+        from management.services.model.catalog import apply_catalog_defaults
+
+        user_data: Dict[str, Any] = {
+            "model_name": "Qwen/Qwen3-8B",
+            "api_key": "sk-user-already-set-this",
+            # Provide an explicit non-empty value that the catalog would
+            # otherwise also set. Must stay.
+            "base_url": "https://my-proxy.internal.example.com/v1/",
+            "context_window_tokens": 4096,  # deliberate tiny number
+        }
+        applied = apply_catalog_defaults(user_data, "silicon")
+        # Either applied or not is fine, but user values MUST be unchanged.
+        assert user_data["api_key"] == "sk-user-already-set-this"
+        assert user_data["base_url"] == "https://my-proxy.internal.example.com/v1/"
+        assert user_data["context_window_tokens"] == 4096
+
+    def test_apply_catalog_defaults_fills_missing_fields(self):
+        from management.services.model.catalog import apply_catalog_defaults
+
+        user_data: Dict[str, Any] = {
+            "model_name": "Qwen/Qwen3-8B",
+            # No base_url, no capacity fields.
+        }
+        applied = apply_catalog_defaults(user_data, "silicon")
+        # If the catalog knows about silicon provider, at least base_url must
+        # be filled in. Otherwise the call must simply not raise.
+        assert applied in (True, False)
+        if applied:
+            assert user_data.get("base_url"), "base_url should be filled from the catalog."
+            assert user_data.get("context_window_tokens"), "context_window should be set."
+            assert user_data.get("max_output_tokens"), "max_output_tokens should be set."
+
+
 class TestModelCatalogLoaderDegradation:
     """Verify graceful handling when JSON catalog is missing / broken."""
 
     def test_missing_json_returns_empty_providers_no_crash(self):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         with mock.patch.object(loader, "MODEL_CATALOG_JSON_PATH", "/does/not/exist.json"):
             # Reload to pick up the mocked path
             cat = loader.load_model_catalog(force_reload=True)
             assert cat["providers"] == {}
-            assert loader.list_catalog_providers() == []
+            from management.services.model.catalog import list_catalog_providers
+            assert list_catalog_providers() == []
             assert loader.get_model_profile("any", "model") is None
 
     def test_malformed_json_degrades_gracefully(self, tmp_path: Path):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         bad = tmp_path / "broken.json"
         # A JSON string missing closing braces is guaranteed parse-invalid.
@@ -219,7 +324,7 @@ class TestForcedTemperature:
     """forced_temperature: provider-enforced sampling default for reasoning models."""
 
     def _profile_via_loader(self, tmp_path: Path, forced_raw):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         catalog = {
             "version": "9.9.9",
@@ -244,14 +349,37 @@ class TestForcedTemperature:
             loader.load_model_catalog(force_reload=True)
             return loader.get_model_profile("prov", "kimi-k3")
 
+    def test_profile_parses_forced_temperature(self, tmp_path: Path):
+        profile = self._profile_via_loader(tmp_path, 1)
+        assert profile is not None
+        assert profile.forced_temperature == 1.0
+
+    def test_profile_rejects_non_numeric_forced_temperature(self, tmp_path: Path):
+        profile = self._profile_via_loader(tmp_path, "hot")
+        assert profile is not None
+        assert profile.forced_temperature is None
+
+    def test_apply_catalog_defaults_fills_temperature(self, tmp_path: Path):
+        import contracts.model.catalog as loader
+
+        profile = self._profile_via_loader(tmp_path, 1)
+        assert profile is not None
+
+        user_data = {"model_name": "kimi-k3", "model_type": "llm"}
+        from management.services.model.catalog import apply_catalog_defaults
+        applied = apply_catalog_defaults(user_data, "prov")
+        assert applied is True
+        assert user_data["temperature"] == 1.0
+
     def test_apply_catalog_defaults_keeps_user_temperature(self, tmp_path: Path):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         profile = self._profile_via_loader(tmp_path, 1)
         assert profile is not None
 
         user_data = {"model_name": "kimi-k3", "model_type": "llm", "temperature": 0.3}
-        loader.apply_catalog_defaults(user_data, "prov")
+        from management.services.model.catalog import apply_catalog_defaults
+        apply_catalog_defaults(user_data, "prov")
         # A temperature the user explicitly set is never overridden.
         assert user_data["temperature"] == 0.3
 
@@ -310,7 +438,7 @@ class TestModelsDevReasoningResolution:
         return path
 
     def test_api_and_model_id_select_provider_specific_control(self, tmp_path: Path):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         path = self._write_catalog(tmp_path)
         with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(path)), mock.patch.object(
@@ -345,7 +473,7 @@ class TestModelsDevReasoningResolution:
         assert qwen_without_min["controls"] == [{"type": "budget_tokens", "min": 0, "max": 262144}]
 
     def test_api_version_suffix_matches_catalog_api_root(self, tmp_path: Path):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         path = self._write_catalog(tmp_path)
         with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(path)), mock.patch.object(
@@ -363,7 +491,7 @@ class TestModelsDevReasoningResolution:
         ]
 
     def test_api_path_prefix_matching_handles_invalid_and_nonmatching_urls(self):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         assert loader._api_url_path_prefix_length("", "https://api.deepseek.com/v1") is None
         assert loader._api_url_path_prefix_length("https://[invalid", "https://api.deepseek.com/v1") is None
@@ -379,7 +507,7 @@ class TestModelsDevReasoningResolution:
         assert loader.infer_provider_from_base_url("https://unknown.example.com/v1") is None
 
     def test_models_dev_option_shapes_are_normalized(self):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         assert loader._normalize_reasoning_options(
             {"type": "effort", "values": "high"}
@@ -399,7 +527,7 @@ class TestModelsDevReasoningResolution:
         assert loader._normalize_reasoning_options(None) == []
 
     def test_models_dev_matching_handles_hint_only_malformed_and_unsupported_records(self):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         catalog = {
             "providers": {
@@ -453,7 +581,7 @@ class TestModelsDevReasoningResolution:
         ) is None
 
     def test_models_dev_catalog_loader_handles_invalid_snapshots(self, tmp_path: Path):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         invalid_json = tmp_path / "invalid-models-dev.json"
         invalid_json.write_text("{", encoding="utf-8")
@@ -468,8 +596,8 @@ class TestModelsDevReasoningResolution:
             assert loader._load_models_dev_catalog(force_reload=True) is None
 
     def test_catalog_profile_reasoning_overlay_keeps_profile_when_unmatched(self):
-        import configs.model_catalog_loader as loader
-        from contracts.model import ModelCatalogProfile
+        import contracts.model.catalog as loader
+        from contracts.model.requests import ModelCatalogProfile
 
         profile = ModelCatalogProfile(
             model_name="model",
@@ -482,13 +610,26 @@ class TestModelsDevReasoningResolution:
             assert loader._enrich_catalog_profile_reasoning("provider", "model", profile) is profile
 
     def test_budget_control_accepts_zero_minimum(self):
-        from contracts.model import ReasoningControl
+        from contracts.model.requests import ReasoningControl
 
         control = ReasoningControl(type="budget_tokens", min=0, max=262144)
         assert control.min == 0
 
+    def test_existing_source_does_not_fall_back_to_model_name_heuristic(self, tmp_path: Path):
+        import contracts.model.catalog as loader
+
+        path = self._write_catalog(tmp_path)
+        with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(path)), mock.patch.object(
+            loader, "_models_dev_cache", None
+        ):
+            capability = loader.resolve_reasoning_capability(
+                "deepseek-reasoner", "https://api.deepseek.com", "OpenAI-API-Compatible"
+            )
+
+        assert capability is None
+
     def test_static_profile_uses_models_dev_provider_reasoning_controls(self, tmp_path: Path):
-        import configs.model_catalog_loader as loader
+        import contracts.model.catalog as loader
 
         static_catalog = {
             "version": "1.0.0",

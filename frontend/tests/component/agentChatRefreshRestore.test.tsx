@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import Home from "../../app/[locale]/newchat/page";
+import * as agentConfigService from "@/services/agentConfigService";
 import { conversationService } from "@/services/conversationService";
 
 const switchToNewThread = vi.fn().mockResolvedValue(undefined);
@@ -45,29 +46,26 @@ const sidebarState = vi.hoisted(() => ({
   isRestoringView: undefined as boolean | undefined,
   selectedAgentId: undefined as string | undefined,
 }));
-const queryClientMock = vi.hoisted(() => ({
-  ensureQueryData: vi.fn().mockResolvedValue(undefined),
-  fetchQuery: vi.fn(({ queryFn }: { queryFn: (context: { signal: AbortSignal }) => Promise<unknown> }) =>
-    queryFn({ signal: new AbortController().signal })
-  ),
-  getQueryState: vi.fn(),
-  getQueryData: vi.fn(),
-  removeQueries: vi.fn(),
-  invalidateQueries: vi.fn().mockResolvedValue(undefined),
-  getQueriesData: vi.fn(() => []),
-  getQueryCache: vi.fn(() => ({ subscribe: vi.fn(() => () => {}) })),
-}));
+let client: QueryClient;
 
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
-  return { ...actual, useQueryClient: () => queryClientMock };
-});
+function renderPage() {
+  return render(<Home />, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 const agent = {
   id: "41",
   agent_id: 41,
   name: "medic_2",
   display_name: "Fixed Agent",
+  description: "Test agent",
+  model: "test-model",
+  max_step: 1,
+  provide_run_summary: false,
+  tools: [],
   current_version_no: 1,
 };
 const secondAgent = {
@@ -185,8 +183,8 @@ vi.mock("@/hooks/useConfig", () => ({
   useConfig: () => ({ modelConfig: undefined }),
 }));
 
-vi.mock("@/services/conversationService", () => ({
-  CONVERSATION_HISTORY_TURN_LIMIT: 20,
+vi.mock("@/services/conversationService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/conversationService")>()),
   conversationService: {
     getKnowledgeCapabilities: vi.fn().mockResolvedValue(null),
     getById: vi.fn().mockResolvedValue({}),
@@ -199,13 +197,6 @@ vi.mock("react-i18next", () => ({
 
 const CONVERSATION_KEY = "nexent_last_chat_conversation_id";
 const AGENT_KEY = "nexent_last_chat_agent_id";
-
-function renderPage() {
-  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
-  return render(<Home />, {
-    wrapper: ({children}) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-  });
-}
 
 describe("newchat refresh restore wiring", () => {
   it.each([true, false])(
@@ -256,10 +247,14 @@ describe("newchat refresh restore wiring", () => {
     capturedRuntimeOptions = undefined;
     sidebarState.isRestoringView = undefined;
     sidebarState.selectedAgentId = undefined;
-    queryClientMock.ensureQueryData.mockClear().mockResolvedValue(undefined);
-    queryClientMock.invalidateQueries.mockClear().mockResolvedValue(undefined);
-    queryClientMock.getQueriesData.mockClear().mockReturnValue([]);
-    queryClientMock.getQueryState.mockClear().mockReturnValue(undefined);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.spyOn(
+      agentConfigService,
+      "fetchPublishedAgentForChat"
+    ).mockImplementation(
+      async (id) =>
+        [agent, secondAgent].find((item) => item.agent_id === id) ?? null
+    );
     vi.mocked(conversationService.getKnowledgeCapabilities).mockClear();
     window.sessionStorage.clear();
     runtimeState = {
@@ -275,15 +270,7 @@ describe("newchat refresh restore wiring", () => {
 
   it("passes the last viewed conversation as the runtime's initial thread", () => {
     window.sessionStorage.setItem(CONVERSATION_KEY, "77");
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Home />
-      </QueryClientProvider>
-    );
+    renderPage();
 
     expect(capturedRuntimeOptions?.threadId).toBeUndefined();
     expect(capturedRuntimeOptions?.initialThreadId).toBe("77");
@@ -318,33 +305,27 @@ describe("newchat refresh restore wiring", () => {
     // agents=[] must not block the confirmed-deleted read-only restore.
     window.sessionStorage.setItem(CONVERSATION_KEY, "285");
     publishedAgentsFixture.mockReturnValue({ isLoading: false, agents: [] });
-    queryClientMock.getQueriesData.mockReturnValue([
-      [
-        ["agentConversationGroups", ""],
+    client.setQueryData(["agentConversationGroups", ""], {
+      pages: [
         {
-          pages: [
+          items: [
             {
-              items: [
-                {
-                  group_key: "agent:8",
-                  agent_id: 8,
-                  agent_name: "Gone",
-                  agent_available: false,
-                  agent_deleted: true,
-                  last_activity_time: 0,
-                  matched_conversation: false,
-                },
-              ],
-              pinned_items: [],
-              included_items: [],
-              next_cursor: null,
+              group_key: "agent:8",
+              agent_id: 8,
+              agent_name: "Gone",
+              agent_available: false,
+              agent_deleted: true,
+              last_activity_time: 0,
+              matched_conversation: false,
             },
           ],
-          pageParams: [null],
+          pinned_items: [],
+          included_items: [],
+          next_cursor: null,
         },
       ],
-    ] as never);
-    queryClientMock.getQueryState.mockReturnValue({ dataUpdatedAt: 1000 });
+      pageParams: [null],
+    });
     runtimeState = {
       threads: {
         mainThreadId: "285",
@@ -363,15 +344,7 @@ describe("newchat refresh restore wiring", () => {
   it("starts on the landing when the user returns via navigation, not refresh", () => {
     // First visit: the stored conversation is restored, like a refresh.
     window.sessionStorage.setItem(CONVERSATION_KEY, "77");
-    const { unmount } = render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Home />
-      </QueryClientProvider>
-    );
+    const { unmount } = renderPage();
     expect(capturedRuntimeOptions?.initialThreadId).toBe("77");
 
     // Leaving the chat route (e.g. to the agent workbench) runs the unmount
@@ -382,30 +355,14 @@ describe("newchat refresh restore wiring", () => {
     // Returning through the menu therefore starts on the landing page.
     // (The mocked runtime hook overwrites the captured options on every
     // render, so they can be asserted directly after the second render.)
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Home />
-      </QueryClientProvider>
-    );
+    renderPage();
     expect(capturedRuntimeOptions?.initialThreadId).toBeUndefined();
     expect(screen.getByText("Agent list")).toBeInTheDocument();
   });
 
   it("reopens a blank conversation of the stored agent when no conversation was saved", async () => {
     window.sessionStorage.setItem(AGENT_KEY, "41");
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Home />
-      </QueryClientProvider>
-    );
+    renderPage();
 
     expect(capturedRuntimeOptions?.initialThreadId).toBeUndefined();
     expect(
@@ -417,15 +374,7 @@ describe("newchat refresh restore wiring", () => {
     window.sessionStorage.setItem(CONVERSATION_KEY, "77");
     window.sessionStorage.setItem(AGENT_KEY, "41");
     window.history.replaceState({}, "", "/zh/newchat?agent_id=41");
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Home />
-      </QueryClientProvider>
-    );
+    renderPage();
 
     expect(capturedRuntimeOptions?.initialThreadId).toBeUndefined();
     // The deep link still selects the agent.
@@ -435,15 +384,7 @@ describe("newchat refresh restore wiring", () => {
   });
 
   it("starts on the landing page when nothing was stored", () => {
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Home />
-      </QueryClientProvider>
-    );
+    renderPage();
 
     expect(capturedRuntimeOptions?.initialThreadId).toBeUndefined();
     expect(screen.getByText("Agent list")).toBeInTheDocument();
@@ -455,15 +396,7 @@ describe("newchat refresh restore wiring", () => {
     // marker must survive this window for a second refresh to restore.
     publishedAgentsFixture.mockReturnValue({ isLoading: true, agents: [] });
     try {
-      render(
-        <QueryClientProvider
-          client={
-            new QueryClient({ defaultOptions: { queries: { retry: false } } })
-          }
-        >
-          <Home />
-        </QueryClientProvider>
-      );
+      renderPage();
 
       expect(window.sessionStorage.getItem(CONVERSATION_KEY)).toBe("77");
     } finally {
@@ -484,15 +417,7 @@ describe("newchat refresh restore wiring", () => {
       },
       thread: { isLoading: false, isRunning: false },
     };
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Home />
-      </QueryClientProvider>
-    );
+    renderPage();
 
     await user.click(screen.getByText("select agent"));
     await screen.findByText("Agent chat: Fixed Agent");
@@ -547,15 +472,7 @@ describe("newchat refresh restore wiring", () => {
 
   it("stores the agent id while the user is in an unsent blank conversation", async () => {
     const user = userEvent.setup();
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <Home />
-      </QueryClientProvider>
-    );
+    renderPage();
 
     await user.click(screen.getByText("select agent"));
     await screen.findByText("Agent chat: Fixed Agent");

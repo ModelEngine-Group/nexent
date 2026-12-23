@@ -7,11 +7,12 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from contracts.agentos import AgentOperation
+from agentos.protocol import AgentOperation
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 from runtime.agentos.middleware import AgentOSMiddleware
 
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -20,10 +21,10 @@ RUN_ID = "a" * 32
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("operation", "has_record", "task"), [
-    (AgentOperation.INSPECT, True, "agentos-run-cursor"),
-    (AgentOperation.INSPECT, False, "agentos-run-state"),
-    (AgentOperation.RESUME, False, "agentos-resume-replay"),
-    (AgentOperation.ACKNOWLEDGE_PROJECTION, False, "agentos-acknowledge-projection"),
+    (AgentOperation.INSPECT, True, "agentos-read-execution"),
+    (AgentOperation.INSPECT, False, "agentos-run-ownership"),
+    (AgentOperation.RESUME, False, "agentos-run-ownership"),
+    (AgentOperation.ACKNOWLEDGE_PROJECTION, False, "agentos-run-ownership"),
 ])
 @pytest.mark.parametrize(("failure", "code", "message", "retry_after"), [
     (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
@@ -43,7 +44,7 @@ async def test_signed_lifecycle_propagates_thread_pool_failure(
     mocker.patch.object(resume, "conversation_belongs_to", return_value=True)
     record = {"conversation_id": 42, "status": "completed", "cancellation_requested": False} if has_record else None
     mocker.patch.object(resume, "read_execution", return_value=record)
-    journal = mocker.patch.object(resume, "RunJournal", autospec=True).return_value
+    journal = mocker.patch.object(resume, "AsyncRunJournal", autospec=True).return_value
     blocking = mocker.patch.object(resume, "run_blocking", side_effect=execute)
     app = FastAPI()
     app.add_middleware(AgentOSMiddleware)

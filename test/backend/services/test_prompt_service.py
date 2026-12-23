@@ -4,7 +4,7 @@
 import unittest
 from unittest.mock import patch
 
-from contracts.agentos import ModelResult
+from agentos.protocol import ModelResult
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 

@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -8,14 +8,14 @@ from fastapi.testclient import TestClient
 from redis.exceptions import RedisError, TimeoutError as RedisTimeout
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentActiveRun,
     AgentStop,
     CompatibilityStop,
     DebugRunReference,
 )
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.api import agent_stop
+from agentos.identity import ServicePrincipal
+from runtime.api.agent import stop as agent_stop
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("user", "tenant")
@@ -141,7 +141,7 @@ def test_numeric_stop_signals_legacy_creator_without_http(client, monkeypatch):
 def test_pending_first_turn_stops_without_opening_a_journal(client, monkeypatch):
     def stop_queued(actor, run_id):
         assert (actor, run_id) == (ACTOR, RUN_ID)
-        return True
+        return RUN_ID
 
     stop_run = AsyncMock()
     monkeypatch.setattr(agent_stop, "stop_queued_turn", stop_queued)
@@ -152,3 +152,44 @@ def test_pending_first_turn_stops_without_opening_a_journal(client, monkeypatch)
     assert response.status_code == 200
     assert response.json()["run_status"] == "stopped"
     stop_run.assert_not_awaited()
+
+
+@pytest.mark.parametrize("owner", ["runtime", "management", "stale", "missing"])
+async def test_durable_stop_is_pinned_and_only_reaches_the_owner(monkeypatch, owner):
+    from unittest.mock import Mock
+    from agentos.protocol import CreatorRunStop, CreatorRunStopResult
+
+    monkeypatch.setattr(agent_stop.environment, "NEXENT_RECOVERY_MODE", "fixed_replicas")
+    target = None if owner == "missing" else ("runtime" if owner == "runtime" else "management", RUN_ID)
+    io = AsyncMock(side_effect=[True, target, True, None])
+    monkeypatch.setattr(agent_stop, "run_blocking", io)
+    monkeypatch.setattr(agent_stop, "creator_runtime_state_service", Mock(enabled=True))
+    client = Mock(stop_creator_run=AsyncMock(return_value=CreatorRunStopResult(cancellation_requested=True)))
+    monkeypatch.setattr(agent_stop, "management_client", lambda: client)
+    result = await agent_stop._stop_legacy_creator(42, "b" * 32 if owner == "stale" else None, ACTOR)
+    assert result is {"missing": None, "stale": False}.get(owner, True)
+    if owner == "management":
+        client.stop_creator_run.assert_awaited_once_with(
+            CreatorRunStop(conversation_id=42, generation=RUN_ID), ACTOR.user_id, ACTOR.tenant_id,
+        )
+    else:
+        client.stop_creator_run.assert_not_awaited()
+    if owner == "runtime":
+        assert io.await_args_list[2].args[-1] == RUN_ID
+        assert io.await_args_list[3].args[-1].run_id == RUN_ID
+    else:
+        assert io.await_count == 2
+
+
+async def test_management_timeout_never_falls_back_to_shared_cancellation(monkeypatch):
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(agent_stop.environment, "NEXENT_RECOVERY_MODE", "fixed_replicas")
+    io = AsyncMock(side_effect=[True, ("management", RUN_ID)])
+    monkeypatch.setattr(agent_stop, "run_blocking", io)
+    client = Mock(stop_creator_run=AsyncMock(side_effect=agent_stop.RuntimeServiceTimeoutError()))
+    monkeypatch.setattr(agent_stop, "management_client", lambda: client)
+    with pytest.raises(HTTPException) as denied:
+        await agent_stop._stop_legacy_creator(42, RUN_ID, ACTOR)
+    assert denied.value.status_code == 504 and io.await_count == 2

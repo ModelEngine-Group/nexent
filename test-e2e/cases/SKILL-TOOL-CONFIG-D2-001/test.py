@@ -18,12 +18,12 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
-from backend.http.server.exception_handlers import register_exception_handlers
-from infrastructure import agent_debug_access
+from web.server.exception_handlers import register_exception_handlers
+from permission.authorization import agent_debug as agent_debug_access, tool_access
 from infrastructure.rdb import account_access, agent_snapshot_records, client as rdb_client
-from management.api.agent import agent as agent_api
+from management.api.agent import configuration as agent_api
 from management.api.skill import skill as skill_api
-from management.api.tool import tool_config as tool_api
+from management.api.tool import configuration as tool_api
 from management.db.agent import repository as agent_db
 from management.db.identity import group as group_db
 from management.db.models import (
@@ -32,7 +32,7 @@ from management.db.models import (
 from management.db.skill import repository as skill_db
 from management.db.tool import repository as tool_db
 from management.services.agent import authorization
-from management.services.configuration import resource_denylist
+from permission.resources import denylist as resource_denylist
 from management.services.skill import service, shared_tool, transfer
 from management.services.tool import discovery
 
@@ -68,9 +68,12 @@ def app_client(monkeypatch, tmp_path):
         for module in (rdb_client, agent_db, agent_snapshot_records, group_db, service, shared_tool, skill_db, tool_db):
             monkeypatch.setattr(module, "get_db_session", sessions)
         no_policy = lambda *args, **kwargs: None
-        for module in (resource_denylist, shared_tool):
-            monkeypatch.setattr(module, "require_skill_allowed", no_policy)
-            monkeypatch.setattr(module, "require_tool_allowed", no_policy)
+
+        def empty_policy(tenant_id, *, session=None):
+            return tool_access.ToolDenylist(frozenset(), frozenset())
+
+        for module in (resource_denylist, tool_access):
+            monkeypatch.setattr(module, "load_tool_denylist", empty_policy)
         for module in (agent_api, skill_api, tool_api):
             monkeypatch.setattr(module, "get_current_user_id", lambda _: ("editor", TENANT))
             monkeypatch.setattr(module, "record_security_event", no_policy)
@@ -81,9 +84,6 @@ def app_client(monkeypatch, tmp_path):
                 user_id, tenant_id, session_factory=sessions,
             ),
         )
-        monkeypatch.setattr(resource_denylist, "load_tool_denylist", lambda *_: resource_denylist.ToolDenylist(
-            frozenset(), frozenset(),
-        ))
         monkeypatch.setattr(service, "get_config_snapshot", lambda: {"MAX_SKILL_UPLOAD_SIZE_MB": 1, "MAX_SKILLS_PER_TENANT": 30})
         monkeypatch.setattr(skill_db, "get_config_snapshot", service.get_config_snapshot)
         monkeypatch.setattr(service.SkillService, "_local_skills_dir", lambda *args: str(tmp_path / "installed"))
@@ -107,7 +107,7 @@ def app_client(monkeypatch, tmp_path):
             ])
             tool = ToolInfo(tool_id=70, name="tavily_search", author=TENANT, is_available=True, source="local", params=[
                 {"name": "tavily_api_key", "type": "string", "optional": False},
-                {"name": "max_results", "type": "integer", "default": 5, "optional": True},
+                {"name": "max_results", "type": "integer", "default": 5, "optional": True, "constraints": {"ge": 0, "le": 100}},
                 {"name": "image_filter", "type": "boolean", "default": True, "optional": True},
             ])
             session.add_all([draft, tool])
@@ -165,7 +165,10 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
     query = {"skill_id": skill_id, "agent_id": 1}
     skill_request = {**query, "enabled": True}
     tool_request = {"tool_id": 70, "agent_id": 1, "enabled": True}
-    assert not _ok(client.get("/skills/instance", params=query))["enabled"]
+    instance = _ok(client.get("/skills/instance", params=query))
+    assert not instance["enabled"]
+    limit = next(field for field in instance["config_schemas"] if field["name"] == "max_results")
+    assert limit["constraints"] == {"ge": 0, "le": 100}
     _ok(client.post("/skills/instance/update", json=skill_request), 400)
 
     def fail_skill_write(*args, **kwargs):

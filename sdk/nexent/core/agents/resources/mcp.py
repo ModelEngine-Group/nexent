@@ -373,7 +373,22 @@ class ManagedMCPToolCollection:
         if probe is not None and not self._live_read_only.get(server_key, {}).get(wire_name):
             probe.blocked = True
             raise PermissionError("Only live read-only MCP tools may be replayed")
-        return await session.call_tool(wire_name, arguments)
+        try:
+            return await session.call_tool(wire_name, arguments)
+        except Exception as exc:
+            # Wrap internal server errors (JSON-RPC -32603) at the actual
+            # tool-call boundary, mirroring the Jiuwen native client, so the
+            # failure classifies as tool_error with tool/server attribution
+            # instead of a generic protocol error. The SDK type is imported
+            # lazily to keep this module importable without the MCP SDK.
+            from mcp.shared.exceptions import McpError
+
+            if isinstance(exc, McpError) and exc.error.code == -32603:
+                raise MCPToolResultError(
+                    tool=wire_name,
+                    server=str(self._servers[server_key].get("url", "unknown")),
+                ) from exc
+            raise
 
     def call_tool(self, server_key: str, wire_name: str, arguments: dict | None = None) -> Any:
         """Run one MCP tool call, connecting to the server first if needed.
@@ -493,8 +508,10 @@ class ManagedMCPToolCollection:
                         result_failed = self._result_errors.pop(token, False)
                 if result_failed:
                     # Record the protocol outcome without altering the
-                    # content the Agent receives.
-                    observation.finish(MCPToolResultError())
+                    # content the Agent receives. The attribution carries the
+                    # sanitized tool name and server URL; the raw protocol
+                    # payload stays out of user-facing messages.
+                    observation.finish(MCPToolResultError(tool=__tool_name, server=__server_url))
                 return result
 
         tool.forward = managed_forward

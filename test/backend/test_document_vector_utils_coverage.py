@@ -58,60 +58,8 @@ patch('nexent.storage.storage_client_factory.create_storage_client_from_config',
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
 patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock).start()
 
-from management.services.knowledge_base.summary import get_documents_from_es, process_documents_for_clustering, extract_representative_chunks_smart, summarize_document, summarize_cluster, summarize_clusters_map_reduce, merge_cluster_summaries
+from management.services.knowledge_base.summary.generate import extract_representative_chunks_smart, summarize_document, summarize_cluster, summarize_clusters_map_reduce, merge_cluster_summaries
 from management.services.knowledge_base.clustering import analyze_cluster_coherence, calculate_document_embedding, auto_determine_k, kmeans_cluster_documents, merge_duplicate_documents_in_clusters
-
-
-class TestGetDocumentsFromES:
-    """Test Elasticsearch document retrieval"""
-    
-    def test_get_documents_from_es_empty(self):
-        """Test ES retrieval with no documents"""
-        mock_vdb_core = MagicMock()
-        mock_vdb_core.search.return_value = {
-            'aggregations': {
-                'unique_documents': {
-                    'buckets': []
-                }
-            }
-        }
-        
-        result = get_documents_from_es('test_index', mock_vdb_core)
-        assert result == {}
-    
-class TestProcessDocumentsForClustering:
-    """Test document processing for clustering"""
-    
-    @patch('management.services.knowledge_base.summary.get_documents_from_es')
-    @patch('management.services.knowledge_base.summary.calculate_document_embedding')
-    def test_process_documents_success(self, mock_calc_emb, mock_get_docs):
-        """Test successful document processing"""
-        mock_get_docs.return_value = {
-            'doc1': {
-                'chunks': [{'embedding': [0.1, 0.2, 0.3]}],
-                'filename': 'test.pdf'
-            }
-        }
-        mock_calc_emb.return_value = np.array([0.1, 0.2, 0.3])
-        
-        mock_vdb_core = MagicMock()
-        docs, embeddings = process_documents_for_clustering('test_index', mock_vdb_core)
-        
-        assert isinstance(docs, dict)
-        assert isinstance(embeddings, dict)
-        assert 'doc1' in docs
-        assert 'doc1' in embeddings
-    
-    @patch('management.services.knowledge_base.summary.get_documents_from_es')
-    def test_process_documents_empty(self, mock_get_docs):
-        """Test processing with no documents"""
-        mock_get_docs.return_value = {}
-        
-        mock_vdb_core = MagicMock()
-        docs, embeddings = process_documents_for_clustering('test_index', mock_vdb_core)
-        
-        assert docs == {}
-        assert embeddings == {}
 
 
 class TestExtractClusterContent:
@@ -129,9 +77,52 @@ class TestExtractClusterContent:
         assert len(result) <= 2
         assert len(result) > 0
     
+    def test_extract_representative_chunks_smart_single(self):
+        """Test smart extraction with single chunk"""
+        chunks = [
+            {'content': 'single chunk content'}
+        ]
+        
+        result = extract_representative_chunks_smart(chunks, max_chunks=1)
+        assert len(result) == 1
+
+
+class TestAnalyzeClusterCoherence:
+    """Test cluster coherence analysis"""
     
+    def test_analyze_cluster_coherence_basic(self):
+        """Test basic cluster coherence analysis"""
+        document_samples = {
+            'doc1': {
+                'filename': 'test1.pdf',
+                'chunks': [{'content': 'test content 1'}],
+                'file_size': 1000
+            },
+            'doc2': {
+                'filename': 'test2.pdf',
+                'chunks': [{'content': 'test content 2'}],
+                'file_size': 2000
+            }
+        }
+        cluster_doc_ids = ['doc1', 'doc2']
+        
+        result = analyze_cluster_coherence(cluster_doc_ids, document_samples)
+        assert isinstance(result, dict)
+
+
 class TestSummarizeDocument:
     """Test document summarization"""
+    
+    def test_summarize_document_no_model(self):
+        """Test document summarization without model"""
+        result = summarize_document(
+            document_content="Test content",
+            filename="test.pdf",
+            model_id=None,
+            tenant_id=None
+        )
+        assert isinstance(result, str)
+        assert "test.pdf" in result
     
     def test_summarize_document_with_model_placeholder(self):
         """Test document summarization with model ID but no actual LLM call"""
@@ -167,8 +158,8 @@ class TestSummarizeCluster:
 class TestSummarizeClustersMapReduce:
     """Test Map-Reduce cluster summarization"""
     
-    @patch('management.services.knowledge_base.summary.summarize_document')
-    @patch('management.services.knowledge_base.summary.summarize_cluster')
+    @patch('management.services.knowledge_base.summary.generate.summarize_document')
+    @patch('management.services.knowledge_base.summary.generate.summarize_cluster')
     def test_summarize_clusters_map_reduce(self, mock_sum_cluster, mock_sum_doc):
         """Test Map-Reduce summarization"""
         document_samples = {
@@ -200,6 +191,19 @@ class TestSummarizeClustersMapReduce:
 class TestMergeClusterSummaries:
     """Test cluster summary merging"""
     
+    def test_merge_cluster_summaries_basic(self):
+        """Test basic cluster summary merging"""
+        cluster_summaries = {
+            0: "Summary for cluster 0",
+            1: "Summary for cluster 1"
+        }
+        
+        result = merge_cluster_summaries(cluster_summaries)
+        assert isinstance(result, str)
+        assert "Summary for cluster 0" in result
+        assert "Summary for cluster 1" in result
+        assert "<p>" in result  # HTML paragraph tags
+    
     def test_merge_cluster_summaries_empty(self):
         """Test merging empty summaries"""
         cluster_summaries = {
@@ -211,43 +215,28 @@ class TestMergeClusterSummaries:
         assert isinstance(result, str)
         assert "Summary for cluster 1" in result
     
+    def test_merge_cluster_summaries_single(self):
+        """Test merging single cluster summary"""
+        cluster_summaries = {
+            0: "Single cluster summary"
+        }
+        
+        result = merge_cluster_summaries(cluster_summaries)
+        assert isinstance(result, str)
+        assert "Single cluster summary" in result
+
+
 class TestAdditionalCoverage:
     """Test additional coverage for uncovered code paths"""
-    
-    def test_get_documents_from_es_non_list_documents(self):
-        """Test ES retrieval when all_documents is not a list"""
-        mock_vdb_core = MagicMock()
-        
-        # Mock the first search call to return a tuple instead of list
-        mock_vdb_core.client.search.side_effect = [
-            {
-                'aggregations': {
-                    'unique_documents': {
-                        'buckets': (  # This will trigger the isinstance check
-                            {'key': '/path/doc1.pdf', 'doc_count': 3},
-                        )
-                    }
-                }
-            },
-            {
-                'hits': {
-                    'hits': [
-                        {
-                            '_source': {
-                                'filename': 'doc1.pdf',
-                                'content': 'test content',
-                                'embedding': [0.1, 0.2, 0.3],
-                                'file_size': 1000
-                            }
-                        }
-                    ]
-                }
-            }
-        ]
-        
-        result = get_documents_from_es('test_index', mock_vdb_core)
-        assert isinstance(result, dict)
-    
+
+    def test_document_embeddings_without_vectors(self):
+        """Keep the former processing helper's unusable-embedding regression."""
+        from management.services.knowledge_base.summary.generate import document_embeddings
+
+        with patch('management.services.knowledge_base.summary.generate.calculate_document_embedding', return_value=None):
+            assert document_embeddings({'doc1': {'chunks': [{'content': 'one'}]}}) == {}
+
+
     def test_calculate_document_embedding_exception(self):
         """Test calculate_document_embedding with exception"""
         chunks = [
@@ -300,49 +289,8 @@ class TestAdditionalCoverage:
             
             with pytest.raises(Exception, match="Failed to cluster documents"):
                 kmeans_cluster_documents(doc_embeddings)
-    
-    def test_process_documents_for_clustering_exception(self):
-        """Test process_documents_for_clustering with exception"""
-        mock_vdb_core = MagicMock()
-        mock_vdb_core.search.side_effect = Exception("ES error")
-        
-        with pytest.raises(Exception, match="Failed to process documents"):
-            process_documents_for_clustering('test_index', mock_vdb_core)
-    
-    def test_process_documents_for_clustering_no_embeddings(self):
-        """Test process_documents_for_clustering when some documents fail embedding calculation"""
-        mock_vdb_core = MagicMock()
-        mock_vdb_core.search.return_value = {
-            'aggregations': {
-                'unique_documents': {
-                    'buckets': [
-                        {'key': '/path/doc1.pdf', 'doc_count': 1}
-                    ]
-                }
-            },
-            'hits': {
-                'hits': [
-                    {
-                        '_source': {
-                            'filename': 'doc1.pdf',
-                            'content': 'test content',
-                            'embedding': [0.1, 0.2, 0.3],
-                            'file_size': 1000
-                        }
-                    }
-                ]
-            }
-        }
-        
-        # Mock calculate_document_embedding to return None
-        with patch('management.services.knowledge_base.summary.calculate_document_embedding') as mock_calc:
-            mock_calc.return_value = None
-            
-            docs, embeddings = process_documents_for_clustering('test_index', mock_vdb_core)
-            assert isinstance(docs, dict)
-            assert isinstance(embeddings, dict)
-            assert len(embeddings) == 0  # No successful embeddings
-    
+
+
     def test_extract_representative_chunks_smart_import_error(self):
         """Test extract_representative_chunks_smart with ImportError"""
         chunks = [
@@ -357,6 +305,18 @@ class TestAdditionalCoverage:
             assert len(result) <= 2
             assert len(result) > 0
     
+    def test_extract_representative_chunks_smart_short_content(self):
+        """Test extract_representative_chunks_smart with short content"""
+        chunks = [
+            {'content': 'short'},
+            {'content': 'also short'},
+            {'content': 'very short content'}
+        ]
+        
+        result = extract_representative_chunks_smart(chunks, max_chunks=2)
+        assert len(result) <= 2
+        assert len(result) > 0
+    
     def test_analyze_cluster_coherence_empty(self):
         """Test analyze_cluster_coherence with empty cluster_doc_ids"""
         document_samples = {
@@ -368,6 +328,18 @@ class TestAdditionalCoverage:
         
         result = analyze_cluster_coherence(cluster_doc_ids, document_samples)
         assert result == {}
+    
+    def test_analyze_cluster_coherence_missing_doc(self):
+        """Test analyze_cluster_coherence with missing document"""
+        document_samples = {
+            'doc1': {
+                'chunks': [{'content': 'test content'}]
+            }
+        }
+        cluster_doc_ids = ['doc1', 'missing_doc']
+        
+        result = analyze_cluster_coherence(cluster_doc_ids, document_samples)
+        assert isinstance(result, dict)
     
     def test_analyze_cluster_coherence_no_chunks(self):
         """Test analyze_cluster_coherence with document having no chunks"""
@@ -391,10 +363,33 @@ class TestAdditionalCoverage:
         }
         clusters = {0: ['doc1', 'missing_doc']}
         
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_sum_doc:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_sum_doc:
             mock_sum_doc.return_value = "Doc summary"
             
-            with patch('management.services.knowledge_base.summary.summarize_cluster') as mock_sum_cluster:
+            with patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_sum_cluster:
+                mock_sum_cluster.return_value = "Cluster summary"
+                
+                result = summarize_clusters_map_reduce(document_samples, clusters)
+                assert isinstance(result, dict)
+                assert 0 in result
+    
+    def test_summarize_clusters_map_reduce_few_chunks(self):
+        """Test summarize_clusters_map_reduce with document having few chunks"""
+        document_samples = {
+            'doc1': {
+                'chunks': [
+                    {'content': 'chunk 1'},
+                    {'content': 'chunk 2'}
+                ],
+                'filename': 'test.pdf'
+            }
+        }
+        clusters = {0: ['doc1']}
+        
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_sum_doc:
+            mock_sum_doc.return_value = "Doc summary"
+            
+            with patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_sum_cluster:
                 mock_sum_cluster.return_value = "Cluster summary"
                 
                 result = summarize_clusters_map_reduce(document_samples, clusters)
@@ -414,10 +409,30 @@ class TestAdditionalCoverage:
         }
         clusters = {0: ['doc1']}
         
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_sum_doc:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_sum_doc:
             mock_sum_doc.return_value = "Doc summary"
             
-            with patch('management.services.knowledge_base.summary.summarize_cluster') as mock_sum_cluster:
+            with patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_sum_cluster:
+                mock_sum_cluster.return_value = "Cluster summary"
+                
+                result = summarize_clusters_map_reduce(document_samples, clusters)
+                assert isinstance(result, dict)
+                assert 0 in result
+    
+    def test_summarize_clusters_map_reduce_no_valid_docs(self):
+        """Test summarize_clusters_map_reduce with no valid document summaries"""
+        document_samples = {
+            'doc1': {
+                'chunks': [{'content': 'test content'}],
+                'filename': 'test.pdf'
+            }
+        }
+        clusters = {0: ['doc1']}
+        
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_sum_doc:
+            mock_sum_doc.return_value = ""  # Empty summary
+            
+            with patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_sum_cluster:
                 mock_sum_cluster.return_value = "Cluster summary"
                 
                 result = summarize_clusters_map_reduce(document_samples, clusters)

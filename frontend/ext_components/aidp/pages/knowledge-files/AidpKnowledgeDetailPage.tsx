@@ -38,7 +38,9 @@ const AidpKnowledgeDetailPage: React.FC = () => {
   const kbId = searchParams?.get("kb") || null;
   const tabParam = searchParams?.get("tab");
   const initialTab =
-    tabParam === "tasks" || tabParam === "information" ? tabParam : "files";
+    tabParam === "tasks" || tabParam === "triples" || tabParam === "information"
+      ? tabParam
+      : "files";
   const initialFolder = searchParams?.get("folder") || "/";
   const { updateKnowledgeBase, fetchKnowledgeBase } = useAidpKnowledgeCache();
   const deleteMutation = useDeleteAidpKnowledgeBase();

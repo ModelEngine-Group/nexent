@@ -8,18 +8,19 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import NL2AgentRunRequest
-from contracts.agentos import ManagementOperation, PreparedAgentCreatorRun, PreparedSkillCreatorRun
+from contracts.agent.requests import NL2AgentRunRequest
+from agentos.protocol import ManagementOperation, PreparedAgentCreatorRun, PreparedSkillCreatorRun
 from contracts.constants import environment
-from contracts.creator_ingress import CreatorIngressRequest
+from agentos.ingress.creator import CreatorIngressRequest
 from contracts.errors.exceptions import RuntimeCapacityExceededError, RuntimeQueueTimeoutError
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from management.api.agent import creator_ingress as management_ingress
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
+from management.api.agent.creator import ingress as management_ingress
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import creator_local, creator_resume
-from runtime.api import creator_ingress as public_ingress
+from runtime.agentos.creator import local as creator_local, resume as creator_resume
+from runtime.api.agent import creator as public_ingress
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -88,7 +89,7 @@ def test_transient_creator_executes_without_management(mocker, monkeypatch, kind
     (ThreadQueueTimedOut("control-io", 2.5), RuntimeQueueTimeoutError, "THREAD_POOL_QUEUE_TIMEOUT", 3),
 ])
 async def test_persisted_creator_translates_control_io_rejection(mocker, failure, error_type, code, retry_after):
-    from runtime.agentos import creator_turn
+    from runtime.agentos.creator import turn as creator_turn
 
     mocker.patch.object(environment, "NEXENT_RECOVERY_MODE", "startup")
     run = mocker.patch.object(creator_turn, "run_blocking", side_effect=failure)
@@ -108,8 +109,8 @@ async def test_persisted_creator_translates_control_io_rejection(mocker, failure
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 async def test_persisted_creator_uses_local_admission(mocker, kind):
-    from contracts.agent import NL2SkillRunRequest
-    from runtime.agentos import creator_turn
+    from contracts.agent.requests import NL2SkillRunRequest
+    from runtime.agentos.creator import turn as creator_turn
 
     schema, endpoint = (
         (NL2AgentRunRequest, public_ingress.run_agent_creator) if kind == "agent"
@@ -186,8 +187,8 @@ def test_management_creator_rejects_invalid_membership_or_request_before_opening
     mocker, monkeypatch, roles, allowed, status,
 ):
     monkeypatch.setattr(environment, "JWT_SECRET", "test-creator-permission")
-    mocker.patch.object(management_ingress, "run_blocking", return_value={"user_roles": roles})
-    mocker.patch.object(management_ingress, "has_permission", return_value=allowed)
+    mocker.patch("management.services.agent.authorization.get_user_tenant_in_tenant", return_value={"user_roles": roles})
+    mocker.patch("management.services.agent.authorization.has_permission", return_value=allowed)
     projection = AsyncMock()
     monkeypatch.setitem(management_ingress.CREATOR_APIS, "agent", (NL2AgentRunRequest, projection))
     app = FastAPI()
